@@ -1391,6 +1391,7 @@ smoke_test() {
     check_streamout_runs "${wine_env[@]}"
     check_dxmt_runs "${wine_env[@]}"
     check_wined3d_device "${wine_env[@]}"
+    check_wined3d_cs_runs "${wine_env[@]}"
     check_wmadec_runs "${wine_env[@]}"
     check_fex_runs "${wine_env[@]}"
     check_exceptflags_runs "${wine_env[@]}"
@@ -1660,6 +1661,50 @@ wined3d_no_gl() {
                 "warn:wgl:init_context CGLChoosePixelFormat() failed with error 10002[^0-9]*\$" \
                 "err:d3d:wined3d_adapter_gl_init Failed to get a GL context"; do
         grep "$want" "$log" >/dev/null || return 1
+    done
+}
+
+# check_wined3d_cs_runs <env-command>...: build smoke/wined3dcs.c for x86_64
+# and aarch64 and run it in the booted throwaway prefix, with wined3d's errors
+# in the log, and exit unless it ran its 10 seconds of commands through fresh
+# command stream queues without a stall, a fault or an "Invalid opcode" (the
+# program's header says why). i686 is left out: its wined3d runs under FEX's
+# hardware TSO, where the stale read cannot happen. wined3d needs an OpenGL
+# context for its command stream thread, as in check_wined3d_device, so on a
+# Mac with neither Zink nor an accelerated Apple renderer the check is left
+# out. The program fails with status 4 when wined3d runs without a command
+# stream thread, which it does on the no3d adapter ddraw falls back to when
+# OpenGL fails; as in check_wined3d_device, the run must also get Zink through
+# EGL where this Mac has it (check_egl_used), and compatdb.so must read its
+# rule. On aarch64 no other check creates a wined3d device. The program's
+# watchdog ends a stall after 3 seconds; the limit only catches a hang of Wine
+# itself. A clean run took at most 12 seconds, its 10 seconds of commands
+# included; the limit is three times that.
+check_wined3d_cs_runs() {
+    local arch exe log want
+    if [ "$ZINK_GL" -eq 0 ] && [ "$ACCEL_GL" -eq 0 ]; then
+        echo "  Skipping wined3dcs.exe: no OpenGL context for wined3d on this Mac."
+        return 0
+    fi
+    for arch in x86_64 aarch64; do
+        exe="$TMP_DIR/wined3dcs-$arch.exe"
+        log="$TMP_DIR/wined3dcs-$arch.log"
+        "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/wined3dcs.c" -lddraw -ldxguid
+        time_mark "smoke: wined3dcs.exe $arch"
+        echo "  Running wined3dcs.exe for $arch..."
+        run_limited 36 "$log" "$@" WINEDEBUG=-all,err+d3d,err+winediag,err+wgl \
+            WINE_COMPATDB="exe=$(basename "$exe")$GL_SETTING" "$WINE_DIR/bin/wine" "$exe"
+        check_egl_used "wined3dcs.exe for $arch" "$log"
+        smoke_check "wined3dcs.exe for $arch" 36 "$log"
+        check_rules_read "wined3dcs.exe for $arch" "$log"
+        want="wine-build smoke test: $arch wined3d command stream ran "
+        if ! grep -q "$want" "$log" || grep -q "Invalid opcode" "$log"; then
+            echo "Error: wined3dcs.exe for $arch did not run its commands cleanly"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+        grep "$want" "$log" | sed 's/^/    /'
     done
 }
 
