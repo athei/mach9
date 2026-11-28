@@ -1397,6 +1397,7 @@ smoke_test() {
     check_attach_runs "${wine_env[@]}"
     check_terminate_runs "${wine_env[@]}"
     check_ntdll_runs "${wine_env[@]}"
+    check_unixcall_runs "${wine_env[@]}"
     check_linger_runs "${wine_env[@]}"
     smoke_stop
     echo "  Programs for $SMOKE_PE_ARCHS run and load their Direct3D trees."
@@ -2738,6 +2739,51 @@ check_ntdll_runs() {
             exit 1
         fi
         grep "$want" "$log" | sed 's/^/    /'
+    done
+}
+
+# check_unixcall_runs <env-command>...: build smoke/unixcall.c for aarch64 and
+# its unix library smoke/unixhold.c for the host beside it, run each case in
+# the booted throwaway prefix as a process of its own, and exit with the log
+# unless every case ended with its status and printed its line. A thread
+# killed while it runs the code of a unix call, which holds a lock that the
+# thread's thread-local destructor takes too, has to end only when the call
+# returns: through the end of the process (exit, suspended-exit) and through
+# TerminateThread() (terminate, suspended-terminate), each also while the
+# thread is suspended; and a call that does not return must not keep the
+# process (exit-held). The exit cases end with 42 (smoke/unixcall.c says
+# how). The program is aarch64 only: an x86 program has no unix call of its
+# own. A clean case took at most 0.16 seconds in 100 runs, and the program's
+# own waits give up after a second. The limit of 2 seconds is the shortest
+# whole one past three times that and past those waits, and far below the 30
+# seconds exit-held's call keeps its lock, so it fails a process that waits for
+# the call.
+check_unixcall_runs() {
+    local exe="$TMP_DIR/unixcall-aarch64.exe" log name want
+    "$MINGW_DIR/bin/aarch64-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/unixcall.c"
+    # Beside the program, which loads it by its path
+    xcrun clang -O2 -shared -o "$TMP_DIR/unixhold.so" "$REPO_DIR/smoke/unixhold.c"
+    for name in exit suspended-exit exit-held terminate suspended-terminate; do
+        log="$TMP_DIR/unixcall-$name.log"
+        want=0
+        case "$name" in *exit*) want=42 ;; esac
+        time_mark "smoke: unixcall.exe $name"
+        echo "  Running unixcall.exe $name..."
+        run_limited 2 "$log" "$@" "$WINE_DIR/bin/wine" "$exe" "$name"
+        if [ "$RUN_STATUS" -eq 142 ]; then
+            echo "Error: unixcall.exe $name did not exit within 2 seconds"
+        elif [ "$RUN_STATUS" -ne "$want" ]; then
+            echo "Error: unixcall.exe $name ended with status $RUN_STATUS, not $want"
+        elif ! grep -q "wine-build smoke test: aarch64 $name check ok" "$log"; then
+            echo "Error: unixcall.exe $name did not print 'wine-build smoke test: aarch64 $name check ok'"
+        else
+            check_freetype "unixcall.exe $name" "$log"
+            grep "wine-build smoke test: aarch64 $name" "$log" | sed 's/^/    /'
+            continue
+        fi
+        cat "$log"
+        smoke_stop
+        exit 1
     done
 }
 
