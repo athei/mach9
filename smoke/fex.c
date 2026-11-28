@@ -2,7 +2,9 @@
  * FEX, in its default mode, with FEX_SMCCHECKS=full and with full precision x87,
  * and with FEX_DISKCACHE=1, alone and with FEX_SMCCHECKS=full, for
  * decommit_race, cross_process_protect, rwx_write_race,
- * cross_process_write_race and rx_to_rwx_race. Its cases run code in reserved
+ * cross_process_write_race and rx_to_rwx_race, and with FEX_DISKCACHE=1 for
+ * invalid_opcode, for x86_64 and then i686 on one cache, which both
+ * architectures must share. Its cases run code in reserved
  * memory and on guard pages, writes to compiled pages, instructions FEX cannot
  * decode or fetch whole, pages taken away or changed while code runs from them,
  * also by another process, which starts this program again as its child, a

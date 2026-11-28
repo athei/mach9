@@ -1217,7 +1217,7 @@ check_default_trees() {
 # FEX, the Vulkan loader, vkd3d-proton, DXMT, KosmicKrisp, Metal and
 # GStreamer decide; only vkd3d-proton's pipeline cache is moved into the
 # prefix, check_fex_runs sets FEX_SMCCHECKS=full on one run per arch,
-# FEX_DISKCACHE=1 on another and both on a third, check_streamout_runs and
+# FEX_DISKCACHE=1 on two others and both on a third, check_streamout_runs and
 # check_dxmt_runs turn off DXMT's shader cache for their runs and turn on
 # Metal shader validation, check_dxmt_runs for a second run of each case,
 # check_child_env_runs exports FEX_X87REDUCEDPRECISION=0 on one run per arch,
@@ -2494,7 +2494,8 @@ check_wmadec_runs() {
 # while it compiled, once alone and once with FEX_SMCCHECKS=full, whose checks
 # read the code once more and must not leave the cache a block that drops
 # itself on every hit. The disk cache goes into the prefix, a new one for each
-# of the two runs.
+# of the two runs. Then the two architectures share one disk cache
+# (check_fex_disk_cache_shared).
 # <env-command> drops the caller's FEX_* variables, so each run gets the mode it
 # names and only that run has it. A hang is how these cases usually fail, so the
 # limits are lower than the 120 seconds of the other runs. The slowest clean
@@ -2521,6 +2522,7 @@ check_fex_runs() {
             -- cross_process_protect decommit_race rwx_write_race cross_process_write_race rx_to_rwx_race
         check_fex_disk_cache "$arch"
     done
+    check_fex_disk_cache_shared "$@"
 }
 
 # check_fex_save_slots <pe>...: exit unless bin/check-save-slots.pl finds no
@@ -2563,6 +2565,65 @@ check_fex_disk_cache() {
         exit 1
     fi
     echo "    FEX opened its disk cache: ${db#"$TMP_DIR/prefix/"}"
+}
+
+# fex_disk_cache_dbs: print the non-empty disk cache databases in the prefix,
+# one per line, without their index files.
+fex_disk_cache_dbs() {
+    find "$TMP_DIR/prefix/drive_c/users" -path '*/AppData/Local/fex-emu/DiskCache/*' \
+        -name 'RWCacheDB_*.foz' ! -name '*_idx.foz' -size +0 2>/dev/null | sort
+}
+
+# check_fex_disk_cache_shared <env-command>...: run fex.exe for x86_64 and then
+# for i686 with FEX_DISKCACHE=1 on one new disk cache, and exit unless the i686
+# run left the x86_64 run's database in place and opened its own in the same
+# bucket directory. DiskCache::Init removes every bucket directory of the cache
+# but its own, so two processes of one prefix that hash to different buckets
+# delete each other's cache. The two databases have different names, as the
+# process hash in the name differs between the architectures. The ARM64EC FEX
+# turns AFP off, so the check fails on a FEX that hashes AFP per machine only
+# on a host with FEAT_AFP; on one without, both processes have it off anyway.
+# In the bundle step the runs took 0.1 and 0.3 seconds on a current Mac, and a
+# hosted runner takes about 3 times as long for these programs, so the i686 run
+# ends near 1 second there and the limit is 4 seconds.
+check_fex_disk_cache_shared() {
+    local x64 i686 bucket
+    rm -rf "$TMP_DIR"/prefix/drive_c/users/*/AppData/Local/fex-emu/DiskCache
+    run_fex x86_64 "FEX_DISKCACHE=1, before i686" 4 "$@" FEX_DISKCACHE=1 -- invalid_opcode
+    x64=$(fex_disk_cache_dbs)
+    if [ "$(grep -c . <<< "$x64")" -ne 1 ]; then
+        echo "Error: fex.exe for x86_64 (FEX_DISKCACHE=1) left $(grep -c . <<< "$x64") disk cache databases"
+        echo "in a new cache, not one"
+        cat "$TMP_DIR/fex-x86_64.log"
+        smoke_stop
+        exit 1
+    fi
+    run_fex i686 "FEX_DISKCACHE=1, after x86_64" 4 "$@" FEX_DISKCACHE=1 -- invalid_opcode
+    if [ ! -s "$x64" ]; then
+        echo "Error: fex.exe for i686 (FEX_DISKCACHE=1) removed the disk cache database that"
+        echo "x86_64 left at ${x64#"$TMP_DIR/prefix/"}: the two hash to different"
+        echo "bucket directories, and DiskCache::Init removes every bucket but its own"
+        fex_disk_cache_dbs | sed "s|^$TMP_DIR/prefix/|    left: |"
+        smoke_stop
+        exit 1
+    fi
+    i686=$(fex_disk_cache_dbs | grep -vxF "$x64" || true)
+    if [ "$(grep -c . <<< "$i686")" -ne 1 ]; then
+        echo "Error: fex.exe for i686 (FEX_DISKCACHE=1) left $(grep -c . <<< "$i686") disk cache databases"
+        echo "beside the x86_64 one, not one"
+        cat "$TMP_DIR/fex-i686.log"
+        smoke_stop
+        exit 1
+    fi
+    bucket=${x64%/*}
+    if [ "${i686%/*}" != "$bucket" ]; then
+        echo "Error: fex.exe for x86_64 and i686 (FEX_DISKCACHE=1) opened their disk caches in two"
+        echo "bucket directories, ${x64#"$TMP_DIR/prefix/"} and ${i686#"$TMP_DIR/prefix/"}"
+        smoke_stop
+        exit 1
+    fi
+    echo "    x86_64 and i686 share the disk cache bucket ${bucket#"$TMP_DIR/prefix/"}:"
+    echo "      ${x64##*/} (x86_64), ${i686##*/} (i686)"
 }
 
 # run_fex <arch> <mode> <seconds> <env-command>... [-- <case>...]: run fex.exe
