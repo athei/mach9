@@ -1401,6 +1401,7 @@ smoke_test() {
     check_attach_runs "${wine_env[@]}"
     check_terminate_runs "${wine_env[@]}"
     check_ntdll_runs "${wine_env[@]}"
+    check_tls_runs "${wine_env[@]}"
     check_unixcall_runs "${wine_env[@]}"
     check_linger_runs "${wine_env[@]}"
     smoke_stop
@@ -2884,7 +2885,9 @@ check_exceptflags_runs() {
 # bundle's winedbg, runs on the i686 and the x86_64 one. The x86_64 program
 # runs on the i686 one: an x86_64 debugger is an ARM64EC process, whose
 # DbgUiRemoteBreakin the 64-bit side of the target cannot run either, and
-# which names it by another address than the aarch64 debugger does.
+# which names it by another address than the aarch64 debugger does. Last, the
+# aarch64 program starts a thread at a 64-bit address in the i686 one without
+# attaching (run_remote_thread).
 check_attach_runs() {
     local arch
     for arch in aarch64 i686 x86_64; do
@@ -2896,6 +2899,29 @@ check_attach_runs() {
     done
     run_attach continue continued x86_64 i686 "$@"
     run_attach pass "passed on" x86_64 i686 "$@"
+    run_remote_thread "$@"
+}
+
+# run_remote_thread <env-command>...: run the aarch64 attach.exe in thread mode
+# on the i686 one, and exit with the log unless the thread it started in the
+# i686 process at its own RtlExitUserThread exited with its code and the
+# process kept running and exited with 0 (smoke/attach.c says how). The
+# program's waits and the limit are those of run_attach.
+run_remote_thread() {
+    local log="$TMP_DIR/attach-aarch64-i686-thread.log" target want
+    target="Z:$(tr / '\\' <<< "$TMP_DIR/attach-i686.exe")"
+    time_mark "smoke: attach.exe thread on i686"
+    echo "  Starting a thread of the aarch64 attach.exe in the i686 one..."
+    run_limited 10 "$log" "$@" "$WINE_DIR/bin/wine" "$TMP_DIR/attach-aarch64.exe" thread "$target"
+    smoke_check "attach.exe for aarch64 starting a thread in the i686 process" 10 "$log"
+    want="wine-build smoke test: aarch64 ran a thread at "
+    if ! grep -q "$want.* in the i686 process" "$log"; then
+        echo "Error: attach.exe for aarch64 did not print '$want<address> in the i686 process'"
+        cat "$log"
+        smoke_stop
+        exit 1
+    fi
+    grep "$want" "$log" | sed 's/^/    /'
 }
 
 # run_attach <mode> <verb> <debugger> <arch> <env-command>...: run the
@@ -2990,6 +3016,38 @@ check_ntdll_runs() {
             exit 1
         fi
         grep "$want" "$log" | sed 's/^/    /'
+    done
+}
+
+# check_tls_runs <env-command>...: build smoke/tls.c for each arch of
+# SMOKE_PE_ARCHS and the DLL smoke/tlscount.c beside it, run the program in
+# the booted throwaway prefix, and exit with the log unless a thread it starts
+# with CreateThread() got its own copy of a thread-local variable with the
+# variable's initial value, one DLL_THREAD_ATTACH and one DLL_THREAD_DETACH
+# in the DLL and its FLS callback at exit (smoke/tls.c says how). The
+# program's own wait of 5 seconds ends a failure, so the limit, that of
+# run_attach, only catches a hang of Wine itself.
+check_tls_runs() {
+    local arch exe log want
+    for arch in $SMOKE_PE_ARCHS; do
+        exe="$TMP_DIR/tls-$arch.exe"
+        log="$TMP_DIR/tls-$arch.log"
+        "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/tls.c"
+        # Beside the program, which loads it by its name
+        "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -shared -o "$TMP_DIR/tlscount-$arch.dll" \
+            "$REPO_DIR/smoke/tlscount.c"
+        time_mark "smoke: tls.exe $arch"
+        echo "  Running tls.exe for $arch..."
+        run_limited 10 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
+        smoke_check "tls.exe for $arch" 10 "$log"
+        want="wine-build smoke test: $arch tls check ok"
+        if ! grep -q "$want" "$log"; then
+            echo "Error: tls.exe for $arch did not print '$want'"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+        grep "wine-build smoke test: $arch tls" "$log" | sed 's/^/    /'
     done
 }
 

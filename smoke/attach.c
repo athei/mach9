@@ -26,7 +26,18 @@
  * target's architecture, and exits with 0 when every step worked and the
  * target exited with 0, else it prints what failed, ends the target and exits
  * with 1. Every wait has a time limit, and the target exits with 2 when
- * <quit> does not come in time, so a failure never hangs. */
+ * <quit> does not come in time, so a failure never hangs.
+ *
+ * attach.exe thread <target.exe>, of the aarch64 build only, starts an i386
+ * target in the same way. Without attaching, it starts a thread in the
+ * target with CreateRemoteThread() at its own
+ * RtlExitUserThread, above 4 GB, which the 64-bit side of the WoW64 process
+ * runs natively, and passes THREAD_EXIT_CODE. That thread has no
+ * THREAD_CREATE_FLAGS_SKIP_THREAD_ATTACH, unlike the break-in thread, and the
+ * 64-bit ntdll of the target took the first-time path of its thread attach
+ * and crashed there: the 64-bit side of WoW64 never ran its process attach
+ * and loads no kernel32. The thread has to exit with THREAD_EXIT_CODE and
+ * the target has to keep running and exit with 0 when told. */
 
 /* for GetProcessInformation() and ProcessMachineTypeInfo */
 #define _WIN32_WINNT 0x0A00
@@ -48,6 +59,7 @@
 
 #define WAIT_MS 5000
 #define TARGET_WAIT_MS 10000
+#define THREAD_EXIT_CODE 0x55
 
 static PROCESS_INFORMATION pi;
 
@@ -74,25 +86,22 @@ static int target(char **argv)
     return WaitForSingleObject(quit, TARGET_WAIT_MS) == WAIT_OBJECT_0 ? 0 : 2;
 }
 
-static int debugger(BOOL pass, const char *path)
+/* start <path> as the target, wait until it is ready, and return its
+ * architecture; *quit is the event that lets it exit */
+static const char *start_target(const char *path, HANDLE *quit)
 {
     SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
     STARTUPINFOA si = { sizeof(si) };
-    EXCEPTION_RECORD *rec;
-    DEBUG_EVENT ev;
-    HANDLE ready, quit;
-    DWORD breakin_tid = 0, code = ~0u, status;
-    void *breakin_addr = NULL;
     PROCESS_MACHINE_INFORMATION machine = { 0 };
     const char *target_arch = NULL;
-    BOOL done = FALSE;
+    HANDLE ready;
     char cmd[MAX_PATH + 64];
 
     ready = CreateEventA(&sa, TRUE, FALSE, NULL);
-    quit = CreateEventA(&sa, TRUE, FALSE, NULL);
-    if (!ready || !quit) fail("CreateEvent failed, error %lu", GetLastError());
+    *quit = CreateEventA(&sa, TRUE, FALSE, NULL);
+    if (!ready || !*quit) fail("CreateEvent failed, error %lu", GetLastError());
     snprintf(cmd, sizeof(cmd), "\"%s\" target %lu %lu", path,
-             (unsigned long)(ULONG_PTR)ready, (unsigned long)(ULONG_PTR)quit);
+             (unsigned long)(ULONG_PTR)ready, (unsigned long)(ULONG_PTR)*quit);
     if (!CreateProcessA(NULL, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi))
         fail("cannot start %s, error %lu", path, GetLastError());
     if (!GetProcessInformation(pi.hProcess, ProcessMachineTypeInfo, &machine, sizeof(machine)))
@@ -103,6 +112,30 @@ static int debugger(BOOL pass, const char *path)
               machine.ProcessMachine);
     if (WaitForSingleObject(ready, WAIT_MS))
         fail("the target was not ready within %u ms", WAIT_MS);
+    return target_arch;
+}
+
+/* let the target exit and check that it exits with 0 */
+static void stop_target(HANDLE quit, const char *after)
+{
+    DWORD code = ~0u;
+
+    SetEvent(quit);
+    if (WaitForSingleObject(pi.hProcess, WAIT_MS))
+        fail("the target did not exit within %u ms after %s", WAIT_MS, after);
+    if (!GetExitCodeProcess(pi.hProcess, &code) || code)
+        fail("the target exited with %lu after %s", code, after);
+}
+
+static int debugger(BOOL pass, const char *path)
+{
+    EXCEPTION_RECORD *rec;
+    DEBUG_EVENT ev;
+    HANDLE quit;
+    DWORD breakin_tid = 0, status;
+    void *breakin_addr = NULL;
+    const char *target_arch = start_target(path, &quit);
+    BOOL done = FALSE;
 
     if (!DebugActiveProcess(pi.dwProcessId))
         fail("DebugActiveProcess failed, error %lu", GetLastError());
@@ -148,15 +181,35 @@ static int debugger(BOOL pass, const char *path)
     if (!DebugActiveProcessStop(pi.dwProcessId))
         fail("DebugActiveProcessStop failed, error %lu", GetLastError());
 
-    SetEvent(quit);
-    if (WaitForSingleObject(pi.hProcess, WAIT_MS))
-        fail("the target did not exit within %u ms after the detach", WAIT_MS);
-    if (!GetExitCodeProcess(pi.hProcess, &code) || code)
-        fail("the target exited with %lu after the detach", code);
+    stop_target(quit, "the detach");
     printf("wine-build smoke test: %s attached to the %s process, %s the break-in at %p and detached\n",
            ARCH, target_arch, pass ? "passed on" : "continued", breakin_addr);
     return 0;
 }
+
+#if defined(__aarch64__) && !defined(__arm64ec__)
+static int remote_thread(const char *path)
+{
+    HANDLE quit, thread;
+    DWORD code = ~0u;
+    void *entry = (void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlExitUserThread");
+    const char *target_arch = start_target(path, &quit);
+
+    if (strcmp(target_arch, "i686")) fail("the target runs as %s, not as an i386 process", target_arch);
+    if (!entry) fail("ntdll has no RtlExitUserThread");
+    if (!(thread = CreateRemoteThread(pi.hProcess, NULL, 0, entry, (void *)THREAD_EXIT_CODE, 0, NULL)))
+        fail("CreateRemoteThread at %p failed, error %lu", entry, GetLastError());
+    if (WaitForSingleObject(thread, WAIT_MS))
+        fail("the thread at %p did not exit within %u ms", entry, WAIT_MS);
+    if (!GetExitCodeThread(thread, &code) || code != THREAD_EXIT_CODE)
+        fail("the thread at %p exited with %08lx, not %08x", entry, code, THREAD_EXIT_CODE);
+    if (WaitForSingleObject(pi.hProcess, 0) != WAIT_TIMEOUT)
+        fail("the target ended with the thread at %p", entry);
+    stop_target(quit, "the thread");
+    printf("wine-build smoke test: %s ran a thread at %p in the %s process\n", ARCH, entry, target_arch);
+    return 0;
+}
+#endif
 
 int main(int argc, char **argv)
 {
@@ -164,6 +217,9 @@ int main(int argc, char **argv)
     if (argc == 4 && !strcmp(argv[1], "target")) return target(argv);
     if (argc == 3 && !strcmp(argv[1], "continue")) return debugger(FALSE, argv[2]);
     if (argc == 3 && !strcmp(argv[1], "pass")) return debugger(TRUE, argv[2]);
-    printf("usage: attach.exe <continue|pass> <target.exe>\n");
+#if defined(__aarch64__) && !defined(__arm64ec__)
+    if (argc == 3 && !strcmp(argv[1], "thread")) return remote_thread(argv[2]);
+#endif
+    printf("usage: attach.exe <continue|pass|thread> <target.exe>\n");
     return 1;
 }
