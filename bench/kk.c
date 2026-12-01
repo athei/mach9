@@ -1,7 +1,8 @@
 /* GPU time of KosmicKrisp on the patterns behind the Enshrouded gap (#36):
  * indirect-count draws with a large maxDrawCount (#61), buffer loads under
  * robust buffer access (#62) and chains of compute barriers (#63); of
- * timestamps written outside render passes (#117); whether fragment shaders
+ * timestamps written outside render passes (#117), of runs at NONE as
+ * vkd3d-proton writes them and inside render passes; whether fragment shaders
  * with 64-bit atomics lose the device; and what locked 64-bit atomics cost
  * in compute shaders, with and without contention on one word. It runs
  * natively, outside Wine, on the Vulkan loader it is given, which takes the
@@ -76,6 +77,8 @@
  * | dispatch-loads-wide | the same | the same with four storage and two uniform buffer loads per iteration, each from a buffer of its own |
  * | barrier-chain | barriers on, off | CHAIN_LENGTH single-workgroup dispatches, with a compute-to-compute vkCmdPipelineBarrier2 between each or none |
  * | timestamps | TIMESTAMP_COUNT timestamps, 1 timestamp | vkCmdWriteTimestamp into each query of a pool of that size, in order, then one vkCmdCopyQueryPoolResults of them all |
+ * | timestamps-none | 4096 and 16384 timestamps | vkCmdResetQueryPool of a pool of that size, vkCmdWriteTimestamp2 at NONE into each query, in order, then one vkCmdCopyQueryPoolResults of them all: how vkd3d-proton sets up a D3D12 timestamp query heap |
+ * | timestamps-in-pass | 1 and 4 samples; PASS_DRAWS - 1 timestamps, none | a render pass on a PASS_WIDTH x PASS_HEIGHT color target with PASS_DRAWS draws that each cover it, each but the last followed by a vkCmdWriteTimestamp2 at ALL_COMMANDS or by nothing; the 4-sample target is not stored but resolved into a single-sample one |
  * | atomic64-words | one | one dispatch of WORDS_INVOCATIONS invocations, WORDS_ADDS locked 64-bit atomicAdd each on its own word |
  * | atomic64-one-word | 4096, 8192, 16384, 32768 and 65536 invocations | one dispatch, one locked 64-bit atomicAdd each, all on one word; only when named |
  *
@@ -96,21 +99,28 @@
  *   the two kinds of call cost each other anything in one command buffer:
  *   without that, it reads the mean of the robustBufferAccess2 arms of the
  *   two cases it alternates.
- * - The timestamps are written outside render passes: in a render encoder
- *   KosmicKrisp hands a second timestamp of the same stage the first one's
- *   value. Outside one, it writes each after a one-thread dispatch of its own
- *   that waits for the work before it.
+ * - The two timestamps of the interval are written outside render passes.
+ *   KosmicKrisp writes a timestamp at a stage that waits (any but NONE and
+ *   TOP_OF_PIPE) after a one-thread dispatch of its own, behind a barrier
+ *   for that stage of all earlier commands, and ends that compute encoder;
+ *   inside a render pass it first ends the render encoder. A timestamp at
+ *   NONE or TOP_OF_PIPE waits for nothing.
  * - The GPU lowers its performance state under light load and climbs back
  *   over about 16 ms of work, so without the load an arm's time depends on
  *   the arms before it: after ten draw arms of maxDrawCount 32 in a row, an
  *   arm of maxDrawCount 4096 took twice as long. The load, LOAD_DISPATCHES
  *   dispatches of LOAD_GROUPS workgroups of loads.comp, runs before the first
  *   timestamp in the run's command buffer, so the interval starts with
- *   the GPU in its highest state and nothing idle in between. The first
- *   timestamp waits for the work before it, which keeps the load out of the
- *   interval. A pause of 20 ms or more before a run still moves its time by
- *   up to 0.3 ms, since the GPU climbs more slowly after one; the rounds
- *   have no pause.
+ *   the GPU in its highest state and nothing idle in between. Two things
+ *   keep the load out of the interval: the first timestamp is at
+ *   ALL_COMMANDS, so it reads after the load, and a pipeline barrier from
+ *   ALL_COMMANDS to ALL_COMMANDS after it keeps the arm's work from starting
+ *   while the load still runs. Without the barrier only the resolve that
+ *   KosmicKrisp encodes right after that timestamp orders the work after the
+ *   load, and a driver that resolves later lets work overlap the load and
+ *   read short. A pause of 20 ms or more before a run still moves its time by
+ *   up to 0.3 ms, since the GPU climbs more slowly after one; the rounds have
+ *   no pause.
  * - Compare the difference between arms of one invocation, not absolute
  *   medians across invocations: the absolute times of one build move between
  *   invocations while the differences stay put. For a before and after,
@@ -118,13 +128,14 @@
  *   This is not the performance state, and the load does not remove it: the
  *   dispatch-loads arms read 0.045 ms more in some invocations than in
  *   others with the GPU in its highest state in both.
- * - The compute cases put both timestamps into one compute encoder. A Mesa
- *   without "kk: Write compute timestamps with precise granularity" (#115)
- *   gives them one value, and the run stops with FAIL.
+ * - The compute cases have only compute work between their two timestamps.
+ *   A Mesa without "kk: Write compute timestamps with precise granularity"
+ *   (#115) writes both in one compute encoder and gives them one value, and
+ *   the run stops with FAIL.
  * - KosmicKrisp resolves each timestamp when its Metal encoder ends, at
- *   about 27 us of GPU time (#117). In the draw cases the first timestamp's
- *   encoder ends when rendering begins, so that resolve falls inside the
- *   interval: a constant of the case, the same in each arm.
+ *   about 27 us of GPU time (#117). The first timestamp's encoder ends right
+ *   after it, so that resolve falls inside the interval: a constant of the
+ *   case, the same in each arm.
  * - The timestamps case times what timestamps cost, resolves included: the
  *   copy waits for the resolves of the timestamps before it, so they fall
  *   inside the interval. The difference between its arms over
@@ -133,6 +144,20 @@
  *   whether a KosmicKrisp resolves the timestamps of consecutive queries in
  *   one call after a reset. The check compares the copied values with
  *   vkGetQueryPoolResults and requires them non-zero and not decreasing.
+ * - Each arm of timestamps-none times one run, its reset and the copy
+ *   included: the median is the cost of setting up a D3D12 timestamp query
+ *   heap of that size. Timestamps at NONE wait for nothing, so KosmicKrisp
+ *   gives consecutive ones one sample and resolves it into each query; the
+ *   check of timestamps accepts a last timestamp equal to the first here.
+ * - A timestamp at ALL_COMMANDS in a render pass ends KosmicKrisp's render
+ *   encoder, which stores the target, the 4-sample one too although the pass
+ *   does not store it, and the next draw starts another encoder that loads
+ *   it. No timestamp follows the last draw, so each one splits the pass.
+ *   After the arms, the program prints per sample count the difference of
+ *   the medians of the two timestamps-in-pass arms over PASS_DRAWS - 1: the
+ *   GPU time of one timestamp in a render pass. The check counts the samples
+ *   of the draws with a precise occlusion query and requires the timestamps
+ *   non-zero and not decreasing.
  * - MESA_KK_DEBUG=msl prints the MSL of each arm's shaders as the driver
  *   compiles them, for #62.
  *
@@ -183,6 +208,12 @@
 /* The timestamps of the larger timestamps arm, those of the Metal
  * measurement in #117. */
 #define TIMESTAMP_COUNT 1024
+/* timestamps-in-pass: the draws of its render pass, each but the last
+ * followed by a timestamp in the arms with timestamps, and the size of its
+ * target. */
+#define PASS_DRAWS 16
+#define PASS_WIDTH 1920
+#define PASS_HEIGHT 1080
 /* The bindings of loads_wide.comp, the most of any shader here. */
 #define MAX_BINDINGS 7
 /* The load before each timed interval: about 29 ms of GPU time on an M5 Max,
@@ -261,6 +292,7 @@
     X(vkResetQueryPool)                                                                            \
     X(vkGetQueryPoolResults)                                                                       \
     X(vkCmdWriteTimestamp)                                                                         \
+    X(vkCmdWriteTimestamp2)                                                                        \
     X(vkCmdResetQueryPool)                                                                         \
     X(vkCmdBeginQuery)                                                                             \
     X(vkCmdEndQuery)                                                                               \
@@ -311,6 +343,7 @@ enum kind
     KIND_LOADS,
     KIND_CHAIN,
     KIND_TIMESTAMPS,
+    KIND_PASS_TIMESTAMPS,
     KIND_ATOMIC64,
     KIND_WORDS,
 };
@@ -366,8 +399,15 @@ struct arm
     uint32_t width, height;
     /* An atomic64 case's draw lost the device. */
     bool lost;
-    /* timestamps: the timestamps written between the two of the interval. */
+    /* timestamps and timestamps-none: the timestamps written between the two
+     * of the interval; timestamps-in-pass: those written in its render pass,
+     * one after each draw but the last, or 0. */
     uint32_t timestamps;
+    /* timestamps-none: the timestamps are at NONE, after a reset of their
+     * pool in the command buffer. */
+    bool none;
+    /* timestamps-in-pass: the samples of its target. */
+    uint32_t target_samples;
     /* The atomic64-words and atomic64-one-word cases: the invocations of the
      * dispatch, the adds of each, and whether all add to one word. */
     uint32_t invocations, adds;
@@ -389,7 +429,13 @@ struct arm
     VkImage counters;
     VkDeviceMemory counters_memory;
     VkImageView counters_view;
-    /* The query pool of a timestamps arm. */
+    /* The single-sample image a multisampled timestamps-in-pass target
+     * resolves into. */
+    VkImage resolve;
+    VkDeviceMemory resolve_memory;
+    VkImageView resolve_view;
+    /* The query pool of a timestamps, timestamps-none or timestamps-in-pass
+     * arm. */
     VkQueryPool queries;
     /* result: the fragment counter of a draw arm's check, what a compute
      * arm writes, or the guards of atomic64-exchange. readback: the
@@ -411,6 +457,11 @@ struct arm
     { .name = case_name, .kind = KIND_LOADS, .robustness = robust, .wide = is_wide }
 #define CHAIN(on) { .name = "barrier-chain", .kind = KIND_CHAIN, .barriers = on }
 #define TIMESTAMPS(n) { .name = "timestamps", .kind = KIND_TIMESTAMPS, .timestamps = n }
+#define TIMESTAMPS_NONE(n)                                                                         \
+    { .name = "timestamps-none", .kind = KIND_TIMESTAMPS, .timestamps = n, .none = true }
+#define IN_PASS(count, n)                                                                          \
+    { .name = "timestamps-in-pass", .kind = KIND_PASS_TIMESTAMPS, .target_samples = count,         \
+      .timestamps = n }
 #define ATOMIC64(case_name, what) { .name = case_name, .kind = KIND_ATOMIC64, .pattern = what }
 #define ONE_TEXEL(w, h)                                                                            \
     { .name = "atomic64-one-texel-sizes", .kind = KIND_ATOMIC64, .pattern = PATTERN_ONE_TEXEL,     \
@@ -451,6 +502,12 @@ static struct arm arms[] = {
     CHAIN(false),
     TIMESTAMPS(TIMESTAMP_COUNT),
     TIMESTAMPS(1),
+    TIMESTAMPS_NONE(4096),
+    TIMESTAMPS_NONE(16384),
+    IN_PASS(1, PASS_DRAWS - 1),
+    IN_PASS(1, 0),
+    IN_PASS(4, PASS_DRAWS - 1),
+    IN_PASS(4, 0),
     ATOMIC64("atomic64-exchange", PATTERN_EXCHANGE),
     ATOMIC64("atomic64-one-texel", PATTERN_ONE_TEXEL),
     ATOMIC64("atomic64-own-texel", PATTERN_OWN_TEXEL),
@@ -542,7 +599,11 @@ static void settings(const struct arm *arm, char *out, size_t size)
                  CHAIN_LENGTH);
         break;
     case KIND_TIMESTAMPS:
-        snprintf(out, size, "timestamps=%u", arm->timestamps);
+        snprintf(out, size, "timestamps=%u%s", arm->timestamps, arm->none ? " stage=NONE" : "");
+        break;
+    case KIND_PASS_TIMESTAMPS:
+        snprintf(out, size, "samples=%u draws=%u timestamps=%u target=%ux%u", arm->target_samples,
+                 PASS_DRAWS, arm->timestamps, PASS_WIDTH, PASS_HEIGHT);
         break;
     case KIND_ATOMIC64:
         snprintf(out, size, "draw=%ux%u seconds=%u", atomic64_width(arm), atomic64_height(arm),
@@ -757,7 +818,8 @@ static VkShaderModule create_module(struct device *dev, const uint32_t *code, si
 static bool create_set(struct arm *arm, const struct buffer *const *buffers, uint32_t count)
 {
     VkShaderStageFlags stage = arm->kind == KIND_INDEXED || arm->kind == KIND_NONINDEXED ||
-                                       arm->kind == KIND_ATOMIC64
+                                       arm->kind == KIND_ATOMIC64 ||
+                                       arm->kind == KIND_PASS_TIMESTAMPS
                                    ? VK_SHADER_STAGE_FRAGMENT_BIT
                                    : VK_SHADER_STAGE_COMPUTE_BIT;
     VkDescriptorSetLayoutBinding bindings[MAX_BINDINGS];
@@ -870,7 +932,9 @@ static bool create_draw_pipeline(struct arm *arm)
     };
     VkPipelineMultisampleStateCreateInfo multisample = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-        .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+        .rasterizationSamples = arm->target_samples > 1
+                                    ? (VkSampleCountFlagBits)arm->target_samples
+                                    : VK_SAMPLE_COUNT_1_BIT,
     };
     VkPipelineColorBlendAttachmentState blend_attachment = {
         .colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
@@ -933,7 +997,8 @@ static bool create_draw_pipeline(struct arm *arm)
                                                &arm->pipeline),
                      "vkCreateGraphicsPipelines");
     if (stages[1].module) vkDestroyShaderModule(arm->dev->device, stages[1].module, NULL);
-    if (arm->kind == KIND_ATOMIC64)
+    /* timestamps-in-pass checks its draws with an occlusion query. */
+    if (arm->kind == KIND_ATOMIC64 || arm->kind == KIND_PASS_TIMESTAMPS)
     {
         if (stages[0].module) vkDestroyShaderModule(arm->dev->device, stages[0].module, NULL);
         return created;
@@ -950,12 +1015,13 @@ static bool create_draw_pipeline(struct arm *arm)
     return created;
 }
 
-/* A <width> x <height> image of <format> for <usage> with its view, left in
- * VK_IMAGE_LAYOUT_GENERAL: the render target of a draw arm or of an atomic64
- * case, or the storage image of an atomic64 image case. */
+/* A <width> x <height> image of <format> with <samples> for <usage> with its
+ * view, left in VK_IMAGE_LAYOUT_GENERAL: the render target of a draw arm, of
+ * an atomic64 case or of timestamps-in-pass, the image a multisampled target
+ * resolves into, or the storage image of an atomic64 image case. */
 static bool create_target(struct arm *arm, VkFormat format, VkImageUsageFlags usage,
-                          uint32_t width, uint32_t height, VkImage *out,
-                          VkDeviceMemory *memory, VkImageView *view_out)
+                          uint32_t width, uint32_t height, VkSampleCountFlagBits samples,
+                          VkImage *out, VkDeviceMemory *memory, VkImageView *view_out)
 {
     struct device *dev = arm->dev;
     VkImageCreateInfo image = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
@@ -964,7 +1030,7 @@ static bool create_target(struct arm *arm, VkFormat format, VkImageUsageFlags us
                                 .extent = { width, height, 1 },
                                 .mipLevels = 1,
                                 .arrayLayers = 1,
-                                .samples = VK_SAMPLE_COUNT_1_BIT,
+                                .samples = samples,
                                 .tiling = VK_IMAGE_TILING_OPTIMAL,
                                 .usage = usage,
                                 .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
@@ -1065,7 +1131,8 @@ static bool setup_draw(struct arm *arm)
                        &arm->result) ||
         !create_set(arm, buffers, 1) || !create_draw_pipeline(arm) ||
         !create_target(arm, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
-                       TARGET_SIZE, TARGET_SIZE, &arm->image, &arm->image_memory, &arm->view) ||
+                       TARGET_SIZE, TARGET_SIZE, VK_SAMPLE_COUNT_1_BIT, &arm->image,
+                       &arm->image_memory, &arm->view) ||
         !create_buffer(dev, sizeof(vertices), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, vertices,
                        &arm->vertices) ||
         !create_buffer(dev, sizeof(aligned), VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
@@ -1158,13 +1225,22 @@ static bool setup_timestamps(struct arm *arm)
 
 /* Records the work of a timestamps arm: a timestamp into each query of its
  * pool, in order, and one copy of them all into its result buffer, which
- * waits for their resolves. */
+ * waits for their resolves. A timestamps-none arm resets the pool first and
+ * writes its timestamps at NONE, as vkd3d-proton sets up a D3D12 timestamp
+ * query heap. */
 static void record_timestamps(struct arm *arm, VkCommandBuffer cmd)
 {
     uint32_t i;
 
-    for (i = 0; i < arm->timestamps; i++)
-        vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, arm->queries, i);
+    if (arm->none)
+    {
+        vkCmdResetQueryPool(cmd, arm->queries, 0, arm->timestamps);
+        for (i = 0; i < arm->timestamps; i++)
+            vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_NONE, arm->queries, i);
+    }
+    else
+        for (i = 0; i < arm->timestamps; i++)
+            vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, arm->queries, i);
     vkCmdCopyQueryPoolResults(cmd, arm->queries, 0, arm->timestamps, arm->result.buffer, 0,
                               sizeof(uint64_t),
                               VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
@@ -1172,7 +1248,9 @@ static void record_timestamps(struct arm *arm, VkCommandBuffer cmd)
 
 /* The check of a timestamps arm: every copied timestamp is non-zero, none
  * is earlier than the one before, the last is later than the first, and
- * each equals what vkGetQueryPoolResults reads. */
+ * each equals what vkGetQueryPoolResults reads. Timestamps at NONE wait for
+ * nothing and may share one value, so a timestamps-none arm's last may equal
+ * its first. */
 static bool check_timestamps(struct arm *arm, char *wrong, size_t size)
 {
     const uint64_t *copied = arm->result.map;
@@ -1203,7 +1281,7 @@ static bool check_timestamps(struct arm *arm, char *wrong, size_t size)
             goto out;
         }
     }
-    if (arm->timestamps > 1 && copied[arm->timestamps - 1] == copied[0])
+    if (!arm->none && arm->timestamps > 1 && copied[arm->timestamps - 1] == copied[0])
     {
         snprintf(wrong, size, "all %u timestamps read %llu", arm->timestamps,
                  (unsigned long long)copied[0]);
@@ -1214,6 +1292,123 @@ static bool check_timestamps(struct arm *arm, char *wrong, size_t size)
 out:
     free(read);
     return good;
+}
+
+/* The target of a timestamps-in-pass arm, and with 4 samples the image it
+ * resolves into, the pipeline, the triangle that covers the target and the
+ * pool of its timestamps. The result buffer is only the binding of the
+ * pipeline layout. */
+static bool setup_pass_timestamps(struct arm *arm)
+{
+    const VkSampleCountFlagBits samples = (VkSampleCountFlagBits)arm->target_samples;
+    const struct buffer *buffers[] = { &arm->result };
+    VkQueryPoolCreateInfo info = { .sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+                                   .queryType = VK_QUERY_TYPE_TIMESTAMP,
+                                   .queryCount = arm->timestamps };
+    struct device *dev = arm->dev;
+
+    if (!create_buffer(dev, result_size(arm), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, NULL,
+                       &arm->result) ||
+        !create_set(arm, buffers, 1) || !create_draw_pipeline(arm) ||
+        !create_target(arm, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+                       PASS_WIDTH, PASS_HEIGHT, samples, &arm->image, &arm->image_memory,
+                       &arm->view) ||
+        !create_buffer(dev, sizeof(vertices), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, vertices,
+                       &arm->vertices))
+        return false;
+    if (arm->target_samples > 1 &&
+        !create_target(arm, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+                       PASS_WIDTH, PASS_HEIGHT, VK_SAMPLE_COUNT_1_BIT, &arm->resolve,
+                       &arm->resolve_memory, &arm->resolve_view))
+        return false;
+    return !arm->timestamps ||
+           ok(vkCreateQueryPool(dev->device, &info, NULL, &arm->queries), "vkCreateQueryPool");
+}
+
+/* Records the render pass of a timestamps-in-pass arm: PASS_DRAWS draws that
+ * each cover the target, each but the last followed by a timestamp at
+ * ALL_COMMANDS when the arm has them, so every timestamp splits the pass. A
+ * multisampled target is not stored but resolved, as a game's is. With
+ * <check> a precise occlusion query counts the samples of all draws. */
+static void record_pass_timestamps(struct arm *arm, VkCommandBuffer cmd, bool check)
+{
+    VkRenderingAttachmentInfo color = { .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                                        .imageView = arm->view,
+                                        .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                                        .storeOp = VK_ATTACHMENT_STORE_OP_STORE };
+    VkRenderingInfo rendering = { .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+                                  .renderArea = { { 0, 0 }, { PASS_WIDTH, PASS_HEIGHT } },
+                                  .layerCount = 1,
+                                  .colorAttachmentCount = 1,
+                                  .pColorAttachments = &color };
+    VkViewport viewport = { 0.0f, 0.0f, PASS_WIDTH, PASS_HEIGHT, 0.0f, 1.0f };
+    VkRect2D scissor = { { 0, 0 }, { PASS_WIDTH, PASS_HEIGHT } };
+    VkDeviceSize zero = 0;
+    uint32_t i;
+
+    if (arm->target_samples > 1)
+    {
+        color.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+        color.resolveImageView = arm->resolve_view;
+        color.resolveImageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    }
+    vkCmdBeginRendering(cmd, &rendering);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, arm->pipeline);
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdSetScissor(cmd, 0, 1, &scissor);
+    vkCmdBindVertexBuffers(cmd, 0, 1, &arm->vertices.buffer, &zero);
+    if (check) vkCmdBeginQuery(cmd, arm->dev->occlusion, 0, VK_QUERY_CONTROL_PRECISE_BIT);
+    for (i = 0; i < PASS_DRAWS; i++)
+    {
+        vkCmdDraw(cmd, 3, 1, 0, 0);
+        if (i < arm->timestamps)
+            vkCmdWriteTimestamp2(cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, arm->queries, i);
+    }
+    if (check) vkCmdEndQuery(cmd, arm->dev->occlusion, 0);
+    vkCmdEndRendering(cmd);
+}
+
+/* The check of a timestamps-in-pass arm: the occlusion query counted every
+ * sample of every draw, and its timestamps are non-zero and in order. */
+static bool check_pass_timestamps(struct arm *arm, char *wrong, size_t size)
+{
+    const uint64_t want = (uint64_t)PASS_DRAWS * PASS_WIDTH * PASS_HEIGHT * arm->target_samples;
+    uint64_t samples = 0, stamps[PASS_DRAWS - 1];
+    uint32_t i;
+
+    if (!ok(vkGetQueryPoolResults(arm->dev->device, arm->dev->occlusion, 0, 1, sizeof(samples),
+                                  &samples, sizeof(samples),
+                                  VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT),
+            "vkGetQueryPoolResults"))
+    {
+        snprintf(wrong, size, "the occlusion query could not be read");
+        return false;
+    }
+    if (samples != want)
+    {
+        snprintf(wrong, size, "the occlusion query counted %llu samples, not %llu",
+                 (unsigned long long)samples, (unsigned long long)want);
+        return false;
+    }
+    if (!arm->timestamps) return true;
+    if (!ok(vkGetQueryPoolResults(arm->dev->device, arm->queries, 0, arm->timestamps,
+                                  sizeof(stamps), stamps, sizeof(stamps[0]),
+                                  VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT),
+            "vkGetQueryPoolResults"))
+    {
+        snprintf(wrong, size, "the timestamps could not be read");
+        return false;
+    }
+    for (i = 0; i < arm->timestamps; i++)
+        if (!stamps[i] || (i && stamps[i] < stamps[i - 1]))
+        {
+            snprintf(wrong, size, "timestamp %u reads %llu, after %llu", i,
+                     (unsigned long long)stamps[i], i ? (unsigned long long)stamps[i - 1] : 0ull);
+            return false;
+        }
+    return true;
 }
 
 static bool setup_words(struct arm *arm)
@@ -1286,8 +1481,8 @@ static bool setup_atomic64(struct arm *arm)
         if (!create_target(arm, VK_FORMAT_R64_UINT,
                            VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
                                VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                           texels_x, texels_y, &arm->counters, &arm->counters_memory,
-                           &arm->counters_view) ||
+                           texels_x, texels_y, VK_SAMPLE_COUNT_1_BIT, &arm->counters,
+                           &arm->counters_memory, &arm->counters_view) ||
             !create_buffer(dev, (VkDeviceSize)texels_x * texels_y * sizeof(uint64_t),
                            VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                            NULL, &arm->readback) ||
@@ -1296,7 +1491,8 @@ static bool setup_atomic64(struct arm *arm)
     }
     return create_draw_pipeline(arm) &&
            create_target(arm, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, width,
-                         height, &arm->image, &arm->image_memory, &arm->view) &&
+                         height, VK_SAMPLE_COUNT_1_BIT, &arm->image, &arm->image_memory,
+                         &arm->view) &&
            create_buffer(dev, sizeof(vertices), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, vertices,
                          &arm->vertices);
 }
@@ -1549,31 +1745,45 @@ static bool run(struct arm *arm, bool check, double *ms)
     VkDependencyInfo dependency = { .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
                                     .memoryBarrierCount = 1,
                                     .pMemoryBarriers = &to_host };
+    /* Keeps the arm's work from starting while the load still runs. */
+    VkMemoryBarrier2 after_load = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+                                    .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                                    .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT,
+                                    .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                                    .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT |
+                                                     VK_ACCESS_2_MEMORY_WRITE_BIT };
+    VkDependencyInfo after_load_dependency = { .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+                                               .memoryBarrierCount = 1,
+                                               .pMemoryBarriers = &after_load };
     uint64_t stamps[2];
 
     if (check) memset(arm->result.map, 0, result_size(arm));
     vkResetQueryPool(dev->device, dev->timestamps, 0, 2);
-    if (arm->kind == KIND_TIMESTAMPS)
-        vkResetQueryPool(dev->device, arm->queries, 0, arm->timestamps);
+    if (arm->queries) vkResetQueryPool(dev->device, arm->queries, 0, arm->timestamps);
     if (!ok(vkResetFences(dev->device, 1, &dev->fence), "vkResetFences") ||
         !ok(vkResetCommandBuffer(dev->cmd, 0), "vkResetCommandBuffer") ||
         !ok(vkBeginCommandBuffer(dev->cmd, &begin), "vkBeginCommandBuffer"))
         return false;
     if (!check)
     {
-        /* The first timestamp waits for the work before it, so the load is
-         * outside the interval. */
+        /* The first timestamp is at a stage that waits, ALL_COMMANDS, so it
+         * reads after the load, and the barrier after it keeps the arm's
+         * work out of the load's time. */
         record_dispatches(load_of(arm), dev->cmd, LOAD_DISPATCHES, LOAD_GROUPS);
-        vkCmdWriteTimestamp(dev->cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, dev->timestamps, 0);
+        vkCmdWriteTimestamp(dev->cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, dev->timestamps, 0);
+        vkCmdPipelineBarrier2(dev->cmd, &after_load_dependency);
     }
     /* Reset by the GPU, since the slot still holds the count of the previous
      * draw arm's check. */
-    if (check && (arm->kind == KIND_INDEXED || arm->kind == KIND_NONINDEXED))
+    if (check && (arm->kind == KIND_INDEXED || arm->kind == KIND_NONINDEXED ||
+                  arm->kind == KIND_PASS_TIMESTAMPS))
         vkCmdResetQueryPool(dev->cmd, dev->occlusion, 0, 1);
     if (arm->kind == KIND_INDEXED || arm->kind == KIND_NONINDEXED)
         record_draws(arm, dev->cmd, check);
     else if (arm->kind == KIND_TIMESTAMPS)
         record_timestamps(arm, dev->cmd);
+    else if (arm->kind == KIND_PASS_TIMESTAMPS)
+        record_pass_timestamps(arm, dev->cmd, check);
     else if (arm->kind == KIND_WORDS)
         record_dispatches(arm, dev->cmd, 1, arm->invocations / WORDS_GROUP);
     else
@@ -1636,6 +1846,15 @@ static bool run(struct arm *arm, bool check, double *ms)
         {
             char wrong[160];
             if (!check_timestamps(arm, wrong, sizeof(wrong)))
+            {
+                printf("kk: FAIL %s %s: %s\n", arm->name, what, wrong);
+                return false;
+            }
+        }
+        else if (arm->kind == KIND_PASS_TIMESTAMPS)
+        {
+            char wrong[160];
+            if (!check_pass_timestamps(arm, wrong, sizeof(wrong)))
             {
                 printf("kk: FAIL %s %s: %s\n", arm->name, what, wrong);
                 return false;
@@ -1730,6 +1949,9 @@ static bool setup(struct arm *arm)
     case KIND_TIMESTAMPS:
         if (!setup_timestamps(arm)) return false;
         break;
+    case KIND_PASS_TIMESTAMPS:
+        if (!setup_pass_timestamps(arm)) return false;
+        break;
     case KIND_WORDS:
         if (!setup_words(arm)) return false;
         break;
@@ -1756,6 +1978,9 @@ static void teardown(struct arm *arm)
     if (arm->counters_view) vkDestroyImageView(dev->device, arm->counters_view, NULL);
     if (arm->counters) vkDestroyImage(dev->device, arm->counters, NULL);
     if (arm->counters_memory) vkFreeMemory(dev->device, arm->counters_memory, NULL);
+    if (arm->resolve_view) vkDestroyImageView(dev->device, arm->resolve_view, NULL);
+    if (arm->resolve) vkDestroyImage(dev->device, arm->resolve, NULL);
+    if (arm->resolve_memory) vkFreeMemory(dev->device, arm->resolve_memory, NULL);
     if (arm->queries) vkDestroyQueryPool(dev->device, arm->queries, NULL);
     destroy_buffer(dev, &arm->vertices);
     destroy_buffer(dev, &arm->indices);
@@ -1914,6 +2139,34 @@ static void report(struct arm *arm, unsigned rounds)
     printf("%s %s: median %.3f ms, quartiles %.3f to %.3f, min %.3f, max %.3f, n=%u\n",
            arm->name, what, quantile(s, rounds, 0.5), quantile(s, rounds, 0.25),
            quantile(s, rounds, 0.75), s[0], s[rounds - 1], rounds);
+}
+
+/* After report() of every arm: for each sample count of timestamps-in-pass
+ * whose two arms were timed, the difference of their medians over the
+ * timestamps of the pass, the GPU time of one timestamp in a render pass. */
+static void report_in_pass(unsigned rounds)
+{
+    size_t i, j;
+
+    for (i = 0; i < ARM_COUNT; i++)
+    {
+        const struct arm *with = &arms[i];
+        if (!with->ready || with->kind != KIND_PASS_TIMESTAMPS || !with->timestamps) continue;
+        for (j = 0; j < ARM_COUNT; j++)
+        {
+            const struct arm *without = &arms[j];
+            double difference;
+            if (!without->ready || without->kind != KIND_PASS_TIMESTAMPS ||
+                without->timestamps || without->target_samples != with->target_samples)
+                continue;
+            difference = quantile(with->samples, rounds, 0.5) -
+                         quantile(without->samples, rounds, 0.5);
+            printf("%s samples=%u: %.4f ms per timestamp in the render pass, the difference of "
+                   "the medians over %u\n",
+                   with->name, with->target_samples, difference / with->timestamps,
+                   with->timestamps);
+        }
+    }
 }
 
 /* Picks the first device and a queue family with graphics, compute and
@@ -2102,6 +2355,7 @@ int main(int argc, char **argv)
 
     for (i = 0; i < ARM_COUNT; i++)
         if (arms[i].ready) report(&arms[i], rounds);
+    report_in_pass(rounds);
 
     for (i = 0; i < ARM_COUNT; i++)
         if (arms[i].selected && arms[i].one_word && !scale(&arms[i], rounds)) failed = true;
