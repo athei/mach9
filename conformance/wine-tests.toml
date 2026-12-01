@@ -149,6 +149,7 @@ dispatch = [
     { name = "queue_for_each_feature_level" },
     { name = "queue_for_each_9_x_feature_level" },
     { name = "queue_for_each_feature_level_in_range", args = 3, key = 3 },
+    { name = "run_for_each_feature_level" },
 ]
 setup = ["test_create_device_child", "print_adapter_info", "run_queued_tests"]
 
