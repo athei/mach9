@@ -110,12 +110,10 @@ fn stored_runs_parse_to_their_parsed_lines() {
             let unit = log
                 .parent()
                 .and_then(Path::file_name)
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
             let stem = log
                 .file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-                .unwrap_or_default();
+                .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
             let key = if stem == "whole" {
                 Key::Whole
             } else {
