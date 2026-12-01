@@ -1,7 +1,7 @@
 # Expected deqp-vk results of the group image-atomic64: every case that does not pass.
 # Written by `cargo run -p conformance -- deqp-vk record --group image-atomic64`: do not edit.
-# component: mesa=f81019e4eefeb076353a3cd08ff8221dca3fad5a
-# component: vk-gl-cts=e272471311301a35aae6364def1a3f5ea35215f7
+# component: mesa=3e9849f7ba2f8839717d9eb56f6c58b539295c9a
+# component: vk-gl-cts=0d18b347943e5e843529a05c95220e27fe30c538
 # component: vulkan-loader=fa218055ff4948b159f31d43f800c808a13d51df
 # cases: 2420
 

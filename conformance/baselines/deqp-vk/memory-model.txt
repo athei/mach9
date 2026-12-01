@@ -1,7 +1,7 @@
 # Expected deqp-vk results of the group memory-model: every case that does not pass.
 # Written by `cargo run -p conformance -- deqp-vk record --group memory-model`: do not edit.
-# component: mesa=9c6e908cfdbe79dc1de49fd83b8ead71250d165c
-# component: vk-gl-cts=e272471311301a35aae6364def1a3f5ea35215f7
+# component: mesa=3e9849f7ba2f8839717d9eb56f6c58b539295c9a
+# component: vk-gl-cts=0d18b347943e5e843529a05c95220e27fe30c538
 # component: vulkan-loader=fa218055ff4948b159f31d43f800c808a13d51df
 # cases: 18530
 
