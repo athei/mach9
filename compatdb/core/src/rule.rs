@@ -419,9 +419,9 @@ impl Rule {
 
     /// Whether no-execute stays permanently on in a 32-bit process, even when
     /// its executable or a DLL lacks the `NX_COMPAT` flag, for which Wine
-    /// turns it off, and whether the process cannot turn it off. ntdll reads
-    /// the value the first time the process asks for or changes its execute
-    /// flags. Has no effect on a 64-bit process, which always has no-execute
+    /// turns it off, and whether the process cannot turn it off. ntdll applies
+    /// the value as soon as compatdb has handed it over, before any PE code
+    /// runs. Has no effect on a 64-bit process, which always has no-execute
     /// on.
     ///
     /// `false` is the same as unset: Wine's behaviour. [`builtin::force_nx`]

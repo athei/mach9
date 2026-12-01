@@ -553,7 +553,7 @@ code runs, and exports for it:
 | `set_compat_dpi_awareness` | Stored; win32u reads it through `ntdll_get_compat_dpi_awareness` when it first sets the process awareness |
 | `set_compat_large_address_aware` | ntdll raises a 32-bit process's address limit after the library returns |
 | `set_compat_gcmouse` | Stored; winemac reads it through `ntdll_get_compat_gcmouse` with its settings ([`Rule::gcmouse`][gcmouse]) |
-| `set_compat_force_nx` | Stored; ntdll reads it when the process asks for or changes its execute flags ([`Rule::force_nx`][force_nx]) |
+| `set_compat_force_nx` | Stored; after the library returns, ntdll turns no-execute permanently on through the DEP mitigation option when it is 1 ([`Rule::force_nx`][force_nx]) |
 | `set_compat_opengl` | Stored; winemac reads it through `ntdll_get_compat_opengl` when the process first uses OpenGL ([`Rule::opengl`][opengl]) |
 | `set_compat_capture` | Stored; win32u reads it through `ntdll_get_compat_capture` when it loads the Vulkan loader, and samples the capture chord per present while it is set ([`Rule::vulkan_capture`][vulkan_capture], [`Rule::metal_capture`][metal_capture]) |
 | `set_compat_linger_at_exit` | Stored; when the process terminates itself, ntdll asks the wineserver with its `linger_at_exit` request whether to keep the unix process until no other user process runs ([linger at exit](compatdb.md#linger-at-exit)) |

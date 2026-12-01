@@ -409,8 +409,8 @@ impl Ntdll {
     }
 
     /// Tell ntdll whether no-execute stays permanently on in a 32-bit
-    /// process: 1 for on, 0 for Wine's behaviour. ntdll reads the value when
-    /// the process first asks for or changes its execute flags.
+    /// process: 1 for on, 0 for Wine's behaviour. ntdll applies the value
+    /// once the library returns, before any PE code runs.
     pub fn set_compat_force_nx(&self, value: c_int) {
         if let Some(f) = self.set_compat_force_nx {
             // SAFETY: the hook takes a plain int and only stores it.

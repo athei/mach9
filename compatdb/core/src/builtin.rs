@@ -220,10 +220,9 @@ pub fn opengl_egl() -> Rule {
 /// when its executable or a DLL it loads lacks the `NX_COMPAT` flag, as many
 /// older games do, and FEX then has to retranslate code whenever writable
 /// memory changes. With `force_nx`, our ntdll keeps no-execute permanently on
-/// instead; it reads the value the first time the process asks for or
-/// changes its execute flags, long after compatdb has handed it over. A
-/// 64-bit process always has no-execute on, so the setting does nothing
-/// there.
+/// instead; it turns it on as soon as compatdb has handed the value over,
+/// before any PE code runs. A 64-bit process always has no-execute on, so the
+/// setting does nothing there.
 ///
 /// A program that runs code from memory it did not make executable crashes
 /// with it. That includes programs built with the ATL of Visual Studio 2003,
