@@ -807,7 +807,9 @@ from one upstream `wine-X.Y` tag to the next. To move FEX to a newer tag:
   bump of their own.
 - FEX depends on these parts of Wine's layout and interfaces. Recheck
   them when either side changes:
-  - the loader's low reserve and Wine's top-down area;
+  - the low reserved area the loader's `__PAGEZERO` gives Wine, and the
+    reserved areas Wine grows from it upwards and from its top-down start
+    downwards (`alloc_reserved_area` in `dlls/ntdll/unix/virtual.c`);
   - the address requirements of `NtAllocateVirtualMemoryEx` and
     `NtMapViewOfSectionEx`;
   - ntdll's `__wine_syscall_dispatcher` and
@@ -847,8 +849,13 @@ from one upstream `wine-X.Y` tag to the next. To move FEX to a newer tag:
     code;
   - the Cpsr bits of an ARM64EC context that carry PF, AF and DF
     (`eflags_to_cpsr` in `dlls/ntdll/unwind.h`), which FEX writes and
-    reads in `Source/Windows/ARM64EC/Module.cpp`. An upstream Wine drops
-    them, and x86_64 code then loses those flags at every system call.
+    reads in `Source/Windows/ARM64EC/Module.cpp`. The unix side keeps
+    them in the contexts it stores and out of the hardware state
+    (`cpsr_x64_only_mask` in `dlls/ntdll/unix/unix_private.h`). An
+    upstream Wine drops them with `cpsr_user_mask` in
+    `NtSetContextThread` on the own thread, which `NtContinue` uses, and
+    in `context_to_server`, so x86_64 code loses those flags when its
+    context is continued, set or passed to the server.
 - `ContextImpl::IsCodeValidationRead` takes a load followed by a plain
   CRC32 for a full SMC check, which only `DEF_OP(ValidateCode)` emits.
   Check that `git grep -n 'crc32[bhwx](' FEXCore/Source` still finds
