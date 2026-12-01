@@ -976,7 +976,7 @@ check_floor_newer_imports() {
         exit 1
     fi
     files=("$WINE_DIR/bin/wine" "$WINE_DIR/bin/wineserver" "$unixdir/wine"
-           "$unixdir"/*.so
+           "$unixdir/wine.app/Contents/MacOS/wine" "$unixdir"/*.so
            "$WINE_DIR"/lib/wine/d3d9/*/"$UNIX_DIR"/*.so)
     for func in $FLOOR_NEWER_FUNCS; do
         macos_newer "${func#*:}" "$MACOS_FLOOR" || continue
@@ -3939,15 +3939,16 @@ check_test_components() {
 
 # ── Loader app ──────────────────────────────────────────────────────────
 # The loader needs com.apple.developer.cross-architecture-support,
-# with which the kernel leaves most of the 4 GB __PAGEZERO replaceable, so
+# with which the kernel leaves most of the loader's __PAGEZERO replaceable, so
 # Wine can claim the low address space its i386 code needs (the same
 # entitlement gates the hardware x86 memory ordering FEX runs x86 code with,
 # see FEX_HARDWARE_TSO in the environment variables of README.md). That
 # entitlement is restricted: it is only honoured with a provisioning profile
 # that grants it, embedded in an app bundle, and a signature by a
-# certificate of the same team. So the loader moves into
-# lib/wine/<unix>/wine.app and everything that starts a Wine process reaches
-# it through a symlink. Everything about the signature comes from the
+# certificate of the same team. So the loader is lib/wine/<unix>/wine.app,
+# which Wine's make install builds, ntdll starts every Wine process through
+# it, and the entry points outside Wine reach it through symlinks.
+# Everything about the signature comes from the
 # profile in LOADER_PROFILE: the entitlements, the bundle identifier and the
 # team whose certificate signs.
 
@@ -4084,22 +4085,30 @@ loader_bundle_version() {
     echo "$1" | tr '.-' '\n' | grep -xE '[0-9]+' | head -n 3 | paste -sd . -
 }
 
-# package_loader: wrap the loader `make install` left in lib/wine/<unix>/wine
-# into wine.app and sign it. Hadron's layout:
-#   lib/wine/<unix>/wine.app/Contents/{MacOS/wine, Info.plist, embedded.provisionprofile}
-#   lib/wine/<unix>/wine -> wine.app/Contents/MacOS/wine   (what ntdll execs)
+# package_loader: make the wine.app `make install` left in lib/wine/<unix>
+# Mach9's loader app and sign it:
+#   lib/wine/<unix>/wine.app/Contents/{MacOS/wine, Info.plist, PkgInfo, embedded.provisionprofile}
+#   lib/wine/<unix>/wine -> wine.app/Contents/MacOS/wine
 #   bin/wine -> ../lib/wine/<unix>/wine.app/Contents/MacOS/wine
-# The app is signed as a whole, without --deep (nothing inside it is code but
-# the loader), with the hardened runtime and, unless LOADER_TIMESTAMP=0, a
-# secure timestamp from Apple's server. The version keys name the Wine of
-# the build tree (loader_short_version); the loader cannot be asked, since it
-# refuses to run before it is in wine.app and signed, and check_loader_app
-# compares them with what the signed loader prints.
+# make install leaves Wine's Info.plist, a PkgInfo and the loader, which the
+# build signed ad hoc (build-wine.sh configures no identity and no profile).
+# ntdll starts Wine processes through wine.app/Contents/MacOS/wine itself;
+# the link next to it is for whatever starts the loader by its old path, and
+# bin/wine, which make install fills with Wine's launcher program, becomes a
+# link to the loader. Info.plist is replaced and the profile copied in. The
+# app is signed as a whole, without --deep (nothing inside it is code but the
+# loader), with the hardened runtime and, unless LOADER_TIMESTAMP=0, a secure
+# timestamp from Apple's server, which replaces the ad hoc signature. The
+# version keys name the Wine of the build tree (loader_short_version); the
+# loader cannot be asked, since it refuses to run before it is signed with
+# the profile, and check_loader_app compares them with what the signed
+# loader prints.
 package_loader() {
     local app="$unixdir/wine.app" ents="$TMP_DIR/loader-entitlements.plist" wine_version key
     local short_version bundle_version
-    if [ ! -f "$unixdir/wine" ] || [ -L "$unixdir/wine" ]; then
-        echo "Error: no loader binary at $UNIX_DIR/wine"
+    if [ ! -f "$app/Contents/MacOS/wine" ] || [ -L "$app/Contents/MacOS/wine" ]; then
+        echo "Error: no loader binary at $UNIX_DIR/wine.app/Contents/MacOS/wine (make install"
+        echo "builds it from Wine's arm64-patched branch at wine-11.23 or later)"
         exit 1
     fi
     wine_version=$(wine_build_version "$BUILD_DIR")
@@ -4110,8 +4119,6 @@ package_loader() {
         echo "Info.plist (wine_build is '$wine_version'; run build-wine.sh)"
         exit 1
     fi
-    mkdir -p "$app/Contents/MacOS"
-    mv "$unixdir/wine" "$app/Contents/MacOS/wine"
     cp "$LOADER_PROFILE" "$app/Contents/embedded.provisionprofile"
     # Named Mach9, the launcher that runs this Wine: macOS shows the running
     # executable's bundle in the app menu, and a game process runs wine.app's
@@ -4153,13 +4160,16 @@ package_loader() {
 </dict>
 </plist>
 EOF
+    rm -f "$unixdir/wine"
     ln -s wine.app/Contents/MacOS/wine "$unixdir/wine"
     rm -f "$WINE_DIR/bin/wine"
     ln -s "../lib/wine/$UNIX_DIR/wine.app/Contents/MacOS/wine" "$WINE_DIR/bin/wine"
 
     # Only what the loader needs: its identity and the cross-architecture
-    # entitlement, all three granted by the profile, the custom x18 ABI,
-    # which FEX needs because Windows code uses x18 as its TEB pointer, and
+    # entitlement, all three granted by the profile,
+    # custom-x18-abi-toggle, which the loader claims for the custom x18 ABI
+    # ntdll turns on while Windows code runs, which keeps its TEB pointer in
+    # x18 (whether the mode works without the entitlement is untested), and
     # LOADER_RUNTIME_ENTITLEMENTS. Nothing else the profile allows (keychain
     # access groups) is claimed.
     rm -f "$ents"

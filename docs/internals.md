@@ -1007,11 +1007,10 @@ does not run without it. macOS honours it only through a provisioning
 profile embedded in an app bundle and a signature by a certificate of the
 profile's team. The entitlement:
 
-- leaves most of the 4 GB `__PAGEZERO` as a mapping Wine can replace,
-  which Wine claims as its low reserved area for i386 code under FEX;
-- covers the space between 4 GB and the randomly placed loader the same
-  way, which the loader reserves so that an x64 executable built for
-  0x100000000 without relocations can load there;
+- leaves most of the loader's `__PAGEZERO` as a mapping Wine can
+  replace, which Wine claims as its low reserved area, for i386 code under
+  FEX and for x64 executables built without relocations for an address in
+  it;
 - lets a process run with 4K pages instead of 16K;
 - gates the hardware x86 memory ordering of [FEX](#fex).
 
@@ -1027,18 +1026,18 @@ How the loader uses it:
   page protections, guard pages, decommit and FEX's tracking of
   self-modifying code work as on Windows. The wineserver and other plain
   Unix programs keep the default page size.
-- When the kernel placed the loader too close to 4 GB for such an
-  executable, the loader execs itself again for a new placement, a bounded
-  number of times, and warns and keeps its placement if that fails (the
-  threshold and limit are in `loader/main.c`).
 - A loader without the entitlement would be killed in that exec without a
   message, so it checks first and exits with an error saying it must run
   from the signed `wine.app`. There is no fallback to 16K pages.
 
 The app:
 
-- The bundle step wraps the loader into `lib/wine/aarch64-unix/wine.app`
-  and links the entry points to it (`package_loader` in
+- Wine's `make install` builds it as `lib/wine/aarch64-unix/wine.app`,
+  with Wine's own `Info.plist` and an ad hoc signature: `build-wine.sh`
+  configures Wine without a signing identity or a profile. ntdll starts
+  every Wine process through `wine.app/Contents/MacOS/wine`. The bundle
+  step replaces the `Info.plist`, adds the profile, signs the app and
+  links the entry points to it (`package_loader` in
   [`bundle-wine.sh`](../bin/bundle-wine.sh)).
 - It is named Mach9, the launcher this Wine runs under, and carries the
   games category and Game Mode keys, so a game the launcher starts gets
@@ -1048,6 +1047,9 @@ The app:
   numbers of it. Sparkle compares Mach9.app's version, not this one.
 - The signature claims only what the loader needs; `package_loader` and
   `LOADER_RUNTIME_ENTITLEMENTS` list each entitlement with its reason.
+- The custom x18 ABI is on only while Windows-side code runs: ntdll turns
+  it off in its dispatchers and at the start of its signal handlers, since
+  Apple's `<os/arch/arm64.h>` forbids macOS library code while it is on.
 - It is signed once as a whole with the hardened runtime and a secure
   timestamp, as notarization and Mach9's install verification require.
   `LOADER_TIMESTAMP=0` signs without the timestamp for an offline local

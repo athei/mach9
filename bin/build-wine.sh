@@ -200,13 +200,19 @@ CONFIGURE_ALLOWLIST=(
 )
 
 # Configure (skip if already configured unless --clean was passed)
+# make builds the loader as loader/wine.app and signs it with
+# CODESIGN_IDENTITY, copying PROVISIONING_PROFILE into it. The bundle step
+# signs wine.app with the identity and profile of the bundle (package_loader
+# in bundle-wine.sh), so the build signs ad hoc and embeds no profile, also
+# when the environment names one: configure takes both from it.
 cd "$BUILD_DIR"
 if [ "$CLEAN" -eq 1 ] || [ ! -f "$BUILD_DIR/Makefile" ]; then
     echo "==> Configuring Wine..."
     PATH="$WINE_PATH" "$WINE_SRC/configure" \
         --enable-archs="$WINE_ARCHS" \
         "${CONFIGURE_ALLOWLIST[@]}" \
-        "${CONFIGURE_TOOLCHAIN[@]}"
+        "${CONFIGURE_TOOLCHAIN[@]}" \
+        CODESIGN_IDENTITY=- PROVISIONING_PROFILE=
 else
     echo "==> Skipping configure (already configured, use --clean to reconfigure)"
 fi
@@ -309,8 +315,11 @@ cp "$GSTREAMER_DIST/KEY" "$GST_STAMP"
 
 # Verify
 echo "==> Build complete."
-file "$BUILD_DIR/loader/wine"
-"$BUILD_DIR/loader/wine" --version 2>/dev/null || true
+file "$BUILD_DIR/loader/wine.app/Contents/MacOS/wine"
+# The build signs the loader ad hoc with the cross-architecture entitlement
+# and no profile, so the kernel kills it at exec: print the version from the
+# build tree instead.
+wine_build_version "$BUILD_DIR"
 
 # ── The Wine SDK ─────────────────────────────────────────────────────────
 # PE code built outside Wine (DXMT, mtld3d) links against Wine's
