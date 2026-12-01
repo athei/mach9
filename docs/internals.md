@@ -1007,11 +1007,10 @@ does not run without it. macOS honours it only through a provisioning
 profile embedded in an app bundle and a signature by a certificate of the
 profile's team. The entitlement:
 
-- leaves most of the 4 GB `__PAGEZERO` as a mapping Wine can replace,
-  which Wine claims as its low reserved area for i386 code under FEX;
-- covers the space between 4 GB and the randomly placed loader the same
-  way, which the loader reserves so that an x64 executable built for
-  0x100000000 without relocations can load there;
+- leaves most of the loader's `__PAGEZERO` as a mapping Wine can
+  replace, which Wine claims as its low reserved area, for i386 code under
+  FEX and for x64 executables built without relocations for an address in
+  it;
 - lets a process run with 4K pages instead of 16K;
 - gates the hardware x86 memory ordering of [FEX](#fex).
 
@@ -1027,18 +1026,23 @@ How the loader uses it:
   page protections, guard pages, decommit and FEX's tracking of
   self-modifying code work as on Windows. The wineserver and other plain
   Unix programs keep the default page size.
-- When the kernel placed the loader too close to 4 GB for such an
-  executable, the loader execs itself again for a new placement, a bounded
-  number of times, and warns and keeps its placement if that fails (the
-  threshold and limit are in `loader/main.c`).
 - A loader without the entitlement would be killed in that exec without a
   message, so it checks first and exits with an error saying it must run
   from the signed `wine.app`. There is no fallback to 16K pages.
+- That exec goes to the loader's resolved path, since macOS gives a process
+  the bundle, and with it the identifier, of the path it was exec'd with. A
+  process without the bundle's identity uses the per-user Metal compiler
+  cache it shares with every command-line tool; one started through the
+  `bin/wine` symlink runs as `wine.app` and uses the bundle's.
 
 The app:
 
-- The bundle step wraps the loader into `lib/wine/aarch64-unix/wine.app`
-  and links the entry points to it (`package_loader` in
+- Wine's `make install` builds it as `lib/wine/aarch64-unix/wine.app`,
+  with Wine's own `Info.plist` and an ad hoc signature: `build-wine.sh`
+  configures Wine without a signing identity or a profile. ntdll starts
+  every Wine process through `wine.app/Contents/MacOS/wine`. The bundle
+  step replaces the `Info.plist`, adds the profile, signs the app and
+  links the entry points to it (`package_loader` in
   [`bundle-wine.sh`](../bin/bundle-wine.sh)).
 - It is named Mach9, the launcher this Wine runs under, and carries the
   games category and Game Mode keys, so a game the launcher starts gets
@@ -1048,6 +1052,9 @@ The app:
   numbers of it. Sparkle compares Mach9.app's version, not this one.
 - The signature claims only what the loader needs; `package_loader` and
   `LOADER_RUNTIME_ENTITLEMENTS` list each entitlement with its reason.
+- The custom x18 ABI is on only while Windows-side code runs: ntdll turns
+  it off in its dispatchers and at the start of its signal handlers, since
+  Apple's `<os/arch/arm64.h>` forbids macOS library code while it is on.
 - It is signed once as a whole with the hardened runtime and a secure
   timestamp, as notarization and Mach9's install verification require.
   `LOADER_TIMESTAMP=0` signs without the timestamp for an offline local
@@ -1077,7 +1084,7 @@ validation layers and the llvm-mingw compilers.
 | Copied-in components, their [licences](#licences) and the source notice in place, the [icon font](#icon-font)'s aliases in `wine.inf`, mtld3d's DLLs the release's, FEX as `xtajit*.dll`, marker machines, native 64-bit PE ([Direct3D trees](maintenance.md#direct3d-trees)) | Step 5, `check_trees_arm64x`, `check_pe64_native` (`profile.sh`) |
 | No PE debug sections or symbol tables (stripped by Step 4e; `--keep-symbols` skips the stripping in Step 4e, and Step 5 reports the count of files with symbols instead of failing), no dangling symlinks | Step 5 |
 | Vulkan driver and manifest, EGL with Zink, ntdll's compatdb hooks | `check_vulkan`, `check_egl`, `check_compat_hooks` |
-| `wine.app` signature, entitlements and `Info.plist` | `check_loader_app` |
+| `wine.app` signature, entitlements and `Info.plist`; a process started through `bin/wine` running from `wine.app` with its identifier ([`smoke/exepath.c`](../smoke/exepath.c)) | `check_loader_app`, `check_exec_path_runs` (smoke test) |
 | `minos` of every Mach-O at most the floor, no import of `FLOOR_NEWER_FUNCS` ([macOS floors](maintenance.md#macos-floors)) | `check_minos`, `check_floor_newer_imports` |
 | A fresh prefix boots with msync and compatdb, with the DLL overrides of the built-in rules alone and no Mono or Gecko dialog, and the programs in `smoke/` run on every arch and tree: Direct3D trees, WGL, Vulkan, D3D12, DXMT's stream output from vertex and geometry shaders, with and without a rasterized stream, and its geometry pipeline without stream output drawing only stream 0 and running a vertex shader's UAV atomics once per strip vertex, and giving its geometry shader no triangles past the end of a triangle strip with adjacency and the adjacent vertices Direct3D gives its triangles, also with an odd count, under Metal shader validation, DXMT's bounds on shader bytecode, its context state and deferred context lifetimes, the release of its device right after a draw and of a swap chain in a DLL's detach at process exit, its depth bias on D24 targets, its geometry and tessellation pipelines across index formats and indexed and non-indexed draws, and the geometry shaders it takes as pass-throughs, also behind tessellation, and those it must not, each of these also under Metal shader validation, wined3d, also its command stream thread catching up with its client in fresh queues, WMA decoding, FEX on code that faults or changes, also from another process, x87 code included and with both x87 precisions, on x87 operations, which must keep the callee-saved registers, on code whose pages go away, that this or another process writes or that becomes writable while it compiles also with its disk cache on, alone and with full SMC checks, an i686 and an x86_64 process sharing its disk cache without deleting each other's, and memory and other system calls that write its pages, the EFLAGS exception handlers run with and give back, an aarch64 debugger attaching to and detaching from an i386 and an x86_64 process and an x86_64 debugger doing so with an i386 process, each once continuing its break-in and once passing it on, threads terminated while they signal an event, wait on one, on two or alertably, close handles, map new msync pages or query memory, with a handle that takes the value of one a terminated thread used still cached by ntdll, LDT selector queries answered as on Windows without an LDT, `WriteProcessMemory`, through the pseudo handle and a real one and refused through one without `PROCESS_VM_WRITE`, into the program's own writable and executable page after native code ran on it and `ReadFile` into one while another thread runs its code, the program's own code in an aarch64 program and ntdll's ARM64EC code in an x86_64 one, an aarch64 program's `NtWriteVirtualMemory` from a source that overlaps it from above and from below into a range that runs from a writable page into such a page, a thread of an aarch64 program killed by the end of its process or by `TerminateThread`, also while suspended, inside a unix call that holds a lock its thread-local destructor takes ending only when the call returns, and a call that does not return not keeping the process, a child that a program starts with an environment block of its own getting the program's x87 precision, from compatdb's built-in rule and from an exported value, a program that starts a child and exits ending at once for that child, its unix process staying until the child exits when `WINE_COMPATDB_APP_PID` names it ([linger at exit](compatdb.md#linger-at-exit)) and not without, and outside Wine, GStreamer, KosmicKrisp reading data written through one buffer or image back through another bound to the same memory and giving the same depth from two vertex shaders that compute the same position, with and without `Invariant`, warning once that a 64-bit view of an image without atomic usage takes the lock for 64-bit atomics, adding up 64-bit image atomics on one texel through two views of it and, in bounded time, from 65536 compute invocations through one, 64-bit adds, maximums and compare-exchanges of a compute dispatch on one buffer word, shared word or texel ending right and returning values that fit a serial order of all of them, also with lanes that leave a loop one after another, return early or fill only part of a subgroup, and, in a separate check that pins KosmicKrisp's subgroup lock and changes with it, in lane order within each subgroup, timestamps that read after the dispatches, draws and copies recorded before them, also inside render passes, and that are all written, a long run at NONE included, render passes split by such timestamps keeping their attachments, resolves and queries, and one split by an indirect-count draw keeping a read-only depth attachment it samples, statistics queries ended outside a render pass becoming available only with their full count, and keeping its device through presents to windows that are ordered out right after they were shown, each swapchain destroyed right after its present (all built against the Vulkan headers in `MESA_BUILD_DIR`, so a bundle step on a Mac with a Metal 4 GPU needs that tree), and EGL with Zink's depth bias on 24-bit depth buffers, multisampled ones included, also on draws that pass the depth test only with their offset, its pixel buffer object transfers of float and signed normalized texels, its queries: statistics queries that are active together, occlusion queries over many frames with query objects that are not begun again, more live query objects than KosmicKrisp allows memory allocations and more occlusion queries alive at once than KosmicKrisp has slots for, the queries also under Khronos' validation layers, which may report no error | `smoke_test` and the `check_*` functions it calls |
 
