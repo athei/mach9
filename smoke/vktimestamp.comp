@@ -1,0 +1,25 @@
+#version 450
+// The long dispatch of smoke/vktimestamp.c: one workgroup that runs a
+// dependent chain of multiply-adds for a time set by the push constant, so the
+// work is long while most of the GPU stays idle. vktimestamp.comp.h is its
+// SPIR-V:
+// glslangValidator -V --target-env vulkan1.3 --vn vktimestamp_comp -o vktimestamp.comp.h vktimestamp.comp
+layout(local_size_x = 32) in;
+
+layout(std430, set = 0, binding = 0) buffer Out
+{
+    uint value[];
+} out_buf;
+
+layout(push_constant) uniform Push
+{
+    uint iterations;
+} pc;
+
+void main()
+{
+    uint x = gl_GlobalInvocationID.x + 1u;
+    for (uint i = 0u; i < pc.iterations; i++)
+        x = x * 1664525u + 1013904223u;
+    out_buf.value[gl_GlobalInvocationID.x] = x;
+}

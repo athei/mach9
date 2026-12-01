@@ -1288,6 +1288,9 @@ smoke_test() {
     check_vkr64view_host
     check_vkatomic64_host
     check_vkatomic64lanes_host
+    check_vktimestamp_host
+    check_vksplit_host
+    check_vkstatsfs_host
     check_vkhidden_host
     check_gst_host
 
@@ -2319,6 +2322,148 @@ check_vkatomic64lanes_host() {
         exit 1
     fi
     echo "    KosmicKrisp: $(grep -c '^vkatomic64lanes: .*: ok' "$log") cases of 64-bit atomics on one word fit a serial order and the lane order of the subgroup lock"
+}
+
+# check_vktimestamp_host: build smoke/vktimestamp.c for the host and run it on
+# the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless a timestamp at ALL_COMMANDS, outside or inside
+# a render pass, reads after a long dispatch, draw or copy recorded before it,
+# 64 such timestamps in a row are all written in order, and a run of 4096
+# timestamps at NONE is available and reads no later than one at ALL_COMMANDS
+# after it, also when the run writes the even queries first and then the odd
+# ones, and when a vkCmdCopyQueryPoolResults in the same command buffer reads
+# the run, which has to copy what vkGetQueryPoolResults reads: D3D12 timestamp
+# queries under vkd3d-proton and GL_TIMESTAMP under Zink time GPU work with
+# them, and vkd3d-proton fills a D3D12 timestamp query heap with such a run.
+# The program sizes its work by the CPU's clock, so a busy machine can leave a
+# case inconclusive (status 2), which fails the step as a failed case does: a
+# KosmicKrisp whose timestamps do not wait for render work leaves its draw
+# cases inconclusive, not failed. Clean runs without the none-run-interleaved
+# and none-run-copied cases took 2.5 to 3.3 seconds; those two add a submit
+# each of a 4096-timestamp run, which bench/kk.c's timestamps-none times at
+# about 0.1 s, so a clean run is about 3.5 seconds at most. With every round
+# of its 8 timed cases run twice, a run is bounded at about 6.5 seconds: 7
+# rounds of an empty, a reference and a test interval, each of the last two at
+# most twice the 10 ms the work is sized to, twice, plus the sizing and the
+# exact cases. The program's watchdog ends a submit that does not finish
+# within 5 seconds. The limit is about 3 times the slowest clean run, above
+# that bound. Skipped like check_vkalias_host on a Mac without a Metal 4 GPU.
+check_vktimestamp_host() {
+    local log="$TMP_DIR/vktimestamp.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host timestamp check: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vktimestamp.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vktimestamp" "$REPO_DIR/smoke/vktimestamp.c"
+    echo "  Running the host timestamp check on lib/external/libvulkan.1.dylib..."
+    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        "$TMP_DIR/vktimestamp" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vktimestamp.c did not exit within 10 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: a timestamp read before the work recorded ahead of it, or was not written, on the bundle's KosmicKrisp: $(tail -n 1 "$log")"
+    elif [ "$RUN_STATUS" -ne 0 ]; then
+        echo "Error: smoke/vktimestamp.c could not run a case on the bundle's KosmicKrisp or a case was inconclusive (status $RUN_STATUS): $(tail -n 1 "$log")"
+    else
+        echo "    KosmicKrisp: $(grep -c '^vktimestamp: .*: ok$' "$log") timestamp cases read after the work before them and write every timestamp"
+        return 0
+    fi
+    cat "$log"
+    exit 1
+}
+
+# check_vksplit_host: build smoke/vksplit.c for the host and run it on the
+# bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless a render pass with timestamps before and
+# between its draws keeps what it draws and counts its occlusion and
+# statistics queries as without them, with a single-sample and a resolved
+# 4-sample color attachment, a resolved depth-stencil attachment, two views,
+# and suspended and resumed: KosmicKrisp ends its Metal render encoder for
+# such a timestamp and starts another at the next draw, which has to store
+# and load the attachments and carry the queries over. Also exit unless a
+# pass whose depth attachment is read-only and sampled while stencil is
+# written keeps every sampled texel, depth and stencil value across the split
+# a vkCmdDrawIndirectCount makes: no application barrier orders the draws
+# after the split with the store before it. Clean runs took 0.3 to 0.5
+# seconds before that scenario, which adds one submit of a 64x64 pass; the
+# program's watchdog ends a run that takes 5 seconds, so the limit is a
+# second above the watchdog instead of 3 times the slowest clean run: the
+# program's own line says why it stopped. Skipped like check_vkalias_host on
+# a Mac without a Metal 4 GPU.
+check_vksplit_host() {
+    local log="$TMP_DIR/vksplit.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host check of render passes split by a timestamp: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vksplit.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vksplit" "$REPO_DIR/smoke/vksplit.c"
+    echo "  Running the host check of render passes split by a timestamp on lib/external/libvulkan.1.dylib..."
+    run_limited 6 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        "$TMP_DIR/vksplit" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vksplit.c did not exit within 6 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: a timestamp inside a render pass changed what it drew or what its queries counted on the bundle's KosmicKrisp: $(tail -n 1 "$log")"
+    elif [ "$RUN_STATUS" -ne 0 ]; then
+        echo "Error: smoke/vksplit.c could not run a scenario on the bundle's KosmicKrisp, a failed setup, submit or wait included (status $RUN_STATUS): $(tail -n 1 "$log")"
+    else
+        echo "    KosmicKrisp: $(grep -c '^vksplit: .*: ok$' "$log") render passes split by timestamps or an indirect-count draw keep their attachments, queries and sampled depth"
+        return 0
+    fi
+    cat "$log"
+    exit 1
+}
+
+# check_vkstatsfs_host: build smoke/vkstatsfs.c for the host and run it on the
+# bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless a fragment shader invocations query begun and
+# ended outside a render pass becomes available, in each of 100 rounds, only
+# with the count of every fragment of its draw: vkd3d-proton ends its render
+# pass before it ends a D3D12 pipeline statistics query, and a KosmicKrisp
+# that writes the availability without waiting for the fragment work returns
+# part of the count. Clean runs took 0.4 to 1.8 seconds. Its 100 rounds of at
+# most twice the 10 ms each is sized to, plus the sizing, bound a run at
+# about 2.5 seconds, and the program's watchdog ends a round that does not
+# finish within 5 seconds. The limit is about 3 times the slowest clean run,
+# and a second above the watchdog. Skipped like check_vkalias_host on a Mac
+# without a Metal 4 GPU.
+check_vkstatsfs_host() {
+    local log="$TMP_DIR/vkstatsfs.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host statistics query check: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vkstatsfs.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkstatsfs" "$REPO_DIR/smoke/vkstatsfs.c"
+    echo "  Running the host statistics query check on lib/external/libvulkan.1.dylib..."
+    run_limited 6 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        "$TMP_DIR/vkstatsfs" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vkstatsfs.c did not exit within 6 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: a statistics query ended outside a render pass became available before its count was complete on the bundle's KosmicKrisp: $(tail -n 1 "$log")"
+    elif [ "$RUN_STATUS" -ne 0 ]; then
+        echo "Error: smoke/vkstatsfs.c could not run on the bundle's KosmicKrisp, a missing feature or a failed setup, submit or wait included (status $RUN_STATUS): $(tail -n 1 "$log")"
+    else
+        echo "    KosmicKrisp: a statistics query ended outside a render pass has the count of every fragment"
+        return 0
+    fi
+    cat "$log"
+    exit 1
 }
 
 # check_vkhidden_host: build smoke/vkhidden.m for the host and run it on the
