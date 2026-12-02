@@ -36,10 +36,14 @@ set -eo pipefail
 #                            and those of formulae <manifest> no longer
 #                            names, are left out. Then every formula of
 #                            <manifest> the runner has in an older version is
-#                            upgraded and every one it lacks installed. When
-#                            <dir> was for another manifest or anything was
-#                            installed, <dir> is written anew:
-#                              kegs.tar  every keg added to the image, as
+#                            upgraded and every one it lacks installed. Then
+#                            every formula of BUNDLED_FORMULAE (profile.sh)
+#                            and their runtime closure with a dylib above
+#                            MACOS_FLOOR is built from source (see below).
+#                            When <dir> was for another manifest or anything
+#                            was installed or built, <dir> is written anew:
+#                              kegs.tar  every keg added to the image or
+#                                        built from source, as
 #                                        Cellar/<name>/<version>, with the
 #                                        links in opt/ that point at it, and
 #                                        the files added to etc/ and var/ or
@@ -50,13 +54,17 @@ set -eo pipefail
 #                              linked    the names of those brew linked into
 #                                        the prefix
 #                              files     those files in etc/ and var/
+#                              rebuilt   the kegs built from source, as
+#                                        <name>/<version>
 #                              manifest  a copy of <manifest>
 #   brew.sh check <manifest> exit unless pins/brew-formulae names every
 #                            formula of DEPS_FORMULAE and MESA_FORMULAE
 #                            (profile.sh), every formula of <manifest> is
 #                            installed and linked at the version it names,
-#                            brew outdated names none of them, and the tools
-#                            the build takes from the prefix run
+#                            brew outdated names none of them, the tools
+#                            the build takes from the prefix run, and every
+#                            dylib of BUNDLED_FORMULAE and their runtime
+#                            closure has a minos of MACOS_FLOOR or older
 #
 # install ends with check. A keg the install added is a version directory in
 # the Cellar that was not there before it, whichever formula it belongs to,
@@ -82,9 +90,24 @@ set -eo pipefail
 # revisions, which the check catches. The script never touches a prefix
 # other than DEPS_PREFIX, and it is meant for a runner, not for a Mac whose
 # Homebrew somebody maintains.
+#
+# The bundle carries the libraries of BUNDLED_FORMULAE and their runtime
+# closure, and every one must have a minos of MACOS_FLOOR or older. A bottle
+# has the deployment target of the Homebrew that built it. Homebrew before
+# the release that sets MACOSX_DEPLOYMENT_TARGET in its compiler shim set
+# none, and clang on the floor's major version took a minor version above
+# the .0 release, so such a bottle is above the floor also on a runner of
+# the floor's major version. install builds each formula with such a dylib
+# from source with Homebrew's own build environment, which now sets
+# MACOSX_DEPLOYMENT_TARGET to the runner's major version, and check fails,
+# naming the dylibs, when one is still above the floor. A keg built from
+# source has the version of the bottle it replaces, so the install takes it
+# from <dir> in place of the runner's keg of that version, and builds it
+# again only for a new version whose bottle is above the floor as well.
 
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-# DEPS_PREFIX, DEPS_FORMULAE, MESA_FORMULAE and PINS_DIR.
+# DEPS_PREFIX, BUNDLED_FORMULAE, DEPS_FORMULAE, MESA_FORMULAE, PINS_DIR,
+# MACOS_FLOOR, macos_newer and macho_minos.
 # shellcheck source=../lib/profile.sh
 . "$SCRIPT_DIR/lib/profile.sh"
 
@@ -115,16 +138,16 @@ formula_json() {
     "${BREW_ENV[@]}" "$BREW" info --json=v2 --formula "$@"
 }
 
-# closure: print the formulae of LIST and every formula they need at run
-# time, recursively, one per line, sorted, as Homebrew's formula data has
-# them. brew deps would read the dependencies of an installed formula from its
-# install receipt, which are those of the installed version, so the walk
-# takes each formula's dependencies from its JSON instead, until no new one
-# appears. Run in a command substitution, where errexit is off, so a failure
-# returns explicitly.
+# closure <name>...: print the formulae <name> and every formula they need
+# at run time, recursively, one per line, sorted, as Homebrew's formula data
+# has them. brew deps would read the dependencies of an installed formula
+# from its install receipt, which are those of the installed version, so the
+# walk takes each formula's dependencies from its JSON instead, until no new
+# one appears. Run in a command substitution, where errexit is off, so a
+# failure returns explicitly.
 closure() {
     local names=() next
-    next=$(formulae | LC_ALL=C sort -u)
+    next=$(printf '%s\n' "$@" | LC_ALL=C sort -u)
     while :; do
         read -ra names <<< "$(echo "$next" | tr '\n' ' ')"
         next=$(formula_json "${names[@]}" | jq -r '.formulae[] |
@@ -141,6 +164,85 @@ closure() {
 # manifest_names <manifest>: print the formulae of <manifest>, one per line.
 manifest_names() {
     awk 'NF { print $1 }' "$1"
+}
+
+# floor_scan: print one line per dylib in the installed kegs (the ones their
+# opt links name) of BUNDLED_FORMULAE and their runtime closure that has a
+# minos: <state> <name>/<version> <minos> <path in the keg>, where <state>
+# is "above" when the minos is above MACOS_FLOOR and "ok" otherwise. A
+# formula without an opt link is skipped; the check of the versions reports
+# it. Run in a command substitution, where errexit is off, so a failure of
+# the closure returns explicitly.
+floor_scan() {
+    local all name keg f minos formulae=()
+    read -ra formulae <<< "$BUNDLED_FORMULAE"
+    all=$(closure "${formulae[@]}") || return 1
+    read -ra formulae <<< "$(echo "$all" | tr '\n' ' ')"
+    for name in "${formulae[@]}"; do
+        keg=$(readlink "$DEPS_PREFIX/opt/$name" 2>/dev/null) || continue
+        keg=${keg#../Cellar/}
+        while IFS= read -r f; do
+            minos=$(macho_minos "$f")
+            [ -n "$minos" ] || continue
+            if macos_newer "$minos" "$MACOS_FLOOR"; then
+                echo "above $keg $minos ${f#"$DEPS_PREFIX/Cellar/$keg/"}"
+            else
+                echo "ok $keg $minos ${f#"$DEPS_PREFIX/Cellar/$keg/"}"
+            fi
+        done < <(find "$DEPS_PREFIX/Cellar/$keg" -type f -name '*.dylib' 2>/dev/null | LC_ALL=C sort)
+    done
+}
+
+# floor_report <lines>: print the lines of floor_scan that are above the
+# floor, one dylib a line.
+floor_report() {
+    awk '$1 == "above" { print "    " $2 "/" $4 ": minos " $3 }' <<< "$1"
+}
+
+# rebuild_above_floor <dir>: build from source every formula of
+# BUNDLED_FORMULAE and their runtime closure that has a dylib above
+# MACOS_FLOOR, and add the kegs it built to <dir>/rebuilt. Sets REBUILT to
+# their number.
+rebuild_above_floor() {
+    local dir="$1" scan above name k names=()
+    REBUILT=0
+    scan=$(floor_scan)
+    above=$(awk '$1 == "above"' <<< "$scan")
+    if [ -z "$above" ]; then
+        return 0
+    fi
+    echo "==> Libraries of the bundled formulae above the floor (macOS $MACOS_FLOOR):"
+    floor_report "$above"
+    read -ra names <<< "$(awk '{ sub(/\/.*/, "", $2); print $2 }' <<< "$above" |
+        LC_ALL=C sort -u | tr '\n' ' ')"
+    echo "==> brew reinstall --build-from-source ${names[*]}"
+    "${BREW_ENV[@]}" "$BREW" reinstall --formula --build-from-source "${names[@]}"
+    for name in "${names[@]}"; do
+        k=$(readlink "$DEPS_PREFIX/opt/$name")
+        echo "${k#../Cellar/}" >> "$dir/rebuilt"
+    done
+    REBUILT=${#names[@]}
+}
+
+# check_floor: exit unless every dylib of BUNDLED_FORMULAE and their runtime
+# closure has a minos of MACOS_FLOOR or older. If no dylib had a minos at
+# all, nothing was checked, which is an error too.
+check_floor() {
+    local scan checked kegs
+    scan=$(floor_scan)
+    checked=$(awk 'NF' <<< "$scan" | wc -l | tr -d ' ')
+    if [ "$checked" -eq 0 ]; then
+        echo "Error: no dylib with a minos found in the kegs of $BUNDLED_FORMULAE"
+        echo "and their runtime closure (otool -l printed none), so nothing was checked"
+        exit 1
+    fi
+    if awk '$1 == "above" { found = 1 } END { exit !found }' <<< "$scan"; then
+        echo "Error: these libraries of the bundled formulae need a newer macOS than the floor $MACOS_FLOOR:"
+        floor_report "$scan"
+        exit 1
+    fi
+    kegs=$(awk '{ print $2 }' <<< "$scan" | LC_ALL=C sort -u | tr '\n' ' ')
+    echo "  $checked dylibs of the bundled formulae meet the floor (macOS $MACOS_FLOOR): ${kegs% }"
 }
 
 # kegs: print every keg in the Cellar as <name>/<version>, sorted.
@@ -270,7 +372,8 @@ cmd_update() {
 cmd_manifest() {
     local out="$1" all none names=()
     check_brew
-    all=$(closure)
+    read -ra names <<< "$(formulae | tr '\n' ' ')"
+    all=$(closure "${names[@]}")
     read -ra names <<< "$(echo "$all" | tr '\n' ' ')"
     formula_json "${names[@]}" | jq -r '.formulae[] | [
         .full_name,
@@ -314,11 +417,12 @@ cmd_check() {
     echo "  Every formula of $LIST is installed in $DEPS_PREFIX."
     check_versions "$manifest"
     check_tools
+    check_floor
 }
 
-# unpack <dir> <manifest> <same>: unpack the kegs of <dir> at the version
-# <manifest> names that the runner lacks, with their opt links, and link
-# those the earlier install had linked, unlinking the runner's version
+# unpack <dir> <manifest> <same> <new>: unpack the kegs of <dir> at the
+# version <manifest> names that the runner lacks, with their opt links, and
+# link those the earlier install had linked, unlinking the runner's version
 # first. <same> is 1 when <dir> was written for <manifest>: then all its
 # files in etc/ and var/ are unpacked, otherwise only those the runner
 # lacks. Then the post-install steps of the unpacked formulae run, as brew
@@ -326,10 +430,12 @@ cmd_check() {
 # bundle of ca-certificates, a link to it in gnutls's etc/) what a file
 # from the cache or the image can leave stale. Homebrew's JSON marks a
 # formula with them by post_install_steps, or post_install_defined for a
-# post_install method.
+# post_install method. A keg <dir> lists as built from source (rebuilt)
+# replaces the runner's keg of its version, the bottle it was built in place
+# of, and is listed in <new>/rebuilt, so the cache written next keeps it.
 unpack() {
-    local dir="$1" manifest="$2" same="$3" k state name f link keg json
-    local members=() unlink=() relink=() names=() post=() picked=""
+    local dir="$1" manifest="$2" same="$3" new="$4" k state name f link keg json
+    local members=() unlink=() relink=() names=() post=() replace=() picked=""
     echo "==> Unpacking the kegs in $dir"
     # Each keg, and whether it is at the version of the manifest.
     while read -r k state; do
@@ -337,11 +443,20 @@ unpack() {
             echo "    $k (left out: $state)"
             continue
         fi
-        if [ -e "$DEPS_PREFIX/Cellar/$k" ]; then
+        if grep -xF "$k" "$dir/rebuilt" >/dev/null; then
+            echo "$k" >> "$new/rebuilt"
+            if [ -e "$DEPS_PREFIX/Cellar/$k" ]; then
+                echo "    $k (built from source; replaces the runner's)"
+                replace+=("$DEPS_PREFIX/Cellar/$k")
+            else
+                echo "    $k (built from source)"
+            fi
+        elif [ -e "$DEPS_PREFIX/Cellar/$k" ]; then
             echo "    $k (left out: the runner has it)"
             continue
+        else
+            echo "    $k"
         fi
-        echo "    $k"
         name=${k%%/*}
         picked="$picked $k "
         names+=("$name")
@@ -373,6 +488,9 @@ unpack() {
     if [ ${#unlink[@]} -gt 0 ]; then
         "${BREW_ENV[@]}" "$BREW" unlink "${unlink[@]}"
     fi
+    if [ ${#replace[@]} -gt 0 ]; then
+        rm -rf "${replace[@]}"
+    fi
     if [ ${#members[@]} -gt 0 ]; then
         tar -C "$DEPS_PREFIX" -xpf "$dir/kegs.tar" "${members[@]}"
     fi
@@ -391,16 +509,21 @@ unpack() {
 }
 
 # write_cache <dir> <manifest> <before> <before_files> <stamp>: write to
-# <dir> every keg in the Cellar that is not in <before>, and the files in
-# etc/ and var/ that are not in <before_files> or in etc/ changed after
-# <stamp>.
+# <dir> every keg in the Cellar that is not in <before> or that
+# <dir>/rebuilt lists, and the files in etc/ and var/ that are not in
+# <before_files> or in etc/ changed after <stamp>. A keg built from source
+# replaces the bottle of its version, which the runner may have had, so it
+# can be in <before>.
 write_cache() {
     local dir="$1" manifest="$2" before="$3" before_files="$4" stamp="$5"
-    local added files k name f link keg paths=()
-    added=$(LC_ALL=C comm -13 <(echo "$before") <(kegs))
+    local added rebuilt files k name f link keg paths=()
+    rebuilt=$(LC_ALL=C sort -u "$dir/rebuilt" | LC_ALL=C comm -12 - <(kegs))
+    added=$({ LC_ALL=C comm -13 <(echo "$before") <(kegs); echo "$rebuilt"; } |
+        awk NF | LC_ALL=C sort -u)
+    awk NF <<< "$rebuilt" > "$dir/rebuilt"
     files=$({ LC_ALL=C comm -13 <(echo "$before_files") <(prefix_files)
               prefix_files "$stamp"; } | LC_ALL=C sort -u)
-    echo "==> Writing the kegs added to the image to $dir"
+    echo "==> Writing the kegs added to the image or built from source to $dir"
     : > "$dir/kegs"
     : > "$dir/opt"
     : > "$dir/linked"
@@ -442,7 +565,7 @@ cmd_install() {
     check_manifest_file "$manifest"
     mkdir -p "$dir"
     if [ -n "$(ls -A "$dir")" ]; then
-        for f in kegs.tar kegs opt linked files manifest; do
+        for f in kegs.tar kegs opt linked files rebuilt manifest; do
             if [ ! -f "$dir/$f" ]; then
                 echo "Error: $dir has no $f, so it is not what an earlier install wrote"
                 exit 1
@@ -459,6 +582,7 @@ cmd_install() {
     fi
     rm -rf "$new"
     mkdir -p "$new"
+    : > "$new/rebuilt"
     before=$(kegs)
     before_files=$(prefix_files)
     touch "$new/.install-started"
@@ -466,7 +590,7 @@ cmd_install() {
     # from a bottle or the cache may keep its own, and is found by its name.
     sleep 1
     if [ $cached = 1 ]; then
-        unpack "$dir" "$manifest" "$same"
+        unpack "$dir" "$manifest" "$same" "$new"
     fi
 
     read -ra names <<< "$(manifest_names "$manifest" | tr '\n' ' ')"
@@ -485,8 +609,9 @@ cmd_install() {
         echo "==> brew install ${install[*]}"
         "${BREW_ENV[@]}" "$BREW" install --formula "${install[@]}"
     fi
+    rebuild_above_floor "$new"
 
-    if [ $same = 1 ] && [ ${#upgrade[@]} -eq 0 ] && [ ${#install[@]} -eq 0 ]; then
+    if [ $same = 1 ] && [ ${#upgrade[@]} -eq 0 ] && [ ${#install[@]} -eq 0 ] && [ "$REBUILT" -eq 0 ]; then
         echo "==> $dir is up to date"
         rm -rf "$new"
     else

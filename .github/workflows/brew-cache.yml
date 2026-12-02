@@ -8,7 +8,9 @@ name: Homebrew cache
 # runs too, and the logic is in bin/ci/brew.sh.
 
 # A change to the scripts the key hashes changes its prefix, so a push of one
-# to main makes main's cache for them right away.
+# to main makes main's cache for them right away. The key hashes only the
+# lines of profile.sh that name the formulae and the floor; a push that
+# changes the rest of it finds the cache it has.
 on:
   schedule:
     - cron: '23 4 * * *'
@@ -17,6 +19,7 @@ on:
     paths:
       - pins/brew-formulae
       - bin/ci/brew.sh
+      - bin/lib/profile.sh
       - .github/actions/brew/**
   workflow_dispatch:
 

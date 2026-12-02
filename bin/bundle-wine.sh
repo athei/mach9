@@ -52,27 +52,26 @@ usage() {
 # its place in the layout (BUNDLE_DEST in profile.sh). --strict-floor turns a
 # Mach-O that needs a newer macOS than MACOS_FLOOR into an error instead of a
 # warning, for a CI or release build. The bundled libraries are Homebrew's
-# bottles, which carry the minos of the macOS they were poured for, so they
-# meet the floor only on a host of the floor's major version, where such a
-# build has to run (docs/internals.md). A local build on a newer macOS gets
-# newer bottles and is not distributed, so a warning is enough there. For the
-# same reason --strict-floor also refuses a source the source notice names at
-# a commit no public repository has, which a local build may be and the
-# notice then marks (check_sources_published). --symbols keeps the PE files
-# as they were before Step 4e stripped them in <dir>/wine-symbols. --yes
-# deletes an existing bundle at <dir>/wine without asking first, for a run
-# nobody watches. --keep-symbols skips the stripping in Step 4e, so the PE
-# files in the bundle keep their DWARF and COFF symbols, for a local bundle
-# that gets debugged or profiled. It excludes --symbols, which
-# would have nothing to split off. --runtime-dest also writes the runtime-only
-# bundle, the one --runtime-only would write, to <dir>/wine: Step 6 copies
-# the finished full bundle there, after the smoke test, and removes what the
-# full bundle has beyond it, so one run and one smoke test give both. The
-# copy has the PE files in the state the full bundle has them in, and no
-# wine-symbols of its own. It excludes --runtime-only. --skip-smoke leaves
-# out the smoke test and the preflight checks only it needs, the validation
-# layers and the llvm-mingw compilers, for a local deploy of a build that was
-# already tested.
+# kegs, which a CI build brings to the floor in its Homebrew step
+# (bin/ci/brew.sh, docs/internals.md). A local build takes the host's kegs
+# as they are, which can be above the floor, and is not distributed, so a
+# warning is enough there. For the same reason --strict-floor also refuses a
+# source the source notice names at a commit no public repository has, which
+# a local build may be and the notice then marks (check_sources_published).
+# --symbols keeps the PE files as they were before Step 4e stripped them in
+# <dir>/wine-symbols. --yes deletes an existing bundle at <dir>/wine without
+# asking first, for a run nobody watches. --keep-symbols skips the stripping
+# in Step 4e, so the PE files in the bundle keep their DWARF and COFF
+# symbols, for a local bundle that gets debugged or profiled. It excludes
+# --symbols, which would have nothing to split off. --runtime-dest also
+# writes the runtime-only bundle, the one --runtime-only would write, to
+# <dir>/wine: Step 6 copies the finished full bundle there, after the smoke
+# test, and removes what the full bundle has beyond it, so one run and one
+# smoke test give both. The copy has the PE files in the state the full
+# bundle has them in, and no wine-symbols of its own. It excludes
+# --runtime-only. --skip-smoke leaves out the smoke test and the preflight
+# checks only it needs, the validation layers and the llvm-mingw compilers,
+# for a local deploy of a build that was already tested.
 while [ $# -gt 0 ]; do
     case "$1" in
         --dest) [ $# -ge 2 ] || usage; DIST_DIR="$2"; shift 2 ;;
@@ -925,15 +924,7 @@ check_minos() {
     fi
     while IFS= read -r f; do
         rel=${f#"$WINE_DIR"/}
-        minos=$(otool -arch all -l "$f" 2>/dev/null | awk '
-            $1 == "cmd" && $2 == "LC_BUILD_VERSION" { v = 1 }
-            v && $1 == "minos" {
-                split($2, p, ".")
-                k = p[1] * 10000 + p[2] * 100 + p[3]
-                if (k > max) { max = k; s = $2 }
-                v = 0
-            }
-            END { if (s != "") print s }')
+        minos=$(macho_minos "$f")
         [ -n "$minos" ] || continue
         checked=$((checked + 1))
         if macos_newer "$minos" "$MACOS_FLOOR"; then

@@ -2,9 +2,11 @@ name: Homebrew formulae
 description: >-
   Installs the formulae of pins/brew-formulae and their runtime dependencies
   at the newest versions Homebrew has, starting from the cache of the kegs an
-  earlier run installed (bin/ci/brew.sh), and on refs/heads/main saves the
-  result when the cache was not for this exact manifest. Expects this
-  repository checked out at scripts/ in the workspace.
+  earlier run installed (bin/ci/brew.sh), builds from source each formula
+  the bundle takes a library from whose bottle is above the macOS floor, and
+  on refs/heads/main saves the result when the cache was not for this exact
+  manifest. Expects this repository checked out at scripts/ in the
+  workspace.
 
 # For the workflow's prune job (bin/ci/prune-caches.sh), which deletes the
 # kegs a save replaced in a job of its own: this job runs Homebrew's code
@@ -33,15 +35,17 @@ runs:
 
     # The key ends in the manifest's hash. A run whose manifest has no cache
     # yet restores the newest one with the same prefix, made by the same
-    # scripts (the list, brew.sh and this action) on the same macOS, and
-    # brew.sh installs only what changed. The family, without the scripts'
-    # hash, is what the prune job deletes from, so kegs of earlier scripts
-    # go too.
+    # scripts (the list, brew.sh, this action, and the lines of profile.sh
+    # that name the formulae and the floor, which decide what brew.sh builds
+    # from source) on the same macOS, and brew.sh installs only what
+    # changed. The family, without the scripts' hash, is what the prune job
+    # deletes from, so kegs of earlier scripts go too.
     - name: Compute the cache key
       id: key
       shell: bash
       run: |
-        scripts=$(cat scripts/pins/brew-formulae scripts/bin/ci/brew.sh scripts/.github/actions/brew/action.yml |
+        scripts=$({ cat scripts/pins/brew-formulae scripts/bin/ci/brew.sh scripts/.github/actions/brew/action.yml
+                    grep -E '^(BUNDLED_FORMULAE|DEPS_FORMULAE|MESA_FORMULAE|MACOS_FLOOR)=' scripts/bin/lib/profile.sh; } |
           shasum -a 256 | awk '{ print $1 }')
         manifest=$(shasum -a 256 "$RUNNER_TEMP/brew-manifest" | awk '{ print $1 }')
         {
