@@ -1,10 +1,10 @@
 # Conformance baseline of dinput_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record dinput`: do not edit.
-# wine: wine-11.21-54-g2995bf7afc2
-# component: dxmt=10e27aed3f5ce32c70a64ab05db0d50fb117f270
-# component: fex=e7b5fbf07879845530dd0b8fb551ea81adc47849
-# component: mesa=d62ee13d1802dd076267611dbbc09cddece95f9c
-# component: vkd3d-proton=c5e2c9b8c55872893e3ba47d60448dd4f35185ef
+# wine: wine-11.23-61-gc4e53b8e5dd
+# component: dxmt=efd0cefb4004737692acf370bdee93ce3c88b681
+# component: fex=5955a75116e402776969866be79b7ef4fa2f0ec4
+# component: mesa=64d26036e62670475df2982703e5099e0a677485
+# component: vkd3d-proton=9052aeea19b9d47eb11e6132da38f51883f76583
 # component: vulkan-loader=fa218055ff4948b159f31d43f800c808a13d51df
 
 [i386-windows device8]

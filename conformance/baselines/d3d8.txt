@@ -1,10 +1,10 @@
 # Conformance baseline of d3d8_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record d3d8`: do not edit.
-# wine: wine-11.21-42-g531be8de899
-# component: dxmt=4ee2e4747cc4785bd822e7d3c818f5a8d0731d42
-# component: fex=af091aeea4fd04496c5729c9855f5324d48bce21
-# component: mesa=b9a4007c72c034beb27cb74e27dc32798c3e702d
-# component: vkd3d-proton=364e47ac08c538e454edecde60014eb02365156b
+# wine: wine-11.23-61-gc4e53b8e5dd
+# component: dxmt=efd0cefb4004737692acf370bdee93ce3c88b681
+# component: fex=5955a75116e402776969866be79b7ef4fa2f0ec4
+# component: mesa=64d26036e62670475df2982703e5099e0a677485
+# component: vkd3d-proton=9052aeea19b9d47eb11e6132da38f51883f76583
 # component: vulkan-loader=fa218055ff4948b159f31d43f800c808a13d51df
 
 [i386-windows device]
@@ -130,6 +130,7 @@ test_fog_interpolation ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_generated_texcoords ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_lighting_matrices ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_managed_reset ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_map_partial_range ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_map_synchronisation ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_max_index16 ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_mipmap_upload ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -144,7 +145,7 @@ test_shademode ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_signed_formats ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_specular_lighting ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_specular_shaders ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_sysmem_draw crash failed=0 sites=0 todo_succeeded=0 skipped=0
+test_sysmem_draw ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_table_fog_zw ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_texcoordindex ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_texture_blending ok failed=0 sites=0 todo_succeeded=0 skipped=0

@@ -1,10 +1,10 @@
 # Conformance baseline of ddraw_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record ddraw`: do not edit.
-# wine: wine-11.21-42-g4e536248200
-# component: dxmt=7429bb9e6de678aada18065bcae534bb72ab1d85
-# component: fex=83f8be25aa270c263600bcda6e89232c2284441a
-# component: mesa=2339a6f225b3db1d6df34efc13f92e1815f9c7e3
-# component: vkd3d-proton=c5e2c9b8c55872893e3ba47d60448dd4f35185ef
+# wine: wine-11.23-61-gc4e53b8e5dd
+# component: dxmt=efd0cefb4004737692acf370bdee93ce3c88b681
+# component: fex=5955a75116e402776969866be79b7ef4fa2f0ec4
+# component: mesa=64d26036e62670475df2982703e5099e0a677485
+# component: vkd3d-proton=9052aeea19b9d47eb11e6132da38f51883f76583
 # component: vulkan-loader=fa218055ff4948b159f31d43f800c808a13d51df
 
 [i386-windows d3d]
@@ -489,7 +489,7 @@ test_get_display_mode ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_getdc ok failed=0 sites=0 todo_succeeded=0 skipped=4
 test_initialize ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_killfocus ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_lighting fail failed=1 sites=1 todo_succeeded=0 skipped=0
+test_lighting ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_lockrect_invalid ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_lost_device ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_material ok failed=0 sites=0 todo_succeeded=0 skipped=0

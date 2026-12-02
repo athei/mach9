@@ -1,10 +1,10 @@
 # Conformance baseline of d2d1_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record d2d1`: do not edit.
-# wine: wine-11.21-39-g02da0e7b985
-# component: dxmt=a31a2e67f450780ca6410eed9db1f144015c292c
-# component: fex=9d4fa4b46b1d8d834462a540539f37528883eec4
-# component: mesa=b9a4007c72c034beb27cb74e27dc32798c3e702d
-# component: vkd3d-proton=364e47ac08c538e454edecde60014eb02365156b
+# wine: wine-11.23-61-gc4e53b8e5dd
+# component: dxmt=efd0cefb4004737692acf370bdee93ce3c88b681
+# component: fex=5955a75116e402776969866be79b7ef4fa2f0ec4
+# component: mesa=64d26036e62670475df2982703e5099e0a677485
+# component: vkd3d-proton=9052aeea19b9d47eb11e6132da38f51883f76583
 # component: vulkan-loader=fa218055ff4948b159f31d43f800c808a13d51df
 
 [i386-windows d2d1]

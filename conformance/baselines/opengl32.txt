@@ -1,10 +1,10 @@
 # Conformance baseline of opengl32_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record opengl32`: do not edit.
-# wine: wine-11.21-45-gf3727af1c6e
-# component: dxmt=01e59e9bde030f105937f249afaac92ada01b4d7
-# component: fex=f80d6b65e276aa5af33986f9f89efabe3eeb201d
-# component: mesa=7bbfd48b2e7490a2091716087647d7ddf8f7c408
-# component: vkd3d-proton=c5e2c9b8c55872893e3ba47d60448dd4f35185ef
+# wine: wine-11.23-61-gc4e53b8e5dd
+# component: dxmt=efd0cefb4004737692acf370bdee93ce3c88b681
+# component: fex=5955a75116e402776969866be79b7ef4fa2f0ec4
+# component: mesa=64d26036e62670475df2982703e5099e0a677485
+# component: vkd3d-proton=9052aeea19b9d47eb11e6132da38f51883f76583
 # component: vulkan-loader=fa218055ff4948b159f31d43f800c808a13d51df
 
 [i386-windows opengl]
@@ -14,14 +14,14 @@ test_bitmap_rendering ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_choosepixelformat ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_choosepixelformat_flag_is_ignored_when_unset ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_colorbits ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_copy_context fail failed=2 sites=2 todo_succeeded=0 skipped=0
+test_copy_context ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_d3dkmt_rendering ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_dc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_debug_message_callback ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_deletecontext ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_destroy ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_destroy_read ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_framebuffer fail failed=7 sites=7 todo_succeeded=2 skipped=0
+test_framebuffer ok failed=0 sites=0 todo_succeeded=2 skipped=0
 test_gdi_dbuf ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_getprocaddress ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_gl_error ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -48,14 +48,14 @@ test_bitmap_rendering ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_choosepixelformat ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_choosepixelformat_flag_is_ignored_when_unset ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_colorbits ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_copy_context fail failed=2 sites=2 todo_succeeded=0 skipped=0
+test_copy_context ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_d3dkmt_rendering ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_dc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_debug_message_callback ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_deletecontext ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_destroy ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_destroy_read ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_framebuffer fail failed=7 sites=7 todo_succeeded=2 skipped=0
+test_framebuffer ok failed=0 sites=0 todo_succeeded=2 skipped=0
 test_gdi_dbuf ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_getprocaddress ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_gl_error ok failed=0 sites=0 todo_succeeded=0 skipped=0

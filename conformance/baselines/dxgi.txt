@@ -1,17 +1,17 @@
 # Conformance baseline of dxgi_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record dxgi`: do not edit.
-# wine: wine-11.21-42-gf93e7ca0ff0
-# component: dxmt=60074945359c4cded59c1a1a8501d58548d2fbf3
-# component: fex=af091aeea4fd04496c5729c9855f5324d48bce21
-# component: mesa=bdaf06afed71a3399997b6ac3bcffca9ca4ef517
-# component: vkd3d-proton=c5e2c9b8c55872893e3ba47d60448dd4f35185ef
+# wine: wine-11.23-61-gc4e53b8e5dd
+# component: dxmt=efd0cefb4004737692acf370bdee93ce3c88b681
+# component: fex=5955a75116e402776969866be79b7ef4fa2f0ec4
+# component: mesa=64d26036e62670475df2982703e5099e0a677485
+# component: vkd3d-proton=9052aeea19b9d47eb11e6132da38f51883f76583
 # component: vulkan-loader=fa218055ff4948b159f31d43f800c808a13d51df
 
 [i386-windows dxgi]
 d3d10:test_create_swapchain fail failed=9 sites=7 todo_succeeded=12 skipped=0
 d3d10:test_cursor_clipping ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d10:test_default_fullscreen_target_output ok failed=0 sites=0 todo_succeeded=0 skipped=0
-d3d10:test_frame_latency_event fail failed=3 sites=2 todo_succeeded=0 skipped=0
+d3d10:test_frame_latency_event fail failed=9 sites=4 todo_succeeded=0 skipped=0
 d3d10:test_get_containing_output ok failed=0 sites=0 todo_succeeded=0 skipped=1
 d3d10:test_mode_change ok failed=0 sites=0 todo_succeeded=0 skipped=1
 d3d10:test_output_ownership ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -74,7 +74,7 @@ test_video_memory_budget_notification fail failed=1 sites=1 todo_succeeded=0 ski
 d3d10:test_create_swapchain fail failed=9 sites=7 todo_succeeded=12 skipped=0
 d3d10:test_cursor_clipping ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d10:test_default_fullscreen_target_output ok failed=0 sites=0 todo_succeeded=0 skipped=0
-d3d10:test_frame_latency_event fail failed=3 sites=2 todo_succeeded=0 skipped=0
+d3d10:test_frame_latency_event fail failed=9 sites=4 todo_succeeded=0 skipped=0
 d3d10:test_get_containing_output ok failed=0 sites=0 todo_succeeded=0 skipped=1
 d3d10:test_mode_change ok failed=0 sites=0 todo_succeeded=0 skipped=1
 d3d10:test_output_ownership ok failed=0 sites=0 todo_succeeded=0 skipped=0
