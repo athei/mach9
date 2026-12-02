@@ -1,6 +1,6 @@
 # Expected deqp-vk results of the group sample-shading: every case that does not pass.
 # Written by `cargo run -p conformance -- deqp-vk record --group sample-shading`: do not edit.
-# component: mesa=3e9849f7ba2f8839717d9eb56f6c58b539295c9a
+# component: mesa=64d26036e62670475df2982703e5099e0a677485
 # component: vk-gl-cts=0d18b347943e5e843529a05c95220e27fe30c538
 # component: vulkan-loader=fa218055ff4948b159f31d43f800c808a13d51df
 # cases: 489
