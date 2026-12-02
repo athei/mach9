@@ -54,7 +54,7 @@ What the bundle step checks is in
 
 | Setting | Defined in | Applies to | Constraint |
 |---------|------------|------------|------------|
-| `MACOS_FLOOR` | [`profile.sh`](../bin/lib/profile.sh) | Exported as `MACOSX_DEPLOYMENT_TARGET` for everything the scripts build except KosmicKrisp's build tools, and the floor every Mach-O in the bundle is checked against | The loader's cross-architecture entitlement needs it; equals the `.cargo/config.toml` row |
+| `MACOS_FLOOR` | [`profile.sh`](../bin/lib/profile.sh) | Exported as `MACOSX_DEPLOYMENT_TARGET` for everything the scripts build except KosmicKrisp's build tools, and the floor every Mach-O in the bundle is checked against | The loader's 8 GB `__PAGEZERO` needs it: an older macOS maps the dyld shared cache inside that zero page, and the loader does not start. Equals the `.cargo/config.toml` row |
 | `MACOSX_DEPLOYMENT_TARGET` | [`.cargo/config.toml`](../.cargo/config.toml) | Every crate built by a plain `cargo build` in the repository; the scripts override it for `compatdb.so` | Same as `MACOS_FLOOR` |
 | `LSMinimumSystemVersion` | [`launcher/app/Info.plist`](../launcher/app/Info.plist), [`launcher/docktile/Info.plist`](../launcher/docktile/Info.plist) | Mach9.app and its Dock tile plug-in | Same as `MACOS_FLOOR` |
 

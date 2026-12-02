@@ -21,7 +21,7 @@
 		<string>MacOSX</string>
 	</array>
 	<key>LSMinimumSystemVersion</key>
-	<string>26.4</string>
+	<string>27.0</string>
 	<key>NSPrincipalClass</key>
 	<string>GameLauncherDockTile_</string>
 </dict>

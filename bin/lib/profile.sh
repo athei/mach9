@@ -263,9 +263,16 @@ CONFIGURE_TOOLCHAIN=(CC="clang -arch arm64"
 # from /usr/local cannot load into an arm64 process, so a reference to it is
 # as much a leak as one to Homebrew's prefix.
 LEAK_PREFIXES="/usr/local/ /opt/homebrew/"
-# The floor every Mach-O is held to. The loader's cross-architecture
-# entitlement needs macOS 26.4, so nothing in this bundle aims lower.
-MACOS_FLOOR=26.4
+# The floor every Mach-O is held to. The loader's __PAGEZERO covers the low
+# 8 GB, and only macOS 27 then maps the dyld shared cache elsewhere: macOS 26
+# maps it at 0x180000000, inside that zero page, and the loader does not
+# start. So nothing in this bundle aims lower.
+MACOS_FLOOR=27.0
+# The loader's __PAGEZERO size, as otool prints it, which check_loader_app
+# asserts: Wine's and FEX's address layout rests on it, and it needs the
+# floor above (a __PAGEZERO above 4 GB needs at least PAGEZERO_FLOOR).
+LOADER_PAGEZERO=0x0000000200000000
+PAGEZERO_FLOOR=27.0
 if [ -n "$MACOSX_DEPLOYMENT_TARGET" ]; then
     if macos_newer "$MACOS_FLOOR" "$MACOSX_DEPLOYMENT_TARGET"; then
         echo "Error: MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET is below the floor $MACOS_FLOOR"
@@ -277,13 +284,10 @@ fi
 # that macOS only has from a release above the floor, as <function>:<macOS
 # version>. configure finds them in the SDK, Wine calls them without an
 # availability check, and so the linker weak-imports them and on an older
-# macOS the call jumps to address 0 (pipe2 is what ntdll's server_pipe()
-# calls first in every process). While the floor is below a function's
+# macOS the call jumps to address 0. While the floor is below a function's
 # version, configure is told the function is missing, and Wine uses the older
-# calls it has for that case. The macOS 27 SDK declares pipe2 as available
-# from macOS 27 on, above this floor; an older SDK has no pipe2, so there the
-# override changes nothing.
-FLOOR_NEWER_FUNCS="pipe2:27.0"
+# calls it has for that case.
+FLOOR_NEWER_FUNCS=""
 for floor_func in $FLOOR_NEWER_FUNCS; do
     if macos_newer "${floor_func#*:}" "$MACOS_FLOOR"; then
         CONFIGURE_TOOLCHAIN+=("ac_cv_func_${floor_func%%:*}=no")

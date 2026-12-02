@@ -4299,7 +4299,7 @@ loader_timestamp_flag() {
 check_loader_app() {
     local bundle="${1:-$WINE_DIR}"
     local app="$bundle/lib/wine/$UNIX_DIR/wine.app" info signed="$TMP_DIR/signed-entitlements.plist" key want got pair
-    local version
+    local version pagezero
     if ! codesign --verify --strict "$app" 2>"$TMP_DIR/codesign.log"; then
         echo "Error: wine.app does not verify:"
         cat "$TMP_DIR/codesign.log"
@@ -4354,6 +4354,33 @@ check_loader_app() {
         echo "Error: bin/wine and $UNIX_DIR/wine must be the symlinks into wine.app"
         exit 1
     fi
+    # The floor rests on these two: the loader's __PAGEZERO, which a macOS
+    # below PAGEZERO_FLOOR maps the dyld shared cache into when it is above
+    # 4 GB (profile.sh), and LSMinimumSystemVersion, which makes an older
+    # macOS refuse the app instead of starting a loader that cannot run.
+    pagezero=$(otool -l "$app/Contents/MacOS/wine" \
+                   | awk '/segname __PAGEZERO/ { seg = 1 } seg && $1 == "vmsize" { print $2; exit }')
+    if [[ ! "$pagezero" =~ ^0x[0-9a-f]+$ ]]; then
+        echo "Error: the loader has no __PAGEZERO that otool reads"
+        exit 1
+    fi
+    if (( pagezero > 0x100000000 )) && macos_newer "$PAGEZERO_FLOOR" "$MACOS_FLOOR"; then
+        echo "Error: the loader's __PAGEZERO of $pagezero is above 4 GB, which needs macOS"
+        echo "$PAGEZERO_FLOOR, but the floor is $MACOS_FLOOR: an older macOS maps the dyld"
+        echo "shared cache inside it, and the loader does not start"
+        exit 1
+    fi
+    if [ "$pagezero" != "$LOADER_PAGEZERO" ]; then
+        echo "Error: the loader's __PAGEZERO is $pagezero, not $LOADER_PAGEZERO, the low"
+        echo "reserved area Wine and FEX are laid out for"
+        exit 1
+    fi
+    got=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist" 2>/dev/null)
+    if [ "$got" != "$MACOS_FLOOR" ]; then
+        echo "Error: wine.app's LSMinimumSystemVersion is '$got', not the floor $MACOS_FLOOR"
+        exit 1
+    fi
+    echo "  wine.app's loader has the __PAGEZERO $pagezero and needs macOS $MACOS_FLOOR."
     # The Mach9 keys package_loader writes; the signature binds Info.plist,
     # which the strict verification above checks.
     for pair in CFBundleName=Mach9 CFBundleDisplayName=Mach9 \

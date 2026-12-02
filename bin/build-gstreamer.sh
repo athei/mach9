@@ -252,10 +252,10 @@ write_if_changed() {
 # and meson and ninja run with the system directories only on PATH. FFmpeg's
 # assembly is the aarch64 kind, which clang assembles, so no nasm is needed.
 #
-# The SDK can declare functions that macOS only has above the floor (pipe2,
-# FLOOR_NEWER_FUNCS in profile.sh). A configure check that finds one makes
+# The SDK can declare functions that macOS only has above the floor
+# (FLOOR_NEWER_FUNCS in profile.sh). A configure check that finds one makes
 # the code call it without an availability check, weak-imported, and on the
-# floor's macOS the call jumps to address 0; glib does so with pipe2.
+# floor's macOS the call jumps to address 0.
 # meson's function checks declare the function themselves, without its
 # availability, and cannot be told the result, so the HAVE_<FUNCTION>
 # define each such check wrote into a config.h is turned off after setup
