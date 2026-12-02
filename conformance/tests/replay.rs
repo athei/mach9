@@ -9,7 +9,9 @@
 //! ```
 //!
 //! A directory is a run's directory, `runs/<run id>`, or `baseline-raw`, or
-//! any directory above test logs. A parsed line without `unexplained=`
+//! any directory above test logs. The runner parses a test's stdout and
+//! logs it merged with stderr; the merged text parses to the same outcome
+//! (`conformance::output`, raw logs). A parsed line without `unexplained=`
 //! means none, also in a log older than the field, so the comparison is
 //! exact. The test prints how many runs it read and each run with
 //! unexplained failures.

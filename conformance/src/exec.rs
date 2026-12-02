@@ -1,26 +1,29 @@
 //! Runs one Wine process tree under a watchdog and collects its output.
 //!
 //! [`run_tree`] starts the process in a process group of its own, with
-//! stdout and stderr on the write end of one pipe, so the output of the
-//! whole tree arrives as one stream in the order it was written: the
-//! parser needs the `wt-run` marker of a key before the lines it caused.
-//! The watching loop reads the pipe itself, with `poll`, between its looks
-//! at the root process, the time since the last output and the total time,
-//! and the interrupt flag; no thread stands between the pipe and the
-//! output.
+//! stdout and stderr on two pipes. Every process of the tree inherits
+//! both, so the test's stdout holds the lines of `include/wine/test.h` of
+//! the test process and its children in the order they were written,
+//! which the output parser reads ([`Finished::stdout`]); Wine's debug
+//! channels, `compatdb:` and the Vulkan loader write to stderr, and a line
+//! a thread writes there cannot split a check line the test writes to
+//! stdout in several writes. [`Finished::output`] merges the two by lines
+//! for the raw log. The watching loop reads both pipes itself, with
+//! `poll`, between its looks at the root process, the time since the last
+//! output on either pipe and the total time, and the interrupt flag; no
+//! thread stands between the pipes and the output.
 //!
 //! Wine starts helper processes (`explorer.exe /desktop`, a wineserver)
-//! that inherit the pipe and put themselves in process groups of their
-//! own, so the end of the pipe may never come. Once the root has exited
-//! its group is killed, and then everything the root and the group wrote
-//! is in the pipe: it is read until the pipe is empty or ends, without
-//! waiting for a quiet gap. The end is then awaited for [`DRAIN_QUIET`]
-//! while members of the group die, and [`DRAIN_CAP`] bounds a holder that
-//! keeps writing. A pipe still open after that is handed to a thread that
-//! reads and discards until its end, so a helper's later writes go on
-//! succeeding as they do when a game runs, instead of failing on a closed
-//! pipe; the thread ends with the last holder, at the latest when the
-//! session ends.
+//! that inherit the pipes and put themselves in process groups of their
+//! own, so the end of a pipe may never come. Once the root has exited its
+//! group is killed, and then everything the root and the group wrote is in
+//! the pipes: they are read until both are empty or ended, without waiting
+//! for a quiet gap. Their ends are then awaited for [`DRAIN_QUIET`] while
+//! members of the group die, and [`DRAIN_CAP`] bounds a holder that keeps
+//! writing. A pipe still open after that is handed to a thread that reads
+//! and discards until its end, so a helper's later writes go on succeeding
+//! as they do when a game runs, instead of failing on a closed pipe; the
+//! thread ends with the last holder, at the latest when the session ends.
 //!
 //! [`run_step`] runs a step of the session (boot, `reg add`, `wineserver`)
 //! with its output in a log file, which no helper can hold open.
@@ -33,6 +36,9 @@
 //! - Output of a helper outside the group that keeps writing resets the
 //!   idle limit, so a hang under such a helper is caught by the total
 //!   limit only.
+//! - In [`Finished::output`], lines of stdout and stderr that were
+//!   complete in the same look at the pipes are in the order stdout,
+//!   stderr, whatever order they were written in.
 
 use std::{
     ffi::OsString,
@@ -61,11 +67,11 @@ use crate::{output::Ending, procs};
 /// How often the loops look at the root process and the flag.
 const POLL: Duration = Duration::from_millis(50);
 
-/// Once the pipe is empty after the root exited, how long its end is
-/// awaited from members of the killed group that are still dying.
+/// Once the pipes are empty after the root exited, how long their ends
+/// are awaited from members of the killed group that are still dying.
 pub const DRAIN_QUIET: Duration = Duration::from_millis(200);
 
-/// After the root exited, the pipe is read for at most this long.
+/// After the root exited, the pipes are read for at most this long.
 pub const DRAIN_CAP: Duration = Duration::from_secs(2);
 
 /// How long the samples of a stalled test may take together.
@@ -74,8 +80,11 @@ const SAMPLE_BUDGET: Duration = Duration::from_secs(60);
 /// How long `sample` watches a process.
 const SAMPLE_SECONDS: &str = "2";
 
-/// The size of one read from the pipe.
+/// The size of one read from a pipe.
 const CHUNK: usize = 1 << 16;
+
+/// The index of the stdout pipe in [`Capture::streams`].
+const STDOUT: usize = 0;
 
 /// The watchdog's limits for one process tree.
 #[derive(Clone, Copy)]
@@ -133,15 +142,19 @@ pub enum Stall {
 
 /// A process tree that ran to its end or was killed for a stall.
 pub struct Finished {
-    /// The merged stdout and stderr.
+    /// stdout and stderr merged by lines, for the raw log: each line in the
+    /// order it was complete, so a line of one never splits a line of the
+    /// other.
     pub output: Vec<u8>,
+    /// stdout alone, as the tree wrote it.
+    pub stdout: Vec<u8>,
     pub ending: Ending,
     /// The limit the tree hit, for [`Ending::Stalled`].
     pub stall: Option<Stall>,
     /// From the start to the end of the root process.
     pub elapsed: Duration,
-    /// Whether the pipe reached its end; `false` when a process outside
-    /// the group still held it after the drain.
+    /// Whether both pipes reached their end; `false` when a process
+    /// outside the group still held one after the drain.
     pub pipe_closed: bool,
     /// The samples taken before a stall's kill.
     pub samples: Vec<PathBuf>,
@@ -179,7 +192,7 @@ impl Finished {
         }
         if !self.pipe_closed {
             text.push_str(
-                "[conformance] a process outside the test's process group still held the output \
+                "[conformance] a process outside the test's process group still held an output \
                  pipe after the test ended; what it wrote later is not in this log\n",
             );
         }
@@ -192,7 +205,7 @@ impl Finished {
 pub enum Error {
     /// The program could not be started.
     Spawn(io::Error),
-    /// The root process could not be waited for, or the pipe not read; the
+    /// The root process could not be waited for, or a pipe not read; the
     /// process group was killed.
     Wait(io::Error),
     /// A step ran past its limit and was killed.
@@ -218,14 +231,169 @@ impl fmt::Display for Error {
     }
 }
 
-/// What one look at the pipe found.
+/// What one look at the pipes found.
 enum Read {
-    /// Bytes, appended to the output.
+    /// Bytes from at least one pipe, taken into the capture.
     Data,
-    /// Nothing within the wait: the pipe is empty.
+    /// Nothing within the wait: the open pipes are empty, or one of them
+    /// ended.
     Empty,
-    /// The end of the pipe: every write end is closed.
+    /// The end of both pipes: every write end of each is closed.
     End,
+}
+
+/// One pipe of [`Capture`].
+struct Stream {
+    /// The read end; `None` once the pipe ended.
+    reader: Option<PipeReader>,
+    /// What came after its last newline, not yet in [`Capture::merged`].
+    partial: Vec<u8>,
+    /// The number of the read that started `partial`.
+    since: u64,
+}
+
+/// The stdout and stderr pipes of a tree and what was read from them.
+///
+/// Each complete line of either pipe goes into `merged` once its newline
+/// arrives, so a line written in several writes stays whole even when the
+/// other pipe completed lines in between: those come before it. Lines of
+/// the two pipes that arrive in the same look keep the order stdout,
+/// stderr; within one pipe the order is the order of the writes.
+struct Capture {
+    /// stdout at [`STDOUT`], then stderr.
+    streams: [Stream; 2],
+    /// The reads so far, which number them for [`Stream::since`].
+    reads: u64,
+    merged: Vec<u8>,
+    stdout: Vec<u8>,
+}
+
+impl Capture {
+    fn new(stdout: PipeReader, stderr: PipeReader) -> Self {
+        let stream = |reader| Stream {
+            reader: Some(reader),
+            partial: Vec::new(),
+            since: 0,
+        };
+        Self {
+            streams: [stream(stdout), stream(stderr)],
+            reads: 0,
+            merged: Vec::new(),
+            stdout: Vec::new(),
+        }
+    }
+
+    /// Wait up to `wait` for an open pipe to be readable, then read once
+    /// from each that is.
+    fn read(&mut self, wait: Duration, buffer: &mut [u8]) -> io::Result<Read> {
+        let ready: Vec<usize> = {
+            let (indices, mut fds): (Vec<usize>, Vec<PollFd<'_>>) = self
+                .streams
+                .iter()
+                .enumerate()
+                .filter_map(|(index, stream)| {
+                    let reader = stream.reader.as_ref()?;
+                    Some((index, PollFd::new(reader.as_fd(), PollFlags::POLLIN)))
+                })
+                .unzip();
+            if fds.is_empty() {
+                return Ok(Read::End);
+            }
+            match poll(
+                &mut fds,
+                PollTimeout::try_from(wait).unwrap_or(PollTimeout::MAX),
+            ) {
+                Ok(0) | Err(nix::errno::Errno::EINTR) => return Ok(Read::Empty),
+                Ok(_) => {}
+                Err(e) => return Err(io::Error::from(e)),
+            }
+            indices
+                .into_iter()
+                .zip(&fds)
+                .filter(|(_, fd)| fd.revents().is_some_and(|events| !events.is_empty()))
+                .map(|(index, _)| index)
+                .collect()
+        };
+        let mut data = false;
+        for index in ready {
+            let Some(reader) = self.streams[index].reader.as_mut() else {
+                continue;
+            };
+            match reader.read(buffer) {
+                Ok(0) => self.streams[index].reader = None,
+                Ok(read) => {
+                    self.take(index, &buffer[..read]);
+                    data = true;
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(if data {
+            Read::Data
+        } else if self.is_ended() {
+            Read::End
+        } else {
+            Read::Empty
+        })
+    }
+
+    /// Whether both pipes ended.
+    fn is_ended(&self) -> bool {
+        self.streams.iter().all(|stream| stream.reader.is_none())
+    }
+
+    /// Take `bytes` read from the pipe at `index`: into `stdout` for
+    /// stdout, and the lines they complete into `merged`.
+    fn take(&mut self, index: usize, bytes: &[u8]) {
+        if index == STDOUT {
+            self.stdout.extend_from_slice(bytes);
+        }
+        let read = self.reads;
+        self.reads += 1;
+        let stream = &mut self.streams[index];
+        let lines = bytes
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(0, |at| at + 1);
+        let (complete, rest) = bytes.split_at(lines);
+        if !complete.is_empty() {
+            self.merged.append(&mut stream.partial);
+            self.merged.extend_from_slice(complete);
+        }
+        if stream.partial.is_empty() && !rest.is_empty() {
+            stream.since = read;
+        }
+        stream.partial.extend_from_slice(rest);
+    }
+
+    /// The merged lines with the unfinished lines at their end, in the
+    /// order they started, each but the last followed by a newline; stdout;
+    /// and the pipes that did not end.
+    fn finish(self) -> (Vec<u8>, Vec<u8>, Vec<PipeReader>) {
+        let Self {
+            streams,
+            mut merged,
+            stdout,
+            ..
+        } = self;
+        let mut partials: Vec<(u64, Vec<u8>)> = Vec::new();
+        let mut open = Vec::new();
+        for stream in streams {
+            if !stream.partial.is_empty() {
+                partials.push((stream.since, stream.partial));
+            }
+            open.extend(stream.reader);
+        }
+        partials.sort_by_key(|(since, _)| *since);
+        for (index, (_, partial)) in partials.iter().enumerate() {
+            if index > 0 {
+                merged.push(b'\n');
+            }
+            merged.extend_from_slice(partial);
+        }
+        (merged, stdout, open)
+    }
 }
 
 /// Run `spec` as a process tree under the watchdog `limits`.
@@ -247,17 +415,17 @@ pub fn run_tree(
     sampler: Option<&Sampler>,
     stop: &AtomicBool,
 ) -> Result<Finished, Error> {
-    let (mut reader, writer) = io::pipe().map_err(Error::Spawn)?;
-    let error_writer = writer.try_clone().map_err(Error::Spawn)?;
+    let (out_reader, out_writer) = io::pipe().map_err(Error::Spawn)?;
+    let (error_reader, error_writer) = io::pipe().map_err(Error::Spawn)?;
     let mut command = spec.command();
-    command.stdout(writer).stderr(error_writer);
+    command.stdout(out_writer).stderr(error_writer);
     let spawned = command.spawn();
-    // The command holds the write ends until it is dropped, and the pipe
+    // The command holds the write ends until it is dropped, and a pipe
     // ends only once every write end is closed.
     drop(command);
     let mut child = spawned.map_err(Error::Spawn)?;
-    let mut output = Vec::new();
-    let result = watch(&mut child, &mut reader, &mut output, limits, sampler, stop);
+    let mut capture = Capture::new(out_reader, error_reader);
+    let result = watch(&mut child, &mut capture, limits, sampler, stop);
     kill_group(&child);
     let (status, stall, elapsed, taken) = match result {
         Ok(watched) => watched,
@@ -272,12 +440,16 @@ pub fn run_tree(
         child.wait().map_err(Error::Wait)?;
         Ending::Stalled
     };
-    let closed = drain(&mut reader, &mut output);
+    let closed = drain(&mut capture);
+    let (output, stdout, open) = capture.finish();
     if !closed {
-        discard_until_end(reader);
+        for reader in open {
+            discard_until_end(reader);
+        }
     }
     Ok(Finished {
         output,
+        stdout,
         ending,
         stall,
         elapsed,
@@ -290,12 +462,11 @@ pub fn run_tree(
 /// stall, the run time and the samples.
 type Watched = (Option<ExitStatus>, Option<Stall>, Duration, Vec<PathBuf>);
 
-/// Read the pipe into `output` until the root exits or the watchdog fires,
-/// and sample a stalled tree. The caller kills the group.
+/// Read the pipes into `capture` until the root exits or the watchdog
+/// fires, and sample a stalled tree. The caller kills the group.
 fn watch(
     child: &mut Child,
-    reader: &mut PipeReader,
-    output: &mut Vec<u8>,
+    capture: &mut Capture,
     limits: &Limits,
     sampler: Option<&Sampler>,
     stop: &AtomicBool,
@@ -303,6 +474,7 @@ fn watch(
     let start = Instant::now();
     let mut last_output = start;
     let mut ended = false;
+    let mut buffer = vec![0u8; CHUNK];
     let (status, stall) = loop {
         if stop.load(Ordering::SeqCst) {
             return Err(Error::Interrupted);
@@ -321,7 +493,7 @@ fn watch(
             thread::sleep(POLL);
             continue;
         }
-        match read_pipe(reader, POLL, output).map_err(Error::Wait)? {
+        match capture.read(POLL, &mut buffer).map_err(Error::Wait)? {
             Read::Data => last_output = Instant::now(),
             Read::Empty => {}
             Read::End => ended = true,
@@ -338,56 +510,26 @@ fn watch(
     Ok((status, stall, elapsed, taken))
 }
 
-/// Wait up to `wait` for the pipe to be readable, then read once.
-fn read_pipe(reader: &mut PipeReader, wait: Duration, output: &mut Vec<u8>) -> io::Result<Read> {
-    let ready = {
-        let mut fds = [PollFd::new(reader.as_fd(), PollFlags::POLLIN)];
-        poll(
-            &mut fds,
-            PollTimeout::try_from(wait).unwrap_or(PollTimeout::MAX),
-        )
-    };
-    match ready {
-        Ok(0) | Err(nix::errno::Errno::EINTR) => return Ok(Read::Empty),
-        Ok(_) => {}
-        Err(e) => return Err(io::Error::from(e)),
-    }
-    let mut buffer = vec![0u8; CHUNK];
-    match reader.read(&mut buffer) {
-        Ok(0) => Ok(Read::End),
-        Ok(read) => {
-            output.extend_from_slice(&buffer[..read]);
-            Ok(Read::Data)
-        }
-        Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(Read::Empty),
-        Err(e) => Err(e),
-    }
-}
-
-/// Read what is left in the pipe after the root exited and its group was
-/// killed. Whether the pipe ended.
+/// Read what is left in the pipes after the root exited and its group was
+/// killed. Whether both pipes ended.
 ///
-/// Everything the root and its group wrote is in the pipe by then, so it
-/// is read without waiting until the pipe is empty or ends. Then the end
-/// is awaited for [`DRAIN_QUIET`] after the last byte, for members of the
-/// group that are still dying; [`DRAIN_CAP`] bounds both for a holder that
-/// keeps writing.
-fn drain(reader: &mut PipeReader, output: &mut Vec<u8>) -> bool {
-    drain_within(reader, output, DRAIN_QUIET, DRAIN_CAP)
+/// Everything the root and its group wrote is in the pipes by then, so
+/// they are read without waiting until both are empty or ended. Then their
+/// ends are awaited for [`DRAIN_QUIET`] after the last byte, for members of
+/// the group that are still dying; [`DRAIN_CAP`] bounds both for a holder
+/// that keeps writing.
+fn drain(capture: &mut Capture) -> bool {
+    drain_within(capture, DRAIN_QUIET, DRAIN_CAP)
 }
 
 /// [`drain`] with `quiet` for [`DRAIN_QUIET`] and `cap` for [`DRAIN_CAP`],
 /// so a test can make the limit it does not test long enough that a slow
 /// thread of the test cannot reach it.
-fn drain_within(
-    reader: &mut PipeReader,
-    output: &mut Vec<u8>,
-    quiet: Duration,
-    cap: Duration,
-) -> bool {
+fn drain_within(capture: &mut Capture, quiet: Duration, cap: Duration) -> bool {
     let cap = Instant::now() + cap;
+    let mut buffer = vec![0u8; CHUNK];
     loop {
-        match read_pipe(reader, Duration::ZERO, output) {
+        match capture.read(Duration::ZERO, &mut buffer) {
             Ok(Read::Data) if Instant::now() < cap => {}
             Ok(Read::Data) => return false,
             Ok(Read::Empty) => break,
@@ -404,7 +546,7 @@ fn drain_within(
         }
         // `poll` takes whole milliseconds, so an empty look can come back
         // before `wait` passed; the next turn checks the time again.
-        match read_pipe(reader, wait, output) {
+        match capture.read(wait, &mut buffer) {
             Ok(Read::Data) => last = Instant::now(),
             Ok(Read::Empty) => {}
             Ok(Read::End) | Err(_) => return true,

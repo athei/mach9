@@ -998,7 +998,8 @@ impl Runner<'_> {
         let text = String::from_utf8_lossy(&finished.output);
         check_expect(&plan.exe.expect, &text, &format!("{exe}_test.exe"))
             .map_err(|e| Failure::Setup(format!("{label}: {e}; {see}")))?;
-        let listing = output::parse_listing(&text, unit).map_err(|e| {
+        let stdout = String::from_utf8_lossy(&finished.stdout);
+        let listing = output::parse_listing(&stdout, unit).map_err(|e| {
             let mut message = format!("{label}: the listing has no keys ({:?})", e.problem);
             for line in e.skips.iter().chain(&e.failures) {
                 let _ = write!(message, "\n  {line}");
@@ -1059,7 +1060,8 @@ impl Runner<'_> {
                     ))
                 })?;
             }
-            let run = output::parse_run(&text, unit, key, finished.ending);
+            let stdout = String::from_utf8_lossy(&finished.stdout);
+            let run = output::parse_run(&stdout, unit, key, finished.ending);
             append_log(
                 &log,
                 &format!(

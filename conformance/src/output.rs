@@ -1,10 +1,12 @@
 //! Reads the output of a Wine test's process tree: the run of one key
 //! ([`parse_run`]) or the listing of a unit's keys ([`parse_listing`]).
 //!
-//! The input is stdout and stderr merged, from the test process and every
-//! child it starts, with the lines of other processes (wineserver,
-//! `compatdb:`, `fixme:` and `err:`) in between. Every format below is the
-//! one `include/wine/test.h` of the Wine fork prints:
+//! The input is the stdout of the test process and every child it starts,
+//! which inherit it ([`crate::exec`]). `test.h` prints every line read
+//! here to stdout, through the CRT; Wine's debug channels (`err:`,
+//! `trace:seh`), `compatdb:` and the Vulkan loader write to stderr, which
+//! is not part of the input. Every format below is the one
+//! `include/wine/test.h` of the Wine fork prints:
 //!
 //! - A check prints `<file>:<line>:<elapsed> <type><contexts><message>`
 //!   (`winetest_print_location`, `winetest_print_context`). `<file>` is the
@@ -24,11 +26,22 @@
 //!
 //! A line may end in `\r\n`, since the tests write through the CRT in text
 //! mode, and may start with the escape codes of `WINETEST_COLOR`; both are
-//! dropped. A check message without its own newline runs into the next line
-//! and hides it, and a line of another process can split a check line; the
-//! parser counts neither line, but the root's summary still counts such a
+//! dropped. `test.h` prints a check line in several writes to an
+//! unbuffered stdout, under a print lock that the test processes share, so
+//! threads and processes of `test.h` do not split each other's lines. A
+//! check message without its own newline still runs into the next line and
+//! hides it, and a writer to stdout outside that lock (the validation
+//! layers, a test's own `printf`) can still split a check line; the parser
+//! counts neither line, but the root's summary still counts such a
 //! failure, which [`parse_run`] keeps as [`Outcome::unexplained`] and turns
 //! into [`Status::Fail`].
+//!
+//! A raw log holds stdout and stderr merged by lines
+//! ([`crate::exec::Finished::output`]), so no stderr line splits a stdout
+//! line, and no stderr line is one the parser counts: parsing the log
+//! gives the outcome of the test's stdout. A log of a runner that read
+//! both on one pipe holds them merged as the bytes arrived, which its
+//! runner parsed as it is.
 
 use std::collections::BTreeSet;
 
@@ -126,8 +139,8 @@ pub struct ListingError {
 /// Read the output of the run of `key` of `unit`, whose root process ended
 /// as `ending`.
 ///
-/// `output` is the one stream of stdout and stderr of the whole process
-/// tree, merged in the order the bytes arrived, decoded lossily as UTF-8.
+/// `output` is the stdout of the whole process tree, decoded lossily as
+/// UTF-8.
 /// The results are only valid when the test ran with `WINETEST_DEBUG`
 /// unset or not `0` (at 0 `run_test` prints no summary at all), and with
 /// `WINETEST_REPORT_FLAKY` and `WINETEST_PLATFORM` unset (the first adds
@@ -260,7 +273,7 @@ pub fn parse_run(output: &str, unit: &str, key: &Key, ending: Ending) -> Run {
 
 /// Read the output of the listing of `unit`, a run with `WT_LIST` set.
 ///
-/// `output` is lossily decoded text of one merged stream, as for
+/// `output` is the lossily decoded stdout of the tree, as for
 /// [`parse_run`], under the same environment contract.
 ///
 /// The listing process is the one of the last summary line of the unit, as

@@ -26,7 +26,17 @@ case "$WT_ONLY" in
         ;;
     test_fail)
         echo "0024:wt-run:test_fail"
-        echo "stub.c:12: Test failed: expected 1, got 2" >&2
+        echo "stub.c:12: Test failed: expected 1, got 2"
+        summary 3 1
+        exit 1
+        ;;
+    test_split)
+        # test.h prints a check line in several writes; a line another
+        # thread writes to stderr in between does not split it.
+        echo "0024:wt-run:test_split"
+        printf 'stub.c:15: '
+        echo "0024:trace:seh:RtlGetExtendedContextLength a line of another thread" >&2
+        printf 'Test failed: expected 1, got 2\n'
         summary 3 1
         exit 1
         ;;
@@ -44,6 +54,21 @@ case "$WT_ONLY" in
             echo "stub.c:13: still busy"
             sleep 0.2
         done
+        ;;
+    test_chatty_stderr)
+        echo "0024:wt-run:test_chatty_stderr"
+        while :; do
+            echo "0024:err:stub:busy still busy on stderr" >&2
+            sleep 0.2
+        done
+        ;;
+    test_stdout_closed)
+        # Output on stderr only, then silence with stdout closed: a closed
+        # stdout is no output.
+        echo "0024:wt-run:test_stdout_closed"
+        exec >&-
+        echo "0024:err:stub:closed stdout is closed" >&2
+        exec sleep 30
         ;;
     test_child)
         # A child in the test's process group keeps the pipe open; the

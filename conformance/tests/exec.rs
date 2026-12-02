@@ -79,13 +79,19 @@ fn run_with(
     exec::run_tree(&spec, &LIMITS, sampler, stop)
 }
 
+/// The merged stdout and stderr, as the raw log holds them.
 fn text(finished: &Finished) -> String {
     String::from_utf8_lossy(&finished.output).into_owned()
 }
 
+/// stdout alone, which the runner parses.
+fn stdout(finished: &Finished) -> String {
+    String::from_utf8_lossy(&finished.stdout).into_owned()
+}
+
 fn status(finished: &Finished, key: &str) -> Status {
     let key = Key::Function(key.to_owned());
-    parse_run(&text(finished), "d3d12", &key, finished.ending)
+    parse_run(&stdout(finished), "d3d12", &key, finished.ending)
         .outcome
         .status
 }
@@ -94,21 +100,26 @@ fn status(finished: &Finished, key: &str) -> Status {
 fn a_listing_gives_its_keys() {
     let finished = run_stub("WT_LIST", "1", None);
     assert_eq!(finished.ending, Ending::Exited(0));
-    let listing = parse_listing(&text(&finished), "d3d12").unwrap();
+    let listing = parse_listing(&stdout(&finished), "d3d12").unwrap();
     assert_eq!(listing.keys, ["test_pass", "test_fail"]);
     assert!(finished.pipe_closed);
 }
 
-/// stdout and stderr arrive in one stream in the order they were written.
+/// stdout holds only what the tree wrote to stdout; the merged output
+/// holds the lines of both, each whole.
 #[test]
-fn a_passing_run_merges_stdout_and_stderr_in_order() {
+fn a_passing_run_keeps_stdout_apart_and_merges_both() {
     let finished = run_stub("WT_ONLY", "test_pass", None);
     assert_eq!(finished.ending, Ending::Exited(0));
     assert_eq!(status(&finished, "test_pass"), Status::Ok);
+    let out = stdout(&finished);
+    assert!(out.starts_with("0024:wt-run:test_pass\n"), "{out}");
+    assert!(out.contains("stub.c:11: a trace on stdout\n"), "{out}");
+    assert!(!out.contains("on stderr"), "{out}");
     let output = text(&finished);
-    let stderr = output.find("on stderr").unwrap();
-    let stdout = output.find("on stdout").unwrap();
-    assert!(stderr < stdout, "{output}");
+    let lines: Vec<&str> = output.lines().collect();
+    assert!(lines.contains(&"stub.c:10: a trace on stderr"), "{output}");
+    assert!(lines.contains(&"stub.c:11: a trace on stdout"), "{output}");
     assert!(output.starts_with("0024:wt-run:test_pass\n"), "{output}");
     assert!(
         finished
@@ -124,12 +135,39 @@ fn a_failing_run_passes_its_exit_code_through() {
     assert_eq!(status(&finished, "test_fail"), Status::Fail);
 }
 
+/// A line on stderr written between the writes of a check line on stdout
+/// leaves the check line whole: the failure counts as a failure line, not
+/// as an unexplained one, from stdout and from the merged raw log alike.
+#[test]
+fn a_stderr_line_does_not_split_a_check_line() {
+    let finished = run_stub("WT_ONLY", "test_split", None);
+    assert_eq!(finished.ending, Ending::Exited(1));
+    let key = Key::Function(String::from("test_split"));
+    let run = parse_run(&stdout(&finished), "d3d12", &key, finished.ending);
+    assert_eq!(run.outcome.status, Status::Fail);
+    assert_eq!(run.outcome.failed, 1);
+    assert_eq!(run.outcome.unexplained, 0);
+    assert_eq!(run.crash, None);
+    let output = text(&finished);
+    let lines: Vec<&str> = output.lines().collect();
+    assert!(
+        lines.contains(&"stub.c:15: Test failed: expected 1, got 2"),
+        "{output}"
+    );
+    assert!(
+        lines.contains(&"0024:trace:seh:RtlGetExtendedContextLength a line of another thread"),
+        "{output}"
+    );
+    let replayed = parse_run(&output, "d3d12", &key, finished.ending);
+    assert_eq!(replayed.outcome.to_string(), run.outcome.to_string());
+}
+
 #[test]
 fn a_run_without_summary_is_a_crash() {
     let finished = run_stub("WT_ONLY", "test_crash", None);
     assert_eq!(finished.ending, Ending::Exited(5));
     let key = Key::Function(String::from("test_crash"));
-    let run = parse_run(&text(&finished), "d3d12", &key, finished.ending);
+    let run = parse_run(&stdout(&finished), "d3d12", &key, finished.ending);
     assert_eq!(run.outcome.status, Status::Crash);
     assert_eq!(run.crash, Some(Crash::NoSummary));
 }
@@ -214,6 +252,35 @@ fn a_run_past_the_total_limit_is_a_stall() {
     assert!(fs::read_dir(&dir).unwrap().next().is_none());
 }
 
+/// Output on stderr alone counts as output: it keeps the idle limit off,
+/// and the total limit ends the run.
+#[test]
+fn stderr_alone_keeps_a_run_from_the_idle_limit() {
+    let finished = run_stub("WT_ONLY", "test_chatty_stderr", None);
+    assert_eq!(finished.ending, Ending::Stalled);
+    assert_eq!(finished.stall, Some(Stall::Total));
+    assert!(finished.elapsed >= LIMITS.total);
+    assert!(text(&finished).contains("still busy on stderr"));
+    assert_eq!(stdout(&finished), "0024:wt-run:test_chatty_stderr\n");
+}
+
+/// A stdout the tree closed is no output: silence on the other pipe is
+/// still a stall at the idle limit.
+#[test]
+fn a_closed_stdout_does_not_keep_a_silent_run_from_the_idle_limit() {
+    let start = Instant::now();
+    let finished = run_stub("WT_ONLY", "test_stdout_closed", None);
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        start.elapsed()
+    );
+    assert_eq!(finished.ending, Ending::Stalled);
+    assert_eq!(finished.stall, Some(Stall::Idle));
+    assert!(finished.elapsed < LIMITS.total, "{:?}", finished.elapsed);
+    assert!(text(&finished).contains("stdout is closed"));
+}
+
 /// A child left in the test's process group is killed with it, so the pipe
 /// ends at once.
 #[test]
@@ -281,7 +348,7 @@ fn a_holder_outside_the_group_is_drained_for_a_bounded_time() {
     assert!(
         finished
             .trailer(&LIMITS)
-            .contains("still held the output pipe")
+            .contains("still held an output pipe")
     );
 }
 

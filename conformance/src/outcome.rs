@@ -159,7 +159,8 @@ pub struct Outcome {
     /// The failures the root's summary counts beyond the `Test failed:`,
     /// `Test succeeded inside todo block:` and child crash lines: failures
     /// whose line was lost, glued to a check message without its own
-    /// newline or printed by a child whose output did not reach the pipe.
+    /// newline, split by a write to stdout outside `test.h`'s print lock,
+    /// or printed by a child whose output did not reach the pipe.
     pub unexplained: u32,
 }
 

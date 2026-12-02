@@ -9,8 +9,8 @@
 //!   Pass (Rendering succeeded)
 //! ```
 //!
-//! Its stdout and stderr arrive on one pipe, so the driver's and the
-//! loader's lines can come between the two; a line counts as the result
+//! The input is its stdout and stderr merged by lines, so the driver's and
+//! the loader's lines can come between the two; a line counts as the result
 //! only when it starts with two spaces and a result name deqp knows,
 //! followed by ` (`.
 

@@ -348,10 +348,14 @@ cargo run -p conformance -- record d3d11     # write the baselines again
   `COMPONENTS`, whose differences a run reports without failing. The
   format is in [`baseline.rs`](../conformance/src/baseline.rs).
 - A key's line holds its status and the counts of its failure, todo
-  success and skip lines. `unexplained=<n>` follows only on a key whose
-  summary counts failures that no failure line shows: a check message
-  without its own newline hides the next line, and a child's lines can
-  miss the pipe. More of them is a regression, as more failures are.
+  success and skip lines, read from the test's stdout alone; Wine's debug
+  channels and `compatdb:` write to stderr, and the raw log holds both
+  merged by lines. `unexplained=<n>` follows only on a key whose summary
+  counts failures that no failure line shows: a check message without its
+  own newline hides the next line, a write to stdout outside `test.h`'s
+  print lock (the validation layers) can split a check line, and a child's
+  lines can miss the pipe. More of them is a regression, as more failures
+  are.
 - People keep [`triage.txt`](../conformance/baselines/triage.txt) in the
   same directory: per test an issue and whether it is flaky.
 - The state directory, `build/conformance` in the
