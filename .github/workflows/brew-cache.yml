@@ -29,7 +29,8 @@ defaults:
 
 jobs:
   brew:
-    runs-on: macos-26
+    # The image release.yml builds on: the cache keys name it (ImageOS).
+    runs-on: xcode-27
     timeout-minutes: 60
     # Not actions: this job runs Homebrew's code, so the prune job below
     # deletes caches.
