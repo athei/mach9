@@ -15,6 +15,9 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # GIT_SOURCES and published_repo, for the source notice Step 4c writes.
 # shellcheck source=lib/sources.sh
 . "$SCRIPT_DIR/lib/sources.sh"
+# loader_bundle_id, the loader's identifier from LOADER_PROFILE.
+# shellcheck source=lib/loader.sh
+. "$SCRIPT_DIR/lib/loader.sh"
 path_setting CACHE_DIR "$ROOT/cache"
 path_setting MINGW_DIR /opt/llvm-mingw
 
@@ -3372,35 +3375,43 @@ gl_probe() {
 # check_exec_path_runs <env-command>...: run cmd.exe through bin/wine in the
 # booted throwaway prefix under the host program smoke/exepath.c, which
 # prints the executable path the kernel holds for the process, and exit with
-# the log unless the process ended up running from wine.app/Contents/MacOS
-# and that wine.app's identifier is LOADER_BUNDLE_ID. macOS takes the
-# process's bundle from that path, unresolved: one started through the
-# bin/wine symlink that stays there has no bundle, and Metal then opens the
-# per-user compiler cache that every command-line tool shares. The loader's
-# exec with 4K pages goes to its resolved path.
+# the log unless the process kept the bin/wine path and the executable there
+# embeds wine.app's Info.plist. macOS takes the process's bundle from that
+# path, unresolved: a process an app execs through its copy of bin/wine that
+# moved into wine.app would leave the app's launch record for wine.app's and
+# get a Dock tile of its own. Outside a bundle the process takes the
+# Info.plist embedded in the loader, so it has the identity and Metal
+# compiler cache of the processes that run from wine.app.
 check_exec_path_runs() {
-    local log="$TMP_DIR/exepath.log" want path id
-    want="$(cd "$WINE_DIR/lib/wine/$UNIX_DIR/wine.app/Contents/MacOS" && pwd -P)/wine"
+    local log="$TMP_DIR/exepath.log" want="$WINE_DIR/bin/wine" path
     xcrun clang -O2 -o "$TMP_DIR/exepath" "$REPO_DIR/smoke/exepath.c"
     time_mark "smoke: exec path"
     echo "  Checking the path a process started through bin/wine runs from..."
-    run_limited 120 "$log" "$@" "$TMP_DIR/exepath" "$WINE_DIR/bin/wine" cmd /c exit
+    run_limited 120 "$log" "$@" "$TMP_DIR/exepath" "$want" cmd /c exit
     smoke_check "cmd.exe under exepath" 120 "$log"
     path=$(sed -n 's/^exec path: //p' "$log" | tail -n 1)
-    if [ "$path" != "$want" ]; then
-        echo "Error: a process started through bin/wine runs from '$path', not $want"
+    case "$path" in
+        "$want") ;;
+        */wine.app/*)
+            echo "Error: a process started through bin/wine runs from wine.app ('$path'),"
+            echo "not from $want: the loader's exec with 4K pages went to its resolved path"
+            cat "$log"
+            smoke_stop
+            exit 1
+            ;;
+        *)
+            echo "Error: a process started through bin/wine runs from '$path', not $want"
+            cat "$log"
+            smoke_stop
+            exit 1
+            ;;
+    esac
+    if ! check_embedded_info_plist "$path" "$WINE_DIR/lib/wine/$UNIX_DIR/wine.app/Contents/Info.plist"; then
         cat "$log"
         smoke_stop
         exit 1
     fi
-    id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${path%/MacOS/wine}/Info.plist" 2>&1)
-    if [ "$id" != "$LOADER_BUNDLE_ID" ]; then
-        echo "Error: the wine.app a process started through bin/wine runs from has the"
-        echo "identifier '$id', not $LOADER_BUNDLE_ID"
-        smoke_stop
-        exit 1
-    fi
-    echo "    $path ($id)"
+    echo "    $path"
 }
 
 # smoke_check <what> <seconds> <log>: after run_limited, exit with the log
@@ -4078,11 +4089,61 @@ check_test_components() {
 # entitlement is restricted: it is only honoured with a provisioning profile
 # that grants it, embedded in an app bundle, and a signature by a
 # certificate of the same team. So the loader is lib/wine/<unix>/wine.app,
-# which Wine's make install builds, ntdll starts every Wine process through
-# it, and the entry points outside Wine reach it through symlinks.
+# which Wine's make install builds, the Wine processes ntdll starts run
+# from it, and the entry points outside Wine reach it through symlinks.
 # Everything about the signature comes from the
 # profile in LOADER_PROFILE: the entitlements, the bundle identifier and the
 # team whose certificate signs.
+
+# check_embedded_info_plist <loader> <Info.plist>: print an error and return
+# 1 unless the Info.plist the loader binary embeds is <Info.plist>, compared
+# as XML so that a binary or reformatted file passes. A process that runs the
+# loader outside wine.app takes the embedded one, so a difference gives it
+# another identity or Metal compiler cache than wine.app's processes.
+check_embedded_info_plist() {
+    local plist="$TMP_DIR/loader-embedded.plist"
+    if [ ! -f "$1" ]; then
+        echo "Error: no loader binary at $1 (run build-wine.sh)"
+        return 1
+    fi
+    rm -f "$plist"
+    if ! xcrun segedit "$1" -extract __TEXT __info_plist "$plist" >/dev/null 2>&1; then
+        echo "Error: the loader at $1 embeds no Info.plist (build-wine.sh builds one that"
+        echo "does from Wine's arm64-patched branch at wine-11.23 or later with the"
+        echo "LOADER_INFO_PLIST configure variable)"
+        return 1
+    fi
+    if ! diff <(plutil -convert xml1 -o - "$plist") <(plutil -convert xml1 -o - "$2") \
+            > "$TMP_DIR/loader-plist.diff" 2>&1; then
+        echo "Error: the Info.plist the loader at $1 embeds is not $2 (< embedded, > file):"
+        cat "$TMP_DIR/loader-plist.diff"
+        return 1
+    fi
+}
+
+# check_build_loader: exit unless the build's loader embeds its wine.app's
+# Info.plist and that names LOADER_BUNDLE_ID and the version of WINE_SRC, so
+# a build made for another profile, with Wine's own Info.plist or before the
+# source moved stops here, before anything is deleted.
+check_build_loader() {
+    local app="$BUILD_DIR/loader/wine.app" id want got
+    check_embedded_info_plist "$app/Contents/MacOS/wine" "$app/Contents/Info.plist" || exit 1
+    id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist" 2>/dev/null)
+    if [ "$id" != "$LOADER_BUNDLE_ID" ]; then
+        echo "Error: the loader in $BUILD_DIR has the bundle identifier '$id', not"
+        echo "$LOADER_BUNDLE_ID, which the provisioning profile grants (run build-wine.sh)"
+        exit 1
+    fi
+    # Step 1's make install writes the current version into version.c, but
+    # only build-wine.sh writes the Info.plist.
+    want=$(loader_short_version "$(wine_src_version)")
+    got=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null)
+    if [ "$got" != "$want" ]; then
+        echo "Error: the loader in $BUILD_DIR has the version '$got' in its Info.plist, but"
+        echo "$WINE_SRC is at $want (run build-wine.sh)"
+        exit 1
+    fi
+}
 
 # loader_preflight: read LOADER_PROFILE and find the signing identity, or
 # exit. Sets LOADER_PLIST (the decoded profile), LOADER_TEAM,
@@ -4090,7 +4151,7 @@ check_test_components() {
 # LOADER_IDENTITY_NAME. Runs before anything is deleted, so a bad profile
 # costs nothing.
 loader_preflight() {
-    local expires now appid certs cert i id
+    local expires now certs cert i id
     if [ ! -f "$LOADER_PROFILE" ]; then
         echo "Error: no provisioning profile at $LOADER_PROFILE"
         exit 1
@@ -4116,20 +4177,12 @@ loader_preflight() {
         echo "com.apple.developer.cross-architecture-support"
         exit 1
     fi
-    LOADER_TEAM=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$LOADER_PLIST" 2>/dev/null) || {
-        echo "Error: the provisioning profile names no TeamIdentifier"
+    LOADER_BUNDLE_ID=$(loader_bundle_id "$LOADER_PROFILE" 2>&1) || {
+        echo "$LOADER_BUNDLE_ID"
         exit 1
     }
-    appid=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.application-identifier' \
-            "$LOADER_PLIST" 2>/dev/null) || {
-        echo "Error: the provisioning profile grants no com.apple.application-identifier"
-        exit 1
-    }
-    LOADER_BUNDLE_ID=${appid#"$LOADER_TEAM".}
-    if [ -z "$LOADER_TEAM" ] || [ "$LOADER_BUNDLE_ID" = "$appid" ]; then
-        echo "Error: the application identifier $appid does not start with the team $LOADER_TEAM"
-        exit 1
-    fi
+    LOADER_TEAM=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$LOADER_PLIST")
+    check_build_loader
     # The identity is picked by SHA-1 rather than by name, since several
     # certificates can share a name: the first valid one of the profile's
     # team that is also one of the certificates the profile lists, since
@@ -4194,104 +4247,29 @@ com.apple.security.cs.disable-executable-page-protection
 com.apple.security.cs.disable-library-validation
 com.apple.security.device.audio-input"
 
-# loader_short_version <wine version>: print wine.app's
-# CFBundleShortVersionString for a `wine --version` string: the string
-# without its "wine-", such as 11.21-56-g<commit> (56 commits on top of
-# wine-11.21), or nothing for an empty one. macOS shows it with the
-# CFBundleVersion, in a crash report for example. Sparkle reads neither key
-# of wine.app, only Mach9.app's, and macOS keeps the loader's privacy grants
-# (the microphone) by its identifier and signature, so a new version with
-# every build changes no update and no grant.
-loader_short_version() {
-    if [ -n "$1" ]; then
-        echo "${1#wine-}"
-    fi
-}
-
-# loader_bundle_version <wine version>: print wine.app's CFBundleVersion for
-# a `wine --version` string: its first three fields that are whole numbers,
-# split at . and -, joined by dots, since a CFBundleVersion is one to three
-# such numbers. 11.21-56-g<commit> gives 11.21.56, a release 11.21, and a
-# release candidate 11.0-rc2 gives 11.0. Nothing when there is none.
-loader_bundle_version() {
-    echo "$1" | tr '.-' '\n' | grep -xE '[0-9]+' | head -n 3 | paste -sd . -
-}
-
 # package_loader: make the wine.app `make install` left in lib/wine/<unix>
 # Mach9's loader app and sign it:
 #   lib/wine/<unix>/wine.app/Contents/{MacOS/wine, Info.plist, PkgInfo, embedded.provisionprofile}
 #   lib/wine/<unix>/wine -> wine.app/Contents/MacOS/wine
 #   bin/wine -> ../lib/wine/<unix>/wine.app/Contents/MacOS/wine
-# make install leaves Wine's Info.plist, a PkgInfo and the loader, which the
-# build signed ad hoc (build-wine.sh configures no identity and no profile).
-# ntdll starts Wine processes through wine.app/Contents/MacOS/wine itself;
-# the link next to it is for whatever starts the loader by its old path, and
-# bin/wine, which make install fills with Wine's launcher program, becomes a
-# link to the loader. Info.plist is replaced and the profile copied in. The
-# app is signed as a whole, without --deep (nothing inside it is code but the
-# loader), with the hardened runtime and, unless LOADER_TIMESTAMP=0, a secure
-# timestamp from Apple's server, which replaces the ad hoc signature. The
-# version keys name the Wine of the build tree (loader_short_version); the
-# loader cannot be asked, since it refuses to run before it is signed with
-# the profile, and check_loader_app compares them with what the signed
-# loader prints.
+# make install leaves Mach9's Info.plist (write_loader_info_plist in
+# lib/loader.sh), which the loader also embeds, a PkgInfo and the loader,
+# which the build signed ad hoc (build-wine.sh configures no identity and no
+# profile). ntdll starts Wine processes through wine.app/Contents/MacOS/wine
+# itself; the link next to it is for whatever starts the loader by its old
+# path, and bin/wine, which make install fills with Wine's launcher program,
+# becomes a link to the loader. The profile is copied in. The app is signed
+# as a whole, without --deep (nothing inside it is code but the loader), with
+# the hardened runtime and, unless LOADER_TIMESTAMP=0, a secure timestamp
+# from Apple's server, which replaces the ad hoc signature.
 package_loader() {
-    local app="$unixdir/wine.app" ents="$TMP_DIR/loader-entitlements.plist" wine_version key
-    local short_version bundle_version
+    local app="$unixdir/wine.app" ents="$TMP_DIR/loader-entitlements.plist" key
     if [ ! -f "$app/Contents/MacOS/wine" ] || [ -L "$app/Contents/MacOS/wine" ]; then
         echo "Error: no loader binary at $UNIX_DIR/wine.app/Contents/MacOS/wine (make install"
         echo "builds it from Wine's arm64-patched branch at wine-11.23 or later)"
         exit 1
     fi
-    wine_version=$(wine_build_version "$BUILD_DIR")
-    short_version=$(loader_short_version "$wine_version")
-    bundle_version=$(loader_bundle_version "$wine_version")
-    if [ -z "$short_version" ] || [ -z "$bundle_version" ]; then
-        echo "Error: $BUILD_DIR/dlls/ntdll/unix/version.c gives no Wine version for wine.app's"
-        echo "Info.plist (wine_build is '$wine_version'; run build-wine.sh)"
-        exit 1
-    fi
     cp "$LOADER_PROFILE" "$app/Contents/embedded.provisionprofile"
-    # Named Mach9, the launcher that runs this Wine: macOS shows the running
-    # executable's bundle in the app menu, and a game process runs wine.app's
-    # executable. The category and the Game Mode keys match Mach9's own
-    # Info.plist, so a game the launcher starts gets Game Mode.
-    cat > "$app/Contents/Info.plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleExecutable</key>
-    <string>wine</string>
-    <key>CFBundleIdentifier</key>
-    <string>$LOADER_BUNDLE_ID</string>
-    <key>CFBundleName</key>
-    <string>Mach9</string>
-    <key>CFBundleDisplayName</key>
-    <string>Mach9</string>
-    <key>LSApplicationCategoryType</key>
-    <string>public.app-category.games</string>
-    <key>LSSupportsGameMode</key>
-    <true/>
-    <key>GCSupportsGameMode</key>
-    <true/>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-    <key>CFBundleShortVersionString</key>
-    <string>$short_version</string>
-    <key>CFBundleVersion</key>
-    <string>$bundle_version</string>
-    <key>LSMinimumSystemVersion</key>
-    <string>$MACOS_FLOOR</string>
-    <key>NSPrincipalClass</key>
-    <string>WineApplication</string>
-    <key>LSUIElement</key>
-    <true/>
-    <key>NSMicrophoneUsageDescription</key>
-    <string>A Windows program running in Wine wants to record audio from the microphone.</string>
-</dict>
-</plist>
-EOF
     rm -f "$unixdir/wine"
     ln -s wine.app/Contents/MacOS/wine "$unixdir/wine"
     rm -f "$WINE_DIR/bin/wine"
@@ -4344,6 +4322,7 @@ check_loader_app() {
         cat "$TMP_DIR/codesign.log"
         exit 1
     fi
+    check_embedded_info_plist "$app/Contents/MacOS/wine" "$app/Contents/Info.plist" || exit 1
     info=$(codesign -dvv "$app" 2>&1)
     if ! grep -qxF "Authority=$LOADER_IDENTITY_NAME" <<< "$info" \
         || ! grep -qxF "TeamIdentifier=$LOADER_TEAM" <<< "$info"; then
@@ -4420,9 +4399,9 @@ check_loader_app() {
         exit 1
     fi
     echo "  wine.app's loader has the __PAGEZERO $pagezero and needs macOS $MACOS_FLOOR."
-    # The Mach9 keys package_loader writes; the signature binds Info.plist,
-    # which the strict verification above checks.
-    for pair in CFBundleName=Mach9 CFBundleDisplayName=Mach9 \
+    # The identifier and the Mach9 keys write_loader_info_plist writes; the
+    # signature binds Info.plist, which the strict verification above checks.
+    for pair in "CFBundleIdentifier=$LOADER_BUNDLE_ID" CFBundleName=Mach9 CFBundleDisplayName=Mach9 \
                 LSApplicationCategoryType=public.app-category.games \
                 LSSupportsGameMode=true GCSupportsGameMode=true; do
         if [ "$(/usr/libexec/PlistBuddy -c "Print :${pair%%=*}" "$app/Contents/Info.plist" 2>/dev/null)" \
@@ -4431,9 +4410,9 @@ check_loader_app() {
             exit 1
         fi
     done
-    echo "  wine.app is named Mach9 and supports Game Mode."
-    # The version keys package_loader took from the build tree, against what
-    # the signed loader prints.
+    echo "  wine.app is $LOADER_BUNDLE_ID, named Mach9 and supports Game Mode."
+    # The version keys write_loader_info_plist took from the Wine source,
+    # against what the signed loader prints.
     if ! version=$("$bundle/bin/wine" --version) || [ -z "$version" ]; then
         echo "Error: $bundle/bin/wine --version failed"
         exit 1

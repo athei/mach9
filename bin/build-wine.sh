@@ -20,6 +20,8 @@ done
 . "$SCRIPT_DIR/lib/profile.sh"
 # shellcheck source=lib/wine-tests.sh
 . "$SCRIPT_DIR/lib/wine-tests.sh"
+# shellcheck source=lib/loader.sh
+. "$SCRIPT_DIR/lib/loader.sh"
 path_setting MINGW_DIR /opt/llvm-mingw
 
 if [ ! -f "$WINE_SRC/configure" ]; then
@@ -204,15 +206,28 @@ CONFIGURE_ALLOWLIST=(
 # CODESIGN_IDENTITY, copying PROVISIONING_PROFILE into it. The bundle step
 # signs wine.app with the identity and profile of the bundle (package_loader
 # in bundle-wine.sh), so the build signs ad hoc and embeds no profile, also
-# when the environment names one: configure takes both from it.
+# when the environment names one: configure takes both from it. wine.app's
+# Info.plist is Mach9's, which LOADER_INFO_PLIST names (write_loader_info_plist
+# in lib/loader.sh); make also embeds it in the loader, and links the loader
+# again when the file changes. A tree configured with another file is
+# configured again. A Wine source whose configure predates LOADER_INFO_PLIST
+# never writes it to the Makefile, so the comparison would configure such a
+# tree on every run.
+LOADER_INFO_PLIST="$BUILD_DIR/loader-info.plist"
+write_loader_info_plist "$LOADER_INFO_PLIST"
 cd "$BUILD_DIR"
-if [ "$CLEAN" -eq 1 ] || [ ! -f "$BUILD_DIR/Makefile" ]; then
+if [ "$CLEAN" -eq 1 ] || [ ! -f "$BUILD_DIR/Makefile" ] \
+    || { grep -q LOADER_INFO_PLIST "$WINE_SRC/configure" \
+         && [ "$(sed -n 's/^LOADER_INFO_PLIST = //p' "$BUILD_DIR/Makefile")" != "$LOADER_INFO_PLIST" ]; }; then
     echo "==> Configuring Wine..."
+    # The app built for another Info.plist can be newer than this file, so
+    # make would keep it.
+    rm -rf "$BUILD_DIR/loader/wine.app"
     PATH="$WINE_PATH" "$WINE_SRC/configure" \
         --enable-archs="$WINE_ARCHS" \
         "${CONFIGURE_ALLOWLIST[@]}" \
         "${CONFIGURE_TOOLCHAIN[@]}" \
-        CODESIGN_IDENTITY=- PROVISIONING_PROFILE=
+        CODESIGN_IDENTITY=- PROVISIONING_PROFILE= LOADER_INFO_PLIST="$LOADER_INFO_PLIST"
 else
     echo "==> Skipping configure (already configured, use --clean to reconfigure)"
 fi
