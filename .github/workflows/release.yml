@@ -103,7 +103,10 @@ defaults:
 
 jobs:
   build:
-    runs-on: macos-26
+    # The hosted arm64 image that runs macOS 27, the floor (profile.sh): the
+    # smoke test runs the loader, which does not start on an older macOS,
+    # and the build needs the floor's SDK.
+    runs-on: xcode-27
     timeout-minutes: 360
     # contents for the draft release. Not actions: this job runs the code of
     # Wine, Mesa, FEX, bottles and crates, so the prune job below deletes

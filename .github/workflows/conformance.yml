@@ -68,7 +68,9 @@ defaults:
 
 jobs:
   check:
-    runs-on: macos-26
+    # The hosted arm64 image that runs macOS 27: .cargo/config.toml targets
+    # the floor, and the tests run what it builds.
+    runs-on: xcode-27
     timeout-minutes: 30
     env:
       CARGO_TERM_COLOR: always
