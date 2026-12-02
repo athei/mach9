@@ -117,7 +117,11 @@ WINE_ARCHS=arm64ec,aarch64,i386
 # Homebrew's prefix. Configure finds the libraries here and the bundle
 # copies them from here.
 DEPS_PREFIX=/opt/homebrew
-DEPS_FORMULAE="freetype gnutls sdl2-compat sdl3 bison pkgconf"
+# BUNDLED_FORMULAE: the formulae whose libraries the bundle carries, with
+# their runtime closure. DEPS_FORMULAE: those and the build tools Wine's
+# configure takes from the same prefix.
+BUNDLED_FORMULAE="freetype gnutls sdl2-compat sdl3"
+DEPS_FORMULAE="$BUNDLED_FORMULAE bison pkgconf"
 # What the host tools of build-mesa.sh's first stage link, from the same
 # prefix. A CI build installs the formulae of both lists, and the build tools,
 # from pins/brew-formulae.
@@ -434,6 +438,21 @@ claim_tree() {
     fi
     mkdir -p "$dir"
     echo "$mark" > "$dir/$TREE_MARKER"
+}
+
+# macho_minos <file>: print the minos of the Mach-O <file>, of its newest
+# slice when it is universal, or nothing when it has no LC_BUILD_VERSION
+# (not Mach-O, or too old to have one).
+macho_minos() {
+    otool -arch all -l "$1" 2>/dev/null | awk '
+        $1 == "cmd" && $2 == "LC_BUILD_VERSION" { v = 1 }
+        v && $1 == "minos" {
+            split($2, p, ".")
+            k = p[1] * 10000 + p[2] * 100 + p[3]
+            if (k > max) { max = k; s = $2 }
+            v = 0
+        }
+        END { if (s != "") print s }'
 }
 
 # check_sdk_floor: exit unless the macOS SDK is at least MACOS_FLOOR. Code

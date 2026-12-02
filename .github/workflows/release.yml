@@ -340,6 +340,13 @@ jobs:
           path: ${{ runner.temp }}/xcode-choice
           key: ${{ steps.xcode-key.outputs.key }}
 
+      # brew.sh's install and check against a fake Homebrew prefix, in
+      # seconds, so a broken change to them stops here and not after the
+      # install changed the runner's Homebrew. Here because this job runs on
+      # every pull request and on a push to main that changes bin/.
+      - name: Test brew.sh
+        run: scripts/bin/ci/test-brew.sh
+
       # The formulae at the newest versions Homebrew has, from and into the
       # cache brew-cache.yml keeps current on main. Only a run on main saves
       # the kegs (the action).

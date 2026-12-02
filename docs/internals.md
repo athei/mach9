@@ -34,8 +34,8 @@ script's header says what it builds and stages.
 - An Apple silicon Mac and a macOS SDK at least as new as `MACOS_FLOOR`.
 - Homebrew at `DEPS_PREFIX` with the formulae in
   [`brew-formulae`](../pins/brew-formulae), which a CI build installs.
-  Only a host on the floor's major macOS version gets bottles that meet
-  the floor
+  Their bottles can be above the floor, also on the floor's major macOS
+  version; a CI build replaces those
   ([Homebrew libraries and the floor](#homebrew-libraries-and-the-floor)).
 - Xcode's Metal toolchain (`xcrun metal`), for DXMT's shaders.
 - [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) at `MINGW_DIR`,
@@ -1112,24 +1112,41 @@ is left of it: the prefix goes when the step ends.
 
 ## Homebrew libraries and the floor
 
-The libraries in `lib/external/` other than Mesa's and GStreamer's are
-Homebrew's: `DEPS_FORMULAE` and their runtime closure. Homebrew builds each
-bottle for one macOS major version, with the deployment target at its
-`.0` release, and pours the bottle of the host's version, so the host
-decides whether those libraries meet the floor.
+The libraries in `lib/external/` other than Mesa's, GStreamer's and
+GFXReconstruct's are Homebrew's: `BUNDLED_FORMULAE` and their runtime
+closure. Homebrew pours the bottle of the host's macOS major version, and
+a bottle's `minos` is the deployment target of the Homebrew that built it:
 
-- On a host of the floor's major version, every bottle meets the floor. A
-  CI or release build runs on such a host and passes `--strict-floor`
-  ([releases](maintenance.md#releases)).
-- On a newer macOS, the bundle step warns about each newer bottle. That is
-  expected for a local build, which is not distributed.
-- A formula with no bottle for the host is compiled there and carries the
-  host's full version as `minos`, which can exceed the floor even on its
-  major version. `--strict-floor` stops such a bundle.
-- Before moving the build to another macOS version, check that version's
-  bottles: `formulae.brew.sh/api/formula/<name>.json` lists every tag's
-  bottle (`brew fetch --bottle-tag` may know only the host's). Unpack each
-  and read its dylibs' `minos` with `vtool -show-build`.
+- Since the release that sets `MACOSX_DEPLOYMENT_TARGET` in its compiler
+  shim, Homebrew compiles at the build host's major version, so its
+  bottles, and what it builds from source, have the `.0` release of that
+  version as `minos`, unless the formula's build sets a target of its own.
+- Earlier Homebrew set no deployment target, and clang on the floor's
+  major version took a minor version above the `.0` release. A bottle
+  built that way is above a floor at the `.0` release on its own major
+  version, and stays until Homebrew bottles the formula again. The
+  bottle's tab (the `sh.brew.tab` annotation on ghcr.io) names the Xcode
+  and Command Line Tools it was built with.
+- A local build takes the host's kegs as they are, and the bundle step
+  warns about each one above the floor. That is expected for a local
+  build, which is not distributed.
+
+A CI build brings the bundled formulae to the floor in its Homebrew step
+([`brew.sh`](../bin/ci/brew.sh), [Homebrew formulae](maintenance.md#homebrew-formulae)):
+
+- It reads the `minos` of every dylib in their kegs and builds each
+  formula with one above `MACOS_FLOOR` from source
+  (`brew reinstall --build-from-source`).
+- The step fails, naming the dylibs, when one is still above the floor.
+- The keg cache keeps the kegs built from source, so a formula is built
+  again only when a new version's bottle is above the floor too.
+- The bundle step checks every Mach-O again; a CI or release build passes
+  `--strict-floor` ([releases](maintenance.md#releases)).
+
+Before moving the build to another macOS version, check that version's
+bottles: `formulae.brew.sh/api/formula/<name>.json` lists every tag's
+bottle (`brew fetch --bottle-tag` may know only the host's). Unpack each
+and read its dylibs' `minos` with `vtool -show-build`.
 
 Static linking:
 

@@ -73,8 +73,9 @@ What the bundle step checks is in
   that imports one. `build-gstreamer.sh` handles the same list.
 - After a new SDK, search a clean build's log for the compiler warning
   `'<function>' is only available on macOS <version> or newer`.
-- A CI or release build passes `--strict-floor`. A local bundle can exceed
-  the floor through Homebrew's libraries and only warns
+- A CI or release build builds a bundled Homebrew formula whose bottle is
+  above the floor from source, and passes `--strict-floor`. A local bundle
+  can exceed the floor through Homebrew's libraries and only warns
   ([Homebrew libraries and the floor](internals.md#homebrew-libraries-and-the-floor)).
 
 ## Pinned inputs
@@ -422,10 +423,18 @@ the check.
 
 - A formula without a bottle for the runner's macOS stops the run, since
   building it from source would take hours.
+- A formula of `BUNDLED_FORMULAE` or their runtime closure with a dylib
+  above `MACOS_FLOOR` is built from source, and the keg cache keeps the
+  result ([Homebrew libraries and the floor](internals.md#homebrew-libraries-and-the-floor)).
+  The step prints those dylibs before the build.
 - The step fails when a formula of the manifest is not installed and
-  linked at its version, or `brew outdated` names one.
+  linked at its version, `brew outdated` names one, or a dylib of the
+  bundled formulae is still above the floor.
 - [`brew-cache.yml`](../.github/workflows/brew-cache.yml) keeps the keg
   cache current from `main`, so a release build usually downloads little.
+- [`test-brew.sh`](../bin/ci/test-brew.sh) runs `brew.sh` against a fake
+  Homebrew prefix, without touching the real one; `release.yml` runs it
+  before the Homebrew step. Run it after a change to `brew.sh`.
 
 ### Other caches
 
