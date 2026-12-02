@@ -1404,6 +1404,7 @@ smoke_test() {
     check_ntdll_runs "${wine_env[@]}"
     check_tls_runs "${wine_env[@]}"
     check_unixcall_runs "${wine_env[@]}"
+    check_unixfault_runs "${wine_env[@]}"
     check_linger_runs "${wine_env[@]}"
     smoke_stop
     echo "  Programs for $SMOKE_PE_ARCHS run and load their Direct3D trees."
@@ -3097,6 +3098,53 @@ check_unixcall_runs() {
     done
 }
 
+# check_unixfault_runs <env-command>...: build smoke/unixfault.c for each arch
+# of SMOKE_PE_ARCHS, for x86_64 also as the ARM64EC DLL unixfaultec.dll, and
+# its unix library smoke/unixfaultlib.c for the host beside it, run each case
+# in the booted throwaway prefix as a process of its own, and exit with the
+# log unless an abort() in a unix call ended the process with
+# EXCEPTION_WINE_ASSERTION, whose low 8 bits are 1, without the call
+# returning, and a read of address 0 in one returned STATUS_ACCESS_VIOLATION
+# from the call (smoke/unixfault.c says why). A clean case took at most 0.2
+# seconds; the limit of 2 seconds, as check_unixcall_runs has, catches an
+# abort whose exception dispatch hangs.
+UNIXFAULT_SECS=2
+check_unixfault_runs() {
+    local arch exe log case want
+    xcrun clang -O2 -shared -o "$TMP_DIR/unixfaultlib.so" "$REPO_DIR/smoke/unixfaultlib.c"
+    "$MINGW_DIR/bin/arm64ec-w64-mingw32-clang" -O2 -shared -DUNIXFAULT_DLL \
+        -o "$TMP_DIR/unixfaultec.dll" "$REPO_DIR/smoke/unixfault.c"
+    for arch in $SMOKE_PE_ARCHS; do
+        exe="$TMP_DIR/unixfault-$arch.exe"
+        "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/unixfault.c"
+        for case in abort null; do
+            log="$TMP_DIR/unixfault-$arch-$case.log"
+            time_mark "smoke: unixfault.exe $arch $case"
+            echo "  Running unixfault.exe $case for $arch..."
+            run_limited "$UNIXFAULT_SECS" "$log" "$@" "$WINE_DIR/bin/wine" "$exe" "$case"
+            want=0
+            [ "$case" = abort ] && want=1
+            if [ "$RUN_STATUS" -eq 142 ]; then
+                echo "Error: unixfault.exe $case for $arch did not exit within $UNIXFAULT_SECS seconds"
+            elif ! grep -q "wine-build smoke test: $arch $case calling" "$log"; then
+                echo "Error: unixfault.exe $case for $arch did not reach the unix call"
+            elif [ "$RUN_STATUS" -ne "$want" ]; then
+                echo "Error: unixfault.exe $case for $arch ended with status $RUN_STATUS, not $want"
+            elif [ "$case" = abort ] && grep -q "wine-build smoke test: $arch abort failed" "$log"; then
+                echo "Error: the unix call that called abort() returned to unixfault.exe for $arch"
+            elif [ "$case" = null ] && ! grep -q "wine-build smoke test: $arch null check ok" "$log"; then
+                echo "Error: unixfault.exe null for $arch did not print 'wine-build smoke test: $arch null check ok'"
+            else
+                echo "    $arch $case: status $RUN_STATUS"
+                continue
+            fi
+            cat "$log"
+            smoke_stop
+            exit 1
+        done
+    done
+}
+
 # check_linger_runs <env-command>...: build smoke/linger.c for x86_64 and run
 # it in the booted throwaway prefix twice. The program starts a child and
 # exits with 42, and the child exits 2 seconds after it saw the parent end
@@ -4564,7 +4612,7 @@ check_gfxreconstruct_build
 check_sources_published
 if [ "$SKIP_SMOKE" -eq 0 ]; then
     check_validation_layers_build
-    for arch in $SMOKE_PE_ARCHS x86_64 i686; do
+    for arch in $SMOKE_PE_ARCHS x86_64 i686 arm64ec; do
         if [ ! -x "$MINGW_DIR/bin/$arch-w64-mingw32-clang" ]; then
             echo "Error: no $arch-w64-mingw32-clang in $MINGW_DIR/bin (the smoke test needs it)"
             exit 1
