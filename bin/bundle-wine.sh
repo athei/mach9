@@ -52,13 +52,13 @@ usage() {
 # its place in the layout (BUNDLE_DEST in profile.sh). --strict-floor turns a
 # Mach-O that needs a newer macOS than MACOS_FLOOR into an error instead of a
 # warning, for a CI or release build. The bundled libraries are Homebrew's
-# bottles, which carry the minos of the macOS they were poured for, so they
-# meet the floor only on a host of the floor's major version, where such a
-# build has to run (docs/internals.md). A local build on a newer macOS gets
-# newer bottles and is not distributed, so a warning is enough there. For the
-# same reason --strict-floor also refuses a source the source notice names at
-# a commit no public repository has, which a local build may be and the
-# notice then marks (check_sources_published). --symbols keeps the PE files
+# kegs, which a CI build brings to the floor in its Homebrew step
+# (bin/ci/brew.sh, docs/internals.md). A local build takes the host's kegs
+# as they are, which can be above the floor, and is not distributed, so a
+# warning is enough there. For the same reason --strict-floor also refuses a
+# source the source notice names at a commit no public repository has, which
+# a local build may be and the notice then marks (check_sources_published).
+# --symbols keeps the PE files
 # as they were before Step 4e stripped them in <dir>/wine-symbols. --yes
 # deletes an existing bundle at <dir>/wine without asking first, for a run
 # nobody watches. --keep-symbols skips the stripping in Step 4e, so the PE
@@ -925,15 +925,7 @@ check_minos() {
     fi
     while IFS= read -r f; do
         rel=${f#"$WINE_DIR"/}
-        minos=$(otool -arch all -l "$f" 2>/dev/null | awk '
-            $1 == "cmd" && $2 == "LC_BUILD_VERSION" { v = 1 }
-            v && $1 == "minos" {
-                split($2, p, ".")
-                k = p[1] * 10000 + p[2] * 100 + p[3]
-                if (k > max) { max = k; s = $2 }
-                v = 0
-            }
-            END { if (s != "") print s }')
+        minos=$(macho_minos "$f")
         [ -n "$minos" ] || continue
         checked=$((checked + 1))
         if macos_newer "$minos" "$MACOS_FLOOR"; then
