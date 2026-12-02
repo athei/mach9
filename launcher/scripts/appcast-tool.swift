@@ -11,8 +11,9 @@
 //       96-byte private and public key) and prints the base64 public key,
 //       the form SUPublicEDKey has.
 //   items <appcast>
-//       One line per item: sparkle:version, sparkle:shortVersionString and
-//       the file name of its enclosure, separated by tabs.
+//       One line per item: sparkle:version, sparkle:shortVersionString, the
+//       file name of its enclosure and sparkle:minimumSystemVersion (empty
+//       when it has none), separated by tabs.
 //   notes <appcast> <dir> <app>
 //       Writes the description of each item that has one to
 //       <dir>/<app>-<short version>.<ext>, <ext> being md, txt or html after
@@ -29,6 +30,14 @@
 //       <prefix>/v<short version>/<file name>: each archive is an asset of
 //       the release of the item it belongs to, and every release has its DMG
 //       under the app's name alone. Writes the file in place.
+//   restore <appcast> <from> <short version>
+//       Replaces every item of <appcast> but the one of <short version> with
+//       the item of the same short version in the appcast <from>, deltas and
+//       all, where <from> has one. Writes the file in place and prints the
+//       short version of each item that was not already the same.
+//   same <appcast> <from> <short version>
+//       Exits 0 when both appcasts have one item of <short version> and it is
+//       the same in both, and 1 with a message otherwise.
 //
 // Sparkle's own elements and attributes are matched by namespace, so the
 // prefix a feed binds to it does not matter.
@@ -138,9 +147,16 @@ func publicKey() {
     print(key.base64EncodedString())
 }
 
+func minimumSystemVersion(_ item: XMLElement) -> String {
+    (sparkleChild(item, "minimumSystemVersion")?.stringValue ?? "")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
 func listItems(_ path: String) {
     for item in items(load(path)) {
-        print([version(item), shortVersion(item), fileName(enclosure(item))].joined(separator: "\t"))
+        print(
+            [version(item), shortVersion(item), fileName(enclosure(item)), minimumSystemVersion(item)]
+                .joined(separator: "\t"))
     }
 }
 
@@ -193,7 +209,54 @@ func rewrite(_ path: String, _ prefix: String, _ app: String) {
             url.stringValue = "\(base)/v\(short)/\(file)"
         }
     }
-    // The options generate_appcast writes with.
+    save(doc, path)
+}
+
+/// The one item of `short` in `list`, or nil when there is none; exits when
+/// there are more.
+func item(_ list: [XMLElement], _ short: String, in path: String) -> XMLElement? {
+    let found = list.filter { shortVersion($0) == short }
+    guard found.count <= 1 else {
+        fail("\(path) has \(found.count) items for \(short)")
+    }
+    return found.first
+}
+
+func restore(_ path: String, _ from: String, _ except: String) {
+    let doc = load(path)
+    let published = items(load(from))
+    for current in items(doc) {
+        let short = shortVersion(current)
+        guard short != except, let old = item(published, short, in: from) else {
+            continue
+        }
+        if current.xmlString == old.xmlString {
+            continue
+        }
+        guard let channel = current.parent as? XMLElement, let copy = old.copy() as? XMLElement else {
+            fail("cannot replace the item of \(short) in \(path)")
+        }
+        channel.replaceChild(at: current.index, with: copy)
+        print(short)
+    }
+    save(doc, path)
+}
+
+func same(_ path: String, _ from: String, _ short: String) {
+    guard let current = item(items(load(path)), short, in: path) else {
+        fail("\(path) has no item for \(short)")
+    }
+    guard let old = item(items(load(from)), short, in: from) else {
+        fail("\(from) has no item for \(short)")
+    }
+    if current.xmlString != old.xmlString {
+        fail("the item of \(short) in \(path) is not the one in \(from)")
+    }
+}
+
+/// Writes the appcast with the options generate_appcast writes with, so an
+/// item that comes out of one of its appcasts unchanged keeps its bytes.
+func save(_ doc: XMLDocument, _ path: String) {
     let data = doc.xmlData(options: [.nodeCompactEmptyElement, .nodePrettyPrint])
     do {
         _ = try XMLDocument(data: data, options: [])
@@ -210,8 +273,10 @@ case ("items", 2): listItems(args[1])
 case ("notes", 4): writeNotes(args[1], args[2], args[3])
 case ("enclosures", 2): listEnclosures(args[1])
 case ("rewrite", 4): rewrite(args[1], args[2], args[3])
+case ("restore", 4): restore(args[1], args[2], args[3])
+case ("same", 4): same(args[1], args[2], args[3])
 default:
     fail(
-        "usage: public-key | items <appcast> | notes <appcast> <dir> <app> | enclosures <appcast> | rewrite <appcast> <prefix> <app>"
+        "usage: public-key | items <appcast> | notes <appcast> <dir> <app> | enclosures <appcast> | rewrite <appcast> <prefix> <app> | restore <appcast> <from> <short version> | same <appcast> <from> <short version>"
     )
 }

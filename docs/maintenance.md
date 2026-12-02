@@ -147,9 +147,9 @@ built before, which runs under Rosetta.
   rustdoc of `compatdb-core` on Linux in minutes; its header says when it
   runs.
 - [`launcher.yml`](../.github/workflows/launcher.yml) checks the
-  formatting and lints and tests the launcher crates on macOS in minutes;
-  its header says when it runs. A change to the launcher on `main` also
-  runs `release.yml`, which assembles the app.
+  formatting and lints and tests the launcher crates on macOS in minutes,
+  and runs `test-appcast.sh`; its header says when it runs. A change to
+  the launcher on `main` also runs `release.yml`, which assembles the app.
 - [`conformance.yml`](../.github/workflows/conformance.yml) checks the
   formatting and lints, tests and builds the rustdoc of the `conformance`
   crate on macOS; its header says when it runs. The graphics tests
@@ -181,8 +181,9 @@ A tag run fails before the expensive build when:
 - the tag is neither `vX.Y.Z` nor `vX.Y.Z-rc.N`;
 - another `v*` draft exists;
 - `appcast.sh --preflight` refuses: the tag is not the workspace version,
-  the notes are missing, the version is not above the latest appcast's, or
-  `SPARKLE_ED_KEY` is not the key the app ships with.
+  the notes are missing, the version is not above the latest appcast's,
+  `SPARKLE_ED_KEY` is not the key the app ships with, or the app's
+  `LSMinimumSystemVersion` is missing or not a dotted version.
 
 After the build, a tag run frees disk space, then signs, notarizes and
 staples the app, packs its DMG, and builds the appcast with the deltas
@@ -214,10 +215,23 @@ first.
   launcher. `generate_appcast` leaves out a delta it cannot make and one
   larger than 7/8 of the new DMG, and a copy on that release downloads the
   whole DMG.
-- A release that raises `LSMinimumSystemVersion` makes `generate_appcast`
-  also build deltas into the newest release of the old floor, which belong
-  to that earlier release. `appcast.sh` stops on them, since it attaches
-  files to the new release only.
+- A release that changes `LSMinimumSystemVersion` makes `generate_appcast`
+  also build deltas into the newest release of the old floor. `appcast.sh`
+  deletes them, and every earlier release keeps its item as the latest
+  appcast has it, so a Mac below a raised floor keeps that release, with
+  its published deltas, as its newest update. `--preflight` prints how the
+  floor compares with the newest release's.
+- Only a tag run builds an appcast with the release key and the published
+  DMGs. At the first tag after a floor change, check:
+  - the preflight log line that reports the raise;
+  - before publishing the draft, that the previous release's item in the
+    draft's `appcast.xml` is the same as in the live appcast;
+  - that the new item carries the new `sparkle:minimumSystemVersion`;
+  - that the draft's assets hold no delta into the previous release.
+- [`test-appcast.sh`](../launcher/scripts/test-appcast.sh) runs
+  `appcast.sh` across a raised, an unchanged and a lowered floor, offline
+  and with a throwaway key. `launcher.yml` runs it on a change under
+  `launcher/` or to `pins/redist.env`.
 
 ### Fork tags
 

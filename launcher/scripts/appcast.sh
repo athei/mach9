@@ -19,7 +19,12 @@
 #   - the public half of SPARKLE_ED_KEY is not SUPublicEDKey in
 #     launcher/app/Info.plist, which every copy in the field checks updates
 #     against;
-#   - the current appcast lists this version or a higher one.
+#   - the current appcast lists this version or a higher one;
+#   - LSMinimumSystemVersion is missing from launcher/app/Info.plist, or
+#     is not a dotted version.
+# It prints how LSMinimumSystemVersion compares with the minimum macOS
+# version of the newest release listed. A raised or lowered minimum passes
+# (step 4).
 #
 # Without it, <dir> holds the signed, notarized DMG of this release,
 # <app>.dmg, and nothing else. Every release has its DMG under that name,
@@ -42,8 +47,16 @@
 #      (generate_appcast drops the notes of a release it has no file for),
 #      and links the new DMG in as <app>-<version>.dmg, with
 #      release-notes/X.Y.Z.md next to it;
-#   4. runs generate_appcast, which signs every archive, makes the deltas
-#      from up to 20 earlier releases and keeps 21 releases;
+#   4. runs generate_appcast, which signs every archive, keeps 21 releases
+#      and makes deltas from up to 20 earlier releases into the newest
+#      release of each minimum macOS version. When this release changes
+#      LSMinimumSystemVersion, that includes the newest release of the old
+#      minimum, which is published already. The script deletes the deltas
+#      into it, and every earlier release keeps its item as the current
+#      appcast has it, deltas included, so a Mac below a raised minimum
+#      keeps that release as its newest update. It then checks that the new
+#      item has the minimum of Info.plist and that the newest release of
+#      each other minimum is listed as published;
 #   5. points every DMG at .../releases/download/v<short version>/<app>.dmg
 #      and every delta at .../releases/download/v<short version>/<file>, on
 #      GitHub; deltas belong to the release they update to. The EdDSA
@@ -69,9 +82,11 @@
 #   APPCAST_REPO      The GitHub repository. Default: athei/mach9
 #   APPCAST_INFO_PLIST
 #                     The Info.plist with the SUPublicEDKey to check the key
-#                     against. Default: launcher/app/Info.plist
+#                     against and the LSMinimumSystemVersion to compare.
+#                     Default: launcher/app/Info.plist
 #   APPCAST_MAXIMUM_DELTAS, APPCAST_MAXIMUM_VERSIONS
 #                     The 20 and 21 above, to test with fewer releases.
+# test-appcast.sh runs this script through them.
 #
 # Needs the Xcode command line tools (swiftc), gh with a token for
 # downloads, and the Sparkle tools from fetch-sparkle.sh.
@@ -168,23 +183,54 @@ fetch_appcast() {
 }
 
 # Exit unless this release is above every one in the appcast at $1. Sets
-# LISTED to its items, one "version<TAB>short version<TAB>file" per line.
+# LISTED to its items, one "version<TAB>short version<TAB>file<TAB>minimum
+# macOS version" per line, and NEWEST to the line of the newest.
 check_above() {
-  local version short file order
+  local version short file minimum order
   LISTED="$("$TOOL" items "$1")"
   [[ -n "$LISTED" ]] || die "the appcast at $APPCAST_URL lists no release"
-  while IFS=$'\t' read -r version short file; do
-    echo "    listed: $short ($version), $file"
+  NEWEST=""
+  while IFS=$'\t' read -r version short file minimum; do
+    echo "    listed: $short ($version), $file, macOS ${minimum:-any}"
     [[ "$short" != "$VERSION" ]] || die "the appcast already lists $VERSION"
     order="$(compare_bundle_versions "$BUILD" "$version")"
     [[ "$order" == 1 ]] \
       || die "this release's CFBundleVersion $BUILD is not above $version, which the appcast lists; Sparkle would never offer it"
+    if [[ -z "$NEWEST" || "$(compare_bundle_versions "$version" "${NEWEST%%$'\t'*}")" == 1 ]]; then
+      NEWEST="$version"$'\t'"$short"$'\t'"$file"$'\t'"$minimum"
+    fi
   done <<<"$LISTED"
+}
+
+# Exit unless LSMinimumSystemVersion is a dotted version, and print how it
+# compares with the minimum macOS version of the newest release listed
+# (check_above). Sets MINIMUM to it. generate_appcast takes the new item's
+# minimum from the app in the DMG, which has the Info.plist the Makefile
+# copies from this one. Without it, Sparkle would offer the release to
+# every macOS version. A raised or lowered minimum leaves an earlier release
+# as the newest one of its minimum, which step 4 keeps as it is published.
+check_minimum() {
+  local short minimum
+  MINIMUM="$($PLIST -c 'Print :LSMinimumSystemVersion' "$APPCAST_INFO_PLIST" 2>/dev/null || true)"
+  [[ -n "$MINIMUM" ]] || die "$APPCAST_INFO_PLIST has no LSMinimumSystemVersion"
+  [[ "$MINIMUM" =~ ^[0-9]+(\.[0-9]+)*$ ]] \
+    || die "LSMinimumSystemVersion '$MINIMUM' in $APPCAST_INFO_PLIST is not a dotted version"
+  IFS=$'\t' read -r _ short _ minimum <<<"$NEWEST"
+  if [[ -z "$minimum" ]]; then
+    echo "    LSMinimumSystemVersion $MINIMUM; $short, the newest listed, has no minimum macOS version"
+    return
+  fi
+  case "$(compare_bundle_versions "$MINIMUM" "$minimum")" in
+    1) echo "    LSMinimumSystemVersion $MINIMUM raises the $minimum of $short; $short stays the newest update below macOS $MINIMUM" ;;
+    0) echo "    LSMinimumSystemVersion $MINIMUM, as in $short" ;;
+    *) echo "    LSMinimumSystemVersion $MINIMUM lowers the $minimum of $short" ;;
+  esac
 }
 
 if [[ $PREFLIGHT -eq 1 ]]; then
   fetch_appcast "$TMP_DIR/appcast.xml"
   check_above "$TMP_DIR/appcast.xml"
+  check_minimum
   echo "==> Preflight passed for $VERSION (CFBundleVersion $BUILD)"
   exit 0
 fi
@@ -209,6 +255,10 @@ df -h "$WORK"
 
 fetch_appcast "$WORK/appcast.xml"
 check_above "$WORK/appcast.xml"
+check_minimum
+# generate_appcast rewrites the one in the work directory.
+PUBLISHED="$TMP_DIR/published.xml"
+cp "$WORK/appcast.xml" "$PUBLISHED"
 
 # The number of releases in LISTED above the CFBundleVersion $1.
 newer_listed() {
@@ -219,11 +269,29 @@ newer_listed() {
   echo "$n"
 }
 
+# The short version of the newest release in LISTED of each minimum macOS
+# version other than MINIMUM, one per line.
+newest_of_other_minimums() {
+  local minimum version short other newest newest_short
+  while IFS= read -r minimum; do
+    [[ "$minimum" != "$MINIMUM" ]] || continue
+    newest=""
+    while IFS=$'\t' read -r version short _ other; do
+      [[ "$other" == "$minimum" ]] || continue
+      if [[ -z "$newest" || "$(compare_bundle_versions "$version" "$newest")" == 1 ]]; then
+        newest="$version"
+        newest_short="$short"
+      fi
+    done <<<"$LISTED"
+    echo "$newest_short"
+  done <<<"$(cut -f4 <<<"$LISTED" | sort -u)"
+}
+
 # Only the delta sources: a DMG generate_appcast diffs. The item of an older
 # release has no use for its DMG and stays as it is. Each is saved under the
 # work directory's name for it, whatever the asset is called.
 echo "==> Getting the DMGs of the newest $MAXIMUM_DELTAS listed releases"
-while IFS=$'\t' read -r version short file; do
+while IFS=$'\t' read -r version short file _; do
   if (( $(newer_listed "$version") >= MAXIMUM_DELTAS )); then
     echo "    $file of $short not needed, its item stays as it is"
     continue
@@ -260,8 +328,46 @@ if grep -q 'sparkle-signatures' "$WORK/appcast.xml"; then
   die "generate_appcast signed the appcast itself, and rewriting its URLs would break that signature"
 fi
 
+# No delta of an earlier release is ever downloaded, so one here was made in
+# this run, into the newest release of another minimum macOS version
+# (step 4 above). That release is published as it is.
+echo "==> Deleting the deltas into earlier releases"
+while IFS=$'\t' read -r short kind file _; do
+  if [[ "$kind" == delta && "$short" != "$VERSION" && -f "$WORK/$file" ]]; then
+    rm "$WORK/$file"
+    echo "    $file, into $short"
+  fi
+done < <("$TOOL" enclosures "$WORK/appcast.xml")
+
 echo "==> Pointing the enclosures at $DOWNLOAD_PREFIX"
 "$TOOL" rewrite "$WORK/appcast.xml" "$DOWNLOAD_PREFIX" "$APP_NAME"
+
+# Every earlier release the new appcast lists keeps its item as the current
+# appcast has it: those releases are published, with their assets. After
+# the rewrite above, an item generate_appcast made again from the same DMG
+# and deltas is the same already.
+echo "==> Keeping the items of earlier releases"
+restored="$("$TOOL" restore "$WORK/appcast.xml" "$PUBLISHED" "$VERSION")" \
+  || die "could not put the items of the earlier releases back"
+while IFS= read -r short; do
+  if [[ -n "$short" ]]; then echo "    $short: put back as the current appcast has it"; fi
+done <<<"$restored"
+
+echo "==> Checking the items"
+# Sparkle compares the new item's minimum, which generate_appcast took from
+# the app in the DMG, so it has to be the one --preflight checked.
+new_minimum="$("$TOOL" items "$WORK/appcast.xml" | awk -F '\t' -v v="$VERSION" '$2 == v { print $4 }')"
+[[ "$new_minimum" == "$MINIMUM" ]] \
+  || die "the item of $VERSION has the minimum macOS version ${new_minimum:-(none)} of the app in its DMG, LSMinimumSystemVersion in $APPCAST_INFO_PLIST is $MINIMUM"
+echo "    $VERSION: macOS $new_minimum"
+# The newest listed release of each other minimum macOS version stays the
+# newest update of the Macs that this release's minimum leaves out.
+while IFS= read -r short; do
+  [[ -n "$short" ]] || continue
+  "$TOOL" same "$WORK/appcast.xml" "$PUBLISHED" "$short" \
+    || die "$short is the newest release for its minimum macOS version, and its item is not listed as the current appcast has it"
+  echo "    $short: as published, the newest for its minimum macOS version"
+done <<<"$(newest_of_other_minimums)"
 
 echo "==> Checking the enclosures"
 NEW_DELTAS=()
@@ -277,12 +383,11 @@ while IFS=$'\t' read -r short kind file signature url; do
   [[ "$url" == "$DOWNLOAD_PREFIX/v$short/$file" ]] || die "$local_file has the URL $url"
   [[ -n "$signature" ]] \
     || die "$local_file in the appcast has no EdDSA signature; does the app in it carry SUPublicEDKey $want_key?"
-  # No delta of an earlier release is ever downloaded, so one here was made
-  # in this run. generate_appcast makes deltas into the newest release of
-  # each minimum macOS version; this one would be attached to nothing, and
-  # the appcast would point at v$short/$file, which does not exist.
+  # The deltas made into earlier releases are deleted above. One still here
+  # would be attached to nothing, and the appcast would point at
+  # v$short/$file, which does not exist.
   if [[ "$kind" == delta && "$short" != "$VERSION" && -f "$WORK/$file" ]]; then
-    die "generate_appcast made $file, a delta into the earlier release $short, which would never be published. That happens when LSMinimumSystemVersion changes: the appcast then keeps the newest release of each minimum macOS version. Releasing across a floor change needs those deltas attached to their releases, which this script does not do."
+    die "$file is a delta into the earlier release $short, which would never be published"
   fi
   if [[ -f "$WORK/$local_file" ]]; then
     printf '%s\n' "$SPARKLE_ED_KEY" \

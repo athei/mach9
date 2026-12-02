@@ -2,11 +2,14 @@ name: Launcher
 
 # Checks the crates of Mach9.app's launcher (launcher/) on macOS, which they
 # need: the formatting of the workspace, then clippy and the tests of the
-# launcher, its Dock tile plug-in and their shared code. It runs on a change
+# launcher, its Dock tile plug-in and their shared code, then the release
+# script appcast.sh (launcher/scripts/test-appcast.sh). It runs on a change
 # to them, to compatdb-core, which the launcher builds on, or to the
 # workspace files, so a change to the launcher alone does not start the
-# Wine build of release.yml. The launcher is built without Sparkle, since
-# SPARKLE_DIR is unset (launcher/app/build.rs).
+# Wine build of release.yml, and on a change to pins/redist.env, which pins
+# the Sparkle release of the appcast test. The launcher is built without
+# Sparkle, since SPARKLE_DIR is unset (launcher/app/build.rs); only the
+# appcast test fetches Sparkle's tools, into the default SPARKLE_DIR.
 
 on:
   push:
@@ -20,6 +23,7 @@ on:
       - 'clippy.toml'
       - 'rustfmt.toml'
       - 'pins/rust.env'
+      - 'pins/redist.env'
       - 'bin/fmt.sh'
       - '.github/workflows/launcher.yml'
   # The same paths. This check is not a required one, so a pull request it
@@ -35,6 +39,7 @@ on:
       - 'clippy.toml'
       - 'rustfmt.toml'
       - 'pins/rust.env'
+      - 'pins/redist.env'
       - 'bin/fmt.sh'
       - '.github/workflows/launcher.yml'
 
@@ -84,3 +89,11 @@ jobs:
 
       - name: Test
         run: cargo test --locked -p gamelauncher -p gamelauncher-core -p gamelauncher-docktile
+
+      # appcast.sh with stand-in apps, a throwaway key and no network beyond
+      # the pinned Sparkle release, across a raised, an unchanged and a
+      # lowered LSMinimumSystemVersion.
+      - name: Test appcast.sh
+        run: |
+          launcher/scripts/fetch-sparkle.sh
+          launcher/scripts/test-appcast.sh
