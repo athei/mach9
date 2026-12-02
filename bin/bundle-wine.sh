@@ -4354,6 +4354,23 @@ check_loader_app() {
         echo "Error: bin/wine and $UNIX_DIR/wine must be the symlinks into wine.app"
         exit 1
     fi
+    # The floor rests on these two: the loader's __PAGEZERO covers the low
+    # 8 GB, which only macOS from the floor on leaves the dyld shared cache
+    # out of (profile.sh), and LSMinimumSystemVersion makes an older macOS
+    # refuse the app instead of starting a loader that cannot run.
+    got=$(otool -l "$app/Contents/MacOS/wine" \
+              | awk '/segname __PAGEZERO/ { seg = 1 } seg && $1 == "vmsize" { print $2; exit }')
+    if [ "$got" != 0x0000000200000000 ]; then
+        echo "Error: the loader's __PAGEZERO is ${got:-missing}, not 0x0000000200000000 (8 GB),"
+        echo "the low reserved area Wine and FEX are laid out for"
+        exit 1
+    fi
+    got=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist" 2>/dev/null)
+    if [ "$got" != "$MACOS_FLOOR" ]; then
+        echo "Error: wine.app's LSMinimumSystemVersion is '$got', not the floor $MACOS_FLOOR"
+        exit 1
+    fi
+    echo "  wine.app's loader has the 8 GB __PAGEZERO and needs macOS $MACOS_FLOOR."
     # The Mach9 keys package_loader writes; the signature binds Info.plist,
     # which the strict verification above checks.
     for pair in CFBundleName=Mach9 CFBundleDisplayName=Mach9 \

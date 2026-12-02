@@ -8,7 +8,7 @@ set -e
 # workspace and the runner's temporary directory, Xcode, the SDK and
 # the tools the build uses, so a run's log documents the runner. Exits unless
 # macOS is at least MACOS_FLOOR: the bundle step's smoke test runs the
-# signed loader, whose cross-architecture entitlement needs that macOS.
+# loader, which does not start on an older macOS (profile.sh says why).
 #
 # Selects the newest Xcode in /Applications, betas left out, whose macOS SDK
 # is at least the floor, or the one XCODE_APP names, with xcode-select, which
@@ -82,7 +82,7 @@ show "git" git --version
 macos=$(sw_vers -productVersion)
 if macos_newer "$MACOS_FLOOR" "$macos"; then
     echo "Error: the runner runs macOS $macos, below the floor $MACOS_FLOOR; the smoke"
-    echo "test cannot run the loader, whose entitlement needs the floor"
+    echo "test cannot run the loader, which does not start below the floor"
     exit 1
 fi
 

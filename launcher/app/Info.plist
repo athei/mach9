@@ -38,7 +38,7 @@
 	     MACOSX_DEPLOYMENT_TARGET in .cargo/config.toml and the Dock tile
 	     plug-in's Info.plist. -->
 	<key>LSMinimumSystemVersion</key>
-	<string>26.4</string>
+	<string>27.0</string>
 	<key>NSDockTilePlugIn</key>
 	<string>GameLauncherDockTile.docktileplugin</string>
 	<key>NSHighResolutionCapable</key>
