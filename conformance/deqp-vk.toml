@@ -196,3 +196,21 @@ cases = [
     "dEQP-VK.pipeline.monolithic.multisample.z_export.*",
     "dEQP-VK.pipeline.monolithic.multisample.sample_mask_with_depth_test.*",
 ]
+
+# Multisampled color attachments resolved by the render pass, which
+# KosmicKrisp resolves only in the last render encoder of the pass and
+# stores without resolving at each split before it (#270).
+# m10_feedback_loop puts barriers inside passes, which split them; its
+# samples_4 cases are multisampled. Of local_read only feedback_loop_msaa is
+# multisampled; the other cases split single-sample passes through
+# attachment remaps or barriers. multiview.multisample_resolve resolves
+# multiview passes.
+[[group]]
+name = "msaa-resolve"
+issues = [270]
+cases = [
+    "dEQP-VK.renderpasses.renderpass2.suballocation.multisample_resolve.*",
+    "dEQP-VK.renderpasses.dynamic_rendering.primary_cmd_buff.local_read.*",
+    "dEQP-VK.renderpasses.dynamic_rendering.primary_cmd_buff.m10_feedback_loop.*",
+    "dEQP-VK.multiview.multisample_resolve.*",
+]

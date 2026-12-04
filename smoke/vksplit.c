@@ -20,6 +20,12 @@
  *   vkCmdEndQuery of both
  *
  * and copies the color buffer (the resolve target for 4 samples) to the host.
+ * The single-sample color and depth-stencil images, which the 4-sample
+ * scenarios resolve into, are cleared to zero before the render pass, so a
+ * resolve that does not happen fails the scenario. KosmicKrisp stores the
+ * attachments without resolving them at each split and resolves in the last
+ * render encoder of the pass, one of its own when the last timestamp ended
+ * the one before.
  * Along y = H/2 the pixels at x = W/8, 3W/8, 5W/8 and 7W/8 have to be green,
  * green (draw B fails the depth test there), blue and red. The occlusion
  * query has to count 3/4 of W x H samples per view, the invocations query
@@ -133,6 +139,8 @@
     X(vkCmdWriteTimestamp2)                                                                        \
     X(vkCmdCopyImageToBuffer)                                                                      \
     X(vkCmdCopyBufferToImage)                                                                      \
+    X(vkCmdClearColorImage)                                                                        \
+    X(vkCmdClearDepthStencilImage)                                                                 \
     X(vkCmdDrawIndirectCount)                                                                      \
     X(vkCmdBindDescriptorSets)                                                                     \
     X(vkCreateDescriptorSetLayout)                                                                 \
@@ -367,7 +375,8 @@ static bool create_images(void)
     VkDeviceMemory memory;
 
     return create_image(c, 2, VK_SAMPLE_COUNT_1_BIT,
-                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                            VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                         &color1) &&
            create_image(d, 2, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
                         &depth1) &&
@@ -385,7 +394,7 @@ static bool create_images(void)
                         &ds4) &&
            create_image(ds, 1, VK_SAMPLE_COUNT_1_BIT,
                         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
-                            VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                            VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                         &ds1) &&
            create_view(ds4, ds, dsa, VK_IMAGE_VIEW_TYPE_2D, 1, &ds4_v) &&
            create_view(ds1, ds, dsa, VK_IMAGE_VIEW_TYPE_2D, 1, &ds1_v) &&
@@ -639,6 +648,13 @@ static bool record(const struct scenario *s, VkPipeline pipeline, uint32_t views
                                        .imageExtent = { W, H, 1 } };
     const VkImageAspectFlags dsa = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
     const VkPipelineStageFlags2 all = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    /* What the resolve targets hold before the render pass: values no check
+     * accepts, so a resolve that does not happen fails the scenario instead
+     * of leaving what an earlier scenario wrote. */
+    const VkClearColorValue no_color = { .float32 = { 0.0f, 0.0f, 0.0f, 0.0f } };
+    const VkClearDepthStencilValue no_depth = { 0.0f, 0 };
+    const VkImageSubresourceRange color1_range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 2 },
+                                  ds1_range = { dsa, 0, 1, 0, 1 };
 
     if (!ok(vkResetCommandBuffer(cmd, 0), "vkResetCommandBuffer") ||
         !ok(vkBeginCommandBuffer(cmd, &begin), "vkBeginCommandBuffer"))
@@ -655,6 +671,13 @@ static bool record(const struct scenario *s, VkPipeline pipeline, uint32_t views
                   VK_IMAGE_LAYOUT_UNDEFINED);
     image_barrier(ds1, dsa, 1, all, VK_ACCESS_2_MEMORY_READ_BIT, all,
                   VK_ACCESS_2_MEMORY_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED);
+    vkCmdClearColorImage(cmd, color1, VK_IMAGE_LAYOUT_GENERAL, &no_color, 1, &color1_range);
+    vkCmdClearDepthStencilImage(cmd, ds1, VK_IMAGE_LAYOUT_GENERAL, &no_depth, 1, &ds1_range);
+    image_barrier(color1, VK_IMAGE_ASPECT_COLOR_BIT, 2, VK_PIPELINE_STAGE_2_CLEAR_BIT,
+                  VK_ACCESS_2_TRANSFER_WRITE_BIT, all, VK_ACCESS_2_MEMORY_WRITE_BIT,
+                  VK_IMAGE_LAYOUT_GENERAL);
+    image_barrier(ds1, dsa, 1, VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, all,
+                  VK_ACCESS_2_MEMORY_WRITE_BIT, VK_IMAGE_LAYOUT_GENERAL);
     if (s->suspend) begin_queries();
     vkCmdBeginRendering(cmd, &rendering);
     vkCmdWriteTimestamp2(cmd, all, stamps, 0);

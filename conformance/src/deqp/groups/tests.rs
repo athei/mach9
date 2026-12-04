@@ -45,7 +45,8 @@ fn the_committed_groups_parse_and_name_their_issues() {
             "aliasing",
             "occlusion",
             "timestamp",
-            "sample-shading"
+            "sample-shading",
+            "msaa-resolve"
         ]
     );
     for group in &groups.groups {
