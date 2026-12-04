@@ -51,8 +51,8 @@ impl Table {
     ///   `=`, escapes that are not UTF-8 or a NUL is left out, and the rest
     ///   of its line still applies.
     /// - A line with a matcher field (`exe`, `company`, `product`,
-    ///   `original_filename`) whose value cannot be read, or that has no
-    ///   `=`, is left out as a whole, since without that field the rule
+    ///   `original_filename`, `arch`) whose value cannot be read, or that has
+    ///   no `=`, is left out as a whole, since without that field the rule
     ///   would match more processes than it names.
     /// - A line without an `exe` is left out as a whole, since it matches no
     ///   process.
@@ -161,10 +161,10 @@ impl fmt::Display for Table {
 ///
 /// A library that does not know a key added later ignores that field with
 /// a diagnostic and applies the rest of the record. That is safe only for a
-/// setting, so the matcher keys (`exe`, `company`, `product`,
-/// `original_filename`) are a closed set and a new key is only ever a
 /// setting: a library that ignored an unknown matcher would apply the rule
-/// to more processes than it names.
+/// to more processes than it names. `arch` is the one matcher added later,
+/// and a library from before it applies a rule with it to every
+/// architecture (see [`Rule::arch`]).
 fn rule_to_record(rule: &Rule) -> String {
     let mut fields: Vec<String> = vec![field(Key::Exe, rule.exe.as_str())];
     let pins = [
@@ -176,6 +176,9 @@ fn rule_to_record(rule: &Rule) -> String {
         if let Some(pin) = pin {
             fields.push(field(key, pin.as_str()));
         }
+    }
+    if let Some(arch) = rule.arch {
+        fields.push(field(Key::Arch, arch.as_str()));
     }
     for &scalar in Scalar::ALL {
         match rule.scalar(scalar) {
@@ -225,13 +228,12 @@ fn rule_to_record(rule: &Rule) -> String {
 ///
 /// A matcher that cannot be read drops the record, since the rule would
 /// match more processes than it names without it; so does a matcher key
-/// without `=`, which can be no setting added later. The matcher keys are a
-/// closed set (see [`rule_to_record`]), so an unknown key is a setting this
-/// library does not know, or a typo. A misspelt matcher is ignored like any
-/// other unknown key, with the warning, and the rule then matches more
-/// processes than it meant to. The `name` and `enabled` keys of the old
-/// format, where an override merged into or dropped a rule by name, are
-/// unknown keys too.
+/// without `=`, which can be no setting added later. An unknown key is a
+/// setting this library does not know, or a typo. A misspelt matcher is
+/// ignored like any other unknown key, with the warning, and the rule then
+/// matches more processes than it meant to. The `name` and `enabled` keys
+/// of the old format, where an override merged into or dropped a rule by
+/// name, are unknown keys too.
 fn read_record(
     record: &str,
     text: RulesText,
@@ -334,6 +336,7 @@ fn read_field(
         Key::OriginalFilename => {
             rule.original_filename = Some(Fingerprint::new(decoder.decode(value)?)?);
         }
+        Key::Arch => rule.arch = Some(decoder.decode(value)?.parse()?),
         Key::DllOverrides => {
             let entry = DllOverride::new(decoder.decode(value)?)?;
             rule.dll_overrides.push(entry);

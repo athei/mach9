@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use compatdb_core::{
-    D3d9, DebugChannel, DllOverride, Dxgi, Fingerprint, OpenGl, Scalar, Setting, Source,
+    Arch, D3d9, DebugChannel, DllOverride, Dxgi, Fingerprint, OpenGl, Scalar, Setting, Source,
     VersionInfo, check_env_name,
 };
 use toml_edit::DocumentMut;
@@ -746,12 +746,39 @@ fn warnings_are_kept_for_the_caller() {
     assert_eq!(rules.warnings.len(), 2, "{:?}", rules.warnings);
     assert!(rules.warnings[0].starts_with(&without_exe("extends", true)));
     assert!(rules.warnings[1].contains("`bare` matches every program called Tool.exe"));
-    // The warning names the fingerprint keys the crate has.
+    // The warning names the fingerprint keys the crate has, and not `arch`,
+    // which does not tell programs of one name apart.
     for key in Key::ALL {
-        if key.kind() == KeyKind::Matcher && *key != Key::Exe {
+        if key.kind() == KeyKind::Matcher && !matches!(key, Key::Exe | Key::Arch) {
             assert!(rules.warnings[1].contains(&format!("`{key}`")), "{key}");
         }
     }
+    assert!(!rules.warnings[1].contains(&format!("`{}`", Key::Arch)));
+}
+
+/// `arch` pins a rule to one build of a program and still leaves it
+/// unfingerprinted, so the warning stays.
+#[test]
+fn an_arch_alone_does_not_pin_a_rule() {
+    let rules = parsed(&block(
+        "arm",
+        &[exe_line("Tool.exe"), text(Key::Arch, Arch::Aarch64)],
+    ))
+    .unwrap();
+    assert_eq!(rules.warnings.len(), 1, "{:?}", rules.warnings);
+    assert!(rules.warnings[0].contains("`arm` matches every program called Tool.exe"));
+    let arm = VersionInfo {
+        arch: Some(Arch::Aarch64),
+        ..none()
+    };
+    let x64 = VersionInfo {
+        arch: Some(Arch::X86_64),
+        ..none()
+    };
+    let rule = &rules.rules[0].rule;
+    assert_eq!(rule.arch(), Some(Arch::Aarch64));
+    assert!(rule.matches("Tool.exe", &arm, None));
+    assert!(!rule.matches("Tool.exe", &x64, None));
 }
 
 /// Wine's own programs have no version resource, so a rule for one, such

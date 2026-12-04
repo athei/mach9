@@ -186,6 +186,7 @@ fn expected() -> VersionInfo {
         company: "Acme Games".into(),
         product: "Rocket Sled".into(),
         original_filename: "Sled.exe".into(),
+        arch: None,
     }
 }
 

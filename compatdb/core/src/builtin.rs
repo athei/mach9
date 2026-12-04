@@ -22,7 +22,7 @@ use std::fmt;
 #[cfg(doc)]
 use crate::Table;
 use crate::{
-    Argument, D3d9, DllOverride, Dxgi, EnvEntry, Exe, Fingerprint, Key, OpenGl, Rule, Setting,
+    Arch, Argument, D3d9, DllOverride, Dxgi, EnvEntry, Exe, Fingerprint, Key, OpenGl, Rule, Setting,
 };
 
 /// The rules the bundle ships with: the [`defaults`] for every process, then
@@ -76,6 +76,7 @@ pub fn programs() -> Vec<Rule> {
         rockstar_games_launcher(),
         social_club_helper(),
         steam_web_helper(),
+        bitwarden_arm64(),
         gta_iv(),
         nostale(),
         age_of_empires_ii_hd(),
@@ -407,6 +408,39 @@ pub fn steam_web_helper() -> Rule {
         metal_hud: Setting::Set(false),
         arguments: vec![Argument::literal("--in-process-gpu")],
         env: vec![EnvEntry::literal("MTL_HUD_ENABLED", "0")],
+        ..Rule::default()
+    }
+}
+
+/// No sandbox and an in-process GPU for the ARM64 build of the Bitwarden
+/// desktop app.
+///
+/// Chromium's sandbox, which Bitwarden has through Electron, patches on ARM64
+/// the ntdll `Nt*` exports it intercepts only when each is a Windows syscall
+/// stub, `svc #n; ret` followed by eight zero bytes
+/// (`ServiceResolverThunk::IsFunctionAService`). Wine's aarch64 stubs call
+/// its dispatcher instead, and a Windows-shaped stub cannot work on macOS,
+/// where `svc` is a host syscall. Every sandboxed GPU process then
+/// fails to start with `SBOX_ERROR_CANNOT_SETUP_INTERCEPTION_THUNK`, and the
+/// browser process stops at a fatal-log breakpoint ("GPU process isn't
+/// usable"). `--no-sandbox` turns the sandbox off. A separate GPU process
+/// cannot create the swap chain for the window under Wine, as with Steam's
+/// web helper ([`steam_web_helper`]), so the GPU stays in-process.
+///
+/// The x64 build has the same name and version strings, and its sandbox
+/// works: its ntdll exports have the Windows x64 stub layout. So the rule
+/// pins `arch`, and the x64 build keeps its sandbox.
+#[must_use]
+pub fn bitwarden_arm64() -> Rule {
+    Rule {
+        exe: Exe::literal("Bitwarden.exe"),
+        company: Some(Fingerprint::literal("Bitwarden Inc.")),
+        product: Some(Fingerprint::literal("Bitwarden")),
+        arch: Some(Arch::Aarch64),
+        arguments: vec![
+            Argument::literal("--no-sandbox"),
+            Argument::literal("--in-process-gpu"),
+        ],
         ..Rule::default()
     }
 }

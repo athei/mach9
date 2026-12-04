@@ -1,5 +1,5 @@
 use super::*;
-use crate::{D3d9, DebugChannel, Dxgi, KeyKind, OpenGl, Origin, VersionInfo, Wined3d};
+use crate::{Arch, D3d9, DebugChannel, Dxgi, KeyKind, OpenGl, Origin, VersionInfo, Wined3d};
 
 /// What a test returns, so a missing value fails it through `?` rather
 /// than a panic in the test body.
@@ -441,9 +441,12 @@ fn a_matcher_that_cannot_be_read_drops_its_line() {
             "field \"exe=%FF\": escapes that are not UTF-8",
         ),
         ("exe=steam:0", Key::Exe, "invalid Steam app id \"steam:0\""),
+        ("arch=arm64", Key::Arch, "unknown arch value \"arm64\""),
+        ("arch=", Key::Arch, "unknown arch value \"\""),
         // A matcher key without `=` is no setting a later library added.
         ("company", Key::Company, "field \"company\" without '='"),
         ("Product", Key::Product, "field \"Product\" without '='"),
+        ("Arch", Key::Arch, "field \"Arch\" without '='"),
     ] {
         let want = [
             format!("WINE_COMPATDB line 1: ignoring {said}"),
@@ -462,6 +465,46 @@ fn a_matcher_that_cannot_be_read_drops_its_line() {
             assert_eq!(Table::parse_strict(&line), Err(ParseError(lenient)));
         }
     }
+}
+
+#[test]
+fn arch_round_trips_in_every_value_after_the_fingerprint() -> TestResult {
+    let mut rules = Vec::new();
+    for &arch in Arch::ALL {
+        rules.push(
+            Rule::new(Exe::new("Game.exe")?)
+                .with_company(Fingerprint::new("Acme")?)
+                .with_arch(arch)
+                .with_argument(Argument::new("-x")?),
+        );
+    }
+    let table = sent(rules);
+    let text = table.to_string();
+    assert_eq!(
+        text,
+        "exe=Game.exe;company=Acme;arch=aarch64;arguments=-x\n\
+         exe=Game.exe;company=Acme;arch=x86_64;arguments=-x\n\
+         exe=Game.exe;company=Acme;arch=i386;arguments=-x"
+    );
+    assert_eq!(Table::parse_strict(&text)?, table);
+    // A word of the format: read in any case, written in lowercase.
+    let read = Table::parse_strict("exe=Game.exe;ARCH=AArch64")?;
+    assert_eq!(
+        read.rules().first().and_then(Rule::arch),
+        Some(Arch::Aarch64)
+    );
+    assert_eq!(read.to_string(), "exe=Game.exe;arch=aarch64");
+    // A second field replaces the first, as for every matcher.
+    let (table, diagnostics) = parse("exe=Game.exe;arch=i386;arch=aarch64");
+    assert_eq!(
+        table.rules().first().and_then(Rule::arch),
+        Some(Arch::Aarch64)
+    );
+    assert_eq!(
+        diagnostics,
+        ["WINE_COMPATDB line 1: arch given more than once, the last one applies"]
+    );
+    Ok(())
 }
 
 #[test]
@@ -708,6 +751,7 @@ fn every_field_a_record_can_carry_is_a_key_in_the_order_of_key_all() -> TestResu
         company: Some(Fingerprint::literal("c")),
         product: Some(Fingerprint::literal("p")),
         original_filename: Some(Fingerprint::literal("o")),
+        arch: Some(Arch::Aarch64),
         dxgi: Setting::Set(Dxgi::Dxmt),
         d3d9: Setting::Set(D3d9::Mtld3d),
         wined3d: Setting::Set(Wined3d::Gl),

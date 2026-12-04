@@ -1,5 +1,5 @@
 use super::*;
-use crate::{DebugChannel, DllOverride, Exe, Fingerprint, Setting};
+use crate::{Arch, DebugChannel, DllOverride, Exe, Fingerprint, Setting};
 
 /// What a test returns, so a missing value fails it through `?` rather
 /// than a panic in the test body.
@@ -185,11 +185,31 @@ fn duplicate_matchers_finds_fingerprints_that_differ_only_in_case() -> TestResul
         company: "Valve Corporation".into(),
         product: "Half-Life 2".into(),
         original_filename: "hl2.exe".into(),
+        arch: None,
     };
     for rule in table.rules() {
         assert!(rule.matches("GAME.exe", &version, None));
     }
     assert_eq!(table.duplicate_matchers(), vec![(0, 1)]);
+    Ok(())
+}
+
+#[test]
+fn rules_for_two_archs_of_one_program_are_no_duplicates() -> TestResult {
+    let mut table = Table::new();
+    for arch in [
+        Some(Arch::Aarch64),
+        Some(Arch::X86_64),
+        None,
+        Some(Arch::Aarch64),
+    ] {
+        let rule = Rule::new(Exe::new("Game.exe")?).with_company(Fingerprint::new("Acme")?);
+        table.push(match arch {
+            Some(arch) => rule.with_arch(arch),
+            None => rule,
+        });
+    }
+    assert_eq!(table.duplicate_matchers(), vec![(0, 3)]);
     Ok(())
 }
 

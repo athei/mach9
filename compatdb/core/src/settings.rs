@@ -318,8 +318,8 @@ impl Rule {
     /// # Errors
     ///
     /// The [`FieldError`] of a value the key does not take: a word the
-    /// setting does not know, a part that is empty or holds a NUL, and the
-    /// errors of [`Rule::set_env`]. A retired value is
+    /// setting or `arch` does not know, a part that is empty or holds a NUL,
+    /// and the errors of [`Rule::set_env`]. A retired value is
     /// [`FieldError::RetiredValue`]: `dxgi` `gptk`, a warning, since the
     /// built-in rules then decide as if there were no value. A setting that
     /// [`Key::allowed_on_any`] does not allow, `arguments_override`, in a
@@ -352,6 +352,7 @@ impl Rule {
             Key::Company => self.company = Some(Fingerprint::new(value)?),
             Key::Product => self.product = Some(Fingerprint::new(value)?),
             Key::OriginalFilename => self.original_filename = Some(Fingerprint::new(value)?),
+            Key::Arch => self.arch = Some(value.parse()?),
             Key::DllOverrides => {
                 let overrides = value
                     .split(';')
@@ -459,7 +460,7 @@ impl Rule {
             Key::Arguments => !self.arguments.is_empty(),
             Key::DebugChannels => !self.debug_channels.is_empty(),
             Key::Env => !self.env.is_empty(),
-            Key::Exe | Key::Company | Key::Product | Key::OriginalFilename => false,
+            Key::Exe | Key::Company | Key::Product | Key::OriginalFilename | Key::Arch => false,
             Key::Dxgi
             | Key::D3d9
             | Key::Wined3d

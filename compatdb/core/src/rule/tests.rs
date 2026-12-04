@@ -18,6 +18,7 @@ fn a_fingerprint_constraint_is_an_optional_extra_filter() {
         company: "Rockstar Games".into(),
         product: "Rockstar Games Launcher".into(),
         original_filename: "Launcher.exe".into(),
+        arch: None,
     };
     // Matches by basename + fingerprint regardless of where it is installed.
     assert_eq!(
@@ -112,11 +113,85 @@ fn a_steam_rule_sits_in_the_exe_tier_and_is_not_unfingerprinted() -> TestResult 
 }
 
 #[test]
+fn an_arch_matches_only_a_process_of_that_arch() -> TestResult {
+    let of = |arch| VersionInfo {
+        arch,
+        ..VersionInfo::default()
+    };
+    let rule = Rule::new(Exe::new("Game.exe")?).with_arch(Arch::Aarch64);
+    assert_eq!(rule.arch(), Some(Arch::Aarch64));
+    assert!(rule.matches("game.exe", &of(Some(Arch::Aarch64)), None));
+    assert!(!rule.matches("game.exe", &of(Some(Arch::X86_64)), None));
+    assert!(!rule.matches("game.exe", &of(Some(Arch::I386)), None));
+    // A process whose arch is not known matches no rule that pins one.
+    assert!(!rule.matches("game.exe", &of(None), None));
+    assert!(!rule.matches("other.exe", &of(Some(Arch::Aarch64)), None));
+    // Without an arch a rule matches every one, and none.
+    let any = Rule::new(Exe::new("Game.exe")?);
+    for arch in [
+        None,
+        Some(Arch::Aarch64),
+        Some(Arch::X86_64),
+        Some(Arch::I386),
+    ] {
+        assert!(any.matches("game.exe", &of(arch), None), "{arch:?}");
+    }
+    // `*` with an arch is every program of that arch.
+    let every_i386 = Rule::new(Exe::Any).with_arch(Arch::I386);
+    assert!(every_i386.matches("a.exe", &of(Some(Arch::I386)), None));
+    assert!(!every_i386.matches("a.exe", &of(Some(Arch::X86_64)), None));
+    Ok(())
+}
+
+#[test]
+fn an_arch_narrows_the_rule_but_does_not_pin_its_name() -> TestResult {
+    let named = Rule::new(Exe::new("Game.exe")?).with_arch(Arch::X86_64);
+    assert_eq!(named.specificity(), Specificity::ExeWithFingerprint);
+    assert!(named.is_unfingerprinted());
+    assert_eq!(named.matchers(), "Game.exe [x86_64]");
+    let pinned = named.with_company(Fingerprint::new("Acme")?);
+    assert!(!pinned.is_unfingerprinted());
+    assert_eq!(pinned.matchers(), "Game.exe [x86_64] (Acme)");
+    let every = Rule::new(Exe::Any).with_arch(Arch::I386);
+    assert_eq!(every.specificity(), Specificity::AnyWithFingerprint);
+    assert!(!every.is_unfingerprinted());
+    assert_eq!(every.matchers(), "* [i386]");
+    Ok(())
+}
+
+#[test]
+fn the_rule_with_an_arch_folds_after_the_one_without() -> TestResult {
+    let mut table = Table::new();
+    table.push(
+        Rule::new(Exe::new("Game.exe")?)
+            .with_arch(Arch::Aarch64)
+            .with_dxgi(Dxgi::Dxmt),
+    );
+    table.push(Rule::new(Exe::new("Game.exe")?).with_dxgi(Dxgi::Wined3d));
+    let arm = VersionInfo {
+        arch: Some(Arch::Aarch64),
+        ..VersionInfo::default()
+    };
+    assert_eq!(
+        table.resolve("Game.exe", &arm, None).dxgi(),
+        Some(Dxgi::Dxmt)
+    );
+    assert_eq!(
+        table
+            .resolve("Game.exe", &VersionInfo::default(), None)
+            .dxgi(),
+        Some(Dxgi::Wined3d)
+    );
+    Ok(())
+}
+
+#[test]
 fn the_builder_sets_what_the_getters_read() -> TestResult {
     let rule = Rule::new(Exe::new("Game.exe")?)
         .with_company(Fingerprint::new("Acme")?)
         .with_product(Fingerprint::new("Game")?)
         .with_original_filename(Fingerprint::new("game.exe")?)
+        .with_arch(Arch::I386)
         .with_dxgi(Dxgi::Wined3d)
         .with_d3d9(Setting::Reset)
         .with_wined3d(Wined3d::Vulkan)
@@ -139,6 +214,7 @@ fn the_builder_sets_what_the_getters_read() -> TestResult {
         rule.original_filename().map(Fingerprint::as_str),
         Some("game.exe")
     );
+    assert_eq!(rule.arch(), Some(Arch::I386));
     assert_eq!(rule.dxgi(), Setting::Set(Dxgi::Wined3d));
     assert_eq!(rule.d3d9(), Setting::Reset);
     assert_eq!(rule.wined3d(), Setting::Set(Wined3d::Vulkan));
@@ -158,7 +234,7 @@ fn the_builder_sets_what_the_getters_read() -> TestResult {
     assert_eq!(rule.arguments_override(), Some(&[Argument::new("-c")?][..]));
     assert_eq!(rule.env().len(), 1);
     assert_eq!(rule.specificity(), Specificity::ExeWithFingerprint);
-    assert_eq!(rule.matchers(), "Game.exe (Acme, Game, game.exe)");
+    assert_eq!(rule.matchers(), "Game.exe [i386] (Acme, Game, game.exe)");
     // An empty override clears, and is not the same as none.
     let cleared = Rule::new(Exe::Any).with_arguments_override([]);
     assert_eq!(cleared.arguments_override(), Some(&[][..]));

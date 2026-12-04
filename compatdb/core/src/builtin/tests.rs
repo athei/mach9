@@ -183,14 +183,15 @@ fn rule<'a>(table: &'a Table, exe: &str) -> Result<&'a Rule, String> {
         .ok_or_else(|| format!("no rule for {exe}"))
 }
 
-/// The version resource that the built-in `rule` pins, filled in with
-/// its own fingerprint values.
+/// The version resource and arch that the built-in `rule` pins, filled in
+/// with its own fingerprint values and arch.
 fn version_of(rule: &Rule) -> VersionInfo {
     let text = |pin: Option<&Fingerprint>| pin.map_or_default(|p| p.as_str().to_owned());
     VersionInfo {
         company: text(rule.company()),
         product: text(rule.product()),
         original_filename: text(rule.original_filename()),
+        arch: rule.arch(),
     }
 }
 
@@ -488,6 +489,7 @@ fn only_the_cef_helpers_set_env_and_it_turns_the_metal_hud_off() -> TestResult {
         company: "Valve Corporation".into(),
         product: "Steam Client WebHelper".into(),
         original_filename: "steamwebhelper.exe".into(),
+        arch: None,
     };
     assert_eq!(
         table.resolve("steamwebhelper.exe", &steam, None).env,
@@ -497,6 +499,7 @@ fn only_the_cef_helpers_set_env_and_it_turns_the_metal_hud_off() -> TestResult {
         company: "Take-Two Interactive Software, Inc.".into(),
         product: "Social Club UI".into(),
         original_filename: "SocialClubHelper.exe".into(),
+        arch: None,
     };
     assert_eq!(
         table.resolve("SocialClubHelper.exe", &social, None).env,
@@ -506,6 +509,7 @@ fn only_the_cef_helpers_set_env_and_it_turns_the_metal_hud_off() -> TestResult {
         company: "Rockstar Games".into(),
         product: "Rockstar Games Launcher".into(),
         original_filename: "Launcher.exe".into(),
+        arch: None,
     };
     let resolution = table.resolve("Launcher.exe", &launcher_version, None);
     assert_eq!(
@@ -954,6 +958,7 @@ fn wow_version() -> VersionInfo {
         company: "Blizzard Entertainment".into(),
         product: "World of Warcraft".into(),
         original_filename: "WoW.exe".into(),
+        arch: None,
     }
 }
 
@@ -1284,6 +1289,7 @@ fn every_process_loads_d3dx_and_d3dcompiler_native_then_builtin() {
         company: "Electronic Arts".into(),
         product: "Need for Speed ProStreet".into(),
         original_filename: "nfs.exe".into(),
+        arch: None,
     };
     let table = Table::builtin();
     for (exe, version) in [
@@ -1498,16 +1504,19 @@ fn the_rules_for_one_program_match_the_real_binaries_resources() {
         company: "Valve Corporation".into(),
         product: "Steam Client WebHelper".into(),
         original_filename: "steamwebhelper.exe".into(),
+        arch: None,
     };
     let social = VersionInfo {
         company: "Take-Two Interactive Software, Inc.".into(),
         product: "Social Club UI".into(),
         original_filename: "SocialClubHelper.exe".into(),
+        arch: None,
     };
     let gta = VersionInfo {
         company: "Rockstar Games".into(),
         product: "Grand Theft Auto IV".into(),
         original_filename: "GTAIV.exe".into(),
+        arch: None,
     };
     // NosTale's client names its company and nothing else.
     let nostale = VersionInfo {
@@ -1559,6 +1568,7 @@ fn the_rules_for_one_program_match_the_real_binaries_resources() {
         "NostaleClientX.exe",
         "AoK HD.exe",
         "WoW.exe",
+        "Bitwarden.exe",
     ] {
         assert_eq!(
             table.resolve(exe, &VersionInfo::default(), None),
@@ -1596,6 +1606,74 @@ fn the_nostale_client_is_dpi_unaware_and_nothing_else_changes() {
     );
 }
 
+/// The version resource of Bitwarden desktop's `Bitwarden.exe` 2026.11.0, as
+/// compatdb.so reads it from the shipped exe, in a process of `arch`. The
+/// ARM64 and the x64 build have the same strings.
+fn bitwarden_version(arch: Arch) -> VersionInfo {
+    VersionInfo {
+        company: "Bitwarden Inc.".into(),
+        product: "Bitwarden".into(),
+        original_filename: String::new(),
+        arch: Some(arch),
+    }
+}
+
+#[test]
+fn only_the_arm64_build_of_bitwarden_runs_without_the_sandbox() {
+    let table = Table::builtin();
+    let from = Origin::BuiltInFor("Bitwarden.exe [aarch64] (Bitwarden Inc., Bitwarden)".into());
+    let mut expected = plain();
+    expected.arguments = vec![
+        Argument::literal("--no-sandbox"),
+        Argument::literal("--in-process-gpu"),
+    ];
+    expected.arguments_from = vec![from.clone(), from];
+    assert_eq!(
+        table.resolve("Bitwarden.exe", &bitwarden_version(Arch::Aarch64), None),
+        expected
+    );
+    // The x64 build keeps its sandbox, which works there, and so does a
+    // 32-bit one or a process whose arch is not known.
+    for arch in [Arch::X86_64, Arch::I386] {
+        assert_eq!(
+            table.resolve("Bitwarden.exe", &bitwarden_version(arch), None),
+            plain(),
+            "{arch}"
+        );
+    }
+    let unknown = VersionInfo {
+        arch: None,
+        ..bitwarden_version(Arch::Aarch64)
+    };
+    assert_eq!(table.resolve("Bitwarden.exe", &unknown, None), plain());
+    // Another ARM64 program of the same name gets only the `*` rules.
+    let other = VersionInfo {
+        arch: Some(Arch::Aarch64),
+        ..VersionInfo::default()
+    };
+    assert_eq!(table.resolve("Bitwarden.exe", &other, None), plain());
+}
+
+#[test]
+fn the_arguments_of_the_arm64_bitwarden_rule_reach_the_command_line_once() {
+    let table = Table::builtin();
+    let resolution = table.resolve("Bitwarden.exe", &bitwarden_version(Arch::Aarch64), None);
+    let exe = "\"C:\\Program Files\\Bitwarden\\Bitwarden.exe\"";
+    let (cmdline, appended) =
+        crate::runtime::append_cmdline_each(&utf16(exe), &resolution.arguments);
+    assert_eq!(appended, [true, true]);
+    assert_eq!(
+        cmdline.map(|c| String::from_utf16_lossy(&c)),
+        Some(format!("{exe} --no-sandbox --in-process-gpu"))
+    );
+    // A Chromium child inherits both switches and gets neither again.
+    let child = "Bitwarden.exe --type=renderer --no-sandbox --in-process-gpu";
+    let (cmdline, appended) =
+        crate::runtime::append_cmdline_each(&utf16(child), &resolution.arguments);
+    assert_eq!(appended, [false, false]);
+    assert_eq!(cmdline, None);
+}
+
 /// The version resource of Age of Empires II HD's `AoK HD.exe`, as
 /// compatdb.so reads it from the shipped exe.
 fn aoe2_hd_version() -> VersionInfo {
@@ -1603,6 +1681,7 @@ fn aoe2_hd_version() -> VersionInfo {
         company: "Microsoft Corporation".into(),
         product: "age2_x1".into(),
         original_filename: "age2_x1.exe".into(),
+        arch: None,
     }
 }
 

@@ -1,20 +1,25 @@
 //! The process side: its arch, and the UTF-16 image path, command line and
 //! environment block as wine hands them over.
 
-use std::iter::{Peekable, repeat_n};
+use std::{
+    fmt,
+    iter::{Peekable, repeat_n},
+    str::FromStr,
+};
 
-use crate::{EnvEntry, EnvStep, part::steam_app_id};
+use crate::{EnvEntry, EnvStep, FieldError, Key, part::steam_app_id};
 
 /// The variable of the environment block that holds a process's Steam app id,
 /// which [`steam_app`] reads.
 pub const STEAM_APP_VAR: &str = "SteamAppId";
 
 /// The architecture of the program a process runs, which is that of its main
-/// executable.
+/// executable, and the value of the `arch` matcher
+/// ([`Rule::arch`](crate::Rule::arch)).
 ///
 /// Wine itself, the unix side with `ntdll.so` and this library, is built for
 /// arm64 and runs natively; x86 code is emulated inside the process.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Arch {
     /// A 64-bit x86 program. It runs in an ARM64EC process with its x86 code
     /// emulated.
@@ -26,6 +31,20 @@ pub enum Arch {
 }
 
 impl Arch {
+    /// Every arch, in the order of [`Key::values`] for [`Key::Arch`].
+    pub const ALL: &'static [Self] = &[Self::Aarch64, Self::X86_64, Self::I386];
+
+    /// The wire spelling, as Wine spells the arch in its `<arch>-windows`
+    /// directory names.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Aarch64 => "aarch64",
+            Self::X86_64 => "x86_64",
+            Self::I386 => "i386",
+        }
+    }
+
     /// The `<arch>-windows` builtin directory name. The builtins of an
     /// `x86_64` process load from `aarch64-windows`, as upstream Wine does on
     /// an arm64 host: they are ARM64X modules that serve the process's
@@ -56,6 +75,29 @@ impl Arch {
             (false, Some(IMAGE_FILE_MACHINE_ARM64)) => Self::Aarch64,
             _ => Self::X86_64,
         }
+    }
+}
+
+impl FromStr for Arch {
+    type Err = FieldError;
+
+    /// The arch spelled `s`, ASCII-case-insensitively.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|arch| arch.as_str().eq_ignore_ascii_case(s))
+            .ok_or_else(|| FieldError::BadValue {
+                key: Key::Arch,
+                value: s.to_owned(),
+                expected: Key::Arch.values(),
+            })
+    }
+}
+
+impl fmt::Display for Arch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 

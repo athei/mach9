@@ -1,16 +1,16 @@
 //! The keys of a rule's fields and the values of its scalar settings.
 //!
 //! The case rule: every word the format itself defines (a key, a value of
-//! `dxgi`, `d3d9`, `wined3d` or `opengl`, `true`, `false` and `default`) is
-//! matched ASCII-case-insensitively and always written in lowercase. User
-//! data (the `exe`, the fingerprint values, env names and values, arguments
-//! and the text of a DLL override) is kept byte for byte.
+//! `arch`, `dxgi`, `d3d9`, `wined3d` or `opengl`, `true`, `false` and
+//! `default`) is matched ASCII-case-insensitively and always written in
+//! lowercase. User data (the `exe`, the fingerprint values, env names and
+//! values, arguments and the text of a DLL override) is kept byte for byte.
 
 use std::{fmt, str::FromStr};
 
-use crate::{D3d9, DEFAULT_VALUE, Dxgi, FieldError, OpenGl, Wined3d};
 #[cfg(doc)]
-use crate::{Exe, Rule, Setting, Table, metal_hud_env};
+use crate::{Arch, Exe, Rule, Setting, Table, metal_hud_env};
+use crate::{D3d9, DEFAULT_VALUE, Dxgi, FieldError, OpenGl, Wined3d};
 
 /// The one-line summary of each key in plain text: the first paragraph of
 /// the key's variant doc, and what [`Key::summary`] returns.
@@ -27,6 +27,9 @@ macro_rules! summary {
     };
     (OriginalFilename) => {
         "A text the original file name of the image's version resource must contain."
+    };
+    (Arch) => {
+        "The architecture the program's executable must be built for."
     };
     (Dxgi) => {
         "The implementation of D3D10 to D3D12 the process loads."
@@ -111,6 +114,13 @@ pub enum Key {
     /// [`Rule::original_filename`]). Without it, any original filename
     /// matches.
     OriginalFilename,
+    #[doc = summary!(Arch)]
+    ///
+    /// `arch`, an [`Arch`], the architecture of the program's main image
+    /// (see [`Rule::arch`]). Without it, any architecture matches. A
+    /// `compatdb.so` that does not know the key ignores it, and the rule
+    /// then matches every architecture (see [Format](index.html#format)).
+    Arch,
     #[doc = summary!(Dxgi)]
     ///
     /// `dxgi`, a [`Dxgi`] (see [`Rule::dxgi`]). Unset: wined3d, as in
@@ -229,6 +239,7 @@ impl Key {
         Self::Company,
         Self::Product,
         Self::OriginalFilename,
+        Self::Arch,
         Self::Dxgi,
         Self::D3d9,
         Self::Wined3d,
@@ -255,6 +266,7 @@ impl Key {
             Self::Company => "company",
             Self::Product => "product",
             Self::OriginalFilename => "original_filename",
+            Self::Arch => "arch",
             Self::Dxgi => "dxgi",
             Self::D3d9 => "d3d9",
             Self::Wined3d => "wined3d",
@@ -294,6 +306,7 @@ impl Key {
             | Self::Company
             | Self::Product
             | Self::OriginalFilename
+            | Self::Arch
             | Self::DllOverrides
             | Self::ArgumentsOverride
             | Self::Arguments
@@ -327,6 +340,7 @@ impl Key {
             Self::Company => "Company",
             Self::Product => "Product",
             Self::OriginalFilename => "Original filename",
+            Self::Arch => "Architecture",
             Self::Dxgi => "DXGI",
             Self::D3d9 => "D3D9",
             Self::Wined3d => "wined3d renderer",
@@ -367,11 +381,13 @@ impl Key {
     }
 
     /// The spellings the value of a scalar setting can have, in lowercase,
-    /// `default` included; empty for any other key, whose values are user
-    /// data.
+    /// `default` included, and those of [`Key::Arch`], the matcher whose
+    /// value is a word of the format; empty for any other key, whose values
+    /// are user data.
     #[must_use]
     pub const fn values(self) -> &'static [&'static str] {
         match self {
+            Self::Arch => &["aarch64", "x86_64", "i386"],
             Self::Dxgi => &["dxmt", "wined3d", DEFAULT_VALUE],
             Self::D3d9 => &["mtld3d", "wined3d", DEFAULT_VALUE],
             Self::Wined3d => &["gl", "vulkan", DEFAULT_VALUE],
@@ -405,6 +421,7 @@ impl Key {
             Self::Company => summary!(Company),
             Self::Product => summary!(Product),
             Self::OriginalFilename => summary!(OriginalFilename),
+            Self::Arch => summary!(Arch),
             Self::Dxgi => summary!(Dxgi),
             Self::D3d9 => summary!(D3d9),
             Self::Wined3d => summary!(Wined3d),
@@ -438,6 +455,7 @@ impl Key {
             Self::Exe | Self::OriginalFilename => "Game.exe",
             Self::Company => "Some Vendor",
             Self::Product => "Some Game",
+            Self::Arch => "aarch64",
             Self::Dxgi | Self::D3d9 => "wined3d",
             Self::Wined3d => "vulkan",
             Self::OpenGl => "cgl",

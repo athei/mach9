@@ -1,8 +1,8 @@
 //! A rule: the processes it matches and the settings it applies to them.
 
 use crate::{
-    Argument, D3d9, DebugChannel, DllOverride, Dxgi, EnvEntry, Exe, Fingerprint, OpenGl, Scalar,
-    ScalarValue, Specificity, VersionInfo, Wined3d,
+    Arch, Argument, D3d9, DebugChannel, DllOverride, Dxgi, EnvEntry, Exe, Fingerprint, OpenGl,
+    Scalar, ScalarValue, Specificity, VersionInfo, Wined3d,
 };
 #[cfg(doc)]
 use crate::{Origin, Resolution, Source, Table, builtin, metal_hud_env};
@@ -24,6 +24,8 @@ pub struct Rule {
     pub(crate) product: Option<Fingerprint>,
     /// Substring the image's version `OriginalFilename` must contain.
     pub(crate) original_filename: Option<Fingerprint>,
+    /// See [`Rule::arch`].
+    pub(crate) arch: Option<Arch>,
     /// See [`Rule::dxgi`].
     pub(crate) dxgi: Setting<Dxgi>,
     /// See [`Rule::d3d9`].
@@ -130,6 +132,7 @@ impl Rule {
             company: None,
             product: None,
             original_filename: None,
+            arch: None,
             dxgi: Setting::Unset,
             d3d9: Setting::Unset,
             wined3d: Setting::Unset,
@@ -168,6 +171,13 @@ impl Rule {
     #[must_use]
     pub fn with_original_filename(mut self, original_filename: Fingerprint) -> Self {
         self.original_filename = Some(original_filename);
+        self
+    }
+
+    /// The rule that also pins the program's architecture to `arch`.
+    #[must_use]
+    pub const fn with_arch(mut self, arch: Arch) -> Self {
+        self.arch = Some(arch);
         self
     }
 
@@ -312,6 +322,23 @@ impl Rule {
     #[must_use]
     pub const fn original_filename(&self) -> Option<&Fingerprint> {
         self.original_filename.as_ref()
+    }
+
+    /// The architecture the program must be built for, if the rule pins one:
+    /// that of its main image, as [`Arch::of_process`] reads it, so an
+    /// ARM64EC executable counts as [`Arch::X86_64`]. It tells apart the
+    /// builds of a program that ships one per architecture with the same
+    /// name and version resource. A process whose architecture is not known
+    /// ([`VersionInfo::arch`] `None`, as in [`Table::preview`] without one)
+    /// does not match.
+    ///
+    /// A `compatdb.so` that does not know the key ignores the field with a
+    /// warning and applies the rule to every architecture. The built-in
+    /// rules ship with the library that reads them, so only a launcher's
+    /// rules sent to an older bundle meet that.
+    #[must_use]
+    pub const fn arch(&self) -> Option<Arch> {
+        self.arch
     }
 
     /// The DXGI-family implementation to load, for D3D10, D3D10.1, D3D11
@@ -730,12 +757,13 @@ impl Rule {
     }
 
     /// Whether this rule applies to a process with the given image basename,
-    /// version resource and Steam app id, if it has one. `exe` matches the
-    /// basename case-insensitively, every basename when it is [`Exe::Any`], or
-    /// the app id when it is [`Exe::Steam`]; a fingerprint field, when
-    /// present, is an additional case-insensitive substring constraint on the
-    /// corresponding version string (so a rule with none matches on its `exe`
-    /// alone).
+    /// version resource and architecture, and Steam app id, if it has one.
+    /// `exe` matches the basename case-insensitively, every basename when it
+    /// is [`Exe::Any`], or the app id when it is [`Exe::Steam`]; a
+    /// fingerprint field, when present, is an additional case-insensitive
+    /// substring constraint on the corresponding version string, and `arch`
+    /// one on the architecture (so a rule with none of them matches on its
+    /// `exe` alone).
     #[must_use]
     pub fn matches(&self, exe: &str, version: &VersionInfo, steam_app: Option<u32>) -> bool {
         let pin = |pin: Option<&Fingerprint>, actual: &str| pin.is_none_or(|p| p.matches(actual));
@@ -743,20 +771,20 @@ impl Rule {
             && pin(self.company.as_ref(), &version.company)
             && pin(self.product.as_ref(), &version.product)
             && pin(self.original_filename.as_ref(), &version.original_filename)
+            && self.arch.is_none_or(|arch| version.arch == Some(arch))
     }
 
     /// How specific this rule is: a wildcard rule (a launch-wide default),
     /// one naming an executable, each with or without a version
-    /// fingerprint. [`Table::resolve`] folds a wildcard rule before one
-    /// naming an executable whatever their source, and within each the
-    /// built-in rules before the others, a rule without a fingerprint before
-    /// one with. A rule for a Steam app id ([`Exe::Steam`]) counts as naming
-    /// an executable.
+    /// fingerprint or an `arch`. [`Table::resolve`] folds a wildcard rule
+    /// before one naming an executable whatever their source, and within each
+    /// the built-in rules before the others, a rule without a fingerprint or
+    /// `arch` before one with. A rule for a Steam app id ([`Exe::Steam`])
+    /// counts as naming an executable.
     #[must_use]
     pub const fn specificity(&self) -> Specificity {
-        let fingerprinted =
-            self.company.is_some() || self.product.is_some() || self.original_filename.is_some();
-        match (self.exe.is_any(), fingerprinted) {
+        let narrowed = self.is_fingerprinted() || self.arch.is_some();
+        match (self.exe.is_any(), narrowed) {
             (true, false) => Specificity::Any,
             (true, true) => Specificity::AnyWithFingerprint,
             (false, false) => Specificity::Exe,
@@ -764,13 +792,19 @@ impl Rule {
         }
     }
 
+    /// Whether the rule pins a string of the version resource.
+    const fn is_fingerprinted(&self) -> bool {
+        self.company.is_some() || self.product.is_some() || self.original_filename.is_some()
+    }
+
     /// Whether this rule matches on its executable's file name alone. Such a
     /// rule catches every program with that file name, which is worth a
     /// warning for all but the few basenames that are unique in practice. A
-    /// rule for a Steam app id names no file, so this is `false` for one.
+    /// rule for a Steam app id names no file, so this is `false` for one. An
+    /// `arch` does not count: it does not tell programs of one name apart.
     #[must_use]
     pub const fn is_unfingerprinted(&self) -> bool {
-        matches!(self.specificity(), Specificity::Exe) && !self.exe.is_steam_app()
+        !self.exe.is_any() && !self.exe.is_steam_app() && !self.is_fingerprinted()
     }
 
     /// Whether two rules would match exactly the same processes, which can only
@@ -790,22 +824,32 @@ impl Rule {
                 self.original_filename.as_ref(),
                 other.original_filename.as_ref(),
             )
+            && self.arch == other.arch
     }
 
     /// The matchers of this rule as the log prints them: the `exe`, then the
-    /// fingerprint values it pins in parentheses, for example
-    /// `WoW.exe (Blizzard Entertainment, World of Warcraft, WoW.exe)`.
+    /// `arch` it pins in brackets, as the log names the arch of a process,
+    /// then the fingerprint values it pins in parentheses, for example
+    /// `WoW.exe (Blizzard Entertainment, World of Warcraft, WoW.exe)` or
+    /// `Bitwarden.exe [aarch64] (Bitwarden Inc., Bitwarden)`.
     #[must_use]
     pub fn matchers(&self) -> String {
+        let mut text = self.exe.to_string();
+        if let Some(arch) = self.arch {
+            text.push_str(" [");
+            text.push_str(arch.as_str());
+            text.push(']');
+        }
         let pins: Vec<&str> = [&self.company, &self.product, &self.original_filename]
             .into_iter()
             .filter_map(|pin| pin.as_ref().map(Fingerprint::as_str))
             .collect();
-        if pins.is_empty() {
-            self.exe.to_string()
-        } else {
-            format!("{} ({})", self.exe, pins.join(", "))
+        if !pins.is_empty() {
+            text.push_str(" (");
+            text.push_str(&pins.join(", "));
+            text.push(')');
         }
+        text
     }
 }
 

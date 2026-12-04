@@ -118,12 +118,14 @@
 //! - A record is fields joined by `;`. An empty field is skipped.
 //! - A field is `key=value`, and the key ends at the first `=`. The keys
 //!   are those of [`Key`].
-//! - Every record needs an `exe`. The other matchers, `company`, `product`
-//!   and `original_filename`, are optional (see [Matching](#matching)).
+//! - Every record needs an `exe`. The other matchers, `company`, `product`,
+//!   `original_filename` and `arch`, are optional (see
+//!   [Matching](#matching)).
 //!   A matcher or a scalar setting holds one value, and a list takes one
 //!   entry per field, in order.
 //! - A scalar setting takes one of the spellings of [`Key::values`]: one
 //!   of its words, or `default`, which resets it ([`Setting::Reset`]).
+//!   `arch` takes one of its words ([`Arch`]) and no `default`.
 //! - `arguments_override` with an empty value sets the override without
 //!   adding an entry, so `arguments_override=` alone clears the arguments.
 //!   An empty entry of `arguments` or `debug_channels` is refused.
@@ -147,30 +149,33 @@
 //!
 //! The case rule. Every word the format defines is read
 //! ASCII-case-insensitively and written in lowercase: the keys, the words
-//! of the scalar settings, `true`, `false`, `default`, the `steam:` of an
-//! `exe` and the `v` of a legacy header. User data is kept byte for byte: the
-//! `exe`, the fingerprint values, list entries and env names and values. So
-//! `DXGI=WineD3D` reads as `dxgi=wined3d`, and `exe=STEAM:440` as
-//! `exe=steam:440`, while `exe=Game.EXE` keeps its case (matching ignores it,
-//! see [Matching](#matching)).
+//! of the scalar settings and of `arch`, `true`, `false`, `default`, the
+//! `steam:` of an `exe` and the `v` of a legacy header. User data is kept
+//! byte for byte: the `exe`, the fingerprint values, list entries and env
+//! names and values. So `DXGI=WineD3D` reads as `dxgi=wined3d`, and
+//! `exe=STEAM:440` as `exe=steam:440`, while `exe=Game.EXE` keeps its case
+//! (matching ignores it, see [Matching](#matching)).
 //!
 //! There is no format version. A first line of `v=` and ASCII digits, the
 //! header launchers wrote for an older format, is skipped without a
 //! diagnostic; it still counts as a line. Compatibility is per field
 //! instead: `compatdb.so` ignores a field whose key it does not know or a
 //! setting whose value its key does not take, with a warning, and applies
-//! the rest of the record. A key added later is therefore only ever a
-//! setting: the matcher keys are a closed set, since a library that ignored
-//! an unknown matcher would apply the rule to more processes than it names
-//! (a matcher value it cannot read drops the record for the same reason).
-//! So a Steam app is a value of `exe`, `steam:<appid>`, and no key of its
-//! own: a library from before it reads the value as a basename, which no
-//! process has, and the rule matches nothing, where `exe=*;steam_app=440`
-//! would apply to every process. The `name` and `enabled` keys of the older
-//! format, where a line changed or dropped a built-in rule by its name, are
-//! unknown keys like any other, and a `compatdb.so` from before that change
-//! drops every line without `name`, so a table in this format does nothing
-//! on an older bundle.
+//! the rest of the record. That is safe for a setting but not for a
+//! matcher: a library that ignored an unknown matcher would apply the rule
+//! to more processes than it names (a matcher value it cannot read drops
+//! the record for the same reason). So a Steam app is a value of `exe`,
+//! `steam:<appid>`, and no key of its own: a library from before it reads
+//! the value as a basename, which no process has, and the rule matches
+//! nothing, where `exe=*;steam_app=440` would apply to every process.
+//! `arch` is the one matcher key added later, and a library from before it
+//! applies a rule with `arch` to every architecture. The built-in rules
+//! that pin one ship with a library that knows the key, so only a caller's
+//! rule sent to an older bundle is affected. The `name` and `enabled` keys
+//! of the older format, where a line changed or dropped a built-in rule by
+//! its name, are unknown keys like any other, and a `compatdb.so` from
+//! before that change drops every line without `name`, so a table in this
+//! format does nothing on an older bundle.
 //!
 //! `Display` writes the canonical text: one line per rule and no line
 //! break after the last, the fields in the order of [`Key::ALL`], every
@@ -208,11 +213,12 @@
 //! - A field with an unknown key, a value its key or its part does not
 //!   take, no `=`, escapes that are not UTF-8, or a NUL is left out, and
 //!   the rest of its line still applies.
-//! - A line with such a value in a matcher, `exe`, `company`, `product` or
-//!   `original_filename`, or with a matcher key without `=`, is left out as
-//!   a whole, since without that field the rule would match more processes
-//!   than it names. That holds for a second field of the matcher too: the
-//!   first one does not apply instead. `Display` never writes such a field.
+//! - A line with such a value in a matcher, `exe`, `company`, `product`,
+//!   `original_filename` or `arch`, or with a matcher key without `=`, is
+//!   left out as a whole, since without that field the rule would match
+//!   more processes than it names. That holds for a second field of the
+//!   matcher too: the first one does not apply instead. `Display` never
+//!   writes such a field.
 //! - A line without an `exe` is left out as a whole, since it matches no
 //!   process.
 //! - A second field for a matcher or a scalar setting replaces the first.
@@ -277,9 +283,17 @@
 //!   A string the image lacks reads as empty, so a rule that pins a value
 //!   for it does not match. They combine with a Steam app id as with a
 //!   basename: `exe=steam:440;product=Foo`.
-//! - A rule whose `exe` matches but whose fingerprint does not does not
-//!   apply; nothing falls back to it, and the other rules that match still
-//!   apply.
+//! - `arch` is an optional [`Arch`], the architecture of the program's main
+//!   image ([`VersionInfo::arch`], [`Arch::of_process`]): `aarch64` for a
+//!   native ARM64 program, `x86_64` for a 64-bit x86 one, ARM64EC
+//!   included, and `i386` for a 32-bit one. It tells apart the builds of a
+//!   program that ships one per architecture under the same name and
+//!   version strings: `exe=Bitwarden.exe;arch=aarch64`. A process whose
+//!   architecture is not known, as in [`Table::preview`] with a
+//!   [`VersionInfo`] that names none, does not match a rule with one.
+//! - A rule whose `exe` matches but whose fingerprint or `arch` does not
+//!   does not apply; nothing falls back to it, and the other rules that
+//!   match still apply.
 //! - [`Table::duplicate_matchers`] finds rules that match exactly the same
 //!   processes, which in a hand-written table is a mistake.
 //! - A process has its app id from its environment block, which it inherits,
@@ -296,9 +310,9 @@
 //!
 //! Every rule that matches a process applies; no rule removes or replaces
 //! another. [`Table::resolve`] folds them in this order, and within each
-//! group a rule without a fingerprint before one with, otherwise in table
-//! order (line order for [`ENV_VAR`], then line order for the file
-//! [`FILE_ENV_VAR`] names):
+//! group a rule without a fingerprint before one with (an `arch` counts as
+//! one here, [`Rule::specificity`]), otherwise in table order (line order
+//! for [`ENV_VAR`], then line order for the file [`FILE_ENV_VAR`] names):
 //!
 //! 1. the built-in `*` rules;
 //! 2. the `*` rules of [`ENV_VAR`] and the file;
@@ -409,7 +423,7 @@
 //! built-in rule sets it.
 //!
 //! - Matchers: [`Key::Exe`], [`Key::Company`], [`Key::Product`],
-//!   [`Key::OriginalFilename`].
+//!   [`Key::OriginalFilename`], [`Key::Arch`].
 //! - Scalar settings, each a [`Scalar`] with a [`Setting`]:
 //!   [`Key::Dxgi`], [`Key::D3d9`], [`Key::Wined3d`], [`Key::OpenGl`],
 //!   [`Key::DpiAware`], [`Key::LargeAddressAware`], [`Key::Gcmouse`],
@@ -420,12 +434,12 @@
 //! - Environment entries: [`Key::Env`].
 //!
 //! [`Key::kind`] says which of these a key is, [`Key::values`] gives the
-//! spellings of a scalar setting, `default` included, [`Key::label`] its
-//! name for a person, and [`Key::upstream`] what upstream Wine does
-//! without it, as `compatdb.so` logs it. For a launcher's templates and
-//! help, [`Key::summary`] says in one line what a key does,
-//! [`Key::example`] gives a value to show and [`Key::docs_url`] links to
-//! its doc; [`DocSection::url`] links to a section of this page.
+//! spellings of a scalar setting, `default` included, and of `arch`,
+//! [`Key::label`] its name for a person, and [`Key::upstream`] what
+//! upstream Wine does without it, as `compatdb.so` logs it. For a
+//! launcher's templates and help, [`Key::summary`] says in one line what a
+//! key does, [`Key::example`] gives a value to show and [`Key::docs_url`]
+//! links to its doc; [`DocSection::url`] links to a section of this page.
 //!
 //! # Built-in rules
 //!
@@ -474,6 +488,7 @@
 //! | Change what a built-in rule sets for one program | `exe=Launcher.exe;dxgi=dxmt` |
 //! | Give every program that holds a Steam app id wined3d | `exe=steam:440;dxgi=wined3d` |
 //! | Give one game wined3d by its app id, and not the programs around it | `exe=steam:440;product=<product>;dxgi=wined3d` |
+//! | Give only the ARM64 build of a program an argument | `exe=Game.exe;company=<company>;arch=aarch64;arguments=-windowed` |
 //!
 //! Most of them with `exe=*` do the same for every process, except where a
 //! built-in rule for one program sets the key. [`Rule::set`] refuses
@@ -616,6 +631,7 @@ pub use crate::{
         ArgumentsDropped, DllOverrideReset, EnvFrom, EnvStep, Origin, Resolution, ScalarState,
     },
     rule::{DEFAULT_VALUE, Rule, Setting},
+    runtime::Arch,
     settings::{
         check_env_name, inherited_conflicts, retired_env, retired_envs, retired_keys,
         retired_values,

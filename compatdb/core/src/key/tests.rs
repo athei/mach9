@@ -1,4 +1,5 @@
 use super::*;
+use crate::Arch;
 
 #[test]
 fn every_key_has_a_one_line_plain_summary() {
@@ -18,7 +19,7 @@ fn the_example_of_a_scalar_is_one_of_its_values_but_default() {
     for &key in Key::ALL {
         let example = key.example();
         assert!(!example.is_empty(), "{key}");
-        if key.scalar().is_some() {
+        if !key.values().is_empty() {
             assert!(key.values().contains(&example), "{key}: {example}");
             assert_ne!(example, DEFAULT_VALUE, "{key}");
         }
@@ -83,6 +84,7 @@ fn each_key_has_its_kind() {
             (Key::Company, KeyKind::Matcher),
             (Key::Product, KeyKind::Matcher),
             (Key::OriginalFilename, KeyKind::Matcher),
+            (Key::Arch, KeyKind::Matcher),
             (Key::Dxgi, word),
             (Key::D3d9, word),
             (Key::Wined3d, word),
@@ -122,11 +124,20 @@ fn the_values_of_a_scalar_are_its_spellings_then_default() {
             KeyKind::Scalar(ValueKind::Word) => {
                 assert_eq!(key.values().last(), Some(&DEFAULT_VALUE), "{key}");
             }
+            KeyKind::Matcher if key == Key::Arch => {}
             KeyKind::Matcher | KeyKind::List | KeyKind::Env => {
                 assert_eq!(key.values(), [] as [&str; 0], "{key}");
             }
         }
     }
+}
+
+#[test]
+fn the_values_of_arch_are_its_spellings_without_default() {
+    let names: Vec<String> = Arch::ALL.iter().map(ToString::to_string).collect();
+    assert_eq!(Key::Arch.values(), names);
+    assert_eq!(Key::Arch.values(), ["aarch64", "x86_64", "i386"]);
+    assert!(!Key::Arch.values().contains(&DEFAULT_VALUE));
 }
 
 #[test]

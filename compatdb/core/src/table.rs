@@ -161,7 +161,8 @@ impl Table {
     /// starts with, which [`Resolution::env_steps`] takes.
     ///
     /// The process has no Steam app id here, so a rule for one
-    /// ([`Exe::Steam`]) does not apply.
+    /// ([`Exe::Steam`]) does not apply. A rule with an `arch` applies only
+    /// when `version` names that architecture ([`VersionInfo::arch`]).
     #[must_use]
     pub fn preview(&self, exe: &str, version: &VersionInfo) -> Resolution {
         let mut table = Self::builtin();
@@ -189,10 +190,12 @@ impl Table {
     /// first token of the command line another process started it with for
     /// the others. A program started as `wine game`, or with a command line
     /// whose first token is not its image name, misses the entries of a
-    /// rule for `game.exe`. Wine knows nothing of fingerprints, so the entry
-    /// reaches every program started by that name. An entry of a rule with
-    /// `exe` `*` is unscoped. Wine lets a later entry win for the same
-    /// channel.
+    /// rule for `game.exe`. Wine knows nothing of fingerprints or `arch`, so
+    /// the entry reaches every program started by that name:
+    /// `exe=Game.exe;arch=aarch64;debug_channels=+relay` gives
+    /// `Game.exe:+relay`, which the x64 build of the game gets too. An entry
+    /// of a rule with `exe` `*` is unscoped. Wine lets a later entry win for
+    /// the same channel.
     ///
     /// An entry of a rule for a Steam app id is left out: Wine has no scope
     /// for an app id, and without one the entry would reach every process.

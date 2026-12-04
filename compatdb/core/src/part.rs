@@ -212,13 +212,13 @@ impl PartialEq<&str> for Exe {
 /// with their source).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Specificity {
-    /// `exe` `*` and no fingerprint: a default for every process.
+    /// `exe` `*` and no fingerprint or `arch`: a default for every process.
     Any,
-    /// `exe` `*` with a fingerprint.
+    /// `exe` `*` with a fingerprint or an `arch`.
     AnyWithFingerprint,
-    /// An executable name or a Steam app id without a fingerprint.
+    /// An executable name or a Steam app id without a fingerprint or `arch`.
     Exe,
-    /// An executable name or a Steam app id with a fingerprint.
+    /// An executable name or a Steam app id with a fingerprint or an `arch`.
     ExeWithFingerprint,
 }
 

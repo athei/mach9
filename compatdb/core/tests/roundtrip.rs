@@ -82,8 +82,8 @@ impl Gen {
     }
 
     /// The value `text` of `WINE_COMPATDB` with each key, each value of a
-    /// scalar setting and the `steam:` of an `exe` in a random case. User
-    /// data keeps its case.
+    /// scalar setting or `arch` and the `steam:` of an `exe` in a random
+    /// case. User data keeps its case.
     fn mangle_words(&mut self, text: &str) -> String {
         let mut lines = Vec::new();
         for line in text.lines() {
@@ -95,7 +95,7 @@ impl Gen {
                 };
                 let is_word = key.parse::<Key>().is_ok_and(|key| match key.kind() {
                     KeyKind::Scalar(_) => true,
-                    _ => key == Key::Exe && value.starts_with("steam:"),
+                    _ => key == Key::Arch || (key == Key::Exe && value.starts_with("steam:")),
                 });
                 let value = if is_word {
                     self.mangle_case(value)
@@ -165,6 +165,13 @@ impl Gen {
         }
         if self.one_in(3) {
             rule = rule.with_original_filename(self.part(Fingerprint::new)?);
+        }
+        // `arch` is a word of the format, so it goes through Rule::set in a
+        // random case like a scalar.
+        if self.one_in(3) {
+            let arch = self.pick(Key::Arch.values()).ok_or("arch without values")?;
+            let arch = self.mangle_case(arch);
+            rule.set(Key::Arch, &arch)?;
         }
         let names_program = !rule.exe().is_any() && !rule.exe().is_steam_app();
         for &scalar in Scalar::ALL {
@@ -298,7 +305,7 @@ fn the_generator_reaches_every_key_and_setting_state() -> TestResult {
     }
     for key in Key::ALL {
         assert!(text.contains(&format!("{key}=")), "{key}");
-        if matches!(key.kind(), KeyKind::Scalar(_)) {
+        if matches!(key.kind(), KeyKind::Scalar(_)) || *key == Key::Arch {
             for value in key.values() {
                 assert!(text.contains(&format!("{key}={value}")), "{key}={value}");
             }
@@ -412,6 +419,7 @@ fn what_lenient_parsing_keeps_of_any_short_text_round_trips() {
                 "EXE=x;Company={text};DXGI=WineD3D;Dpi_Aware=TRUE;GCMouse=Default;ENV={text}=1"
             ),
             format!("Exe={text};D3D9={text};Metal_HUD=False;Arguments_Override={text}"),
+            format!("exe=x;arch={text};Arch=I386;product={text}"),
         ] {
             let (table, _) = Table::parse_lenient(&line);
             let written = table.to_string();

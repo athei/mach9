@@ -1,5 +1,5 @@
 use super::*;
-use crate::{D3d9, Dxgi, OpenGl, Table, Wined3d};
+use crate::{Arch, D3d9, Dxgi, OpenGl, Table, Wined3d};
 
 /// What a test returns, so a missing value fails it through `?` rather
 /// than a panic in the test body.
@@ -151,6 +151,7 @@ fn set_reads_matchers_and_adds_one_entry_to_a_list() -> TestResult {
     rule.set(Key::Company, "Acme")?;
     rule.set(Key::Product, "Game")?;
     rule.set(Key::OriginalFilename, "game.exe")?;
+    rule.set(Key::Arch, "X86_64")?;
     rule.set(Key::DllOverrides, "d3d12=")?;
     rule.set(Key::DllOverrides, "mscoree=default")?;
     rule.set(Key::Arguments, "-a")?;
@@ -159,7 +160,8 @@ fn set_reads_matchers_and_adds_one_entry_to_a_list() -> TestResult {
     rule.set(Key::DebugChannels, "+relay")?;
     rule.set(Key::Env, "A=b=c")?;
     rule.set(Key::Env, "GONE")?;
-    assert_eq!(rule.matchers(), "Game.exe (Acme, Game, game.exe)");
+    assert_eq!(rule.matchers(), "Game.exe [x86_64] (Acme, Game, game.exe)");
+    assert_eq!(rule.arch(), Some(Arch::X86_64));
     assert_eq!(rule.dll_overrides(), ["d3d12=", "mscoree=default"]);
     assert_eq!(rule.arguments(), ["-a", "-b"]);
     assert_eq!(rule.arguments_override(), Some(&[Argument::new("-c")?][..]));
@@ -178,6 +180,24 @@ fn set_reads_matchers_and_adds_one_entry_to_a_list() -> TestResult {
         ),
         (Key::Company, "a\0", FieldError::Nul),
         (Key::Env, "=1", FieldError::InvalidEnvName(String::new())),
+        (
+            Key::Arch,
+            "arm64",
+            FieldError::BadValue {
+                key: Key::Arch,
+                value: "arm64".into(),
+                expected: Key::Arch.values(),
+            },
+        ),
+        (
+            Key::Arch,
+            "default",
+            FieldError::BadValue {
+                key: Key::Arch,
+                value: "default".into(),
+                expected: Key::Arch.values(),
+            },
+        ),
     ] {
         let before = rule.clone();
         assert_eq!(rule.set(key, text), Err(error), "{key} {text:?}");
@@ -409,6 +429,7 @@ fn a_steam_rule_takes_the_fingerprints_and_a_bad_app_id_is_refused() -> TestResu
     for key in [Key::Company, Key::Product, Key::OriginalFilename] {
         rule.set(key, "Acme")?;
     }
+    rule.set(Key::Arch, sample(Key::Arch))?;
     rule.set(Key::Exe, "STEAM:220")?;
     assert_eq!(rule.exe().as_str(), "steam:220");
     // A rule can leave a Steam app id again: nothing it holds stands in
@@ -476,6 +497,7 @@ const fn sample(key: Key) -> &'static str {
     match key {
         Key::Exe => "Game.exe",
         Key::Company | Key::Product | Key::OriginalFilename => "Acme; 100%",
+        Key::Arch => "aarch64",
         Key::Dxgi => "dxmt",
         Key::D3d9 => "default",
         Key::Wined3d => "gl",
@@ -550,7 +572,13 @@ fn allowed_on_any_is_what_a_rule_for_every_process_takes() -> TestResult {
     }
     // A `*` rule still takes its matchers: they decide what it matches.
     let mut any = Rule::new(Exe::Any);
-    for key in [Key::Company, Key::Product, Key::OriginalFilename, Key::Exe] {
+    for key in [
+        Key::Company,
+        Key::Product,
+        Key::OriginalFilename,
+        Key::Arch,
+        Key::Exe,
+    ] {
         assert!(!key.allowed_on_any(), "{key}");
         any.set(key, sample(key))?;
     }

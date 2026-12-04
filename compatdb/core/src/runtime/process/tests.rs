@@ -301,3 +301,48 @@ fn the_process_arch_comes_from_wow64_and_the_main_image() {
         assert_eq!(Arch::of_process(false, machine), Arch::X86_64);
     }
 }
+
+#[test]
+fn arch_reads_its_words_in_any_case_and_prints_them_in_lowercase() {
+    for (text, arch) in [
+        ("aarch64", Arch::Aarch64),
+        ("AArch64", Arch::Aarch64),
+        ("x86_64", Arch::X86_64),
+        ("X86_64", Arch::X86_64),
+        ("i386", Arch::I386),
+        ("I386", Arch::I386),
+    ] {
+        assert_eq!(text.parse(), Ok(arch), "{text}");
+        assert_eq!(arch.to_string(), text.to_ascii_lowercase(), "{text}");
+        assert_eq!(arch.as_str(), arch.to_string(), "{text}");
+    }
+    // Other names of the same architectures, and `default`, are no value.
+    for bad in ["arm64", "arm64ec", "amd64", "x64", "x86", "default", ""] {
+        assert_eq!(
+            bad.parse::<Arch>(),
+            Err(FieldError::BadValue {
+                key: Key::Arch,
+                value: bad.into(),
+                expected: &["aarch64", "x86_64", "i386"],
+            }),
+            "{bad}"
+        );
+    }
+    assert_eq!(
+        "arm64".parse::<Arch>().map_err(|error| error.to_string()),
+        Err("unknown arch value \"arm64\"".to_string())
+    );
+}
+
+#[test]
+fn every_arch_a_process_can_have_has_a_word() {
+    for arch in [
+        Arch::of_process(true, None),
+        Arch::of_process(false, Some(IMAGE_FILE_MACHINE_ARM64)),
+        Arch::of_process(false, None),
+    ] {
+        assert!(Arch::ALL.contains(&arch), "{arch}");
+        assert_eq!(arch.as_str().parse(), Ok(arch));
+    }
+    assert_eq!(Arch::ALL.len(), 3);
+}

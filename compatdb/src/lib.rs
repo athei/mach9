@@ -564,8 +564,7 @@ impl Process {
         // from Wine's side either way, ARM64EC for an x86_64 program, so the
         // main image's machine tells an x86_64 program from a native ARM64
         // one; see Arch::of_process. An x86_64 program stays Arch::X86_64, for
-        // the log and the Direct3D defaults; the rules themselves match on
-        // the image name, version and Steam app id alone.
+        // the log, the Direct3D defaults and a rule's `arch`.
         let params32 = match nt.wow64_information() {
             Some(w) if w != 0 => {
                 let peb32 = w as *const Peb32;
@@ -594,7 +593,10 @@ impl Process {
             )
         };
         let exe = basename_of(&image_path);
-        let version = version::read(image_base.cast_const());
+        let version = VersionInfo {
+            arch: Some(arch),
+            ..version::read(image_base.cast_const())
+        };
 
         Some(Self {
             params,

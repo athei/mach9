@@ -341,7 +341,7 @@ fn parse_rule(
     if rule.is_unfingerprinted() && !builtin::is_wine_program(rule.exe().as_str()) {
         let fingerprints: Vec<&str> = Key::ALL
             .iter()
-            .filter(|key| key.kind() == KeyKind::Matcher && **key != Key::Exe)
+            .filter(|key| key.kind() == KeyKind::Matcher && !matches!(key, Key::Exe | Key::Arch))
             .map(|key| key.as_str())
             .collect();
         warnings.push(format!(

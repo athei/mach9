@@ -10,13 +10,14 @@ use crate::VersionInfo;
 /// string tables and the `String` entries in them. A field takes the value
 /// of the first entry with its key, in table order; an entry whose value is
 /// empty, or a key no table has, leaves the field empty, so a rule that pins
-/// it cannot match.
+/// it cannot match. The blob has no architecture, so `arch` is `None`.
 #[must_use]
 pub fn version_info(blob: &[u16]) -> VersionInfo {
     VersionInfo {
         company: string_value(blob, "CompanyName"),
         product: string_value(blob, "ProductName"),
         original_filename: string_value(blob, "OriginalFilename"),
+        arch: None,
     }
 }
 

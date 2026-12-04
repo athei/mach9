@@ -137,8 +137,9 @@ with `compatdb:`.
   does instead ([`Key::upstream`][upstream]), followed by
   `reset by <source>` when the last rule for it set it to `default`.
 - A source is `built-in` for a built-in rule for every process,
-  `built-in for <exe> (<fingerprint values>)` for a built-in rule for one
-  program, `WINE_COMPATDB line <n>` for a rule from that variable,
+  `built-in for <exe> [<arch>] (<fingerprint values>)` for a built-in rule
+  for one program (the `[<arch>]` only when the rule pins one),
+  `WINE_COMPATDB line <n>` for a rule from that variable,
   `WINE_COMPATDB_FILE line <n>` for a rule from the file that variable
   names and `WINE_PROF_SERVICE` for what a
   [profiler](#profiler-check-in) turns on. Each counts its own lines
@@ -146,7 +147,7 @@ with `compatdb:`.
 
 | Line | What it shows |
 |------|---------------|
-| `<exe> [<arch>]` | The image name, arch and version fingerprint. The arch is `x86_64 (arm64ec)` for an x86_64 program, `aarch64` for a native ARM64 one and `i386` for a wow64 one |
+| `<exe> [<arch>]` | The image name, arch and version fingerprint. The arch is `x86_64 (arm64ec)` for an x86_64 program, `aarch64` for a native ARM64 one and `i386` for a wow64 one; a rule's `arch` takes only the word before the parenthesis, `x86_64` |
 | `SteamAppId = <id>` | The Steam app id rules can match ([matching][matching]); only when the process has one |
 | `WINE_COMPATDB_FILE = <path>` | The file that adds rules; only when the variable is set |
 | `warning: WINE_COMPATDB_FILE not read: <reason>; ...` | The file cannot be used and adds no rules; `WINE_COMPATDB` and the built-in rules still apply |
