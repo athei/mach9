@@ -5129,18 +5129,19 @@ fi
 # the i386 PE through its wow64 entry points. wined3d's d3d9.dll needs only
 # wined3d.dll, which stays in the default dir.
 if in_list mtld3d "$D3D9_IMPLS"; then
-    # mtld3d's tarball mirrors the lib/wine layout under wine/, with an
-    # x86_64-unix and an aarch64-unix mtld3d.so; the one for UNIX_DIR is
-    # taken. It carries x86_64 and ARM64X builds of the 64-bit PE DLLs; the
-    # ARM64X ones, in its aarch64-windows, go into the 64-bit dir, like
-    # DXMT's, so an x64 game loads their ARM64EC half and a native ARM64
-    # program their ARM64 half, and compatdb.so gives both mtld3d. They have
-    # to be ARM64X for that, which check_trees_arm64x checks with every
-    # other tree before the markers are stamped. Its x86_64 builds are not
-    # used. The tarball's prefix-markers/ holds the system32, system32-arm64
-    # and syswow64 placeholders for installs into an existing prefix and is
-    # not used either: the prefixes this bundle creates get their markers
-    # from wine.inf's wildcard over the default dirs (stamped below).
+    # mtld3d's tarball mirrors the lib/wine layout under wine/: i386 and
+    # ARM64X builds of d3d9.dll and mtld3d.dll, and one mtld3d.so in
+    # aarch64-unix. The ARM64X DLLs, in its aarch64-windows, go into the
+    # 64-bit dir, like DXMT's, so an x64 game loads their ARM64EC half and a
+    # native ARM64 program their ARM64 half, and compatdb.so gives both
+    # mtld3d. They have to be ARM64X for that, which check_trees_arm64x
+    # checks with every other tree before the markers are stamped. The
+    # tarball's native/ holds unmarked d3d9.dll builds for a d3d9=native
+    # override and is not used: the trees load as builtins. Its
+    # prefix-markers/ holds the syswow64 and system32-arm64 placeholders for
+    # installs into an existing prefix and is not used either: the prefixes
+    # this bundle creates get their markers from wine.inf's wildcard over the
+    # default dirs (stamped below).
     echo "  Installing mtld3d..."
     mkdir -p "$TMP_DIR/mtld3d"
     tar xf "$MTLD3D_TAR" -C "$TMP_DIR/mtld3d"
@@ -5545,10 +5546,11 @@ for name in "Segoe MDL2 Assets" "Segoe Fluent Icons"; do
         MISSING=1
     fi
 done
-# A d3d9.dll named like mtld3d's could still be Wine's, and either DLL could
-# be another build of the tarball's (its x86_64 one); only a byte comparison
-# proves the right copy landed in the tree. Step 4e kept a copy of both as
-# they were installed, before stripping.
+# A d3d9.dll named like mtld3d's could still be Wine's or the tarball's
+# unmarked one in native/, and an mtld3d.dll its placeholder in
+# prefix-markers/; only a byte comparison proves the right copy landed in
+# the tree. Step 4e kept a copy of both as they were installed, before
+# stripping.
 if in_list mtld3d "$D3D9_IMPLS"; then
     for arch in i386-windows "$PE64_DIR"; do
         for dll in d3d9 mtld3d; do
