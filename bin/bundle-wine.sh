@@ -1402,6 +1402,7 @@ smoke_test() {
     check_menurect_runs "${wine_env[@]}"
     check_unixcall_runs "${wine_env[@]}"
     check_unixfault_runs "${wine_env[@]}"
+    check_ecimport_runs "${wine_env[@]}"
     check_linger_runs "${wine_env[@]}"
     smoke_stop
     echo "  Programs for $SMOKE_PE_ARCHS run and load their Direct3D trees."
@@ -3206,6 +3207,38 @@ check_unixfault_runs() {
     done
 }
 
+# check_ecimport_runs <env-command>...: build smoke/ecimport.c as an ARM64EC
+# program and as the x64 DLL ecimportx64.dll beside it, link the program
+# against an ARM64EC import library of the DLL, run it in the booted throwaway
+# prefix, and exit with the log unless its fill, copy and move through the
+# DLL's x64 memset, memcpy and memmove gave the right bytes, the imports of
+# memmove or memset, calls of the compiler's own, having no exit thunk
+# (smoke/ecimport.c says how).
+# The program makes three calls and has no waits; the limit is that of
+# check_ntdll_runs.
+check_ecimport_runs() {
+    local exe="$TMP_DIR/ecimport-x86_64.exe" log="$TMP_DIR/ecimport-x86_64.log"
+    local want="wine-build smoke test: x86_64 ecimport check ok"
+    "$MINGW_DIR/bin/x86_64-w64-mingw32-clang" -O2 -shared -ffreestanding -fno-builtin -DECIMPORT_DLL \
+        -o "$TMP_DIR/ecimportx64.dll" "$REPO_DIR/smoke/ecimport.c"
+    printf 'LIBRARY ecimportx64.dll\nEXPORTS\nmemcpy\nmemmove\nmemset\necimport_calls DATA\n' \
+        >"$TMP_DIR/ecimportx64.def"
+    "$MINGW_DIR/bin/llvm-dlltool" -m arm64ec -d "$TMP_DIR/ecimportx64.def" -l "$TMP_DIR/libecimportx64.a"
+    "$MINGW_DIR/bin/arm64ec-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/ecimport.c" \
+        -L"$TMP_DIR" -lecimportx64
+    time_mark "smoke: ecimport.exe x86_64"
+    echo "  Running ecimport.exe for x86_64..."
+    run_limited 2 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
+    smoke_check "ecimport.exe for x86_64" 2 "$log"
+    if ! grep -q "$want" "$log"; then
+        echo "Error: ecimport.exe for x86_64 did not print '$want'"
+        cat "$log"
+        smoke_stop
+        exit 1
+    fi
+    grep "wine-build smoke test: x86_64 ecimport" "$log" | sed 's/^/    /'
+}
+
 # check_linger_runs <env-command>...: build smoke/linger.c for x86_64 and run
 # it in the booted throwaway prefix twice. The program starts a child and
 # exits with 42, and the child exits 2 seconds after it saw the parent end
@@ -4696,6 +4729,10 @@ if [ "$SKIP_SMOKE" -eq 0 ]; then
             exit 1
         fi
     done
+    if [ ! -x "$MINGW_DIR/bin/llvm-dlltool" ]; then
+        echo "Error: no llvm-dlltool in $MINGW_DIR/bin (the smoke test needs it)"
+        exit 1
+    fi
 fi
 for tool in "llvm-strip:Step 4e needs it" "llvm-objdump:Steps 4d and 4e need it"; do
     if [ ! -x "$MINGW_DIR/bin/${tool%%:*}" ]; then
