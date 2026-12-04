@@ -142,7 +142,7 @@ checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 
 [[package]]
 name = "compatdb"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "compatdb-core",
  "libc",
@@ -151,11 +151,11 @@ dependencies = [
 
 [[package]]
 name = "compatdb-core"
-version = "0.4.0"
+version = "0.5.0"
 
 [[package]]
 name = "conformance"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "compatdb-core",
@@ -213,7 +213,7 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "gamelauncher"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "compatdb-core",
@@ -230,7 +230,7 @@ dependencies = [
 
 [[package]]
 name = "gamelauncher-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "libc",
  "plist",
@@ -238,7 +238,7 @@ dependencies = [
 
 [[package]]
 name = "gamelauncher-docktile"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "gamelauncher-core",
  "objc2",
