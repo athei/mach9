@@ -85,7 +85,9 @@ Every optional dependency is `--without-*` unless re-enabled with
 package fails configure instead of silently changing the feature set.
 The libraries built here that configure finds are described with them:
 [OpenGL](internals.md#opengl), [Vulkan](internals.md#vulkan) and
-[GStreamer](internals.md#gstreamer).
+[GStreamer](internals.md#gstreamer). Smart cards use Apple's PCSC
+framework, which `PCSCLITE_LIBS` names, so configure never takes a
+pcsc-lite.
 
 ## Bundle layout
 

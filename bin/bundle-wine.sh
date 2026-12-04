@@ -5553,6 +5553,10 @@ WANT=("lib/wine/$UNIX_DIR/compatdb.so"
       "lib/wine/$UNIX_DIR/wine.app/Contents/Info.plist"
       "lib/wine/$UNIX_DIR/wine.app/Contents/embedded.provisionprofile"
       "${LICENSE_WANT[@]}")
+# Wine builds winscard only when configure finds PCSC (build-wine.sh);
+# check_no_leaks above holds winscard.so to the system's framework.
+WANT+=("lib/wine/$UNIX_DIR/winscard.so"
+       "lib/wine/$PE64_DIR/winscard.dll" "lib/wine/i386-windows/winscard.dll")
 if in_list dxmt "$DXGI_IMPLS"; then
     WANT+=("lib/wine/$UNIX_DIR/winemetal.so"
            "lib/wine/dxgi/dxmt/$PE64_DIR/dxgi.dll"

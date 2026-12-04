@@ -171,6 +171,13 @@ fi
 # --without-x the only library --with-opengl makes configure look for is
 # EGL, and the Mac driver links Apple's OpenGL framework on its own.
 # GStreamer is the one build-gstreamer.sh built, found through its .pc files.
+# PCSC, which winscard.so links, is Apple's PCSC framework. PCSCLITE_LIBS
+# names it, so configure takes the libraries from neither pkg-config nor
+# -lpcsclite, either of which would take a pcsc-lite from the dependency
+# prefix. configure still asks pkg-config for libpcsclite's cflags, which only
+# its own check uses: winscard's Makefile.in has no PCSCLITE_CFLAGS. A
+# framework without SCardEstablishContext passes configure, which falls back
+# to -framework PCSC itself, and fails the link of winscard.so.
 CONFIGURE_ALLOWLIST=(
     --with-coreaudio
     --with-freetype
@@ -179,6 +186,7 @@ CONFIGURE_ALLOWLIST=(
     --with-mingw="$PE_CC"
     --with-opencl
     --with-opengl
+    --with-pcsclite PCSCLITE_LIBS="-framework PCSC"
     --with-sdl
     --with-vulkan
     --without-alsa
@@ -196,7 +204,6 @@ CONFIGURE_ALLOWLIST=(
     --without-netapi
     --without-oss
     --without-pcap
-    --without-pcsclite
     --without-pulse
     --without-sane
     --without-udev
