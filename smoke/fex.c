@@ -1,20 +1,21 @@
 /* The program bundle-wine.sh builds for each x86 PE architecture and runs under
- * FEX, in its default mode, with FEX_SMCCHECKS=full and with full precision x87,
- * and with FEX_DISKCACHE=1, alone and with FEX_SMCCHECKS=full, for
+ * FEX, in its default mode, with FEX_SMCCHECKS=full and with full precision
+ * x87, and with FEX_DISKCACHE=1, alone and with FEX_SMCCHECKS=full, for
  * decommit_race, cross_process_protect, rwx_write_race,
  * cross_process_write_race and rx_to_rwx_race, and with FEX_DISKCACHE=1 for
  * invalid_opcode, for x86_64 and then i686 on one cache, which both
- * architectures must share. Its cases run code in reserved
- * memory and on guard pages, writes to compiled pages, instructions FEX cannot
- * decode or fetch whole, pages taken away or changed while code runs from them,
- * also by another process, which starts this program again as its child, a
- * write to a page while it compiles, also from another process, a page made
- * writable while it compiles, memory syscalls with their out-params on a
- * compiled page, queries of one and writes into one from this process and from
- * a child, code and protections a child changes, other syscalls that write
- * their buffer on a compiled page, x87 code that a fault or a write to its own
- * page interrupts, and x87 operations that must leave the callee-saved
- * registers alone. FEX has hung on or got most of these wrong; the
+ * architectures must share. Its cases run code in reserved memory and on guard
+ * pages, writes to compiled pages, instructions FEX cannot decode or fetch
+ * whole, pages taken away or changed while code runs from them, also by another
+ * process, which starts this program again as its child, a write to a page
+ * while it compiles, also from another process, a page made writable while it
+ * compiles, memory syscalls with their out-params on a compiled page, queries
+ * of one and writes into one from this process and from a child, code and
+ * protections a child changes, other syscalls that write their buffer on a
+ * compiled page, x87 code that a fault or a write to its own page interrupts,
+ * stores into the code's own page after instructions that must run once, a
+ * fault in a mov from a memory offset, and x87 operations that must leave the
+ * callee-saved registers alone. FEX has hung on or got most of these wrong; the
  * others guard behaviour that already worked.
  *
  * The cases run in order in one process, or just those named on the command
@@ -2310,6 +2311,99 @@ static void x87_push_smc(void)
     }
 }
 
+#ifdef __x86_64__
+#define INC_ECX 0xff, 0xc1 /* inc %ecx */
+#define INC_EAX 0xff, 0xc0 /* inc %eax */
+#define REX_W 0x48,
+#define ADDR_BYTES 8
+#else
+#define INC_ECX 0x41 /* inc %ecx */
+#define INC_EAX 0x40 /* inc %eax */
+#define REX_W
+#define ADDR_BYTES 4
+#endif
+
+/* Stores into the code's own page, each after an inc that has no memory
+ * operand: a mov to a memory offset, a pushf and a maskmovdqu, whose address is
+ * implicit. FEX resumes the block at the store, which must run the inc once:
+ * at the last instruction before the store that FEX keeps a RIP entry for, it
+ * ran the inc again. */
+static void inline_smc_rerun(void)
+{
+    /* At 0x000: inc %eax; mov %eax, <page + 0x800>; ret */
+    static const BYTE moffs[] = {INC_EAX, 0xa3};
+    /* At 0x100, with the page's 0xe00 in eax: the pushf writes below 0xe7c */
+    static const BYTE pushf[] =
+    {
+        REX_W 0x89, 0xe2,       /* mov %esp, %edx */
+        REX_W 0x8d, 0x60, 0x7c, /* lea 0x7c(%eax), %esp */
+        INC_ECX,
+        0x9c,                   /* pushf */
+        REX_W 0x89, 0xd4,       /* mov %edx, %esp */
+        0xc3,                   /* ret */
+    };
+    /* At 0x200, with the page's 0xf00 in edi: stores ecx before the inc */
+    static const BYTE maskmov[] =
+    {
+        0x66, 0x0f, 0x76, 0xc0, /* pcmpeqd %xmm0, %xmm0 */
+        0x66, 0x0f, 0x6e, 0xc9, /* movd %ecx, %xmm1 */
+        INC_ECX,
+        0x66, 0x0f, 0xf7, 0xc8, /* maskmovdqu %xmm0, %xmm1 */
+        0xc3,                   /* ret */
+    };
+    BYTE *page = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
+    ULONG_PTR addr = (ULONG_PTR)page + 0x800, ax, cx, dx;
+    DWORD stored;
+    int i;
+
+    memcpy(page, moffs, sizeof(moffs));
+    memcpy(page + sizeof(moffs), &addr, ADDR_BYTES);
+    page[sizeof(moffs) + ADDR_BYTES] = 0xc3;
+    memcpy(page + 0x100, pushf, sizeof(pushf));
+    memcpy(page + 0x200, maskmov, sizeof(maskmov));
+    set_code(page, PAGE);
+    for (i = 0; i < 3; i++)
+    {
+        ax = 100 * i;
+        asm volatile("call *%[fn]" : "+a"(ax) : [fn] "r"(page) : "memory", "cc");
+        memcpy(&stored, page + 0x800, sizeof(stored));
+        if (ax != 100 * i + 1 || stored != 100 * i + 1)
+            FAIL("mov to a memory offset, call %d: eax %lu, stored %lu, wanted %d", i, (unsigned long)ax,
+                 (unsigned long)stored, 100 * i + 1);
+
+        ax = (ULONG_PTR)page + 0xe00;
+        cx = 100 * i;
+        asm volatile("call *%[fn]" : "+a"(ax), "+c"(cx), "=d"(dx) : [fn] "r"(page + 0x100) : "memory", "cc");
+        if (cx != 100 * i + 1) FAIL("pushf, call %d: ecx %lu, wanted %d", i, (unsigned long)cx, 100 * i + 1);
+
+        cx = 100 * i;
+        asm volatile("call *%[fn]" : "+c"(cx) : [fn] "r"(page + 0x200), "D"(page + 0xf00) : "memory", "cc", "xmm0", "xmm1");
+        memcpy(&stored, page + 0xf00, sizeof(stored));
+        if (cx != 100 * i + 1 || stored != 100 * i)
+            FAIL("maskmovdqu, call %d: ecx %lu, stored %lu, wanted %d and %d", i, (unsigned long)cx,
+                 (unsigned long)stored, 100 * i + 1, 100 * i);
+    }
+}
+
+/* An access violation in a mov from a memory offset after an inc: the handler
+ * must get the mov's address, not the inc's */
+static void fault_rip_moffs(void)
+{
+    BYTE *page = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
+    BYTE *bad = new_pages(PAGE, PAGE_NOACCESS);
+    static const BYTE code[] = {INC_ECX, 0xa1};
+    ULONG_PTR ax = 0, cx = 0;
+
+    memcpy(page, code, sizeof(code));
+    memcpy(page + sizeof(code), &bad, ADDR_BYTES);
+    page[sizeof(code) + ADDR_BYTES] = 0xc3;
+    protect(page, PAGE, PAGE_EXECUTE_READ);
+    set_code(page, PAGE);
+    asm volatile("call *%[fn]" : "+a"(ax), "+c"(cx) : [fn] "r"(page) : "memory", "cc");
+    check_fault(AV, page + sizeof(code) - 1, 0, bad);
+    if (fault_cx != 1) FAIL("ecx %lu at the fault, wanted 1", (unsigned long)fault_cx);
+}
+
 /* x87_callee_saved: one x87 operation per function, between a marker in each
  * callee-saved register (x86_64: also all 128 bits of XMM6 to XMM15) and a
  * store of them, all in one block. FEX's helpers for these must leave the
@@ -2516,6 +2610,8 @@ static const struct
     CASE(x87_fault),
     CASE(x87_inline_smc),
     CASE(x87_push_smc),
+    CASE(inline_smc_rerun),
+    CASE(fault_rip_moffs),
     CASE(x87_callee_saved),
 };
 
