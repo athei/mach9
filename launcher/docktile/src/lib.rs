@@ -1,12 +1,13 @@
 //! The Dock icon's context menu: the saved games with the selected one
-//! checked, "New Executable", "Open Config Folder", "Check for Updates",
-//! "Website" and "Licenses". Clicking a game writes the `game` file and starts
-//! the app; "New Executable" opens the app with `--add-game`, which shows the
-//! window that saves a new game or runs something once; "Open Config Folder"
-//! shows the support directory in Finder; "Check for Updates" opens the app
-//! with `--check-updates`; "Website" opens <https://mach9.app> in the default
-//! browser; "Licenses" shows the app's licence folder in Finder with the
-//! source notice selected (`gamelauncher_core::licenses`).
+//! checked; "New Executable" and "Open Config Folder", which act on games;
+//! then, after a separator, "Check for Updates", "Website" and "Licenses",
+//! which are about Mach9 itself. Clicking a game writes the `game` file and
+//! starts the app; "New Executable" opens the app with `--add-game`, which
+//! shows the window that saves a new game or runs something once; "Open
+//! Config Folder" shows the support directory in Finder; "Check for Updates"
+//! opens the app with `--check-updates`; "Website" opens <https://mach9.app>
+//! in the default browser; "Licenses" shows the app's licence folder in
+//! Finder with the source notice selected (`gamelauncher_core::licenses`).
 //!
 //! This is an `NSDockTilePlugIn` bundle. The Dock loads it into its plug-in
 //! host while the app is pinned and not running, so the launcher itself never
@@ -231,6 +232,7 @@ impl DockTile {
             sel!(openConfig:),
             OPEN_CONFIG_TAG,
         ));
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
         menu.addItem(&self.item(
             mtm,
             "Check for Updates\u{2026}",
