@@ -108,7 +108,7 @@ ICD_JSON=kosmickrisp_mesa_icd.aarch64.json
 TOOLS="src/compiler/clc/mesa_clc src/compiler/spirv/vtn_bindgen2 src/kosmickrisp/clc/kk_clc"
 
 # ── Preflight ───────────────────────────────────────────────────────────
-for tool in git meson ninja cmake pkg-config python3 plutil; do
+for tool in git ninja cmake pkg-config python3 plutil; do
     if ! command -v "$tool" >/dev/null; then
         case $tool in
             pkg-config) echo "Error: pkg-config not found (brew install pkgconf)" ;;
@@ -119,8 +119,8 @@ for tool in git meson ninja cmake pkg-config python3 plutil; do
         exit 1
     fi
 done
-# By path, since stage 2 runs them with Homebrew off PATH.
-MESON=$(command -v meson)
+# By path, since stage 2 runs it with Homebrew off PATH. meson comes from
+# the Python environment below.
 NINJA=$(command -v ninja)
 # What the stage 1 tools link (MESA_FORMULAE in profile.sh). What stage 2
 # builds needs none of them.
@@ -274,9 +274,16 @@ fi
 # ── Python ──────────────────────────────────────────────────────────────
 # Made again when the pinned requirements changed, or when it cannot import
 # the modules, which is also what an upgraded Homebrew Python leaves behind.
-# Its Python version is part of both setup keys below.
+# Its Python version is part of both setup keys below. Both stages run the
+# environment's meson: meson runs a Mesa script that is not executable, such
+# as symbols-check.py and install_megadrivers.py, with the interpreter meson
+# itself runs on, which for Homebrew's meson is Homebrew's Python. meson runs
+# as a module of the environment's python3, not as its bin/meson: that
+# script's #! line names the environment it was installed into, which a
+# copied environment does not change. Run this way, meson records the same
+# python3 -m mesonbuild.mesonmain for the trees to regenerate with.
 if [ "$(cat "$VENV/REQUIREMENTS" 2>/dev/null)" != "$MESA_PYTHON_REQUIREMENTS" ] \
-    || ! "$VENV/bin/python3" -c 'import mako, packaging, yaml' 2>/dev/null; then
+    || ! "$VENV/bin/python3" -c 'import mako, mesonbuild, packaging, yaml' 2>/dev/null; then
     echo "==> Python environment for Mesa's build scripts..."
     remove_tree "$VENV"
     python3 -m venv "$VENV"
@@ -289,6 +296,8 @@ if [ "$(cat "$VENV/REQUIREMENTS" 2>/dev/null)" != "$MESA_PYTHON_REQUIREMENTS" ] 
 fi
 export PATH="$VENV/bin:$PATH"
 PYTHON_VERSION=$("$VENV/bin/python3" -c 'import platform; print(platform.python_version())')
+MESON=("$VENV/bin/python3" -m mesonbuild.mesonmain)
+MESON_VERSION=$("${MESON[@]}" --version)
 
 # write_if_changed <file>: write stdin to <file>, but leave the file alone
 # when it already holds that. meson regenerates a tree whenever its native
@@ -304,17 +313,19 @@ write_if_changed() {
 
 # mesa_setup <dir> <native-file> <option>...: configure a Mesa tree, again
 # from scratch whenever its native file, its options, what it links from
-# outside or the Mesa commit differs from what it was configured with (the
-# key in .setup-key). meson would follow changes to Mesa's sources by itself,
-# but a fresh setup after a new commit also applies the option defaults
-# upstream changed, and fails on an option of ours upstream renamed.
+# outside, the meson that sets it up or the Mesa commit differs from what it
+# was configured with (the key in .setup-key). meson would follow changes to
+# Mesa's sources by itself, but a fresh setup after a new commit also
+# applies the option defaults upstream changed, and fails on an option of
+# ours upstream renamed. A tree records the meson that set it up and runs
+# that one again when it regenerates, so the key names meson by path too.
 mesa_setup() {
     local dir="$1" native="$2" key
     shift 2
-    key="$(cat "$native") $* python=$PYTHON_VERSION mesa=$MESA_COMMIT ${SETUP_EXTRA:-}"
+    key="$(cat "$native") $* python=$PYTHON_VERSION meson=${MESON[*]} $MESON_VERSION mesa=$MESA_COMMIT ${SETUP_EXTRA:-}"
     if [ "$(cat "$dir/.setup-key" 2>/dev/null)" != "$key" ]; then
         remove_tree "$dir"
-        "$MESON" setup "$dir" "$MESA_SRC" --native-file "$native" "$@" >/dev/null || {
+        "${MESON[@]}" setup "$dir" "$MESA_SRC" --native-file "$native" "$@" >/dev/null || {
             echo "Error: meson setup of $dir failed; see $dir/meson-logs/meson-log.txt"
             exit 1
         }
