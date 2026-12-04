@@ -606,6 +606,9 @@ setting; the bundle step checks the `force_nx`, `opengl`, `capture` and
   [icon font](internals.md#icon-font); the bundle step checks both.
 - The WMA decoder DMO's stream info and input status calls return `S_OK`;
   `smoke/wmadec.c` checks them.
+- vcruntime140 carries msvcp140's version; `smoke/vcruntime.c` checks it.
+  A Wine sync that changes msvcp140's version changes "vcruntime140: Add a
+  version resource." to match.
 - The wineserver runs CrossOver's msync and prints the lines the smoke
   test looks for ([runtime](internals.md#runtime)).
 - The loader checks for its entitlement and re-execs itself with 4K pages

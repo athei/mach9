@@ -1397,6 +1397,8 @@ smoke_test() {
     check_terminate_runs "${wine_env[@]}"
     check_ntdll_runs "${wine_env[@]}"
     check_tls_runs "${wine_env[@]}"
+    check_vcruntime_runs "${wine_env[@]}"
+    check_menurect_runs "${wine_env[@]}"
     check_unixcall_runs "${wine_env[@]}"
     check_unixfault_runs "${wine_env[@]}"
     check_linger_runs "${wine_env[@]}"
@@ -3044,6 +3046,62 @@ check_tls_runs() {
             exit 1
         fi
         grep "wine-build smoke test: $arch tls" "$log" | sed 's/^/    /'
+    done
+}
+
+# check_vcruntime_runs <env-command>...: build smoke/vcruntime.c for each arch
+# of SMOKE_PE_ARCHS and run it in the booted throwaway prefix, and exit with
+# the log unless vcruntime140.dll in that arch's system directory has a
+# version resource with the file version of msvcp140.dll there
+# (smoke/vcruntime.c says why). Clean runs took 0.2 seconds; it has no
+# waits, so the limit is that of check_ntdll_runs.
+check_vcruntime_runs() {
+    local arch exe log want
+    for arch in $SMOKE_PE_ARCHS; do
+        exe="$TMP_DIR/vcruntime-$arch.exe"
+        log="$TMP_DIR/vcruntime-$arch.log"
+        "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/vcruntime.c" -lversion
+        time_mark "smoke: vcruntime.exe $arch"
+        echo "  Running vcruntime.exe for $arch..."
+        run_limited 2 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
+        smoke_check "vcruntime.exe for $arch" 2 "$log"
+        want="wine-build smoke test: $arch vcruntime version ok"
+        if ! grep -q "$want" "$log"; then
+            echo "Error: vcruntime.exe for $arch did not print '$want'"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+        grep "wine-build smoke test: $arch vcruntime version:" "$log" | sed 's/^/    /'
+    done
+}
+
+# check_menurect_runs <env-command>...: build smoke/menurect.c for each arch of
+# SMOKE_PE_ARCHS and run it in the booted throwaway prefix, and exit with the
+# log unless GetMenuItemRect() and MenuItemFromPoint() recomputed an
+# invalidated menu bar with an owner-drawn item, which sends WM_MEASUREITEM,
+# without the process aborting in user_check_not_lock() (smoke/menurect.c
+# says how). Clean runs took 0.3 to 0.6 seconds on a current Mac with the
+# wineserver already running, as here. It has no waits, so the limit is that
+# of check_ntdll_runs.
+check_menurect_runs() {
+    local arch exe log want
+    for arch in $SMOKE_PE_ARCHS; do
+        exe="$TMP_DIR/menurect-$arch.exe"
+        log="$TMP_DIR/menurect-$arch.log"
+        "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/menurect.c"
+        time_mark "smoke: menurect.exe $arch"
+        echo "  Running menurect.exe for $arch..."
+        run_limited 2 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
+        smoke_check "menurect.exe for $arch" 2 "$log"
+        want="wine-build smoke test: $arch menu rect ok"
+        if ! grep -q "$want" "$log"; then
+            echo "Error: menurect.exe for $arch did not print '$want'"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+        grep "wine-build smoke test: $arch menu rect:" "$log" | sed 's/^/    /'
     done
 }
 
