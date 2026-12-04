@@ -660,6 +660,18 @@ The DLLs and `winemetal.so` share a private call interface, so they come
 from one checkout; the bundle step checks the recorded commit, version and
 Wine commit (`check_dxmt_build`).
 
+DXMT keeps the shader libraries airconv compiles in a cache per executable,
+apart from those of other DXMT builds:
+
+- The cache and Metal's own cache go into `app.mach9/dxmt/<executable>/`
+  in the user's cache directory (`getconf DARWIN_USER_CACHE_DIR`), not into
+  `dxmt/`, which every other DXMT opens. Caches there stay as they are.
+- The table name carries a salt next to `AIRCONV_VERSION`: a hash of
+  airconv's sources, the DXBC parser, DXMT's include directories and
+  LLVM's version and commit, which the build computes
+  (`src/airconv/airconv_salt.py`). A change to airconv needs no version
+  bump to keep the cached libraries of the build before it out.
+
 ## vkd3d-proton
 
 Direct3D 12 is [athei/vkd3d-proton](https://github.com/athei/vkd3d-proton)
