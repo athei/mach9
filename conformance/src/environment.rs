@@ -63,7 +63,10 @@ pub fn check_winedebug(channels: &str) -> Result<(), String> {
 /// - `WINETEST_TIME=1`, which puts the elapsed time on every check line;
 /// - `VKD3D_SHADER_CACHE_PATH` the runner's `work` directory, since
 ///   vkd3d-proton writes `vkd3d-proton.cache` into the working directory
-///   otherwise.
+///   otherwise;
+/// - `DXMT_SHADER_CACHE_PATH` the runner's `work` directory too, so the
+///   tests neither read the shader libraries an earlier run cached in the
+///   user's cache directory nor add theirs to it.
 ///
 /// There is no `WINEDLLOVERRIDES`, so the DLL overrides are those of
 /// compatdb's built-in rules, as in a prefix the launcher runs: mshtml is
@@ -93,6 +96,7 @@ pub fn wine_env(
         ("WINETEST_NO_MT_D3D", OsStr::new("1")),
         ("WINETEST_TIME", OsStr::new("1")),
         ("VKD3D_SHADER_CACHE_PATH", work.as_os_str()),
+        ("DXMT_SHADER_CACHE_PATH", work.as_os_str()),
     ] {
         env.push((OsString::from(name), value.to_owned()));
     }

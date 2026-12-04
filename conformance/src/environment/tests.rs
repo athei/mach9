@@ -36,6 +36,7 @@ fn the_caller_s_wine_and_graphics_variables_are_removed() {
         "MTL_HUD_ENABLED",
         "METAL_DEVICE_WRAPPER_TYPE",
         "DXMT_LOG_LEVEL",
+        "DXMT_SHADER_CACHE_PATH",
         "GST_DEBUG",
         "ZINK_DEBUG",
         "WT_ONLY",
@@ -87,6 +88,7 @@ fn the_runner_s_settings_are_set_once() {
         ("WINETEST_NO_MT_D3D", "1"),
         ("WINETEST_TIME", "1"),
         ("VKD3D_SHADER_CACHE_PATH", "/s/work"),
+        ("DXMT_SHADER_CACHE_PATH", "/s/work"),
     ] {
         assert_eq!(value(&env, name), Some(OsStr::new(expected)), "{name}");
     }
@@ -94,7 +96,7 @@ fn the_runner_s_settings_are_set_once() {
     // compatdb's built-in rules decide the DLL overrides, as they do for a
     // game.
     assert_eq!(value(&env, "WINEDLLOVERRIDES"), None);
-    assert_eq!(env.len(), 6);
+    assert_eq!(env.len(), 7);
 }
 
 #[test]
@@ -113,6 +115,7 @@ fn without_channels_the_environment_is_the_default_one() {
         ("WINETEST_NO_MT_D3D", "1"),
         ("WINETEST_TIME", "1"),
         ("VKD3D_SHADER_CACHE_PATH", "/s/work"),
+        ("DXMT_SHADER_CACHE_PATH", "/s/work"),
     ]
     .iter()
     .map(|(name, value)| (OsString::from(name), OsString::from(value)))

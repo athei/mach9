@@ -206,8 +206,8 @@ impl State {
         self.dir.join("prefix")
     }
 
-    /// The working directory of every Wine process and vkd3d-proton's
-    /// shader cache, made fresh by each invocation.
+    /// The working directory of every Wine process and the shader cache of
+    /// vkd3d-proton and DXMT, made fresh by each invocation.
     #[must_use]
     pub fn work(&self) -> PathBuf {
         self.dir.join("work")
