@@ -1384,6 +1384,7 @@ smoke_test() {
     check_rules_file "${wine_env[@]}"
     check_child_env_runs "${wine_env[@]}"
     check_wgl_runs "${wine_env[@]}"
+    check_glclientptr_runs "${wine_env[@]}"
     check_vulkan_runs "${wine_env[@]}"
     check_d3d12_runs "${wine_env[@]}"
     check_streamout_runs "${wine_env[@]}"
@@ -3389,6 +3390,47 @@ run_wgl() {
     fi
     grep "wine-build smoke test: $arch .*\(GL_RENDERER\|GL_VERSION\|swap interval\)" "$log" \
         | sed 's/^/    /'
+}
+
+# check_glclientptr_runs <env-command>...: on a Mac with Zink (ZINK_GL),
+# build smoke/glclientptr.c for i686 and run it in the booted throwaway
+# prefix with the built-in rules, and exit unless it ran cleanly on Zink
+# through EGL, opengl32 mapped its buffer through a client pointer range and
+# the buffer kept its memory and data while another thread deleted a context
+# of its share group (mach9 #271). Only Zink offers client pointers and only
+# a 32-bit process uses them, so there is no other arch and no run without
+# Zink. The run has opengl32's trace on for the line that shows the range;
+# its pixel format and extension lines are left out of the log. A clean run
+# took at most 2.3 seconds; the limit is about three times that.
+check_glclientptr_runs() {
+    local exe="$TMP_DIR/glclientptr-i686.exe" log="$TMP_DIR/glclientptr-i686.log" want
+    if [ "$ZINK_GL" -eq 0 ]; then
+        echo "  Skipping glclientptr.exe: no Zink on this Mac."
+        return 0
+    fi
+    "$MINGW_DIR/bin/i686-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/glclientptr.c" \
+        -lopengl32 -lgdi32
+    time_mark "smoke: glclientptr.exe i686"
+    echo "  Running glclientptr.exe for i686..."
+    run_limited 7 "$log.full" "$@" WINEDEBUG=-all,err+winediag,err+wgl,trace+opengl \
+        "$WINE_DIR/bin/wine" "$exe" zink
+    grep -v -e ":trace:opengl:wgl" -e ":trace:opengl:init_client_context" "$log.full" \
+        > "$log" || true
+    check_egl_used "glclientptr.exe for i686" "$log"
+    smoke_check "glclientptr.exe for i686" 7 "$log"
+    check_rules_read "glclientptr.exe for i686" "$log"
+    want="wine-build smoke test: i686 a mapped client pointer buffer keeps its memory"
+    if ! grep -q ":trace:opengl:map_buffer_client_pointer Allocated Wow64 client pointer range" "$log"; then
+        echo "Error: glclientptr.exe for i686 mapped its buffer without a client pointer range"
+    elif ! grep -q "$want" "$log"; then
+        echo "Error: glclientptr.exe for i686 did not print '$want'"
+    else
+        echo "    $want"
+        return 0
+    fi
+    cat "$log"
+    smoke_stop
+    exit 1
 }
 
 # metal4_probe: set METAL4 to 1 when this Mac has a Metal device that
