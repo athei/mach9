@@ -83,6 +83,23 @@ if [ -f "$BUILD_DIR/Makefile" ]; then
     fi
 fi
 
+# make does not rebuild an object when the compiler behind PE_CC changes: a
+# new llvm-mingw unpacked at the same MINGW_DIR leaves the wrapper as it was,
+# and only the objects of changed sources would be compiled again, so a
+# module could link objects of two llvm-mingw releases. MINGW_STAMP records
+# the llvm-mingw the tree is built with (mingw_key in profile.sh); a tree
+# without it, or with another, is emptied here and configured again from
+# scratch below. The x86 tree keeps MINGW_KEY in its .configure-key.
+MINGW_KEY=$(mingw_key)
+MINGW_STAMP="$BUILD_DIR/.mingw-key"
+if [ "$(cat "$MINGW_STAMP" 2>/dev/null)" != "$MINGW_KEY" ]; then
+    if [ -f "$BUILD_DIR/Makefile" ]; then
+        echo "==> $BUILD_DIR was not built with the llvm-mingw in $MINGW_DIR ($MINGW_KEY); configuring it again from scratch"
+    fi
+    claim_tree "$BUILD_DIR" wine 1
+    echo "$MINGW_KEY" > "$MINGW_STAMP"
+fi
+
 # The sources of the graphics tests the x86 tree builds below carry per-file
 # test selection blocks, which the conformance crate of this repository
 # generates. Tests built from blocks other than the ones the crate writes now
@@ -395,12 +412,12 @@ X86LIBS_ARCHS=i386,x86_64,aarch64
 X86LIBS_CONFIGURE=(--enable-archs="$X86LIBS_ARCHS" --with-mingw="$PE_CC" "${X86LIBS_WITHOUT[@]}"
                    --host="$HOST_TRIPLE" --with-wine-tools="$BUILD_DIR"
                    CC="clang -arch arm64" BISON="$DEPS_PREFIX/opt/bison/bin/bison")
-# The tree is configured again from scratch whenever the Wine source or
-# these arguments differ from the ones it was configured with, which
-# .configure-key records (build-dxmt.sh does the same for its meson trees
-# with .setup-key), so a change here needs no --clean of the whole build.
-# The tree only holds what this step builds.
-X86LIBS_KEY="$WINE_SRC ${X86LIBS_CONFIGURE[*]}"
+# The tree is configured again from scratch whenever the Wine source, the
+# llvm-mingw (MINGW_KEY) or these arguments differ from the ones it was
+# configured with, which .configure-key records (build-dxmt.sh does the same
+# for its meson trees with .setup-key), so a change here needs no --clean of
+# the whole build. The tree only holds what this step builds.
+X86LIBS_KEY="$WINE_SRC $MINGW_KEY ${X86LIBS_CONFIGURE[*]}"
 if [ "$CLEAN" -eq 1 ] || [ ! -f "$X86LIBS_BUILD_DIR/Makefile" ] \
     || [ "$(cat "$X86LIBS_BUILD_DIR/.configure-key" 2>/dev/null)" != "$X86LIBS_KEY" ]; then
     echo "==> Configuring the x86 link library and test tree $X86LIBS_BUILD_DIR..."
