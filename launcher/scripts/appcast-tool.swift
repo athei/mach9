@@ -38,6 +38,14 @@
 //   same <appcast> <from> <short version>
 //       Exits 0 when both appcasts have one item of <short version> and it is
 //       the same in both, and 1 with a message otherwise.
+//   cache-dir
+//       Prints the directory generate_appcast unpacks every DMG into and
+//       keeps its ignore markers in. Foundation finds it without $HOME.
+//   ignore-marker <app> <to version> <from version>
+//       Prints the path of generate_appcast's ignore marker for the delta
+//       from the CFBundleVersion <from version> into <to version> of <app>:
+//       while that file exists, generate_appcast neither makes nor lists the
+//       delta.
 //
 // Sparkle's own elements and attributes are matched by namespace, so the
 // prefix a feed binds to it does not matter.
@@ -254,6 +262,24 @@ func same(_ path: String, _ from: String, _ short: String) {
     }
 }
 
+/// generate_appcast's cache directory, as the pinned Sparkle finds it
+/// (`cacheDirectory` in generate_appcast/main.swift).
+func sparkleCache() -> URL {
+    FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Sparkle_generate_appcast")
+}
+
+/// The marker path the way generate_appcast of the pinned Sparkle builds it:
+/// its cache directory, the delta's file name and `ignoreMarkerPath`
+/// (generate_appcast/Appcast.swift). Sparkle passes the extension with its
+/// dot, ".ignore", and what file name that gives is up to Foundation, so the
+/// same calls are made here, on the macOS generate_appcast runs on.
+func ignoreMarker(_ app: String, _ to: String, _ from: String) {
+    let delta = URL(fileURLWithPath: "/").appendingPathComponent(app + to + "-" + from)
+        .appendingPathExtension("delta")
+    print(sparkleCache().appendingPathComponent(delta.lastPathComponent).appendingPathExtension(".ignore").path)
+}
+
 /// Writes the appcast with the options generate_appcast writes with, so an
 /// item that comes out of one of its appcasts unchanged keeps its bytes.
 func save(_ doc: XMLDocument, _ path: String) {
@@ -275,8 +301,10 @@ case ("enclosures", 2): listEnclosures(args[1])
 case ("rewrite", 4): rewrite(args[1], args[2], args[3])
 case ("restore", 4): restore(args[1], args[2], args[3])
 case ("same", 4): same(args[1], args[2], args[3])
+case ("cache-dir", 1): print(sparkleCache().path)
+case ("ignore-marker", 4): ignoreMarker(args[1], args[2], args[3])
 default:
     fail(
-        "usage: public-key | items <appcast> | notes <appcast> <dir> <app> | enclosures <appcast> | rewrite <appcast> <prefix> <app> | restore <appcast> <from> <short version> | same <appcast> <from> <short version>"
+        "usage: public-key | items <appcast> | notes <appcast> <dir> <app> | enclosures <appcast> | rewrite <appcast> <prefix> <app> | restore <appcast> <from> <short version> | same <appcast> <from> <short version> | cache-dir | ignore-marker <app> <to version> <from version>"
     )
 }

@@ -207,32 +207,41 @@ for each other, so a second tag pushed during a run meets its draft. To
 re-run a failed tag run that already created its draft, delete that draft
 first.
 
-- `appcast.sh` downloads the DMG of every release a delta is made from,
-  and `generate_appcast` unpacks each of them and diffs it against the new
-  app. Disk use and time grow with the number of deltas; the log shows
+- `appcast.sh` makes deltas from the newest releases only, up to its cap
+  `MAXIMUM_DELTAS` ([`appcast.sh`](../launcher/scripts/appcast.sh)); a
+  copy on an older release updates with the whole DMG. It downloads the
+  DMG of each of them, and `generate_appcast` unpacks each and diffs it
+  against the new app. Disk use and time grow with the cap; the log shows
   `df -h` before and after.
 - A release that rebuilds Wine changes most files of the bundle, so its
   deltas are much larger than those of a release that changes only the
   launcher. `generate_appcast` leaves out a delta it cannot make and one
   larger than 7/8 of the new DMG, and a copy on that release downloads the
   whole DMG.
-- A release that changes `LSMinimumSystemVersion` makes `generate_appcast`
-  also build deltas into the newest release of the old floor. `appcast.sh`
-  deletes them, and every earlier release keeps its item as the latest
-  appcast has it, so a Mac below a raised floor keeps that release, with
-  its published deltas, as its newest update. `--preflight` prints how the
-  floor compares with the newest release's.
+- `generate_appcast` makes deltas into the newest release of each floor,
+  so after a change of `LSMinimumSystemVersion` it would also diff the
+  delta sources against the newest release of the old floor, as long as
+  that release is a delta source. `appcast.sh` writes `generate_appcast`'s
+  ignore marker for every delta between two delta sources first, so it
+  makes only the deltas into the new release. Every earlier release keeps
+  its item as the latest appcast has it, so a Mac below a raised floor
+  keeps that release, with its published deltas, as its newest update.
+  `--preflight` prints how the floor compares with the newest release's.
 - Only a tag run builds an appcast with the release key and the published
   DMGs. At the first tag after a floor change, check:
   - the preflight log line that reports the raise;
+  - that the log of "Release Mach9.app" has no warning that
+    `generate_appcast` made a delta into an earlier release;
   - before publishing the draft, that the previous release's item in the
     draft's `appcast.xml` is the same as in the live appcast;
   - that the new item carries the new `sparkle:minimumSystemVersion`;
   - that the draft's assets hold no delta into the previous release.
 - [`test-appcast.sh`](../launcher/scripts/test-appcast.sh) runs
   `appcast.sh` across a raised, an unchanged and a lowered floor, offline
-  and with a throwaway key. `launcher.yml` runs it on a change under
-  `launcher/` or to `pins/redist.env`.
+  and with a throwaway key, on more earlier releases than the cap, and
+  checks which DMGs `generate_appcast` reads and which deltas it makes.
+  `launcher.yml` runs it on a change under `launcher/` or to
+  `pins/redist.env`.
 
 ### Fork tags
 

@@ -34,29 +34,32 @@
 # there, the DMG of release <short version> is <app>-<short version>.dmg.
 # The script then
 #   1. runs every check of --preflight;
-#   2. fetches the current appcast and downloads the DMGs of the newest 20
-#      releases it lists, the sources of the deltas, each from its release,
-#      v<short version>, with `gh release download`, as
+#   2. fetches the current appcast and downloads the DMGs of the newest
+#      MAXIMUM_DELTAS releases it lists, the sources of the deltas, each
+#      from its release, v<short version>, with `gh release download`, as
 #      <app>-<short version>.dmg. The asset is the file the item's URL
 #      names: <app>-<short version>.dmg in appcasts built before releases
 #      had a single DMG, <app>.dmg in later ones.
 #      generate_appcast keeps the item of a release it has no DMG for as it
-#      is, and with 21 releases kept the one left is dropped anyway;
+#      is;
 #   3. writes the release notes of each listed release, its <description>,
 #      to <app>-<short version>.md, next to its DMG, so they survive
 #      (generate_appcast drops the notes of a release it has no file for),
 #      and links the new DMG in as <app>-<version>.dmg, with
 #      release-notes/X.Y.Z.md next to it;
-#   4. runs generate_appcast, which signs every archive, keeps 21 releases
-#      and makes deltas from up to 20 earlier releases into the newest
-#      release of each minimum macOS version. When this release changes
-#      LSMinimumSystemVersion, that includes the newest release of the old
-#      minimum, which is published already. The script deletes the deltas
-#      into it, and every earlier release keeps its item as the current
-#      appcast has it, deltas included, so a Mac below a raised minimum
-#      keeps that release as its newest update. It then checks that the new
-#      item has the minimum of Info.plist and that the newest release of
-#      each other minimum is listed as published;
+#   4. runs generate_appcast, which signs every archive, keeps
+#      MAXIMUM_VERSIONS releases of each minimum macOS version and makes
+#      deltas from up to MAXIMUM_DELTAS earlier releases into the newest
+#      release of each minimum. After a change of LSMinimumSystemVersion,
+#      that includes the newest release of the old minimum while it is a
+#      delta source, which is published already. Before the run the script
+#      writes generate_appcast's ignore marker for every delta between two
+#      delta sources, so it makes only the deltas into this release, and
+#      every earlier release keeps its item as the current appcast has it,
+#      deltas included, so a Mac below a raised minimum keeps that release
+#      as its newest update. It then checks that the new item has the
+#      minimum of Info.plist and that the newest release of each other
+#      minimum is listed as published;
 #   5. points every DMG at .../releases/download/v<short version>/<app>.dmg
 #      and every delta at .../releases/download/v<short version>/<file>, on
 #      GitHub; deltas belong to the release they update to. The EdDSA
@@ -65,13 +68,15 @@
 #      so their items keep their signatures too;
 #   6. checks that every enclosure has a signature, which has to verify
 #      with the key where the file is here, and a URL of that form, and
-#      warns when the new release has fewer deltas than there are earlier
-#      releases to make them from (those copies update with the whole DMG);
+#      warns when the new release has fewer deltas than there are delta
+#      sources (a copy on a release without a delta updates with the whole
+#      DMG);
 #   7. leaves appcast.xml and the new release's deltas in <dir>, next to its
 #      DMG: the files to attach to the release.
 # The earlier DMGs go into a work directory next to <dir>, which is deleted
 # at the end, as is the cache generate_appcast unpacks every DMG into
-# (~/Library/Caches/Sparkle_generate_appcast) when it did not exist before.
+# (~/Library/Caches/Sparkle_generate_appcast) when it did not exist before;
+# otherwise only the ignore markers the script wrote there are deleted.
 # `df -h` of the work directory is printed before and after.
 #
 # Environment, for tests:
@@ -85,7 +90,9 @@
 #                     against and the LSMinimumSystemVersion to compare.
 #                     Default: launcher/app/Info.plist
 #   APPCAST_MAXIMUM_DELTAS, APPCAST_MAXIMUM_VERSIONS
-#                     The 20 and 21 above, to test with fewer releases.
+#                     MAXIMUM_DELTAS and MAXIMUM_VERSIONS above, to test
+#                     with other counts.
+#   SPARKLE_DIR       Where the Sparkle tools are (lib.sh).
 # test-appcast.sh runs this script through them.
 #
 # Needs the Xcode command line tools (swiftc), gh with a token for
@@ -99,7 +106,15 @@ APPCAST_REPO="${APPCAST_REPO:-athei/mach9}"
 APPCAST_URL="${APPCAST_URL:-https://github.com/$APPCAST_REPO/releases/latest/download/appcast.xml}"
 APPCAST_INFO_PLIST="${APPCAST_INFO_PLIST:-$INFO_SRC}"
 DOWNLOAD_PREFIX="https://github.com/$APPCAST_REPO/releases/download"
-MAXIMUM_DELTAS="${APPCAST_MAXIMUM_DELTAS:-20}"
+# Every delta source is a DMG to download, unpack and diff against the new
+# app, which on a release that rebuilds Wine is the whole bundle. A copy on
+# an older release updates with the whole DMG.
+MAXIMUM_DELTAS="${APPCAST_MAXIMUM_DELTAS:-5}"
+# generate_appcast keeps this many releases of each minimum macOS version,
+# so the newest release of every minimum stays listed. A lower count would
+# drop the items of published releases from the appcast and save nothing:
+# the item of a release that is no delta source is kept as it is, without
+# its DMG.
 MAXIMUM_VERSIONS="${APPCAST_MAXIMUM_VERSIONS:-21}"
 # A release that has left the appcast is no delta source any more, so the
 # appcast has to keep more releases than there are deltas.
@@ -128,15 +143,16 @@ NOTES="$REPO_ROOT/release-notes/$BASE.md"
 
 TMP_DIR="$(mktemp -d -t appcast)"
 WORK=""
-# Where generate_appcast unpacks every DMG it reads, about the size of the
-# app per release, and keeps it after it exits. It is only a cache, but every
-# generate_appcast run of this user shares it, so it is deleted only when
-# this run created it: one that runs at the same time may be using it.
-SPARKLE_CACHE="$HOME/Library/Caches/Sparkle_generate_appcast"
-SPARKLE_CACHE_OURS=1
-if [[ -e "$SPARKLE_CACHE" ]]; then SPARKLE_CACHE_OURS=0; fi
+# generate_appcast's cache and whether this run created it, set once
+# appcast-tool is built.
+SPARKLE_CACHE=""
+SPARKLE_CACHE_OURS=0
+# The ignore markers this run wrote into that cache (step 4).
+MARKERS=()
 cleanup() {
+  local marker
   rm -rf "$TMP_DIR"
+  for marker in "${MARKERS[@]+"${MARKERS[@]}"}"; do rm -f "$marker"; done
   if [[ -n "$WORK" ]]; then
     rm -rf "$WORK"
     if [[ $SPARKLE_CACHE_OURS -eq 1 ]]; then rm -rf "$SPARKLE_CACHE"; fi
@@ -157,6 +173,16 @@ echo "==> Building appcast-tool"
 TOOL="$TMP_DIR/appcast-tool"
 xcrun swiftc -O -o "$TOOL" "$LAUNCHER_DIR/scripts/appcast-tool.swift" \
   || die "could not build appcast-tool.swift"
+
+# Where generate_appcast unpacks every DMG it reads, about the size of the
+# app per release, and keeps it after it exits, with its ignore markers.
+# appcast-tool finds it the way generate_appcast does, which does not go by
+# $HOME. It is only a cache, but every generate_appcast run of this user
+# shares it, so it is deleted only when this run created it: one that runs
+# at the same time may be using it. Nothing above creates it.
+SPARKLE_CACHE="$("$TOOL" cache-dir)" || die "could not find generate_appcast's cache"
+[[ -n "$SPARKLE_CACHE" ]] || die "could not find generate_appcast's cache"
+if [[ ! -e "$SPARKLE_CACHE" ]]; then SPARKLE_CACHE_OURS=1; fi
 
 # Every copy in the field verifies an update with the SUPublicEDKey it was
 # shipped with, so a release signed with any other key is one nobody can
@@ -291,6 +317,7 @@ newest_of_other_minimums() {
 # release has no use for its DMG and stays as it is. Each is saved under the
 # work directory's name for it, whatever the asset is called.
 echo "==> Getting the DMGs of the newest $MAXIMUM_DELTAS listed releases"
+SOURCES=()
 while IFS=$'\t' read -r version short file _; do
   if (( $(newer_listed "$version") >= MAXIMUM_DELTAS )); then
     echo "    $file of $short not needed, its item stays as it is"
@@ -304,8 +331,35 @@ while IFS=$'\t' read -r version short file _; do
       || die "could not download $file from the release v$short of $APPCAST_REPO"
   fi
   [[ -f "$WORK/$archive" ]] || die "release v$short has no asset $file"
+  SOURCES+=("$version")
   echo "    $file of $short as $archive"
 done <<<"$LISTED"
+
+# generate_appcast makes deltas into the newest release of each minimum
+# macOS version it has the DMG of. After a change of LSMinimumSystemVersion,
+# at this release or an earlier one, that includes the newest release of
+# the old minimum while it is a delta source. That release is published
+# with its deltas and keeps its item as the current appcast has it (below),
+# so those deltas would be diffed only to be thrown away, on every release
+# until it is no delta source. generate_appcast skips a delta while its
+# ignore marker exists, a file in its cache that it writes itself for a
+# delta too large to keep; it neither makes nor lists nor signs that delta.
+# A marker for every delta between two delta sources leaves only the deltas
+# into this release.
+echo "==> Marking the deltas between earlier releases as not to be made"
+for to in "${SOURCES[@]+"${SOURCES[@]}"}"; do
+  for from in "${SOURCES[@]+"${SOURCES[@]}"}"; do
+    [[ "$(compare_bundle_versions "$to" "$from")" == 1 ]] || continue
+    marker="$("$TOOL" ignore-marker "$APP_NAME" "$to" "$from")" \
+      || die "could not get the ignore marker of the delta from $from into $to"
+    if [[ ! -e "$marker" ]]; then
+      mkdir -p "$(dirname "$marker")"
+      : > "$marker"
+      MARKERS+=("$marker")
+    fi
+    echo "    $from into $to"
+  done
+done
 
 echo "==> Release notes"
 "$TOOL" notes "$WORK/appcast.xml" "$WORK" "$APP_NAME" | sed 's/^/    kept: /'
@@ -329,13 +383,15 @@ if grep -q 'sparkle-signatures' "$WORK/appcast.xml"; then
 fi
 
 # No delta of an earlier release is ever downloaded, so one here was made in
-# this run, into the newest release of another minimum macOS version
-# (step 4 above). That release is published as it is.
-echo "==> Deleting the deltas into earlier releases"
+# this run although its ignore marker was written: the name generate_appcast
+# looks for is not the one written, for example when the app in the DMG is
+# not <app>.app. That release is published as it is, so the delta is only
+# deleted, and the run took longer than it had to.
+echo "==> Checking that no delta into an earlier release was made"
 while IFS=$'\t' read -r short kind file _; do
   if [[ "$kind" == delta && "$short" != "$VERSION" && -f "$WORK/$file" ]]; then
     rm "$WORK/$file"
-    echo "    $file, into $short"
+    echo "warning: generate_appcast made $file, a delta into the earlier release $short, despite its ignore marker; deleted" >&2
   fi
 done < <("$TOOL" enclosures "$WORK/appcast.xml")
 
@@ -383,7 +439,7 @@ while IFS=$'\t' read -r short kind file signature url; do
   [[ "$url" == "$DOWNLOAD_PREFIX/v$short/$file" ]] || die "$local_file has the URL $url"
   [[ -n "$signature" ]] \
     || die "$local_file in the appcast has no EdDSA signature; does the app in it carry SUPublicEDKey $want_key?"
-  # The deltas made into earlier releases are deleted above. One still here
+  # A delta made into an earlier release is deleted above. One still here
   # would be attached to nothing, and the appcast would point at
   # v$short/$file, which does not exist.
   if [[ "$kind" == delta && "$short" != "$VERSION" && -f "$WORK/$file" ]]; then
@@ -414,7 +470,7 @@ done < <("$TOOL" enclosures "$WORK/appcast.xml")
 listed="$(grep -c . <<<"$LISTED")"
 expected=$(( listed < MAXIMUM_DELTAS ? listed : MAXIMUM_DELTAS ))
 if (( deltas < expected )); then
-  echo "warning: $deltas delta(s) for $listed earlier release(s); the others update with the whole DMG" >&2
+  echo "warning: $deltas delta(s) from the newest $expected earlier release(s), the delta sources; a copy on one without a delta updates with the whole DMG" >&2
 fi
 
 # The new DMG is in <dir> already.

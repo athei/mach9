@@ -733,11 +733,12 @@ jobs:
           APP: ${{ steps.app.outputs.path }}
         run: scripts/launcher/scripts/codesign-bundle.sh sign "$APP"
 
-      # appcast.sh downloads the DMG of every release the appcast keeps, and
-      # generate_appcast unpacks each to make the deltas. Nothing reads the
-      # Wine source, the build trees, the staged dists, the bundles, whose
-      # tarballs are packed, the runtime-only copy, which the app holds, the
-      # ccache directory or the test build of the crates any more.
+      # appcast.sh downloads the DMG of every release it makes a delta
+      # from, and generate_appcast unpacks each to make the deltas. Nothing
+      # reads the Wine source, the build trees, the staged dists, the
+      # bundles, whose tarballs are packed, the runtime-only copy, which the
+      # app holds, the ccache directory or the test build of the crates any
+      # more.
       - name: Free disk space
         if: startsWith(github.ref, 'refs/tags/')
         run: |
