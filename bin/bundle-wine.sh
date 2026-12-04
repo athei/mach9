@@ -3114,28 +3114,36 @@ check_menurect_runs() {
 # thread's thread-local destructor takes too, has to end only when the call
 # returns: through the end of the process (exit, suspended-exit) and through
 # TerminateThread() (terminate, suspended-terminate), each also while the
-# thread is suspended; and a call that does not return must not keep the
-# process (exit-held). The exit cases end with 42 (smoke/unixcall.c says
-# how). The program is aarch64 only: an x86 program has no unix call of its
-# own. A clean case took at most 0.16 seconds in 100 runs, and the program's
-# own waits give up after a second. The limit of 2 seconds is the shortest
-# whole one past three times that and past those waits, and far below the 30
-# seconds exit-held's call keeps its lock, so it fails a process that waits for
-# the call.
+# thread is suspended; a call that does not return must not keep the process
+# (exit-held, terminate-held); the wineserver signals the thread only once
+# the call returned, or after its limit of a second (terminate-timeout); and
+# a request the thread makes from the call after the kill, which ends the
+# process's other thread, leaves the wineserver running (terminate-exit).
+# The exit and held cases end with 42 (smoke/unixcall.c says how). The
+# program is aarch64 only: an x86 program has no unix call of its own. A
+# clean case took at most 0.16 seconds in 100 runs, and the program's own
+# waits give up after a second. The limit of 2 seconds is the shortest whole
+# one past three times that and past those waits, and far below the 30
+# seconds the held cases' call keeps its lock, so it fails a process that
+# waits for the call. terminate-timeout waits out the wineserver's second
+# first, so it gets one more.
 check_unixcall_runs() {
-    local exe="$TMP_DIR/unixcall-aarch64.exe" log name want
+    local exe="$TMP_DIR/unixcall-aarch64.exe" log name want secs
     "$MINGW_DIR/bin/aarch64-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/unixcall.c"
     # Beside the program, which loads it by its path
     xcrun clang -O2 -shared -o "$TMP_DIR/unixhold.so" "$REPO_DIR/smoke/unixhold.c"
-    for name in exit suspended-exit exit-held terminate suspended-terminate; do
+    for name in exit suspended-exit exit-held terminate suspended-terminate terminate-held terminate-timeout \
+        terminate-exit; do
         log="$TMP_DIR/unixcall-$name.log"
         want=0
-        case "$name" in *exit*) want=42 ;; esac
+        case "$name" in exit | suspended-exit | exit-held | terminate-held) want=42 ;; esac
+        secs=2
+        case "$name" in terminate-timeout) secs=3 ;; esac
         time_mark "smoke: unixcall.exe $name"
         echo "  Running unixcall.exe $name..."
-        run_limited 2 "$log" "$@" "$WINE_DIR/bin/wine" "$exe" "$name"
+        run_limited "$secs" "$log" "$@" "$WINE_DIR/bin/wine" "$exe" "$name"
         if [ "$RUN_STATUS" -eq 142 ]; then
-            echo "Error: unixcall.exe $name did not exit within 2 seconds"
+            echo "Error: unixcall.exe $name did not exit within $secs seconds"
         elif [ "$RUN_STATUS" -ne "$want" ]; then
             echo "Error: unixcall.exe $name ended with status $RUN_STATUS, not $want"
         elif ! grep -q "wine-build smoke test: aarch64 $name check ok" "$log"; then

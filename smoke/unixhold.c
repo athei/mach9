@@ -8,11 +8,14 @@
  * message. It keeps the lock until the program sets release, or for 30
  * seconds. A thread that pthread_exit() ends while it holds the lock runs
  * the destructor, which then locks a lock the thread holds itself, and
- * libplatform kills the process.
+ * libplatform kills the process. When the program set exit too, hold() then
+ * calls ntdll's NtTerminateProcess(NULL), as host code that makes Wine calls
+ * does.
  *
  * The fields of struct state are those of the program's; each is written by
  * one side and read by the other.
  */
+#include <dlfcn.h>
 #include <os/lock.h>
 #include <pthread.h>
 #include <unistd.h>
@@ -23,6 +26,7 @@ struct state
     int release;   /* set by the program: hold() gives the lock back */
     int left;      /* hold() gave the lock back */
     int destroyed; /* the destructor ran */
+    int exit;      /* set by the program: hold() calls NtTerminateProcess(NULL) */
 };
 
 static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
@@ -55,6 +59,12 @@ static int hold(void *args)
     for (i = 0; i < 30000 && !__atomic_load_n(&state->release, __ATOMIC_SEQ_CST); i++) usleep(1000);
     os_unfair_lock_unlock(&lock);
     __atomic_store_n(&state->left, 1, __ATOMIC_SEQ_CST);
+    if (__atomic_load_n(&state->exit, __ATOMIC_SEQ_CST))
+    {
+        int (*terminate)(void *, int) = (int (*)(void *, int))dlsym(RTLD_DEFAULT, "NtTerminateProcess");
+
+        if (terminate) terminate(NULL, 42);
+    }
     return 0;
 }
 
