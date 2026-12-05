@@ -882,6 +882,11 @@ from one upstream `wine-X.Y` tag to the next. To move FEX to a newer tag:
     and VirtualAllocEx queue nothing. When the list is full, Wine asks
     for the heavy flush, and FEX drops the queued work and flushes all
     code;
+  - the slots of the 64-bit TEB below `WOW64_TLS_MAX_NUMBER` that FEX's
+    WOW64 module keeps its state in (`TLS::Slot` in
+    `Source/Windows/WOW64/Module.cpp`), which no Wine code may write:
+    wow64 uses its `WOW64_TLS_*` slots, and 64-bit ntdll keeps errno in
+    `NTDLL_TLS_ERRNO` (`dlls/ntdll/ntdll_misc.h`);
   - the Cpsr bits of an ARM64EC context that carry PF, AF and DF
     (`eflags_to_cpsr` in `dlls/ntdll/unwind.h`), which FEX writes and
     reads in `Source/Windows/ARM64EC/Module.cpp`. The unix side keeps

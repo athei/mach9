@@ -17,9 +17,9 @@
  * page its code keeps storing to and whose code then changes, a fault in a
  * mov from a memory offset, window-proc callbacks between fetch faults FEX
  * runs again, x87 operations that must leave the callee-saved registers
- * alone, and x87 integer stores of NaN and out of range values. FEX has hung
- * on or got most of these wrong; the others guard behaviour that already
- * worked.
+ * alone, x87 integer stores of NaN and out of range values, and for i686 an
+ * errno write by 64-bit code before a syscall and a fault. FEX has hung on or
+ * got most of these wrong; the others guard behaviour that already worked.
  *
  * The cases run in order in one process, or just those named on the command
  * line; trapped_write_other, cross_process_smc, cross_process_rx,
@@ -33,6 +33,7 @@
  * Do not use TerminateThread on a thread that has just started, which can leave
  * the guest's loader lock held. */
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2569,6 +2570,41 @@ static void fault_rip_moffs(void)
     if (fault_cx != 1) FAIL("ecx %lu at the fault, wanted 1", (unsigned long)fault_cx);
 }
 
+#ifdef __i386__
+/* An errno write by 64-bit code on this thread, then a syscall and an access
+ * violation in compiled code, which both use FEX's thread state. 64-bit ntdll
+ * keeps errno in TlsSlots[16] of the 64-bit TEB (NTDLL_TLS_ERRNO), and its
+ * _errno() writes the low 32 bits of the slot. A 32-bit program cannot run
+ * that write, so the case makes it itself, at the 64-bit TEB's offset from
+ * this one (WowTebOffset), and puts the old value back. FEX's WOW64 module
+ * crashed here when it kept its thread state in that slot. x86_64 code runs as
+ * ARM64EC, which keeps nothing in the TEB's TlsSlots. */
+static void wow64_errno_slot(void)
+{
+    BYTE *teb = (BYTE *)NtCurrentTeb(), *page = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
+    BYTE *bad = new_pages(PAGE, PAGE_NOACCESS);
+    LONG offset = *(LONG *)(teb + 0xfdc);
+    volatile int *err;
+    ULONG_PTR ax = 0;
+    int old;
+
+    if (!offset) FAIL("no 64-bit TEB");
+    err = (volatile int *)(teb + offset + 0x1480 + 16 * 8);
+    /* mov eax, [bad]; ret */
+    page[0] = 0xa1;
+    memcpy(page + 1, &bad, 4);
+    page[5] = 0xc3;
+    protect(page, PAGE, PAGE_EXECUTE_READ);
+    set_code(page, PAGE);
+    old = *err;
+    *err = ERANGE;
+    SwitchToThread();
+    asm volatile("call *%[fn]" : "+a"(ax) : [fn] "r"(page) : "memory", "cc");
+    *err = old;
+    check_fault(AV, page, 0, bad);
+}
+#endif
+
 /* x87_callee_saved: one x87 operation per function, between a marker in each
  * callee-saved register (x86_64: also all 128 bits of XMM6 to XMM15) and a
  * store of them, all in one block. FEX's helpers for these must leave the
@@ -2890,6 +2926,9 @@ static const struct
     CASE(fault_rip_moffs),
     CASE(x87_callee_saved),
     CASE(x87_integer_indefinite),
+#ifdef __i386__
+    CASE(wow64_errno_slot),
+#endif
 };
 
 static int selected(const char *name, int argc, char **argv)
