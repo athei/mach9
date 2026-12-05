@@ -1,7 +1,7 @@
 # Conformance baseline of d2d1_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record d2d1`: do not edit.
-# wine: wine-11.23-66-gea5fd86ba36
-# component: dxmt=51a305f5797eda6b7c9bd423517b4a109e158a5a
+# wine: wine-12.0-rc1-65-g80d812b78c8
+# component: dxmt=81279bdbd8b7900aef13221c3b78a88b5431c7e2
 # component: fex=9a6df92a85bc0b8605c010cc0db0353d4828e30c
 # component: mesa=c63c06b04f541ed2614a9be892195777b7c81af7
 # component: vkd3d-proton=9052aeea19b9d47eb11e6132da38f51883f76583
@@ -11,6 +11,7 @@
 test_alpha_mode ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_bezier_intersect ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_bitmap_brush ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_bitmap_brush_dpi_units ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_bitmap_copy_from_render_target fail failed=2 sites=1 todo_succeeded=0 skipped=0
 test_bitmap_create ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_bitmap_formats ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -43,6 +44,7 @@ test_effect_2d_affine ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_effect_3d_perspective_transform ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_effect_3d_transform ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_effect_arithmetic_composite ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_effect_atlas ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_effect_blend ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_effect_blob_property ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_effect_brightness ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -64,6 +66,7 @@ test_effect_register ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_effect_saturation ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_effect_scale ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_effect_shadow ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_effect_tile ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_effect_vertex_buffer ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_fill_geometry ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_geometry_group ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -99,6 +102,7 @@ test_sprite_batch ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_state_block ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_stroke_contains_point ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_stroke_style ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_svg_document ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_transform_graph ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_transformed_geometry ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_unit_mode ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -110,6 +114,7 @@ test_wic_target_format ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_alpha_mode ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_bezier_intersect ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_bitmap_brush ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_bitmap_brush_dpi_units ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_bitmap_copy_from_render_target fail failed=2 sites=1 todo_succeeded=0 skipped=0
 test_bitmap_create ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_bitmap_formats ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -142,6 +147,7 @@ test_effect_2d_affine ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_effect_3d_perspective_transform ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_effect_3d_transform ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_effect_arithmetic_composite ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_effect_atlas ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_effect_blend ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_effect_blob_property ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_effect_brightness ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -163,6 +169,7 @@ test_effect_register ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_effect_saturation ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_effect_scale ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_effect_shadow ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_effect_tile ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_effect_vertex_buffer ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_fill_geometry ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_geometry_group ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -198,6 +205,7 @@ test_sprite_batch ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_state_block ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_stroke_contains_point ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_stroke_style ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_svg_document ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_transform_graph ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_transformed_geometry ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_unit_mode ok failed=0 sites=0 todo_succeeded=0 skipped=0

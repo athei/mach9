@@ -1,7 +1,7 @@
 # Conformance baseline of d3d11_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record d3d11`: do not edit.
-# wine: wine-11.23-66-gea5fd86ba36
-# component: dxmt=51a305f5797eda6b7c9bd423517b4a109e158a5a
+# wine: wine-12.0-rc1-65-g80d812b78c8
+# component: dxmt=81279bdbd8b7900aef13221c3b78a88b5431c7e2
 # component: fex=9a6df92a85bc0b8605c010cc0db0353d4828e30c
 # component: mesa=c63c06b04f541ed2614a9be892195777b7c81af7
 # component: vkd3d-proton=9052aeea19b9d47eb11e6132da38f51883f76583
@@ -52,6 +52,7 @@ test_create_texture3d fail failed=4 sites=4 todo_succeeded=3 skipped=0
 test_create_unordered_access_view fail failed=2 sites=2 todo_succeeded=0 skipped=0
 test_cs_uav_store ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_cube_maps ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_d3d9_sharing crash failed=1 sites=1 todo_succeeded=2 skipped=0
 test_ddy ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_deferred_context_map fail failed=1 sites=1 todo_succeeded=0 skipped=0
 test_deferred_context_queries fail failed=9 sites=9 todo_succeeded=0 skipped=0
@@ -132,7 +133,7 @@ test_scissor ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shader_input_registers_limits ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shader_interstage_interface ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shader_stage_input_output_matching ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_shared_resource ok failed=0 sites=0 todo_succeeded=38 skipped=0
+test_shared_resource fail failed=16 sites=1 todo_succeeded=54 skipped=0
 test_sm4_breakc_instruction ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_sm4_continuec_instruction ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_sm4_discard_instruction ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -152,7 +153,7 @@ test_stream_output_components ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_stream_output_resume ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_stream_output_vs ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_swapchain_flip ok failed=0 sites=0 todo_succeeded=1 skipped=0
-test_swapchain_formats fail failed=35 sites=1 todo_succeeded=7 skipped=0
+test_swapchain_formats ok failed=0 sites=0 todo_succeeded=7 skipped=0
 test_swapchain_views ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_texture fail failed=48 sites=1 todo_succeeded=0 skipped=0
 test_texture1d ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -222,6 +223,7 @@ test_create_texture3d fail failed=4 sites=4 todo_succeeded=3 skipped=0
 test_create_unordered_access_view fail failed=2 sites=2 todo_succeeded=0 skipped=0
 test_cs_uav_store ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_cube_maps ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_d3d9_sharing crash failed=1 sites=1 todo_succeeded=2 skipped=0
 test_ddy ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_deferred_context_map fail failed=1 sites=1 todo_succeeded=0 skipped=0
 test_deferred_context_queries fail failed=9 sites=9 todo_succeeded=0 skipped=0
@@ -302,7 +304,7 @@ test_scissor ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shader_input_registers_limits ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shader_interstage_interface ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shader_stage_input_output_matching ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_shared_resource ok failed=0 sites=0 todo_succeeded=38 skipped=0
+test_shared_resource fail failed=16 sites=1 todo_succeeded=54 skipped=0
 test_sm4_breakc_instruction ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_sm4_continuec_instruction ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_sm4_discard_instruction ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -322,7 +324,7 @@ test_stream_output_components ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_stream_output_resume ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_stream_output_vs ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_swapchain_flip ok failed=0 sites=0 todo_succeeded=1 skipped=0
-test_swapchain_formats fail failed=35 sites=1 todo_succeeded=7 skipped=0
+test_swapchain_formats ok failed=0 sites=0 todo_succeeded=7 skipped=0
 test_swapchain_views ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_texture fail failed=48 sites=1 todo_succeeded=0 skipped=0
 test_texture1d ok failed=0 sites=0 todo_succeeded=0 skipped=0

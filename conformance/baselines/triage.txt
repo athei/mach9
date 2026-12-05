@@ -24,9 +24,12 @@ ddraw/ddraw7/test_coop_level_mode_set issue=113  # AppKit moves the full screen 
 # once dinput aarch64 dinput/joystick8/*: failed 0 -> 1 in the first and the second run of a full run, while a Bluetooth game controller was attached (#244); it matches in reruns without it VERSION=wine-11.21-60-gc2e11aa0604 mesa=3e9849f7ba2f8839717d9eb56f6c58b539295c9a vulkan-loader=fa218055ff4948b159f31d43f800c808a13d51df dxmt=f78225e3b1f7a196240941658787e52662961204 vkd3d-proton=c5e2c9b8c55872893e3ba47d60448dd4f35185ef fex=d73e94ae4ae26514b75de61133f4c52445e11736
 
 d3d10core/d3d10core/test_depth_bias issue=80  # the D16 lines
+d3d10core/d3d10core/test_shared_resource issue=284  # a d3d10 texture with SHARED_KEYEDMUTEX answers IDXGIKeyedMutex (d3d10core.c:19894)
 d3d10core/d3d10core/test_stream_output_resume issue=75
+d3d11/d3d11/test_d3d9_sharing  # accepted: mtld3d creates no shared D3DPOOL_DEFAULT texture (0x8876086a, d3d11.c:35870); the test then releases a NULL texture (d3d11.c:35877)
 d3d11/d3d11/test_depth_bias issue=80  # the D16 lines
 d3d11/d3d11/test_quad_tessellation issue=75
+d3d11/d3d11/test_shared_resource issue=284  # a shared DYNAMIC texture is created instead of failing with E_INVALIDARG (d3d11.c:35715)
 d3d11/d3d11/test_so_statistics_query issue=75  # geometry shader with 4 streams
 d3d11/d3d11/test_stream_output_resume issue=75
 d3d11/d3d11/test_vertex_id issue=75  # RasterizedStream 0
