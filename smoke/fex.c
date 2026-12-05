@@ -14,9 +14,10 @@
  * protections a child changes, other syscalls that write their buffer on a
  * compiled page, x87 code that a fault or a write to its own page interrupts,
  * stores into the code's own page after instructions that must run once, a
- * fault in a mov from a memory offset, and x87 operations that must leave the
- * callee-saved registers alone. FEX has hung on or got most of these wrong; the
- * others guard behaviour that already worked.
+ * fault in a mov from a memory offset, x87 operations that must leave the
+ * callee-saved registers alone, and x87 integer stores of NaN and out of range
+ * values. FEX has hung on or got most of these wrong; the others guard
+ * behaviour that already worked.
  *
  * The cases run in order in one process, or just those named on the command
  * line; trapped_write_other, cross_process_smc, cross_process_rx,
@@ -2551,6 +2552,115 @@ static void x87_callee_saved(void)
     if (changed[0]) FAIL("changed:%s", changed);
 }
 
+/* x87_integer_indefinite: FIST, FISTP and FISTTP of each size, with rounding
+ * to nearest and towards zero, the m64 stores also from a value of the block
+ * before, which FEX's x87 pass converts on its slow path. With invalid
+ * operation masked, NaN and values out of range after rounding store the
+ * integer indefinite value, the lowest integer of the size. FEX's reduced
+ * precision stored 0 for NaN and saturated values instead. */
+struct x87_ints
+{
+    short fist16, fistp16, fisttp16;
+    int fist32, fistp32, fisttp32;
+    long long fistp64, fisttp64, fistp64_slow, fisttp64_slow;
+};
+
+static void __attribute__((noinline)) x87_store_ints(double v, WORD fcw, struct x87_ints *o)
+{
+    WORD old_fcw;
+
+    asm volatile("fnstcw %[old]\n\tfldcw %[fcw]\n\t"
+                 "fldl %[v]\n\tfists %[fist16]\n\tfistl %[fist32]\n\tfistps %[fistp16]\n\t"
+                 "fldl %[v]\n\tfistpl %[fistp32]\n\t"
+                 "fldl %[v]\n\tfistpll %[fistp64]\n\t"
+                 "fldl %[v]\n\tfisttps %[fisttp16]\n\t"
+                 "fldl %[v]\n\tfisttpl %[fisttp32]\n\t"
+                 "fldl %[v]\n\tfisttpll %[fisttp64]\n\t"
+                 "fldl %[v]\n\tjmp 1f\n1:\n\tfistpll %[fistp64_slow]\n\t"
+                 "fldl %[v]\n\tjmp 2f\n2:\n\tfisttpll %[fisttp64_slow]\n\t"
+                 "fnclex\n\tfldcw %[old]"
+                 : [old] "=m"(old_fcw), [fist16] "=m"(o->fist16), [fist32] "=m"(o->fist32),
+                   [fistp16] "=m"(o->fistp16), [fistp32] "=m"(o->fistp32), [fistp64] "=m"(o->fistp64),
+                   [fisttp16] "=m"(o->fisttp16), [fisttp32] "=m"(o->fisttp32), [fisttp64] "=m"(o->fisttp64),
+                   [fistp64_slow] "=m"(o->fistp64_slow), [fisttp64_slow] "=m"(o->fisttp64_slow)
+                 : [v] "m"(v), [fcw] "m"(fcw)
+                 : "memory");
+}
+
+static void x87_integer_indefinite(void)
+{
+#define I16 ((short)0x8000)
+#define I32 ((int)0x80000000)
+#define I64 ((long long)0x8000000000000000ull)
+    /* The value, rounded to nearest, and towards zero */
+    static const struct
+    {
+        const char *name;
+        double v;
+        short nearest16, zero16;
+        int nearest32, zero32;
+        long long nearest64, zero64;
+    } values[] =
+    {
+        {"NaN", __builtin_nan(""), I16, I16, I32, I32, I64, I64},
+        {"inf", __builtin_inf(), I16, I16, I32, I32, I64, I64},
+        {"-inf", -__builtin_inf(), I16, I16, I32, I32, I64, I64},
+        {"40000", 40000.0, I16, I16, 40000, 40000, 40000, 40000},
+        {"-40000", -40000.0, I16, I16, -40000, -40000, -40000, -40000},
+        {"32767.5", 32767.5, I16, 32767, 32768, 32767, 32768, 32767},
+        {"-32768.5", -32768.5, -32768, -32768, -32768, -32768, -32768, -32768},
+        {"3e9", 3.0e9, I16, I16, I32, I32, 3000000000ll, 3000000000ll},
+        {"-3e9", -3.0e9, I16, I16, I32, I32, -3000000000ll, -3000000000ll},
+        {"2147483647.5", 2147483647.5, I16, I16, I32, 2147483647, 2147483648ll, 2147483647ll},
+        {"1e19", 1.0e19, I16, I16, I32, I32, I64, I64},
+        {"-1e19", -1.0e19, I16, I16, I32, I32, I64, I64},
+    };
+    char wrong[4096] = "";
+    struct x87_ints o;
+    WORD fcw, rc_fcw;
+    size_t i, len;
+    int chop;
+
+    asm volatile("fnstcw %0" : "=m"(fcw));
+    for (chop = 0; chop < 2; chop++)
+    {
+        rc_fcw = (fcw & ~0xc00) | (chop ? 0xc00 : 0);
+        for (i = 0; i < sizeof(values) / sizeof(values[0]); i++)
+        {
+            short r16 = chop ? values[i].zero16 : values[i].nearest16;
+            int r32 = chop ? values[i].zero32 : values[i].nearest32;
+            long long r64 = chop ? values[i].zero64 : values[i].nearest64;
+
+            memset(&o, 0x55, sizeof(o));
+            x87_store_ints(values[i].v, rc_fcw, &o);
+#define X87_INT(field, want)                                                                                \
+    if (o.field != (want))                                                                                  \
+    {                                                                                                       \
+        len = strlen(wrong);                                                                                \
+        snprintf(wrong + len, sizeof(wrong) - len, "%s %s %s %s=%#llx (want %#llx)", len ? "," : "",       \
+                 values[i].name, chop ? "towards zero" : "nearest", #field,                                 \
+                 (unsigned long long)o.field & (~0ull >> (64 - 8 * sizeof(o.field))),                       \
+                 (unsigned long long)(want) & (~0ull >> (64 - 8 * sizeof(o.field))));                       \
+    }
+            X87_INT(fist16, r16)
+            X87_INT(fistp16, r16)
+            X87_INT(fisttp16, values[i].zero16)
+            X87_INT(fist32, r32)
+            X87_INT(fistp32, r32)
+            X87_INT(fisttp32, values[i].zero32)
+            X87_INT(fistp64, r64)
+            X87_INT(fisttp64, values[i].zero64)
+            X87_INT(fistp64_slow, r64)
+            X87_INT(fisttp64_slow, values[i].zero64)
+#undef X87_INT
+        }
+    }
+    if (wrong[0]) FAIL("wrong:%s", wrong);
+#undef I16
+#undef I32
+#undef I64
+}
+
 #define CASE(name) { #name, name }
 static const struct
 {
@@ -2613,6 +2723,7 @@ static const struct
     CASE(inline_smc_rerun),
     CASE(fault_rip_moffs),
     CASE(x87_callee_saved),
+    CASE(x87_integer_indefinite),
 };
 
 static int selected(const char *name, int argc, char **argv)
