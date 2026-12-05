@@ -14,10 +14,11 @@
  * protections a child changes, other syscalls that write their buffer on a
  * compiled page, x87 code that a fault or a write to its own page interrupts,
  * stores into the code's own page after instructions that must run once, a
- * fault in a mov from a memory offset, x87 operations that must leave the
- * callee-saved registers alone, and x87 integer stores of NaN and out of range
- * values. FEX has hung on or got most of these wrong; the others guard
- * behaviour that already worked.
+ * fault in a mov from a memory offset, window-proc callbacks between fetch
+ * faults FEX runs again, x87 operations that must leave the callee-saved
+ * registers alone, and x87 integer stores of NaN and out of range values. FEX
+ * has hung on or got most of these wrong; the others guard behaviour that
+ * already worked.
  *
  * The cases run in order in one process, or just those named on the command
  * line; trapped_write_other, cross_process_smc, cross_process_rx,
@@ -1234,6 +1235,119 @@ static void guard_then_overlong_rx(void)
 static void guard_then_overlong_rwx(void)
 {
     guard_then_overlong(PAGE_EXECUTE_READWRITE);
+}
+
+/* Window-proc callbacks that take turns with fetch faults FEX runs again. A
+ * compile stops at each of a few free pages, and its block raises the fault.
+ * Then a view of a section that is not an image goes onto each page, which
+ * makes it executable without telling FEX, so the next call of each faults and
+ * runs again. Under WOW64 a callback enters FEX's dispatcher again, deeper on
+ * the 64-bit stack, and leaves it with a longjmp; a fault run again after it
+ * must go on at the depth of the dispatcher that is left. Each callback's
+ * 64-bit frame, which wow64 keeps in the WOW64_TLS_USERCALLBACKDATA slot of the
+ * 64-bit TEB, is then where the first one was. On x86_64 the callback's own
+ * stack stands in for it. */
+#define DEPTH_ROUNDS 16
+#define VIEW_SIZE 0x10000
+
+static __typeof__(DefWindowProcA) *pDefWindowProcA;
+static ULONGLONG depths[DEPTH_ROUNDS + 1];
+
+static ULONGLONG callback_depth(volatile int *local)
+{
+#ifdef __i386__
+    /* WowTebOffset of the 32-bit TEB, and TlsSlots[5] of the 64-bit one */
+    BYTE *teb = (BYTE *)NtCurrentTeb();
+    LONG offset = *(LONG *)(teb + 0xfdc);
+
+    if (offset) return *(ULONGLONG *)(teb + offset + 0x1480 + 5 * 8);
+#endif
+    return (ULONG_PTR)local;
+}
+
+static LRESULT CALLBACK depth_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    volatile int local = 0;
+
+    if (msg == WM_USER && wparam <= DEPTH_ROUNDS) depths[wparam] = callback_depth(&local);
+    return pDefWindowProcA(hwnd, msg, wparam, lparam);
+}
+
+static void callback_depth_send(HWND hwnd, __typeof__(SendMessageTimeoutA) *send, int round)
+{
+    DWORD_PTR res;
+
+    if (!send(hwnd, WM_USER, round, 0, SMTO_NORMAL, 10000, &res))
+        FAIL("SendMessageTimeout %d: %lu", round, GetLastError());
+}
+
+static void callback_depth_retry(void)
+{
+    HMODULE user32 = LoadLibraryA("user32.dll");
+    __typeof__(RegisterClassA) *register_class;
+    __typeof__(CreateWindowExA) *create_window;
+    __typeof__(SendMessageTimeoutA) *send;
+    __typeof__(DestroyWindow) *destroy_window;
+    WNDCLASSA cls = {0};
+    HANDLE section;
+    BYTE *base, *rw;
+    HWND hwnd;
+    int i, r;
+
+    if (!user32) FAIL("LoadLibrary: %lu", GetLastError());
+    pDefWindowProcA = (void *)GetProcAddress(user32, "DefWindowProcA");
+    register_class = (void *)GetProcAddress(user32, "RegisterClassA");
+    create_window = (void *)GetProcAddress(user32, "CreateWindowExA");
+    send = (void *)GetProcAddress(user32, "SendMessageTimeoutA");
+    destroy_window = (void *)GetProcAddress(user32, "DestroyWindow");
+    cls.lpfnWndProc = depth_proc;
+    cls.hInstance = GetModuleHandleA(NULL);
+    cls.lpszClassName = "fex_callback_depth";
+    if (!register_class(&cls)) FAIL("RegisterClass: %lu", GetLastError());
+    hwnd = create_window(0, cls.lpszClassName, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, cls.hInstance, NULL);
+    if (!hwnd) FAIL("CreateWindowEx: %lu", GetLastError());
+
+    /* Everything that maps memory comes before the free, so that the range stays free */
+    section = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_EXECUTE_READWRITE, 0, VIEW_SIZE, NULL);
+    rw = section ? MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, VIEW_SIZE) : NULL;
+    if (!rw) FAIL("MapViewOfFile: %lu", GetLastError());
+    put_code(rw, 24);
+    base = VirtualAlloc(NULL, DEPTH_ROUNDS * VIEW_SIZE, MEM_RESERVE, PAGE_NOACCESS);
+    if (!base || !VirtualFree(base, 0, MEM_RELEASE)) FAIL("VirtualAlloc: %lu", GetLastError());
+    set_code(base, DEPTH_ROUNDS * VIEW_SIZE);
+    for (i = 0; i < DEPTH_ROUNDS; i++)
+    {
+        void (*fn)(void) = (void *)(base + i * VIEW_SIZE);
+
+        fn();
+        if (faults != i + 1 || fault_pc != (ULONG_PTR)fn || fault_info0 != FETCH)
+            FAIL("free page %d: %ld faults, [0]=%p pc %p, wanted one more at %p", i, faults,
+                 (void *)fault_info0, (void *)fault_pc, fn);
+    }
+    for (i = 0; i < DEPTH_ROUNDS; i++)
+        if (MapViewOfFileEx(section, FILE_MAP_READ | FILE_MAP_EXECUTE, 0, 0, VIEW_SIZE, base + i * VIEW_SIZE)
+                != base + i * VIEW_SIZE)
+            FAIL("MapViewOfFileEx %d: %lu", i, GetLastError());
+
+    for (i = 0; i < DEPTH_ROUNDS; i++)
+    {
+        int (*fn)(void) = (void *)(base + i * VIEW_SIZE);
+
+        callback_depth_send(hwnd, send, i);
+        r = fn();
+        if (r != 24) FAIL("view %d returned %d", i, r);
+    }
+    callback_depth_send(hwnd, send, DEPTH_ROUNDS);
+    if (faults != DEPTH_ROUNDS) FAIL("%ld faults in the views", faults - DEPTH_ROUNDS);
+    if (!depths[0]) FAIL("no callback");
+    for (i = 1; i <= DEPTH_ROUNDS; i++)
+        if (depths[i] != depths[0])
+            FAIL("callback %d ran %lld bytes deeper than the first", i, (long long)(depths[0] - depths[i]));
+
+    destroy_window(hwnd);
+    for (i = 0; i < DEPTH_ROUNDS; i++) UnmapViewOfFile(base + i * VIEW_SIZE);
+    UnmapViewOfFile(rw);
+    CloseHandle(section);
 }
 
 /* A 15 byte nop, so that a block spans pages. Each page ends with a one byte
@@ -2691,6 +2805,7 @@ static const struct
     CASE(guard_straddle_rwx_rwx),
     CASE(guard_then_overlong_rx),
     CASE(guard_then_overlong_rwx),
+    CASE(callback_depth_retry),
     CASE(trapped_writes),
     CASE(rwx_to_rx_write),
     CASE(rwx_to_rx_write_compiled),
