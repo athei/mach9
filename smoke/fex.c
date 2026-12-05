@@ -16,10 +16,11 @@
  * stores into the code's own page after instructions that must run once, a
  * page its code keeps storing to and whose code then changes, a fault in a
  * mov from a memory offset, window-proc callbacks between fetch faults FEX
- * runs again, x87 operations that must leave the callee-saved registers
- * alone, x87 integer stores of NaN and out of range values, and for i686 an
- * errno write by 64-bit code before a syscall and a fault. FEX has hung on or
- * got most of these wrong; the others guard behaviour that already worked.
+ * runs again, IRETs to code selectors past the end of their table, which must
+ * raise #GP, x87 operations that must leave the callee-saved registers alone,
+ * x87 integer stores of NaN and out of range values, and for i686 an errno
+ * write by 64-bit code before a syscall and a fault. FEX has hung on or got
+ * most of these wrong; the others guard behaviour that already worked.
  *
  * The cases run in order in one process, or just those named on the command
  * line; trapped_write_other, cross_process_smc, cross_process_rx,
@@ -2605,6 +2606,78 @@ static void wow64_errno_slot(void)
 }
 #endif
 
+/* iret_to(cs): an IRET to iret_back with the code selector cs and the current
+ * flags (x86_64: also the current stack). iret_back restores the stack from the
+ * frame pointer, so it returns whether the IRET popped its frame or the handler
+ * took iret_back from the frame and left the rest on the stack. */
+extern void iret_to(ULONG_PTR cs) __asm__("iret_to");
+extern const BYTE iret_at[] __asm__("iret_at");
+extern const BYTE iret_end[] __asm__("iret_end");
+#if defined(__x86_64__)
+__asm__(".text\n.globl iret_to\n.p2align 4\niret_to:\n"
+        "push %rbp\nmov %rsp, %rbp\n"
+        "mov %ss, %eax\npush %rax\npush %rbp\npushfq\npush %rcx\nlea iret_back(%rip), %rax\npush %rax\n"
+        ".globl iret_at\niret_at:\niretq\n"
+        "iret_back:\nmov %rbp, %rsp\npop %rbp\nret\n"
+        ".globl iret_end\niret_end:\n");
+#else
+__asm__(".text\n.globl iret_to\n.p2align 4\niret_to:\n"
+        "push %ebp\nmov %esp, %ebp\n"
+        "pushfl\npushl 8(%ebp)\npushl $iret_back\n"
+        ".globl iret_at\niret_at:\niretl\n"
+        "iret_back:\nmov %ebp, %esp\npop %ebp\nret\n"
+        ".globl iret_end\niret_end:\n");
+#endif
+
+static ULONG_PTR current_cs(void)
+{
+    unsigned short cs;
+
+    asm volatile("movw %%cs, %0" : "=r"(cs));
+    return cs;
+}
+
+/* An IRET to the code selector bad must raise #GP before it pops its frame,
+ * which Windows reports as an access violation at an unknown address, with the
+ * pc at the IRET. An IRET to the current selector before and after it must
+ * return without a fault, and CS must keep its value. */
+static void iret_check(ULONG_PTR bad)
+{
+    ULONG_PTR cs = current_cs();
+
+    set_code((void *)iret_to, iret_end - (const BYTE *)(void *)iret_to);
+    iret_to(cs);
+    if (faults) FAIL("IRET to the current selector %#lx: fault %#lx", (unsigned long)cs, fault_code);
+    iret_to(bad);
+    check_fault(AV, iret_at, 0, (void *)~(ULONG_PTR)0);
+    faults = 0;
+    iret_to(cs);
+    if (faults) FAIL("IRET to the current selector %#lx after %#lx: fault %#lx", (unsigned long)cs,
+                     (unsigned long)bad, fault_code);
+    if (current_cs() != cs)
+        FAIL("CS %#lx after the IRET to %#lx, wanted %#lx", (unsigned long)current_cs(), (unsigned long)bad,
+             (unsigned long)cs);
+}
+
+/* Code selectors past the end of the GDT: index 32, the first past FEX's
+ * table, and the last index. FEX took them and jumped to the frame's address
+ * with the frame popped. */
+static void iret_cs_past_gdt(void)
+{
+    iret_check(0x103);
+    faults = 0;
+    iret_check(0xfffb);
+}
+
+/* LDT selectors: a Windows process has no LDT, so even index 0 is past its
+ * end */
+static void iret_cs_no_ldt(void)
+{
+    iret_check(0x07);
+    faults = 0;
+    iret_check(0x0f);
+}
+
 /* x87_callee_saved: one x87 operation per function, between a marker in each
  * callee-saved register (x86_64: also all 128 bits of XMM6 to XMM15) and a
  * store of them, all in one block. FEX's helpers for these must leave the
@@ -2924,6 +2997,8 @@ static const struct
     CASE(inline_smc_rerun),
     CASE(validated_page),
     CASE(fault_rip_moffs),
+    CASE(iret_cs_past_gdt),
+    CASE(iret_cs_no_ldt),
     CASE(x87_callee_saved),
     CASE(x87_integer_indefinite),
 #ifdef __i386__
