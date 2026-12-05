@@ -1,9 +1,9 @@
 # Conformance baseline of d3d10core_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record d3d10core`: do not edit.
-# wine: wine-11.23-61-gc4e53b8e5dd
-# component: dxmt=efd0cefb4004737692acf370bdee93ce3c88b681
-# component: fex=5955a75116e402776969866be79b7ef4fa2f0ec4
-# component: mesa=64d26036e62670475df2982703e5099e0a677485
+# wine: wine-11.23-66-gea5fd86ba36
+# component: dxmt=51a305f5797eda6b7c9bd423517b4a109e158a5a
+# component: fex=9a6df92a85bc0b8605c010cc0db0353d4828e30c
+# component: mesa=c63c06b04f541ed2614a9be892195777b7c81af7
 # component: vkd3d-proton=9052aeea19b9d47eb11e6132da38f51883f76583
 # component: vulkan-loader=fa218055ff4948b159f31d43f800c808a13d51df
 
