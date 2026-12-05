@@ -3134,26 +3134,39 @@ check_menurect_runs() {
 # the call returned, or after its limit of a second (terminate-timeout); and
 # a request the thread makes from the call after the kill, which ends the
 # process's other thread, leaves the wineserver running (terminate-exit).
-# The exit and held cases end with 42 (smoke/unixcall.c says how). The
-# program is aarch64 only: an x86 program has no unix call of its own. A
-# clean case took at most 0.16 seconds in 100 runs, and the program's own
-# waits give up after a second. The limit of 2 seconds is the shortest whole
-# one past three times that and past those waits, and far below the 30
-# seconds the held cases' call keeps its lock, so it fails a process that
-# waits for the call. terminate-timeout waits out the wineserver's second
-# first, so it gets one more.
+# At the end of the process the main thread, which runs the Cocoa run loop
+# without a TEB, runs on with its server requests failing: the main queue and
+# the main run loop stay on it, and waits for blocks on them end
+# (main-queue); a SIGQUIT to it neither ends the unix process nor moves the
+# main queue (main-quit); and a process that lingers for its child stays
+# until the child exits (linger, as the process WINE_COMPATDB_APP_PID names,
+# like check_linger_runs). The exit, held and main-thread cases end with 42
+# (smoke/unixcall.c says how). The program is aarch64 only: an x86 program
+# has no unix call of its own. A clean case other than the main-thread ones
+# took at most 0.16 seconds in 100 runs, and the program's own waits give up
+# after a second. The limit of 2 seconds is the shortest whole one past three
+# times that and past those waits, and far below the 30 seconds the held
+# cases' call keeps its lock, so it fails a process that waits for the call.
+# main-quit took at most 0.63 seconds in 50 runs on the bundle and fits it
+# too: its three waits give up after 0.4 seconds each, so with the 0.3
+# seconds it waits after its SIGQUIT a failing run prints its line within
+# the limit. terminate-timeout waits out the wineserver's second first, and
+# main-queue waits up to 2 seconds for the main thread, so each gets one
+# more. linger took at most 3.9 seconds in 50 runs on the bundle, as its
+# child exits 2 seconds after the parent; 12 is the shortest whole limit
+# past three times that.
 check_unixcall_runs() {
     local exe="$TMP_DIR/unixcall-aarch64.exe" log name want secs
     "$MINGW_DIR/bin/aarch64-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/unixcall.c"
     # Beside the program, which loads it by its path
-    xcrun clang -O2 -shared -o "$TMP_DIR/unixhold.so" "$REPO_DIR/smoke/unixhold.c"
+    xcrun clang -O2 -shared -o "$TMP_DIR/unixhold.so" "$REPO_DIR/smoke/unixhold.c" -framework CoreFoundation
     for name in exit suspended-exit exit-held terminate suspended-terminate terminate-held terminate-timeout \
-        terminate-exit; do
+        terminate-exit main-queue main-quit; do
         log="$TMP_DIR/unixcall-$name.log"
         want=0
-        case "$name" in exit | suspended-exit | exit-held | terminate-held) want=42 ;; esac
+        case "$name" in exit | suspended-exit | exit-held | terminate-held | main-queue | main-quit) want=42 ;; esac
         secs=2
-        case "$name" in terminate-timeout) secs=3 ;; esac
+        case "$name" in terminate-timeout | main-queue) secs=3 ;; esac
         time_mark "smoke: unixcall.exe $name"
         echo "  Running unixcall.exe $name..."
         run_limited "$secs" "$log" "$@" "$WINE_DIR/bin/wine" "$exe" "$name"
@@ -3172,6 +3185,25 @@ check_unixcall_runs() {
         smoke_stop
         exit 1
     done
+
+    time_mark "smoke: unixcall.exe linger"
+    echo "  Running unixcall.exe linger as the process WINE_COMPATDB_APP_PID names..."
+    log="$TMP_DIR/unixcall-linger.log"
+    # shellcheck disable=SC2016 # expanded by the shell the command starts
+    run_limited 12 "$log" "$@" sh -c 'export WINE_COMPATDB_APP_PID=$$; exec "$0" "$@"' \
+        "$WINE_DIR/bin/wine" "$exe" linger
+    linger_status "unixcall.exe linger" "$log"
+    for want in "compatdb:   linger_at_exit = on, WINE_COMPATDB_APP_PID=" \
+        "wine-build smoke test: aarch64 linger child: parent exited with 42" \
+        "wine-build smoke test: aarch64 linger child exits"; do
+        if ! grep -qF "$want" "$log"; then
+            echo "Error: unixcall.exe linger did not print '$want' before wine returned"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+    done
+    grep "wine-build smoke test: aarch64 linger child" "$log" | sed 's/^/    /'
 }
 
 # check_unixfault_runs <env-command>...: build smoke/unixfault.c for each arch
@@ -3317,8 +3349,9 @@ check_linger_runs() {
     echo "    wine returned with 42 while the child ran."
 }
 
-# linger_status <what> <log>: after a run_limited of linger.exe, exit with the
-# log unless wine returned with the program's 42 and Wine had FreeType.
+# linger_status <what> <log>: after a run_limited of linger.exe or of
+# unixcall.exe linger, exit with the log unless wine returned with the
+# program's 42 and Wine had FreeType.
 linger_status() {
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: $1 did not exit within its limit"

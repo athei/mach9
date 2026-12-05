@@ -59,6 +59,33 @@
  * the exit code of the terminated thread, the last to end; the case checks
  * that and that the wineserver still answers.
  *
+ * The process's main thread runs the Cocoa run loop as a system thread
+ * without a TEB, which ntdll does not count among the threads that keep the
+ * unix process and the wineserver cannot signal: at the end of the process
+ * it finds its pipes closed at its next server request. It has to keep
+ * running, as the main queue and the main run loop stay with it and other
+ * threads wait for blocks they give it. Three cases run with watch()'s
+ * timers on it and no held thread:
+ *
+ *   main-queue           NtTerminateProcess(NULL); then a request of the
+ *                        main run loop that started after it returns with
+ *                        an error, a block of the main queue runs on the
+ *                        main thread, and both of wait_main()'s waits for
+ *                        the main thread end in time; then ExitProcess(42)
+ *   main-quit            NtTerminateProcess(NULL), then SIGQUIT to the
+ *                        main thread, which may stop its run loop but must
+ *                        neither end the unix process nor move the main
+ *                        queue to another thread; then ExitProcess(42)
+ *   linger               smoke/linger.c's parent, as the process
+ *                        WINE_COMPATDB_APP_PID names: it starts
+ *                        "unixcall.exe linger-child <parent>" and exits with
+ *                        42, and its unix process stays until the child
+ *                        exits
+ *
+ * A block of the main queue on another thread ends the process with 3. A
+ * unix process that ends with 0 counted the end of the main thread as that
+ * of a thread that kept it.
+ *
  * Each case is a process of its own, named on the command line, and prints
  * a line naming it once it passed. A destructor that does not run fails the
  * case after a second; a call that keeps the process shows as a run past
@@ -70,6 +97,7 @@
  */
 #include <windows.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -92,6 +120,12 @@ struct state
     int left;
     int destroyed;
     int exit;
+    int on_main;
+    int calls;
+    int returns;
+    int status;
+    int queue_wait;
+    int source_wait;
 };
 
 static struct state state;
@@ -224,6 +258,126 @@ static void check_ended(HANDLE thread, DWORD want)
     if (code != want) FAIL("the killed thread has the exit code %#lx, not %#lx", code, want);
 }
 
+/* wait up to ms milliseconds for a counter the library raises to pass value */
+static void wait_past(int *field, int value, DWORD ms, const char *what)
+{
+    DWORD start = GetTickCount();
+
+    while (__atomic_load_n(field, __ATOMIC_SEQ_CST) <= value && GetTickCount() - start < ms) Sleep(1);
+    if (__atomic_load_n(field, __ATOMIC_SEQ_CST) <= value) FAIL("%s", what);
+}
+
+/* watch() runs, and the main thread ran a block and made a request, each
+ * awaited for up to ms milliseconds */
+static void start_watch(DWORD ms)
+{
+    LONG status;
+
+    if ((status = dispatcher(unixlib[1], 1, &state))) FAIL("watch() failed, %#lx", (unsigned long)status);
+    wait_past(&state.on_main, 0, ms, "no block of the main queue ran on the main thread");
+    wait_past(&state.returns, 0, ms, "no server request of the main run loop returned");
+}
+
+/* NtTerminateProcess(NULL), and a request of the main run loop that started
+ * after it returned within ms milliseconds: the main thread found its pipes
+ * closed */
+static void end_main_thread(DWORD ms)
+{
+    int calls, status;
+
+    pNtTerminateProcess(NULL, 42);
+    calls = __atomic_load_n(&state.calls, __ATOMIC_SEQ_CST);
+    wait_past(&state.returns, calls, ms, "no server request of the main run loop returned after the kill");
+    if (!(status = __atomic_load_n(&state.status, __ATOMIC_SEQ_CST)))
+        FAIL("a server request of the main thread succeeded after the kill");
+}
+
+static const char *wait_result(int result)
+{
+    switch (result)
+    {
+    case 1: return "ran on the main thread";
+    case 2: return "ran on another thread";
+    case 3: return "timed out after 1 s";
+    default: return "no result";
+    }
+}
+
+static void check_main_queue(void)
+{
+    int on_main;
+    LONG status;
+
+    start_watch(1000);
+    end_main_thread(1000);
+    on_main = __atomic_load_n(&state.on_main, __ATOMIC_SEQ_CST);
+    wait_past(&state.on_main, on_main, 1000, "no block of the main queue ran on the main thread after the kill");
+    if ((status = dispatcher(unixlib[1], 2, &state))) FAIL("wait_main() failed, %#lx", (unsigned long)status);
+    if (state.queue_wait != 1 || state.source_wait != 1)
+        FAIL("after the kill, a block on the main queue %s and a source of the main run loop %s",
+             wait_result(state.queue_wait), wait_result(state.source_wait));
+    printf(PREFIX "%s check ok\n", name);
+    fflush(stdout);
+    ExitProcess(42);
+}
+
+/* a block of the main queue that moved to another thread runs within 10 ms
+ * and ends the process with 3; the waits are short enough that a failing
+ * run prints its line within the time limit bundle-wine.sh sets */
+static void check_main_quit(void)
+{
+    LONG status;
+
+    start_watch(400);
+    end_main_thread(400);
+    if ((status = dispatcher(unixlib[1], 3, &state))) FAIL("pthread_kill() failed, %ld", status);
+    Sleep(300);
+    printf(PREFIX "%s check ok\n", name);
+    fflush(stdout);
+    ExitProcess(42);
+}
+
+/* linger-child: as smoke/linger.c's child */
+static int linger_child(HANDLE parent)
+{
+    DWORD start = GetTickCount(), code = 0;
+
+    if (WaitForSingleObject(parent, 5000) != WAIT_OBJECT_0)
+        FAIL("the parent did not end within 5000 ms");
+    if (!GetExitCodeProcess(parent, &code) || code != 42) FAIL("the parent exited with %lu", code);
+    printf(PREFIX "linger child: parent exited with %lu, waited %lu ms\n", code, GetTickCount() - start);
+    fflush(stdout);
+    Sleep(2000);
+    printf(PREFIX "linger child exits\n");
+    fflush(stdout);
+    return 0;
+}
+
+/* linger: as smoke/linger.c's parent, with watch() running */
+static int linger_parent(void)
+{
+    char exe[MAX_PATH], cmd[MAX_PATH + 64];
+    STARTUPINFOA si = {sizeof(si)};
+    PROCESS_INFORMATION pi;
+    HANDLE self, out;
+
+    start_watch(1000);
+    if (!GetModuleFileNameA(NULL, exe, sizeof(exe))
+        || !DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(), &self,
+                            SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, TRUE, 0)
+        || !DuplicateHandle(GetCurrentProcess(), GetStdHandle(STD_OUTPUT_HANDLE), GetCurrentProcess(), &out, 0,
+                            TRUE, DUPLICATE_SAME_ACCESS))
+        FAIL("error %lu", GetLastError());
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = si.hStdError = out;
+    snprintf(cmd, sizeof(cmd), "\"%s\" linger-child 0x%llx", exe, (unsigned long long)(ULONG_PTR)self);
+    if (!CreateProcessA(exe, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi))
+        FAIL("CreateProcessA failed, %lu", GetLastError());
+    printf(PREFIX "linger parent started the child\n");
+    fflush(stdout);
+    return 42;
+}
+
 int main(int argc, char **argv)
 {
     DWORD start, elapsed;
@@ -232,14 +386,20 @@ int main(int argc, char **argv)
     name = argc > 1 ? argv[1] : "";
     if (strcmp(name, "exit") && strcmp(name, "suspended-exit") && strcmp(name, "exit-held")
         && strcmp(name, "terminate") && strcmp(name, "suspended-terminate") && strcmp(name, "terminate-held")
-        && strcmp(name, "terminate-timeout") && strcmp(name, "terminate-exit") && strcmp(name, "terminate-exit-child"))
+        && strcmp(name, "terminate-timeout") && strcmp(name, "terminate-exit") && strcmp(name, "terminate-exit-child")
+        && strcmp(name, "main-queue") && strcmp(name, "main-quit") && strcmp(name, "linger")
+        && !(argc == 3 && !strcmp(name, "linger-child")))
     {
         printf(PREFIX "usage: unixcall.exe exit|suspended-exit|exit-held|terminate|suspended-terminate"
-               "|terminate-held|terminate-timeout|terminate-exit\n");
+               "|terminate-held|terminate-timeout|terminate-exit|main-queue|main-quit|linger\n");
         return 4;
     }
     if (!strcmp(name, "terminate-exit")) return run_child();
+    if (!strcmp(name, "linger-child")) return linger_child((HANDLE)(ULONG_PTR)strtoull(argv[2], NULL, 0));
     load();
+    if (!strcmp(name, "main-queue")) check_main_queue();
+    if (!strcmp(name, "main-quit")) check_main_quit();
+    if (!strcmp(name, "linger")) return linger_parent();
     if (!(thread = CreateThread(NULL, 0, caller, NULL, 0, NULL))) FAIL("CreateThread failed, %lu", GetLastError());
     wait_for(&state.inside, "the thread did not enter the unix call");
     if (!strncmp(name, "suspended-", 10)) suspend(thread);
