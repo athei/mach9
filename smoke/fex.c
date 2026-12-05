@@ -16,11 +16,13 @@
  * stores into the code's own page after instructions that must run once, a
  * page its code keeps storing to and whose code then changes, a fault in a
  * mov from a memory offset, window-proc callbacks between fetch faults FEX
- * runs again, IRETs to code selectors past the end of their table, which must
- * raise #GP, x87 operations that must leave the callee-saved registers alone,
- * x87 integer stores of NaN and out of range values, and for i686 an errno
- * write by 64-bit code before a syscall and a fault. FEX has hung on or got
- * most of these wrong; the others guard behaviour that already worked.
+ * runs again, stores into the code's own page from a block that spills and
+ * suspends of a thread in such a block, IRETs to code selectors past the end
+ * of their table, which must raise #GP, x87 operations that must leave the
+ * callee-saved registers alone, x87 integer stores of NaN and out of range
+ * values, and for i686 an errno write by 64-bit code before a syscall and a
+ * fault. FEX has hung on or got most of these wrong; the others guard
+ * behaviour that already worked.
  *
  * The cases run in order in one process, or just those named on the command
  * line; trapped_write_other, cross_process_smc, cross_process_rx,
@@ -1254,6 +1256,8 @@ static void guard_then_overlong_rwx(void)
 #define VIEW_SIZE 0x10000
 
 static __typeof__(DefWindowProcA) *pDefWindowProcA;
+static __typeof__(SendMessageTimeoutA) *pSendMessageTimeoutA;
+static __typeof__(DestroyWindow) *pDestroyWindow;
 static ULONGLONG depths[DEPTH_ROUNDS + 1];
 
 static ULONGLONG callback_depth(volatile int *local)
@@ -1276,39 +1280,58 @@ static LRESULT CALLBACK depth_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
     return pDefWindowProcA(hwnd, msg, wparam, lparam);
 }
 
-static void callback_depth_send(HWND hwnd, __typeof__(SendMessageTimeoutA) *send, int round)
+/* A message-only window of depth_proc, with depths cleared */
+static HWND depth_window(void)
+{
+    static WNDCLASSA cls;
+    HMODULE user32 = LoadLibraryA("user32.dll");
+    __typeof__(RegisterClassA) *register_class;
+    __typeof__(CreateWindowExA) *create_window;
+    HWND hwnd;
+
+    if (!user32) FAIL("LoadLibrary: %lu", GetLastError());
+    create_window = (void *)GetProcAddress(user32, "CreateWindowExA");
+    if (!cls.lpfnWndProc)
+    {
+        pDefWindowProcA = (void *)GetProcAddress(user32, "DefWindowProcA");
+        pSendMessageTimeoutA = (void *)GetProcAddress(user32, "SendMessageTimeoutA");
+        pDestroyWindow = (void *)GetProcAddress(user32, "DestroyWindow");
+        register_class = (void *)GetProcAddress(user32, "RegisterClassA");
+        cls.lpfnWndProc = depth_proc;
+        cls.hInstance = GetModuleHandleA(NULL);
+        cls.lpszClassName = "fex_callback_depth";
+        if (!register_class(&cls)) FAIL("RegisterClass: %lu", GetLastError());
+    }
+    memset(depths, 0, sizeof(depths));
+    hwnd = create_window(0, cls.lpszClassName, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, cls.hInstance, NULL);
+    if (!hwnd) FAIL("CreateWindowEx: %lu", GetLastError());
+    return hwnd;
+}
+
+static void callback_depth_send(HWND hwnd, int round)
 {
     DWORD_PTR res;
 
-    if (!send(hwnd, WM_USER, round, 0, SMTO_NORMAL, 10000, &res))
+    if (!pSendMessageTimeoutA(hwnd, WM_USER, round, 0, SMTO_NORMAL, 10000, &res))
         FAIL("SendMessageTimeout %d: %lu", round, GetLastError());
+}
+
+static void check_depths(void)
+{
+    int i;
+
+    if (!depths[0]) FAIL("no callback");
+    for (i = 1; i <= DEPTH_ROUNDS; i++)
+        if (depths[i] != depths[0])
+            FAIL("callback %d ran %lld bytes deeper than the first", i, (long long)(depths[0] - depths[i]));
 }
 
 static void callback_depth_retry(void)
 {
-    HMODULE user32 = LoadLibraryA("user32.dll");
-    __typeof__(RegisterClassA) *register_class;
-    __typeof__(CreateWindowExA) *create_window;
-    __typeof__(SendMessageTimeoutA) *send;
-    __typeof__(DestroyWindow) *destroy_window;
-    WNDCLASSA cls = {0};
+    HWND hwnd = depth_window();
     HANDLE section;
     BYTE *base, *rw;
-    HWND hwnd;
     int i, r;
-
-    if (!user32) FAIL("LoadLibrary: %lu", GetLastError());
-    pDefWindowProcA = (void *)GetProcAddress(user32, "DefWindowProcA");
-    register_class = (void *)GetProcAddress(user32, "RegisterClassA");
-    create_window = (void *)GetProcAddress(user32, "CreateWindowExA");
-    send = (void *)GetProcAddress(user32, "SendMessageTimeoutA");
-    destroy_window = (void *)GetProcAddress(user32, "DestroyWindow");
-    cls.lpfnWndProc = depth_proc;
-    cls.hInstance = GetModuleHandleA(NULL);
-    cls.lpszClassName = "fex_callback_depth";
-    if (!register_class(&cls)) FAIL("RegisterClass: %lu", GetLastError());
-    hwnd = create_window(0, cls.lpszClassName, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, cls.hInstance, NULL);
-    if (!hwnd) FAIL("CreateWindowEx: %lu", GetLastError());
 
     /* Everything that maps memory comes before the free, so that the range stays free */
     section = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_EXECUTE_READWRITE, 0, VIEW_SIZE, NULL);
@@ -1336,18 +1359,15 @@ static void callback_depth_retry(void)
     {
         int (*fn)(void) = (void *)(base + i * VIEW_SIZE);
 
-        callback_depth_send(hwnd, send, i);
+        callback_depth_send(hwnd, i);
         r = fn();
         if (r != 24) FAIL("view %d returned %d", i, r);
     }
-    callback_depth_send(hwnd, send, DEPTH_ROUNDS);
+    callback_depth_send(hwnd, DEPTH_ROUNDS);
     if (faults != DEPTH_ROUNDS) FAIL("%ld faults in the views", faults - DEPTH_ROUNDS);
-    if (!depths[0]) FAIL("no callback");
-    for (i = 1; i <= DEPTH_ROUNDS; i++)
-        if (depths[i] != depths[0])
-            FAIL("callback %d ran %lld bytes deeper than the first", i, (long long)(depths[0] - depths[i]));
+    check_depths();
 
-    destroy_window(hwnd);
+    pDestroyWindow(hwnd);
     for (i = 0; i < DEPTH_ROUNDS; i++) UnmapViewOfFile(base + i * VIEW_SIZE);
     UnmapViewOfFile(rw);
     CloseHandle(section);
@@ -2552,6 +2572,115 @@ static void validated_page(void)
     }
 }
 
+/* Window-proc callbacks between stores into the code's own page from a block
+ * with spill slots. The block's entry lowers the 64-bit sp by its spill area,
+ * and FEX runs the store again from the top of its dispatcher loop, which must
+ * go on at the sp the dispatcher entered the loop with: each callback's 64-bit
+ * frame is then where the first one was, as in callback_depth_retry. Eight
+ * loads and an fxam between two reads of the status word keep more values live
+ * than FEX has registers for in 32-bit code, so the block spills. */
+#define SPILL_STORE 6
+static const BYTE spill_code[] =
+{
+    0x88, 0x80, 0x00, 0x08, 0x00, 0x00, /* mov %al, 0x800(%eax), SPILL_STORE bytes */
+    0xd9, 0x01,                         /* flds (%ecx) */
+    0xd9, 0x41, 0x04,                   /* flds 4(%ecx) */
+    0xd9, 0x41, 0x08,                   /* flds 8(%ecx) */
+    0xd9, 0x41, 0x0c,                   /* flds 12(%ecx) */
+    0xd9, 0x41, 0x10,                   /* flds 16(%ecx) */
+    0xd9, 0x41, 0x14,                   /* flds 20(%ecx) */
+    0xd9, 0x41, 0x18,                   /* flds 24(%ecx) */
+    0xd9, 0x41, 0x1c,                   /* flds 28(%ecx) */
+    0xdf, 0xe0,                         /* fnstsw %ax */
+    0xd9, 0xe5,                         /* fxam */
+    0xdf, 0xe0,                         /* fnstsw %ax */
+    0xdd, 0xd8, 0xdd, 0xd8, 0xdd, 0xd8, 0xdd, 0xd8, /* fstp %st(0), eight times */
+    0xdd, 0xd8, 0xdd, 0xd8, 0xdd, 0xd8, 0xdd, 0xd8,
+    0xc3,                               /* ret */
+};
+static const float spill_values[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+
+static void inline_smc_depth(void)
+{
+    BYTE *page = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
+    HWND hwnd = depth_window();
+    ULONG_PTR ax, cx;
+    WORD fsw;
+    int i;
+
+    memcpy(page, spill_code, sizeof(spill_code));
+    set_code(page, PAGE);
+    for (i = 0; i < DEPTH_ROUNDS; i++)
+    {
+        callback_depth_send(hwnd, i);
+        ax = (ULONG_PTR)page;
+        cx = (ULONG_PTR)spill_values;
+        asm volatile("call *%[fn]\n\tfnstsw %[fsw]" : "+a"(ax), "+c"(cx), [fsw] "=m"(fsw) : [fn] "d"(page) : "memory");
+        /* fxam of the 8: positive and normal, C3 C2 C1 C0 = 0 1 0 0, with TOP 0 */
+        if ((ax & 0x7f00) != 0x0400 || (fsw & 0x3800))
+            FAIL("call %d: status word %#lx at the fxam, TOP %d after the call", i, (unsigned long)ax & 0xffff,
+                 (fsw >> 11) & 7);
+    }
+    callback_depth_send(hwnd, DEPTH_ROUNDS);
+    if (faults) FAIL("%ld faults, [0]=%p [1]=%p pc %p", faults, (void *)fault_info0, (void *)fault_info1, (void *)fault_pc);
+    check_depths();
+    pDestroyWindow(hwnd);
+}
+
+/* The same block from its first load, without the store, runs in a loop on a
+ * thread that this one suspends and resumes. FEX stops the thread at the start
+ * of a block, after the block's entry lowered the 64-bit sp, and resumes it
+ * from the top of its dispatcher loop as for the store. The thread's callbacks
+ * before and after the suspends must run at the same depth. */
+#define SUSPEND_ROUNDS 256
+
+static volatile LONG spill_stop, spill_started;
+
+static DWORD WINAPI spill_loop(void *code)
+{
+    HWND hwnd = depth_window();
+    ULONG_PTR ax, cx;
+
+    callback_depth_send(hwnd, 0);
+    spill_started = 1;
+    while (!spill_stop)
+    {
+        ax = 0;
+        cx = (ULONG_PTR)spill_values;
+        asm volatile("call *%[fn]" : "+a"(ax), "+c"(cx) : [fn] "d"(code) : "memory");
+    }
+    callback_depth_send(hwnd, 1);
+    pDestroyWindow(hwnd);
+    return 0;
+}
+
+static void suspend_depth(void)
+{
+    BYTE *page = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
+    HANDLE thread;
+    int i;
+
+    memcpy(page, spill_code + SPILL_STORE, sizeof(spill_code) - SPILL_STORE);
+    protect(page, PAGE, PAGE_EXECUTE_READ);
+    spill_stop = spill_started = 0;
+    thread = CreateThread(NULL, 0, spill_loop, page, 0, NULL);
+    if (!thread) FAIL("CreateThread: %lu", GetLastError());
+    while (!spill_started) Sleep(1);
+    for (i = 0; i < SUSPEND_ROUNDS; i++)
+    {
+        if (SuspendThread(thread) == (DWORD)-1) FAIL("SuspendThread %d: %lu", i, GetLastError());
+        if (ResumeThread(thread) == (DWORD)-1) FAIL("ResumeThread %d: %lu", i, GetLastError());
+        Sleep(1);
+    }
+    spill_stop = 1;
+    WaitForSingleObject(thread, INFINITE);
+    CloseHandle(thread);
+    if (!depths[0] || !depths[1]) FAIL("no callback");
+    if (depths[1] != depths[0])
+        FAIL("the callback after %d suspends ran %lld bytes deeper than the one before", SUSPEND_ROUNDS,
+             (long long)(depths[0] - depths[1]));
+}
+
 /* An access violation in a mov from a memory offset after an inc: the handler
  * must get the mov's address, not the inc's */
 static void fault_rip_moffs(void)
@@ -2996,6 +3125,8 @@ static const struct
     CASE(x87_push_smc),
     CASE(inline_smc_rerun),
     CASE(validated_page),
+    CASE(inline_smc_depth),
+    CASE(suspend_depth),
     CASE(fault_rip_moffs),
     CASE(iret_cs_past_gdt),
     CASE(iret_cs_no_ldt),
