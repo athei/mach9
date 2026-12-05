@@ -74,6 +74,13 @@
  *   after the present, and hands the swap chain to smoke/dxmthold.c's DLL,
  *   which holds the last reference and releases it in its
  *   DLL_PROCESS_DETACH, and prints the case's result from there.
+ * - factory7: a factory from CreateDXGIFactory1 answers IDXGIFactory7,
+ *   which Paint.NET asks for and exits without. The case then calls
+ *   RegisterAdaptersChangedEvent and UnregisterAdaptersChangedEvent, the
+ *   methods IDXGIFactory7 adds, and prints their results without checking
+ *   them: DXMT, DXVK and Wine return E_NOTIMPL, and a later implementation
+ *   may return S_OK. A factory that answers the IID without the two methods
+ *   in its vtable can crash on the calls, which fails the run.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -90,6 +97,7 @@
 #include <windows.h>
 #include <initguid.h>
 #include <d3d11_1.h>
+#include <dxgi1_6.h>
 
 #if defined(__aarch64__) && !defined(__arm64ec__)
 #define ARCH "aarch64"
@@ -1877,6 +1885,45 @@ done:
     return ret;
 }
 
+static int check_factory7(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    HRESULT hr, hr_register, hr_unregister;
+    IDXGIFactory7 *factory7 = NULL;
+    IDXGIFactory1 *factory;
+    DWORD cookie = 0;
+    HANDLE event;
+
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    if (FAILED(hr = CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&factory)))
+    {
+        printf(PREFIX "factory7: CreateDXGIFactory1 failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    hr = IDXGIFactory1_QueryInterface(factory, &IID_IDXGIFactory7, (void **)&factory7);
+    printf(PREFIX "factory7: QueryInterface %#lx\n", (unsigned long)hr);
+    if (FAILED(hr))
+    {
+        printf(PREFIX "factory7 check FAILED\n");
+        IDXGIFactory1_Release(factory);
+        return 1;
+    }
+    /* Through the two methods IDXGIFactory7 adds to IDXGIFactory6. Their
+       results are printed, not checked. */
+    event = CreateEventA(NULL, FALSE, FALSE, NULL);
+    hr_register = IDXGIFactory7_RegisterAdaptersChangedEvent(factory7, event, &cookie);
+    hr_unregister = IDXGIFactory7_UnregisterAdaptersChangedEvent(factory7, cookie);
+    printf(PREFIX "factory7: RegisterAdaptersChangedEvent %#lx, UnregisterAdaptersChangedEvent %#lx\n",
+           (unsigned long)hr_register, (unsigned long)hr_unregister);
+    printf(PREFIX "factory7 check ok\n");
+
+    if (event)
+        CloseHandle(event);
+    IDXGIFactory7_Release(factory7);
+    IDXGIFactory1_Release(factory);
+    return 0;
+}
+
 static const struct
 {
     const char *name;
@@ -1891,6 +1938,7 @@ static const struct
     {"release-after-draw", check_release_after_draw},
     {"pass-through", check_pass_through},
     {"swap-chain-detach", check_swap_chain_detach},
+    {"factory7", check_factory7},
 };
 
 int main(int argc, char **argv)
@@ -1907,7 +1955,7 @@ int main(int argc, char **argv)
     if (i == ARRAYSIZE(cases))
     {
         printf(PREFIX "usage: dxmt.exe bytecode|swap-state|deferred|depth-bias|geometry-index|tessellation-index"
-                      "|release-after-draw|pass-through|swap-chain-detach\n");
+                      "|release-after-draw|pass-through|swap-chain-detach|factory7\n");
         return 4;
     }
 
