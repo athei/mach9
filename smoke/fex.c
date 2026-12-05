@@ -14,11 +14,12 @@
  * protections a child changes, other syscalls that write their buffer on a
  * compiled page, x87 code that a fault or a write to its own page interrupts,
  * stores into the code's own page after instructions that must run once, a
- * fault in a mov from a memory offset, window-proc callbacks between fetch
- * faults FEX runs again, x87 operations that must leave the callee-saved
- * registers alone, and x87 integer stores of NaN and out of range values. FEX
- * has hung on or got most of these wrong; the others guard behaviour that
- * already worked.
+ * page its code keeps storing to and whose code then changes, a fault in a
+ * mov from a memory offset, window-proc callbacks between fetch faults FEX
+ * runs again, x87 operations that must leave the callee-saved registers
+ * alone, and x87 integer stores of NaN and out of range values. FEX has hung
+ * on or got most of these wrong; the others guard behaviour that already
+ * worked.
  *
  * The cases run in order in one process, or just those named on the command
  * line; trapped_write_other, cross_process_smc, cross_process_rx,
@@ -1638,7 +1639,10 @@ static void rwx_to_rw_race(void)
  * fault that would drop the block. The write is placed by what a compile takes,
  * and the code fills the page so that a compile takes long enough to hit. Under
  * FEX_SMCCHECKS=full only a write while the compile decodes is lost, about one
- * round in 30, which sets the number of rounds. */
+ * round in 30, which sets the number of rounds. Each round ends with a protect
+ * to RW: the writes fault at the same address every round, and without it FEX
+ * would stop trapping the page after about a hundred and check its code instead
+ * (validated_page), and the later rounds would not race a trapped page. */
 static void rwx_write_race(void)
 {
     BYTE *page = new_pages(PAGE, PAGE_READWRITE);
@@ -1665,6 +1669,7 @@ static void rwx_write_race(void)
         while (done != i) YieldProcessor();
         r = fn();
         if (r != i) FAIL("round %d: the call after the write returned %d", i, r);
+        protect(page, PAGE, PAGE_READWRITE);
     }
     stop = 1;
     WaitForSingleObject(thread, INFINITE);
@@ -2500,6 +2505,51 @@ static void inline_smc_rerun(void)
     }
 }
 
+/* A counter on a writable code page that the code there increments on every
+ * call, as the hooks of a patch DLL do with their variables, then writes to the
+ * code of that page: a store into the immediate of the next instruction and
+ * writes from outside into a function there. Once the stores keep faulting, FEX
+ * leaves the page writable and the code compiled from it checks each
+ * instruction before it runs it, which must still see every write to the
+ * code, and run each store once. */
+static void validated_page(void)
+{
+    /* At 0x000: mov <page + 0x800>, %eax; inc %eax; mov %eax, <page + 0x800>; ret */
+    static const BYTE load[] = {0xa1}, store[] = {INC_EAX, 0xa3};
+    /* At 0x100: mov %eax, <the immediate of the next mov>; mov $0, %eax; ret.
+     * At 0x200: mov $value, %eax; ret, which this function writes. */
+    BYTE *page = new_pages(PAGE, PAGE_EXECUTE_READWRITE), *p = page;
+    ULONG_PTR ctr = (ULONG_PTR)page + 0x800, imm = (ULONG_PTR)page + 0x100 + 1 + ADDR_BYTES + 1, ax;
+    DWORD stored;
+    unsigned int i;
+
+    memcpy(p, load, sizeof(load));
+    memcpy(p += sizeof(load), &ctr, ADDR_BYTES);
+    memcpy(p += ADDR_BYTES, store, sizeof(store));
+    memcpy(p += sizeof(store), &ctr, ADDR_BYTES);
+    p[ADDR_BYTES] = 0xc3;
+    page[0x100] = 0xa3;
+    memcpy(page + 0x101, &imm, ADDR_BYTES);
+    put_code(page + 0x100 + 1 + ADDR_BYTES, 0);
+    put_code(page + 0x200, 0);
+    set_code(page, PAGE);
+    for (i = 1; i <= 1000; i++)
+    {
+        asm volatile("call *%[fn]" : "=a"(ax) : [fn] "r"(page) : "memory", "cc");
+        memcpy(&stored, page + 0x800, sizeof(stored));
+        if (ax != i || stored != i) FAIL("counter, call %u: eax %lu, stored %lu", i, (unsigned long)ax, (unsigned long)stored);
+    }
+    for (i = 1; i <= 100; i++)
+    {
+        ax = i;
+        asm volatile("call *%[fn]" : "+a"(ax) : [fn] "r"(page + 0x100) : "memory", "cc");
+        if (ax != i) FAIL("store into the next instruction, call %u: eax %lu", i, (unsigned long)ax);
+        put_code(page + 0x200, i);
+        asm volatile("call *%[fn]" : "=a"(ax) : [fn] "r"(page + 0x200) : "memory", "cc");
+        if (ax != i) FAIL("write from outside, call %u: eax %lu", i, (unsigned long)ax);
+    }
+}
+
 /* An access violation in a mov from a memory offset after an inc: the handler
  * must get the mov's address, not the inc's */
 static void fault_rip_moffs(void)
@@ -2836,6 +2886,7 @@ static const struct
     CASE(x87_inline_smc),
     CASE(x87_push_smc),
     CASE(inline_smc_rerun),
+    CASE(validated_page),
     CASE(fault_rip_moffs),
     CASE(x87_callee_saved),
     CASE(x87_integer_indefinite),
