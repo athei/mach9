@@ -2109,6 +2109,7 @@ check_egl_host() {
     check_gl_host glpbo "texels copied unchanged through pixel buffer objects"
     check_gl_host glstats "pipeline statistics queries counted at once, occlusion queries over many frames, in many live query objects and past the last slot"
     check_gl_host glstats "pipeline statistics queries counted at once, occlusion queries over many frames, in many live query objects and past the last slot, under the validation layers" validation
+    check_gl_host gldrawvariant "programs drawn over many frames without color writes and with glPointSize, through the variants compiled in the background"
 }
 
 # check_vkalias_host: build smoke/vkalias.c for the host and run it on the
@@ -2520,13 +2521,17 @@ check_vkhidden_host() {
 # once than KosmicKrisp allows memory allocations, whose query buffers have
 # to share allocations, and more occlusion queries alive at once than
 # KosmicKrisp has slots for, which past the last slot have to report visible
-# instead of crashing Zink. With validation, the run is under Khronos'
-# validation layers (check_validation_layers_build), and it also has to load
-# them and get no validation error from them: no "Validation Error" line and
-# no VUID. Zink's own blit and clear shaders draw with outputs no attachment
-# takes, which the layers report as warnings without a VUID, so warnings do
-# not count. The limit is about 3 times the slowest clean run, glstats.c's
-# 19 s on an Apple M5 Max.
+# instead of crashing Zink. gldrawvariant.c draws one program over many
+# frames with color writes off, and one with glPointSize and no points, so
+# Zink compiles their draw variants in the background, which on KosmicKrisp,
+# without VK_EXT_graphics_pipeline_library, must not create a pipeline
+# library. With validation, the run is under Khronos' validation layers
+# (check_validation_layers_build), and it also has to load them and get no
+# validation error from them: no "Validation Error" line and no VUID. Zink's
+# own blit and clear shaders draw with outputs no attachment takes, which the
+# layers report as warnings without a VUID, so warnings do not count. The
+# limit is about 3 times the slowest clean run, glstats.c's 19 s on an Apple
+# M5 Max.
 check_gl_host() {
     local log="$TMP_DIR/$1${3:+-$3}.log"
     local layers=()
