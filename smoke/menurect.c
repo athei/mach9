@@ -9,9 +9,14 @@
  *
  * Rebuilding the bar's items (RemoveMenu, AppendMenu) invalidates its layout
  * before each call. The window is never shown. The program prints what each
- * call returned and how many WM_MEASUREITEM it got in one line, then
- * "menu rect ok", and exits with 0. A failed check prints why and exits with
- * 1. */
+ * call returned, how many WM_MEASUREITEM it got, and how many milliseconds
+ * after the process's creation its window existed and its calls were done, in
+ * one line, then "menu rect ok", and exits with 0. Wine records the creation
+ * time when ntdll's unix side has started the process, so the window time
+ * covers the PE loader, DLL attach (with FEX's and wow64's start on x86_64
+ * and i686) and the wait for explorer.exe /desktop to start, and the rest of
+ * a run's wall time is Wine's start before it records the process creation,
+ * and the exit. A failed check prints why and exits with 1. */
 
 #include <stdio.h>
 #include <windows.h>
@@ -49,6 +54,22 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
     return DefWindowProcA(hwnd, msg, wparam, lparam);
 }
 
+/* milliseconds since the process's creation time */
+static unsigned long elapsed_ms(void)
+{
+    FILETIME created, exited, kernel, user, now;
+    ULARGE_INTEGER start, end;
+
+    if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user))
+        fail("GetProcessTimes failed");
+    GetSystemTimeAsFileTime(&now);
+    start.LowPart = created.dwLowDateTime;
+    start.HighPart = created.dwHighDateTime;
+    end.LowPart = now.dwLowDateTime;
+    end.HighPart = now.dwHighDateTime;
+    return (unsigned long)((end.QuadPart - start.QuadPart) / 10000);
+}
+
 /* rebuild <menu>: replace the bar's items with a string and an owner-drawn
  * item, which leaves its layout invalidated */
 static void rebuild(HMENU menu)
@@ -61,6 +82,7 @@ static void rebuild(HMENU menu)
 int main(void)
 {
     int rect_measures, point_measures, item;
+    unsigned long window_ms, done_ms;
     WNDCLASSA wc = {0};
     HMENU menu;
     HWND hwnd;
@@ -76,6 +98,7 @@ int main(void)
     if (!(hwnd = CreateWindowA("menurect", "menurect", WS_OVERLAPPEDWINDOW, 0, 0, 300, 200,
                                NULL, NULL, NULL, NULL)))
         fail("CreateWindow failed");
+    window_ms = elapsed_ms();
     if (!(menu = CreateMenu())) fail("CreateMenu failed");
     rebuild(menu);
     if (!SetMenu(hwnd, menu)) fail("SetMenu failed");
@@ -91,10 +114,12 @@ int main(void)
     pt.y = rect.top + 1;
     item = MenuItemFromPoint(hwnd, menu, pt);
     point_measures = measure_count;
+    done_ms = elapsed_ms();
 
     printf(PREFIX "menu rect: GetMenuItemRect returned %d, (%ld,%ld)-(%ld,%ld), %d WM_MEASUREITEM; "
-           "MenuItemFromPoint returned %d, %d WM_MEASUREITEM\n",
-           ret, rect.left, rect.top, rect.right, rect.bottom, rect_measures, item, point_measures);
+           "MenuItemFromPoint returned %d, %d WM_MEASUREITEM; window after %lu ms, done after %lu ms\n",
+           ret, rect.left, rect.top, rect.right, rect.bottom, rect_measures, item, point_measures,
+           window_ms, done_ms);
     if (!ret) fail("GetMenuItemRect failed");
     if (IsRectEmpty(&rect)) fail("GetMenuItemRect returned an empty rect");
     if (!rect_measures) fail("GetMenuItemRect did not measure the owner-drawn item");

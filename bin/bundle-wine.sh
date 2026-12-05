@@ -3083,9 +3083,13 @@ check_vcruntime_runs() {
 # log unless GetMenuItemRect() and MenuItemFromPoint() recomputed an
 # invalidated menu bar with an owner-drawn item, which sends WM_MEASUREITEM,
 # without the process aborting in user_check_not_lock() (smoke/menurect.c
-# says how). Clean runs took 0.3 to 0.6 seconds on a current Mac with the
-# wineserver already running, as here. It has no waits, so the limit is that
-# of check_ntdll_runs.
+# says how). Its window makes win32u start explorer.exe /desktop and wait up
+# to 10 seconds for it: the wineserver closes a desktop a second after its
+# last user left, and the checks before this one open no window. Clean runs
+# took 0.3 to 0.6 seconds on a current Mac and up to 2.8 on the hosted CI
+# runner. The limit of 9 seconds is the shortest whole one past three times
+# that, and below Wine's wait, so a hung explorer.exe is still listed and
+# sampled.
 check_menurect_runs() {
     local arch exe log want
     for arch in $SMOKE_PE_ARCHS; do
@@ -3094,8 +3098,8 @@ check_menurect_runs() {
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/menurect.c"
         time_mark "smoke: menurect.exe $arch"
         echo "  Running menurect.exe for $arch..."
-        run_limited 2 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
-        smoke_check "menurect.exe for $arch" 2 "$log"
+        run_limited 9 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
+        smoke_check "menurect.exe for $arch" 9 "$log"
         want="wine-build smoke test: $arch menu rect ok"
         if ! grep -q "$want" "$log"; then
             echo "Error: menurect.exe for $arch did not print '$want'"
