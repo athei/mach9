@@ -2,27 +2,28 @@
  * FEX, in its default mode, with FEX_SMCCHECKS=full and with full precision
  * x87, and with FEX_DISKCACHE=1, alone and with FEX_SMCCHECKS=full, for
  * decommit_race, cross_process_protect, rwx_write_race,
- * cross_process_write_race and rx_to_rwx_race, and with FEX_DISKCACHE=1 for
- * invalid_opcode, for x86_64 and then i686 on one cache, which both
- * architectures must share. Its cases run code in reserved memory and on guard
- * pages, writes to compiled pages, instructions FEX cannot decode or fetch
- * whole, pages taken away or changed while code runs from them, also by another
- * process, which starts this program again as its child, a write to a page
- * while it compiles, also from another process, a page made writable while it
- * compiles, memory syscalls with their out-params on a compiled page, queries
- * of one and writes into one from this process and from a child, code and
- * protections a child changes, other syscalls that write their buffer on a
+ * cross_process_write_race, rx_to_rwx_race and ss_selectors, and with
+ * FEX_DISKCACHE=1 for invalid_opcode, for x86_64 and then i686 on one cache,
+ * which both architectures must share. Its cases run code in reserved memory
+ * and on guard pages, writes to compiled pages, instructions FEX cannot decode
+ * or fetch whole, pages taken away or changed while code runs from them, also
+ * by another process, which starts this program again as its child, a write to
+ * a page while it compiles, also from another process, a page made writable
+ * while it compiles, memory syscalls with their out-params on a compiled page,
+ * queries of one and writes into one from this process and from a child, code
+ * and protections a child changes, other syscalls that write their buffer on a
  * compiled page, x87 code that a fault or a write to its own page interrupts,
- * stores into the code's own page after instructions that must run once, a
- * page its code keeps storing to and whose code then changes, a fault in a
- * mov from a memory offset, window-proc callbacks between fetch faults FEX
- * runs again, stores into the code's own page from a block that spills and
- * suspends of a thread in such a block, IRETs to code selectors past the end
- * of their table, which must raise #GP, x87 operations that must leave the
- * callee-saved registers alone, x87 integer stores of NaN and out of range
- * values, and for i686 an errno write by 64-bit code before a syscall and a
- * fault. FEX has hung on or got most of these wrong; the others guard
- * behaviour that already worked.
+ * stores into the code's own page after instructions that must run once, a page
+ * its code keeps storing to and whose code then changes, a fault in a mov from
+ * a memory offset, window-proc callbacks between fetch faults FEX runs again,
+ * stores into the code's own page from a block that spills and suspends of a
+ * thread in such a block, IRETs to code selectors past the end of their table,
+ * which must raise #GP, x87 operations that must leave the callee-saved
+ * registers alone, x87 integer stores of NaN and out of range values, for i686
+ * an errno write by 64-bit code before a syscall and a fault, and for x86_64
+ * loads of SS with the selectors of Windows' GDT, also on new threads. FEX has
+ * hung on or got most of these wrong; the others guard behaviour that already
+ * worked.
  *
  * The cases run in order in one process, or just those named on the command
  * line; trapped_write_other, cross_process_smc, cross_process_rx,
@@ -3063,6 +3064,117 @@ static void x87_integer_indefinite(void)
 #undef I64
 }
 
+#ifdef __x86_64__
+/* ss_selectors: MOV to SS in 64-bit code with selectors of Windows' x64 GDT at
+ * RPL 3, on this thread and on new threads one after another, each of which
+ * FEX gives a GDT of its own. On Windows 0x2b (user data) and 0x53 (the data
+ * segment of the 32-bit TEB) load, and 0x33 (64-bit user code) and the null
+ * selector raise an access violation at an unknown address with SS unchanged.
+ * FEX's table holds only the 64-bit code segment and zeroes the other entries,
+ * which load: 0x23 (32-bit user code) and the kernel's selectors, which fault
+ * on Windows, are left out.
+ *
+ * FEX's ARM64EC frontend once left those entries uninitialized, so an SS load
+ * read heap contents and faulted when they looked like a code segment. Fresh
+ * heap memory is zero, so each thread then compiles SS_SPRAY blocks of 251
+ * bytes, 25 times "mov $-1, %rax" and a ret, each in a new page: with
+ * FEX_DISKCACHE=1 FEX copies the code of a block it looks up into a heap buffer
+ * of the block's size, which the thread's heap gives back in the size class of
+ * the GDT, and the next thread's GDT then got that 0xff without the zeroing. */
+#define SS_THREADS 16
+#define SS_SPRAY 16
+static BYTE *ss_code;
+
+/* Loads SS with sel through ss_code; returns whether that faulted */
+static int ss_set(DWORD sel, ULONG_PTR *ax)
+{
+    LONG before = faults;
+    ULONG_PTR cx = sel;
+
+    *ax = 0xbeef;
+    asm volatile("call *%[fn]" : "+a"(*ax) : [fn] "r"(ss_code), "c"(cx) : "memory", "cc");
+    return faults != before;
+}
+
+static void ss_load(DWORD sel, int loads)
+{
+    ULONG_PTR ax, restore_ax;
+    DWORD ss, now;
+
+    asm volatile("mov %%ss, %0" : "=r"(ss));
+    faults = 0;
+    ss_set(sel, &ax);
+    asm volatile("mov %%ss, %0" : "=r"(now));
+    if (loads)
+    {
+        if (faults)
+            FAIL("thread %lu: SS load of %#lx raised %#lx, [0]=%p [1]=%p", GetCurrentThreadId(), sel, fault_code,
+                 (void *)fault_info0, (void *)fault_info1);
+        if ((ax & 0xffff) != sel || (now & 0xffff) != sel)
+            FAIL("thread %lu: SS load of %#lx read back as %#lx, then %#lx", GetCurrentThreadId(), sel,
+                 (unsigned long)ax, now);
+    }
+    else
+    {
+        check_fault(AV, ss_code, 0, (void *)~(ULONG_PTR)0);
+        if (ax != 0xbeef || now != ss)
+            FAIL("thread %lu: SS load of %#lx faulted with rax %#lx and SS %#lx, wanted 0xbeef and %#lx",
+                 GetCurrentThreadId(), sel, (unsigned long)ax, now, ss);
+    }
+    if (ss_set(ss, &restore_ax))
+        FAIL("thread %lu: SS load of the thread's own %#lx raised %#lx", GetCurrentThreadId(), ss, fault_code);
+}
+
+static DWORD WINAPI ss_thread(void *arg)
+{
+    BYTE *p;
+    int i, j;
+
+    ss_load(0x2b, 1);
+    ss_load(0x53, 1);
+    ss_load(0x33, 0);
+    ss_load(0x03, 0);
+    for (i = 0; i < SS_SPRAY; i++)
+    {
+        p = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
+        for (j = 0; j < 25; j++)
+        {
+            p[10 * j] = 0x48;         /* mov $-1, %rax */
+            p[10 * j + 1] = 0xb8;
+            memset(p + 10 * j + 2, 0xff, 8);
+        }
+        p[250] = 0xc3;                /* ret */
+        ((void (*)(void))p)();
+        if (!VirtualFree(p, 0, MEM_RELEASE)) FAIL("VirtualFree: %lu", GetLastError());
+    }
+    return 0;
+}
+
+static void ss_selectors(void)
+{
+    static const BYTE code[] =
+    {
+        0x8e, 0xd1,                   /* mov %ecx, %ss */
+        0x8c, 0xd0,                   /* mov %ss, %eax */
+        0xc3,                         /* ret */
+    };
+    HANDLE thread;
+    int i;
+
+    ss_code = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
+    memcpy(ss_code, code, sizeof(code));
+    protect(ss_code, PAGE, PAGE_EXECUTE_READ);
+    set_code(ss_code, PAGE);
+    ss_thread(NULL);
+    for (i = 0; i < SS_THREADS; i++)
+    {
+        if (!(thread = CreateThread(NULL, 0, ss_thread, NULL, 0, NULL))) FAIL("CreateThread: %lu", GetLastError());
+        WaitForSingleObject(thread, INFINITE);
+        CloseHandle(thread);
+    }
+}
+#endif
+
 #define CASE(name) { #name, name }
 static const struct
 {
@@ -3134,6 +3246,9 @@ static const struct
     CASE(x87_integer_indefinite),
 #ifdef __i386__
     CASE(wow64_errno_slot),
+#endif
+#ifdef __x86_64__
+    CASE(ss_selectors),
 #endif
 };
 

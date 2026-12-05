@@ -2685,9 +2685,11 @@ check_wmadec_runs() {
 # and the cache must not keep a block under code or a protection that changed
 # while it compiled, once alone and once with FEX_SMCCHECKS=full, whose checks
 # read the code once more and must not leave the cache a block that drops
-# itself on every hit. The disk cache goes into the prefix, a new one for each
-# of the two runs. Then the two architectures share one disk cache
-# (check_fex_disk_cache_shared).
+# itself on every hit. These runs also take ss_selectors (x86_64; the i686
+# program has no such case), whose threads fill the heap through the cache's
+# copies of their code before the next thread's GDT is allocated from it. The
+# disk cache goes into the prefix, a new one for each of the two runs. Then the
+# two architectures share one disk cache (check_fex_disk_cache_shared).
 # <env-command> drops the caller's FEX_* variables, so each run gets the mode it
 # names and only that run has it. A hang is how these cases usually fail, so the
 # limits are lower than the 120 seconds of the other runs. The slowest clean
@@ -2707,11 +2709,13 @@ check_fex_runs() {
         run_fex "$arch" "full precision x87" 20 "$@" FEX_X87REDUCEDPRECISION=0
         rm -rf "$TMP_DIR"/prefix/drive_c/users/*/AppData/Local/fex-emu/DiskCache
         run_fex "$arch" FEX_DISKCACHE=1 16 "$@" FEX_DISKCACHE=1 \
-            -- cross_process_protect decommit_race rwx_write_race cross_process_write_race rx_to_rwx_race
+            -- cross_process_protect decommit_race rwx_write_race cross_process_write_race rx_to_rwx_race \
+            ss_selectors
         check_fex_disk_cache "$arch"
         rm -rf "$TMP_DIR"/prefix/drive_c/users/*/AppData/Local/fex-emu/DiskCache
         run_fex "$arch" "FEX_SMCCHECKS=full FEX_DISKCACHE=1" 40 "$@" FEX_SMCCHECKS=full FEX_DISKCACHE=1 \
-            -- cross_process_protect decommit_race rwx_write_race cross_process_write_race rx_to_rwx_race
+            -- cross_process_protect decommit_race rwx_write_race cross_process_write_race rx_to_rwx_race \
+            ss_selectors
         check_fex_disk_cache "$arch"
     done
     check_fex_disk_cache_shared "$@"
