@@ -3440,36 +3440,49 @@ run_wgl() {
 
 # check_glclientptr_runs <env-command>...: on a Mac with Zink (ZINK_GL),
 # build smoke/glclientptr.c for i686 and run it in the booted throwaway
-# prefix with the built-in rules, and exit unless it ran cleanly on Zink
-# through EGL, opengl32 mapped its buffer through a client pointer range and
-# the buffer kept its memory and data while another thread deleted a context
-# of its share group (mach9 #271). Only Zink offers client pointers and only
-# a 32-bit process uses them, so there is no other arch and no run without
-# Zink. The run has opengl32's trace on for the line that shows the range;
-# its pixel format and extension lines are left out of the log. A clean run
-# took at most 2.3 seconds; the limit is about three times that.
+# prefix with the built-in rules, once with a second thread that deletes a
+# context of the share group (mach9 #271) and once with one that exits with
+# it current (mach9 #272). Only Zink offers client pointers and only a 32-bit
+# process uses them, so there is no other arch and no run without Zink.
 check_glclientptr_runs() {
-    local exe="$TMP_DIR/glclientptr-i686.exe" log="$TMP_DIR/glclientptr-i686.log" want
+    local exe="$TMP_DIR/glclientptr-i686.exe"
     if [ "$ZINK_GL" -eq 0 ]; then
         echo "  Skipping glclientptr.exe: no Zink on this Mac."
         return 0
     fi
     "$MINGW_DIR/bin/i686-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/glclientptr.c" \
         -lopengl32 -lgdi32
-    time_mark "smoke: glclientptr.exe i686"
-    echo "  Running glclientptr.exe for i686..."
+    check_glclientptr_mode delete "deletes a context" "$@"
+    check_glclientptr_mode exit "exits with a context current" "$@"
+}
+
+# check_glclientptr_mode <mode> <what the second thread does> <env-command>...:
+# run glclientptr.exe in <mode> and exit unless it ran cleanly on Zink
+# through EGL, opengl32 mapped its buffers through client pointer ranges, the
+# release of every range freed the range of the unmapped buffer, and the
+# mapped buffer kept its memory and data. The run has opengl32's trace on for
+# the line that shows a range; its pixel format and extension lines are left
+# out of the log. A clean run of the delete mode took at most 2.3 seconds; the
+# limit is about three times that.
+check_glclientptr_mode() {
+    local mode="$1" does="$2" exe="$TMP_DIR/glclientptr-i686.exe" what log want
+    shift 2
+    what="glclientptr.exe $mode for i686"
+    log="$TMP_DIR/glclientptr-$mode-i686.log"
+    time_mark "smoke: glclientptr.exe $mode i686"
+    echo "  Running glclientptr.exe $mode for i686..."
     run_limited 7 "$log.full" "$@" WINEDEBUG=-all,err+winediag,err+wgl,trace+opengl \
-        "$WINE_DIR/bin/wine" "$exe" zink
+        "$WINE_DIR/bin/wine" "$exe" zink "$mode"
     grep -v -e ":trace:opengl:wgl" -e ":trace:opengl:init_client_context" "$log.full" \
         > "$log" || true
-    check_egl_used "glclientptr.exe for i686" "$log"
-    smoke_check "glclientptr.exe for i686" 7 "$log"
-    check_rules_read "glclientptr.exe for i686" "$log"
-    want="wine-build smoke test: i686 a mapped client pointer buffer keeps its memory"
+    check_egl_used "$what" "$log"
+    smoke_check "$what" 7 "$log"
+    check_rules_read "$what" "$log"
+    want="wine-build smoke test: i686 when another thread $does, an unmapped client pointer buffer loses its range and a mapped one keeps its memory"
     if ! grep -q ":trace:opengl:map_buffer_client_pointer Allocated Wow64 client pointer range" "$log"; then
-        echo "Error: glclientptr.exe for i686 mapped its buffer without a client pointer range"
-    elif ! grep -q "$want" "$log"; then
-        echo "Error: glclientptr.exe for i686 did not print '$want'"
+        echo "Error: $what mapped its buffers without a client pointer range"
+    elif ! grep -qF "$want" "$log"; then
+        echo "Error: $what did not print '$want'"
     else
         echo "    $want"
         return 0

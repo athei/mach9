@@ -1,34 +1,38 @@
 /* The program bundle-wine.sh builds for i686 and runs under the bundled wine
- * on Zink to check that a buffer mapped through a client pointer keeps its
- * memory while another thread releases every client pointer range of the
- * share group (mach9 #271).
+ * on Zink to check that a release of every client pointer range of the share
+ * group by another thread frees the range of an unmapped buffer and keeps
+ * the range of a mapped one (mach9 #271, #272).
  *
  * In a 32-bit process Wine's opengl32 maps every buffer through
  * GL_MESA_map_buffer_client_pointer: Mesa's threaded context keeps the CPU
  * storage of a small buffer in a range of 32-bit address space Wine gives it.
- * When a context is deleted, Wine calls glReleaseClientPointerRangeMESA with
+ * When a context is deleted, and when a thread exits with a context current,
+ * Wine calls glReleaseClientPointerRangeMESA with
  * GL_CLIENT_POINTER_RELEASE_ALL_MESA until it returns nothing, and frees each
  * range it gets. Mesa may hand out the range of a buffer only while no
- * transfer uses it. Wine also releases them when a thread exits with a context
- * current, but its WoW64 thread detach looks for that context in the 32-bit
- * TEB as if it were the 64-bit one, finds none and releases nothing, so the
- * second thread deletes a context instead.
+ * transfer uses it.
  *
- * The main thread creates a 256-byte GL_DYNAMIC_DRAW buffer, maps it, writes a
- * pattern, unmaps it and maps it again, keeping the pointer. A second thread
- * makes a context of the same share group current, releases it and deletes
- * it. The main thread then checks that the mapped page is still committed,
- * reads the first pattern through the pointer, writes a second one, unmaps
- * the buffer and reads it back with glGetBufferSubData.
+ * The main thread creates two 256-byte GL_DYNAMIC_DRAW buffers. It maps the
+ * first, writes a pattern and unmaps it, keeping the old pointer. It maps the
+ * second, writes a pattern, unmaps it and maps it again, keeping the pointer.
+ * A second thread makes a context of the same share group current and then,
+ * in the mode "delete", releases it and deletes it, or in the mode "exit"
+ * exits with it current. The main thread then checks that the old
+ * page of the first buffer is free, that the mapped page of the second is
+ * still committed, reads the first pattern through the pointer, writes a
+ * second one, unmaps the buffer and reads it back with glGetBufferSubData.
  *
  * Mesa's threaded context counted a transfer of the CPU storage only when it
  * attached the storage to a range and uncounted it at every unmap, so the
  * second map had a count of 0, and Wine freed the mapped range: the program
- * exited with status 7 (FAIL_FREED) in 3 of 3 runs on such a Mesa.
+ * exited with status 7 (FAIL_FREED) in 3 of 3 runs on such a Mesa (#271).
+ * Wine's WoW64 thread detach looked for the current context in the 32-bit
+ * TEB as if it were the 64-bit one, found none and released nothing, so with
+ * "exit" the old page of the first buffer stayed committed (FAIL_KEPT, #272).
  *
  * The exit status names the first step that failed (enum below); each
- * failure also prints a line. The argument, when given, must be part of
- * GL_RENDERER. */
+ * failure also prints a line. The first argument, when given, must be part
+ * of GL_RENDERER; the second is the mode, "delete" when it is not "exit". */
 
 #include <stdio.h>
 #include <string.h>
@@ -70,10 +74,12 @@ enum
     FAIL_CONTENT,
     FAIL_UNMAP,
     FAIL_READBACK,
+    FAIL_KEPT,
 };
 
 static HDC dc;
 static HGLRC shared;
+static BOOL exit_current;
 
 static PFN_glGenBuffers pglGenBuffers;
 static PFN_glBindBuffer pglBindBuffer;
@@ -101,13 +107,20 @@ static int mismatch(const BYTE *data, BYTE seed)
     return -1;
 }
 
-/* Use the shared context and delete it, which makes Wine's opengl32 release
- * every client pointer range of the share group. */
+/* Use the shared context and delete it, or exit with it current. Both make
+ * Wine's opengl32 release every client pointer range of the share group. */
 static DWORD WINAPI release_thread(void *arg)
 {
-    if (!wglMakeCurrent(dc, shared) || !wglMakeCurrent(NULL, NULL))
+    if (!wglMakeCurrent(dc, shared))
     {
         printf("wine-build smoke test: " ARCH " the second thread cannot use its context, error %lu\n",
+               GetLastError());
+        return 1;
+    }
+    if (exit_current) return 0;
+    if (!wglMakeCurrent(NULL, NULL))
+    {
+        printf("wine-build smoke test: " ARCH " the second thread cannot release its context, error %lu\n",
                GetLastError());
         return 1;
     }
@@ -134,17 +147,19 @@ int main(int argc, char **argv)
     static const int attribs[] = { 0 };
     MEMORY_BASIC_INFORMATION info;
     BYTE back[SIZE];
-    const char *renderer;
+    const char *renderer, *mode;
     WNDCLASSA wc = {0};
     DWORD code = 0;
     HANDLE thread;
     HGLRC ctx;
-    GLuint buffer;
-    BYTE *ptr;
+    GLuint buffers[2];
+    BYTE *ptr, *old;
     int format, at;
     HWND hwnd;
 
     setvbuf(stdout, NULL, _IONBF, 0);
+    exit_current = argc > 2 && !strcmp(argv[2], "exit");
+    mode = exit_current ? "exits with a context current" : "deletes a context";
 
     wc.style = CS_OWNDC;
     wc.lpfnWndProc = DefWindowProcA;
@@ -194,8 +209,24 @@ int main(int argc, char **argv)
         return FAIL_CONTEXT;
     }
 
-    pglGenBuffers(1, &buffer);
-    pglBindBuffer(GL_ARRAY_BUFFER, buffer);
+    pglGenBuffers(2, buffers);
+    pglBindBuffer(GL_ARRAY_BUFFER, buffers[0]);
+    pglBufferData(GL_ARRAY_BUFFER, SIZE, NULL, GL_DYNAMIC_DRAW);
+    if (!(old = map()))
+    {
+        printf("wine-build smoke test: " ARCH " the map of the unmapped buffer failed, GL error %#x\n",
+               glGetError());
+        return FAIL_MAP;
+    }
+    fill(old, 3);
+    if (!pglUnmapBuffer(GL_ARRAY_BUFFER))
+    {
+        printf("wine-build smoke test: " ARCH " the unmap of the unmapped buffer failed, GL error %#x\n",
+               glGetError());
+        return FAIL_UNMAP;
+    }
+
+    pglBindBuffer(GL_ARRAY_BUFFER, buffers[1]);
     pglBufferData(GL_ARRAY_BUFFER, SIZE, NULL, GL_DYNAMIC_DRAW);
 
     if (!(ptr = map()))
@@ -225,6 +256,12 @@ int main(int argc, char **argv)
     }
     CloseHandle(thread);
 
+    if (!VirtualQuery(old, &info, sizeof(info)) || info.State != MEM_FREE)
+    {
+        printf("wine-build smoke test: " ARCH " the range of the unmapped buffer at %p was not freed (state %#lx)\n",
+               old, info.State);
+        return FAIL_KEPT;
+    }
     if (!VirtualQuery(ptr, &info, sizeof(info)) || info.State != MEM_COMMIT)
     {
         printf("wine-build smoke test: " ARCH " the mapped buffer at %p was freed while mapped (state %#lx)\n",
@@ -255,6 +292,7 @@ int main(int argc, char **argv)
     wglDeleteContext(ctx);
     ReleaseDC(hwnd, dc);
     DestroyWindow(hwnd);
-    printf("wine-build smoke test: " ARCH " a mapped client pointer buffer keeps its memory\n");
+    printf("wine-build smoke test: " ARCH " when another thread %s, an unmapped client pointer buffer"
+           " loses its range and a mapped one keeps its memory\n", mode);
     return 0;
 }
