@@ -28,11 +28,13 @@
  * | atomic64-own-texel | 2560x1440 | adds 1 to its own texel of an R64_UINT storage image of the draw's size |
  * | atomic64-one-texel-sizes | 64x64, 320x180, 640x360, 1280x720, 1920x1080 | as atomic64-one-texel, smallest draw first; the arms after one that loses the device do not run |
  *
- * A draw that does not finish within STRESS_FENCE_TIMEOUT_NS ends the
- * program. A lost device can make other processes' work on the GPU fail too,
- * so run these cases with nothing else on the GPU: a fragment pass whose
- * tile runs for about 80 ms ends in a restart of the GPU that the other
- * processes on it see as well (#194).
+ * While a case draws it prints "kk: <case> <settings>: <n> draws after <s> s"
+ * every STRESS_PROGRESS_SECONDS, flushed, so that a caller can tell a stalled
+ * draw from a slow case by the silence. A draw that does not finish within
+ * STRESS_FENCE_TIMEOUT_NS ends the program. A lost device can make other
+ * processes' work on the GPU fail too, so run these cases with nothing else
+ * on the GPU: a fragment pass whose tile runs for about 80 ms ends in a
+ * restart of the GPU that the other processes on it see as well (#194).
  *
  * atomic64-one-word is timed but also runs only when named: one dispatch
  * per arm, 4096 to 65536 invocations that each add 1 to one 64-bit word of a
@@ -224,13 +226,14 @@
 #define WARMUP_ROUNDS 3
 #define DEFAULT_ROUNDS 20
 /* The atomic64 cases: the draw of #91's 248x248 pattern, the draw of the
- * image cases, how long each case draws, and how long one draw may take
- * before it counts as a stall. */
+ * image cases, how long each case draws, how long one draw may take before
+ * it counts as a stall, and how often a case prints its progress. */
 #define EXCHANGE_SIZE 248
 #define STRESS_WIDTH 2560
 #define STRESS_HEIGHT 1440
 #define STRESS_SECONDS 30
 #define STRESS_FENCE_TIMEOUT_NS 60000000000ull
+#define STRESS_PROGRESS_SECONDS 5
 /* atomic64-words: invocations, each adding to its own word this often. A
  * dispatch of the atomic64 compute cases that does not finish within
  * WORDS_FENCE_TIMEOUT_NS ends the program. */
@@ -2015,6 +2018,7 @@ static bool stress(struct arm *arm)
     struct device *dev = &atomic64_device;
     struct timespec start;
     uint32_t draws = 0;
+    double progress = STRESS_PROGRESS_SECONDS;
     VkResult result = VK_SUCCESS;
     char what[160], wrong[160] = "";
     bool good = false;
@@ -2032,6 +2036,13 @@ static bool stress(struct arm *arm)
     {
         if ((result = run_atomic64(arm, !draws, false)) != VK_SUCCESS) break;
         draws++;
+        if (seconds_since(&start) >= progress)
+        {
+            printf("kk: %s %s: %u draws after %.1f s\n", arm->name, what, draws,
+                   seconds_since(&start));
+            fflush(stdout);
+            progress += STRESS_PROGRESS_SECONDS;
+        }
     }
     if (result == VK_TIMEOUT)
     {
@@ -2071,6 +2082,7 @@ out:
     destroy_device(dev);
     /* So that main's teardown passes over the arm. */
     arm->dev = NULL;
+    fflush(stdout);
     return good;
 }
 
