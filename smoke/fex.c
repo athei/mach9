@@ -20,10 +20,10 @@
  * thread in such a block, IRETs to code selectors past the end of their table,
  * which must raise #GP, x87 operations that must leave the callee-saved
  * registers alone, x87 integer stores of NaN and out of range values, for i686
- * an errno write by 64-bit code before a syscall and a fault, and for x86_64
- * loads of SS with the selectors of Windows' GDT, also on new threads. FEX has
- * hung on or got most of these wrong; the others guard behaviour that already
- * worked.
+ * an errno write by 64-bit code before a syscall and a fault, and loads of SS,
+ * on x86_64 also through IRETQ, with the selectors of Windows' GDT, also on new
+ * threads. FEX has hung on or got most of these wrong; the others guard
+ * behaviour that already worked.
  *
  * The cases run in order in one process, or just those named on the command
  * line; trapped_write_other, cross_process_smc, cross_process_rx,
@@ -3064,19 +3064,25 @@ static void x87_integer_indefinite(void)
 #undef I64
 }
 
-#ifdef __x86_64__
-/* ss_selectors: MOV to SS in 64-bit code with selectors of Windows' x64 GDT at
- * RPL 3, on this thread and on new threads one after another, each of which
- * FEX gives a GDT of its own. On Windows 0x2b (user data) and 0x53 (the data
- * segment of the 32-bit TEB) load, and 0x33 (64-bit user code) and the null
- * selector raise an access violation at an unknown address with SS unchanged.
- * FEX's table holds only the 64-bit code segment and zeroes the other entries,
- * which load: 0x23 (32-bit user code) and the kernel's selectors, which fault
- * on Windows, are left out.
+/* ss_selectors: MOV to SS with selectors of Windows' x64 GDT, which WoW64
+ * processes have too, on this thread and on new threads one after another, each
+ * of which FEX gives a GDT of its own. SS takes only a present, writable data
+ * segment of DPL 3 through a selector of RPL 3. On Windows 0x2b (user data) and,
+ * in 64-bit code, 0x53 (the data segment of the 32-bit TEB) load. These raise
+ * an access violation at an unknown address with SS unchanged: the null
+ * selector, 0x23 and 0x33 (user code), 0x13 and 0x1b (the kernel's code and
+ * data, DPL 0), 0x43 (the TSS, a system descriptor), 0x28 (user data at RPL 0)
+ * and 0x2f (user data's index in the LDT, which Windows does not give a
+ * process). In 32-bit code SS takes the base of 0x53, the TEB's address, so the
+ * case leaves that load out there.
  *
- * FEX's ARM64EC frontend once left those entries uninitialized, so an SS load
- * read heap contents and faulted when they looked like a code segment. Fresh
- * heap memory is zero, so each thread then compiles SS_SPRAY blocks of 251
+ * In x86_64 code IRETQ pops SS too, and checks it as a load of SS does: with
+ * the same selectors it raises the same access violation at the IRETQ before
+ * changing SS or RSP, and with 0x2b it returns. IRET in 32-bit code pops no SS.
+ *
+ * FEX's ARM64EC frontend once left its GDT uninitialized, so an SS load read
+ * heap contents and faulted when they looked like a code segment. Fresh heap
+ * memory is zero, so each x86_64 thread then compiles SS_SPRAY blocks of 251
  * bytes, 25 times "mov $-1, %rax" and a ret, each in a new page: with
  * FEX_DISKCACHE=1 FEX copies the code of a block it looks up into a heap buffer
  * of the block's size, which the thread's heap gives back in the size class of
@@ -3125,15 +3131,59 @@ static void ss_load(DWORD sel, int loads)
         FAIL("thread %lu: SS load of the thread's own %#lx raised %#lx", GetCurrentThreadId(), ss, fault_code);
 }
 
+#ifdef __x86_64__
+/* IRETQ to a pad with an SS of sel, from SS_IRET in ss_code. The pad puts RSP
+ * back. A fault returns to the pad too, as the handler takes the frame's RIP
+ * slot for a return address, so RSP there is the frame's top plus 8 then. */
+#define SS_IRET 0x100
+#define SS_IRETQ (SS_IRET + 17)
+
+static void ss_iret(DWORD sel, int loads)
+{
+    ULONG_PTR ax, cx = sel, entry_sp, restore_ax;
+    DWORD ss;
+
+    asm volatile("mov %%ss, %0" : "=r"(ss));
+    faults = 0;
+    asm volatile("call *%[fn]" : "=&a"(ax), "+c"(cx), "=&d"(entry_sp) : [fn] "r"(ss_code + SS_IRET) : "memory", "cc");
+    if (loads)
+    {
+        if (faults)
+            FAIL("thread %lu: IRETQ with SS %#lx raised %#lx, [0]=%p [1]=%p", GetCurrentThreadId(), sel, fault_code,
+                 (void *)fault_info0, (void *)fault_info1);
+        if ((ax & 0xffff) != sel || cx != entry_sp)
+            FAIL("thread %lu: IRETQ with SS %#lx gave SS %#lx and RSP %p, wanted RSP %p", GetCurrentThreadId(), sel,
+                 (unsigned long)ax, (void *)cx, (void *)entry_sp);
+    }
+    else
+    {
+        check_fault(AV, ss_code + SS_IRETQ, 0, (void *)~(ULONG_PTR)0);
+        if ((ax & 0xffff) != ss || cx != entry_sp - 32)
+            FAIL("thread %lu: IRETQ with SS %#lx faulted with SS %#lx and RSP %p, wanted %#lx and %p",
+                 GetCurrentThreadId(), sel, (unsigned long)ax, (void *)(cx - 8), ss, (void *)(entry_sp - 40));
+    }
+    if (ss_set(ss, &restore_ax))
+        FAIL("thread %lu: SS load of the thread's own %#lx raised %#lx", GetCurrentThreadId(), ss, fault_code);
+}
+#endif
+
 static DWORD WINAPI ss_thread(void *arg)
 {
+    static const DWORD faulting[] = { 0x03, 0x23, 0x33, 0x13, 0x1b, 0x43, 0x28, 0x2f };
+    size_t k;
+#ifdef __x86_64__
     BYTE *p;
     int i, j;
+#endif
 
     ss_load(0x2b, 1);
+#ifdef __x86_64__
     ss_load(0x53, 1);
-    ss_load(0x33, 0);
-    ss_load(0x03, 0);
+#endif
+    for (k = 0; k < sizeof(faulting) / sizeof(faulting[0]); k++) ss_load(faulting[k], 0);
+#ifdef __x86_64__
+    ss_iret(0x2b, 1);
+    for (k = 0; k < sizeof(faulting) / sizeof(faulting[0]); k++) ss_iret(faulting[k], 0);
     for (i = 0; i < SS_SPRAY; i++)
     {
         p = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
@@ -3147,6 +3197,7 @@ static DWORD WINAPI ss_thread(void *arg)
         ((void (*)(void))p)();
         if (!VirtualFree(p, 0, MEM_RELEASE)) FAIL("VirtualFree: %lu", GetLastError());
     }
+#endif
     return 0;
 }
 
@@ -3158,11 +3209,32 @@ static void ss_selectors(void)
         0x8c, 0xd0,                   /* mov %ss, %eax */
         0xc3,                         /* ret */
     };
+#ifdef __x86_64__
+    static const BYTE iret[] =
+    {
+        0x48, 0x89, 0xe2,             /* mov %rsp, %rdx */
+        0x51,                         /* push %rcx: SS */
+        0x52,                         /* push %rdx: RSP */
+        0x9c,                         /* pushfq */
+        0x8c, 0xc8,                   /* mov %cs, %eax */
+        0x50,                         /* push %rax */
+        0x48, 0x8d, 0x05, 3, 0, 0, 0, /* lea pad(%rip), %rax */
+        0x50,                         /* push %rax */
+        0x48, 0xcf,                   /* iretq */
+        0x48, 0x89, 0xe1,             /* pad: mov %rsp, %rcx */
+        0x48, 0x89, 0xd4,             /* mov %rdx, %rsp */
+        0x8c, 0xd0,                   /* mov %ss, %eax */
+        0xc3,                         /* ret */
+    };
+#endif
     HANDLE thread;
     int i;
 
     ss_code = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
     memcpy(ss_code, code, sizeof(code));
+#ifdef __x86_64__
+    memcpy(ss_code + SS_IRET, iret, sizeof(iret));
+#endif
     protect(ss_code, PAGE, PAGE_EXECUTE_READ);
     set_code(ss_code, PAGE);
     ss_thread(NULL);
@@ -3173,7 +3245,6 @@ static void ss_selectors(void)
         CloseHandle(thread);
     }
 }
-#endif
 
 #define CASE(name) { #name, name }
 static const struct
@@ -3247,9 +3318,7 @@ static const struct
 #ifdef __i386__
     CASE(wow64_errno_slot),
 #endif
-#ifdef __x86_64__
     CASE(ss_selectors),
-#endif
 };
 
 static int selected(const char *name, int argc, char **argv)

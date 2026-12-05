@@ -2685,11 +2685,11 @@ check_wmadec_runs() {
 # and the cache must not keep a block under code or a protection that changed
 # while it compiled, once alone and once with FEX_SMCCHECKS=full, whose checks
 # read the code once more and must not leave the cache a block that drops
-# itself on every hit. These runs also take ss_selectors (x86_64; the i686
-# program has no such case), whose threads fill the heap through the cache's
-# copies of their code before the next thread's GDT is allocated from it. The
-# disk cache goes into the prefix, a new one for each of the two runs. Then the
-# two architectures share one disk cache (check_fex_disk_cache_shared).
+# itself on every hit. These runs also take ss_selectors, whose x86_64 threads
+# fill the heap through the cache's copies of their code before the next
+# thread's GDT is allocated from it. The disk cache goes into the prefix, a new
+# one for each of the two runs. Then the two architectures share one disk cache
+# (check_fex_disk_cache_shared).
 # <env-command> drops the caller's FEX_* variables, so each run gets the mode it
 # names and only that run has it. A hang is how these cases usually fail, so the
 # limits are lower than the 120 seconds of the other runs. The slowest clean
