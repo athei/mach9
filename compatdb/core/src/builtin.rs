@@ -145,8 +145,8 @@ pub fn dpi_aware() -> Rule {
 /// already accelerated and, on a retina display, scaled, so mouselook in a
 /// game that reads raw input or DirectInput turns further the faster the
 /// hand moves. winemac.drv reads the value through ntdll when it reads its
-/// settings, and without one keeps upstream Wine's behaviour, the cursor's
-/// movement.
+/// settings, and without one keeps upstream Wine's behaviour, which also
+/// takes the movement from GameController.
 ///
 /// It matches every process, like the other [`defaults`]. A rule for one
 /// game with `gcmouse = false` gives it the cursor's movement again: for a

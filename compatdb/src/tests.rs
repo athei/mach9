@@ -278,7 +278,7 @@ fn an_arguments_override_line_names_what_it_dropped() -> TestResult {
 fn an_unset_line_says_what_upstream_wine_does() {
     assert_eq!(
         unset_line(Key::Gcmouse),
-        "  gcmouse = unset (upstream: off, the cursor's movement)"
+        "  gcmouse = unset (upstream: on, GameController's movement)"
     );
     assert_eq!(
         unset_line(Key::ForceNx),

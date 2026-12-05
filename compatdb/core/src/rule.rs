@@ -437,7 +437,7 @@ impl Rule {
     /// through ntdll when it reads its settings.
     ///
     /// With no rule setting it, the Mac driver keeps upstream Wine's
-    /// behaviour, the cursor's movement, which `false` gives too.
+    /// behaviour, GameController's movement, which `true` gives too.
     /// [`builtin::gcmouse`] sets it for every process.
     #[must_use]
     pub const fn gcmouse(&self) -> Setting<bool> {

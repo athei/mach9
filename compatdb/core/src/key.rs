@@ -154,7 +154,7 @@ pub enum Key {
     LargeAddressAware,
     #[doc = summary!(Gcmouse)]
     ///
-    /// `gcmouse` (see [`Rule::gcmouse`]). Unset: from the cursor, as in
+    /// `gcmouse` (see [`Rule::gcmouse`]). Unset: from GameController, as in
     /// upstream Wine.
     Gcmouse,
     #[doc = summary!(ForceNx)]
@@ -515,7 +515,7 @@ pub enum Scalar {
     /// executable's flag decides.
     LargeAddressAware,
     /// [`Key::Gcmouse`]: raw mouse movement from GameController. Unset:
-    /// from the cursor.
+    /// from GameController.
     Gcmouse,
     /// [`Key::ForceNx`]: no-execute kept on in a 32-bit process. Unset:
     /// Wine's behaviour.
@@ -599,7 +599,7 @@ impl Scalar {
             Self::OpenGl => "Apple's OpenGL",
             Self::DpiAware => "the AppCompatFlags layer, then the manifest, otherwise unaware",
             Self::LargeAddressAware => "the executable's large-address-aware flag",
-            Self::Gcmouse => "off, the cursor's movement",
+            Self::Gcmouse => "on, GameController's movement",
             Self::ForceNx => "no-execute off when the executable or a DLL lacks the NX_COMPAT flag",
             Self::MetalHud => {
                 "the MTL_HUD_ variables of the environment the process was started with"
