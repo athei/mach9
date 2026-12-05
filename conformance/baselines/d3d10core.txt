@@ -1,7 +1,7 @@
 # Conformance baseline of d3d10core_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record d3d10core`: do not edit.
 # wine: wine-12.0-rc1-65-g80d812b78c8
-# component: dxmt=81279bdbd8b7900aef13221c3b78a88b5431c7e2
+# component: dxmt=5ca7fe61ac41f010842f673fcc81b56b66d5f45b
 # component: fex=9a6df92a85bc0b8605c010cc0db0353d4828e30c
 # component: mesa=c63c06b04f541ed2614a9be892195777b7c81af7
 # component: vkd3d-proton=9052aeea19b9d47eb11e6132da38f51883f76583
@@ -90,7 +90,7 @@ test_scissor ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shader_input_registers_limits ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shader_interstage_interface ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shader_stage_input_output_matching ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_shared_resource fail failed=1 sites=1 todo_succeeded=4 skipped=0
+test_shared_resource ok failed=0 sites=0 todo_succeeded=4 skipped=0
 test_sm4_breakc_instruction ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_sm4_continuec_instruction ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_sm4_discard_instruction ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -205,7 +205,7 @@ test_scissor ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shader_input_registers_limits ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shader_interstage_interface ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shader_stage_input_output_matching ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_shared_resource fail failed=1 sites=1 todo_succeeded=4 skipped=0
+test_shared_resource ok failed=0 sites=0 todo_succeeded=4 skipped=0
 test_sm4_breakc_instruction ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_sm4_continuec_instruction ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_sm4_discard_instruction ok failed=0 sites=0 todo_succeeded=0 skipped=0
