@@ -5,14 +5,18 @@
 //! checkout; the bundle is `<root>/dist/wine` and the state directory
 //! `<root>/build/conformance`, beside the build trees.
 //!
-//! The state directory is a tree as `claim_tree` in `profile.sh` makes
+//! The state directory is a tree much as `claim_tree` in `profile.sh` makes
 //! them: it is used only when it is missing, empty or carries the marker
-//! file `.wine-build-tree` naming it `conformance`, and then marked. The
-//! directories inside it that a run deletes and makes again (the prefix,
-//! the working directory, a recorded executable's raw logs) carry markers
-//! of their own, and one without its marker, or a symbolic link in place of
-//! one, is never used or deleted. The run logs
-//! under `runs/` are never deleted.
+//! file `.wine-build-tree` naming it `conformance`, and then marked. A
+//! directory counts as empty when it holds nothing but `.DS_Store` files and
+//! subdirectories that count as empty, so empty subdirectories do too; a
+//! symbolic link counts as content. `claim_tree` looks at the top level
+//! only. The directories inside the state directory that a run empties (the
+//! prefix, the working directory, a recorded executable's raw logs) carry
+//! markers of their own, which stay while they are emptied, and one without
+//! its marker, or a symbolic link in place of one, is never used or
+//! deleted. A delete never follows a symbolic link. The run logs under
+//! `runs/` are never deleted.
 
 use std::{
     ffi::OsStr,
@@ -20,13 +24,25 @@ use std::{
     fs::{self, File},
     io::{self, Read as _},
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use crate::{model::PeDir, outcome::Key};
 
 /// The file that marks a tree, as `TREE_MARKER` in `profile.sh`.
 pub const TREE_MARKER: &str = ".wine-build-tree";
+
+/// The file macOS writes into a directory that a Finder window shows, at
+/// any time, also while the runner fills or empties it.
+const DS_STORE: &str = ".DS_Store";
+
+/// The most passes [`fresh_dir`] makes over a tree's entries before it
+/// gives up.
+const EMPTY_PASSES: u32 = 5;
+
+/// The pause before each pass of [`fresh_dir`] after the first.
+const EMPTY_PAUSE: Duration = Duration::from_millis(100);
 
 /// The tree name of the state directory.
 pub const STATE_TREE: &str = "conformance";
@@ -241,13 +257,31 @@ fn marker(dir: &Path) -> Option<String> {
     Some(text.trim_end().to_owned())
 }
 
-/// Whether `dir` exists and holds anything.
+/// Whether `dir` exists and holds anything but `.DS_Store` files, also in
+/// its subdirectories: a subdirectory that is empty or holds only those
+/// counts as empty, a symbolic link of any name as content.
+///
+/// A Finder window writes those into a tree whose delete stopped part way
+/// too, which then holds nothing else.
 fn is_non_empty(dir: &Path) -> io::Result<bool> {
-    match fs::read_dir(dir) {
-        Ok(mut entries) => Ok(entries.next().is_some()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(e) => Err(e),
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let holds = if kind.is_dir() {
+            is_non_empty(&entry.path())?
+        } else {
+            !kind.is_file() || entry.file_name() != DS_STORE
+        };
+        if holds {
+            return Ok(true);
+        }
     }
+    Ok(false)
 }
 
 /// Make `dir` the tree `name` and mark it, as `claim_tree` in `profile.sh`
@@ -299,15 +333,81 @@ pub fn claim_inner(dir: &Path, name: &str) -> Result<(), String> {
 
 /// Make `dir`, a tree inside the state directory, the tree `name`, empty
 /// but for its marker: a directory that carries the marker of `name` is
-/// deleted first, a missing or empty one is made.
+/// emptied, a missing or empty one is made.
+///
+/// The marker stays while the tree is emptied, so a delete that fails or is
+/// interrupted leaves a tree the next invocation takes as its own. A
+/// `.DS_Store` that a Finder window writes meanwhile is deleted in a later
+/// pass.
 ///
 /// # Errors
 ///
 /// As [`claim_inner`], and when the old tree cannot be deleted.
 pub fn fresh_dir(dir: &Path, name: &str) -> Result<(), String> {
     claim_inner(dir, name)?;
-    fs::remove_dir_all(dir).map_err(|e| format!("{}: cannot delete: {e}", dir.display()))?;
-    claim_dir(dir, name)
+    empty_tree(dir, remove_entry).map_err(|e| format!("{}: cannot delete: {e}", dir.display()))
+}
+
+/// Delete everything in `dir` but its marker, each entry with `remove`.
+///
+/// A `.DS_Store` that a Finder window writes into a directory `remove` is
+/// emptying makes it fail with "Directory not empty". So `dir` is listed
+/// again after each pass, and what is left, the latecomer included, goes in
+/// the next pass, after [`EMPTY_PAUSE`], for at most [`EMPTY_PASSES`]
+/// passes. Only that error is tried again; an entry that is gone before
+/// `remove` reaches it is no error.
+///
+/// # Errors
+///
+/// Returns the error of listing `dir`, any other error of `remove` at once,
+/// and "directory not empty" when entries are left after the last pass,
+/// each with the entry it is about.
+fn empty_tree(dir: &Path, mut remove: impl FnMut(&Path) -> io::Result<()>) -> io::Result<()> {
+    let at =
+        |path: &Path, e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", path.display()));
+    let mut pass = 0;
+    loop {
+        let mut left = Vec::new();
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            if entry.file_name() != TREE_MARKER {
+                left.push(entry.path());
+            }
+        }
+        let Some(first) = left.first() else {
+            return Ok(());
+        };
+        if pass == EMPTY_PASSES {
+            return Err(at(first, io::ErrorKind::DirectoryNotEmpty.into()));
+        }
+        if pass > 0 {
+            thread::sleep(EMPTY_PAUSE);
+        }
+        pass += 1;
+        for path in &left {
+            match remove(path) {
+                Err(e)
+                    if !matches!(
+                        e.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::DirectoryNotEmpty
+                    ) =>
+                {
+                    return Err(at(path, e));
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Remove `path`: a directory with everything in it, anything else, a
+/// symbolic link included, by itself.
+fn remove_entry(path: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(path)?.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
 }
 
 /// The id of a run started at `time`: its UTC time as

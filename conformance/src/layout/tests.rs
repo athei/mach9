@@ -1,3 +1,5 @@
+use std::os::unix::fs::PermissionsExt as _;
+
 use super::*;
 use crate::scratch::Scratch;
 
@@ -80,6 +82,154 @@ fn a_fresh_directory_replaces_only_its_own_tree() {
     assert!(prefix.join(TREE_MARKER).exists());
     let error = fresh_dir(&prefix, WORK_TREE).err().unwrap_or_default();
     assert!(error.contains("not 'conformance-work'"), "{error}");
+}
+
+/// The names in `dir`, sorted.
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// A tree that holds nothing but `.DS_Store` files, as Finder leaves one
+/// whose delete was interrupted, and empty subdirectories (`users` once its
+/// file is gone) is empty: it is taken and emptied. A file of any other name
+/// in it keeps it from being taken.
+#[test]
+fn a_tree_of_ds_store_files_alone_is_empty() {
+    let dir = Scratch::new("layout", "ds-store");
+    let prefix = dir.join("prefix");
+    fs::create_dir_all(prefix.join("drive_c/users")).unwrap();
+    for file in [".DS_Store", "drive_c/.DS_Store", "drive_c/users/data"] {
+        fs::write(prefix.join(file), "").unwrap();
+    }
+    let error = fresh_dir(&prefix, PREFIX_TREE).err().unwrap_or_default();
+    assert!(error.contains("has no .wine-build-tree"), "{error}");
+    assert!(prefix.join("drive_c/users/data").exists());
+
+    fs::remove_file(prefix.join("drive_c/users/data")).unwrap();
+    fresh_dir(&prefix, PREFIX_TREE).unwrap();
+    assert_eq!(names(&prefix), [TREE_MARKER]);
+}
+
+/// A delete that fails part way keeps the tree's marker, so the next
+/// invocation takes the tree as its own and empties it. An error a
+/// `.DS_Store` cannot cause, here permission denied, ends the delete in the
+/// first pass and names the entry.
+#[test]
+fn a_failed_delete_keeps_the_marker() {
+    let dir = Scratch::new("layout", "failed");
+    let prefix = dir.join("prefix");
+    fresh_dir(&prefix, PREFIX_TREE).unwrap();
+    let locked = prefix.join("drive_c/windows");
+    fs::create_dir_all(&locked).unwrap();
+    fs::write(locked.join("win.ini"), "").unwrap();
+    fs::write(prefix.join("system.reg"), "").unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+    let error = fresh_dir(&prefix, PREFIX_TREE).err().unwrap_or_default();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    let entry = format!("{}: ", prefix.join("drive_c").display());
+    assert!(error.contains("cannot delete"), "{error}");
+    assert!(error.contains(&entry), "{error}");
+    assert!(error.contains("Permission denied"), "{error}");
+    assert!(prefix.join(TREE_MARKER).is_file());
+
+    fresh_dir(&prefix, PREFIX_TREE).unwrap();
+    assert_eq!(names(&prefix), [TREE_MARKER]);
+}
+
+/// Only "Directory not empty", which a `.DS_Store` can cause, is tried
+/// again: an entry that stays so ends the delete after the last pass, any
+/// other error in the first. Both name the entry.
+#[test]
+fn only_a_directory_not_empty_is_tried_again() {
+    let dir = Scratch::new("layout", "busy");
+    let prefix = dir.join("prefix");
+    fresh_dir(&prefix, PREFIX_TREE).unwrap();
+    fs::create_dir_all(prefix.join("drive_c")).unwrap();
+    let entry = format!("{}: ", prefix.join("drive_c").display());
+    for (kind, passes) in [
+        (io::ErrorKind::DirectoryNotEmpty, EMPTY_PASSES),
+        (io::ErrorKind::PermissionDenied, 1),
+    ] {
+        let mut calls = 0;
+        let error = empty_tree(&prefix, |_| {
+            calls += 1;
+            Err(kind.into())
+        })
+        .unwrap_err();
+        assert_eq!(calls, passes, "{kind:?}");
+        assert_eq!(error.kind(), kind);
+        assert!(error.to_string().starts_with(&entry), "{error}");
+    }
+}
+
+/// A delete removes symbolic links, at the top of the tree and inside it,
+/// and never what they point to.
+#[test]
+fn a_delete_never_follows_a_symbolic_link() {
+    let dir = Scratch::new("layout", "links");
+    let outside = dir.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("kept"), "").unwrap();
+    let prefix = dir.join("prefix");
+    fresh_dir(&prefix, PREFIX_TREE).unwrap();
+    fs::create_dir_all(prefix.join("dosdevices")).unwrap();
+    std::os::unix::fs::symlink(&outside, prefix.join("link")).unwrap();
+    std::os::unix::fs::symlink(&outside, prefix.join("dosdevices/z:")).unwrap();
+    fresh_dir(&prefix, PREFIX_TREE).unwrap();
+    assert_eq!(names(&prefix), [TREE_MARKER]);
+    assert_eq!(names(&outside), ["kept"]);
+}
+
+/// A symbolic link counts as content, even to a directory of `.DS_Store`
+/// files alone: an unmarked tree that holds one is refused and left as it
+/// is.
+#[test]
+fn a_symbolic_link_keeps_an_unmarked_tree_from_being_taken() {
+    let dir = Scratch::new("layout", "link-only");
+    let target = dir.join("target");
+    fs::create_dir_all(&target).unwrap();
+    fs::write(target.join(DS_STORE), "").unwrap();
+    let prefix = dir.join("prefix");
+    fs::create_dir_all(&prefix).unwrap();
+    std::os::unix::fs::symlink(&target, prefix.join("link")).unwrap();
+    let error = fresh_dir(&prefix, PREFIX_TREE).err().unwrap_or_default();
+    assert!(error.contains("has no .wine-build-tree"), "{error}");
+    assert_eq!(names(&prefix), ["link"]);
+    assert_eq!(names(&target), [DS_STORE]);
+}
+
+/// A `.DS_Store` that appears while the tree is emptied, in a directory
+/// being deleted and in the tree itself, goes in a later pass. The first
+/// pass fails on it with "Directory not empty", as a Finder window makes
+/// `remove_dir_all` fail.
+#[test]
+fn a_ds_store_written_during_the_delete_goes_in_a_later_pass() {
+    let dir = Scratch::new("layout", "latecomer");
+    let prefix = dir.join("prefix");
+    fresh_dir(&prefix, PREFIX_TREE).unwrap();
+    fs::create_dir_all(prefix.join("drive_c/windows")).unwrap();
+    fs::write(prefix.join("system.reg"), "").unwrap();
+    let mut raced = 0;
+    empty_tree(&prefix, |path| {
+        if path.ends_with("drive_c") && raced == 0 {
+            raced += 1;
+            fs::remove_dir_all(path.join("windows"))?;
+            fs::write(path.join(DS_STORE), "")?;
+            fs::write(prefix.join(DS_STORE), "")?;
+            let error = fs::remove_dir(path).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::DirectoryNotEmpty);
+            return Err(error);
+        }
+        remove_entry(path)
+    })
+    .unwrap();
+    assert_eq!(raced, 1);
+    assert_eq!(names(&prefix), [TREE_MARKER]);
 }
 
 /// A symbolic link in place of an inner tree is refused, and its target is
