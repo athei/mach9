@@ -4637,27 +4637,56 @@ check_loader_app() {
     echo "  and the cross-architecture entitlement."
 }
 
-# check_bundle <dir>: exit unless <dir> is missing, empty, or a directory
-# that looks like a bundle, one with a bin/wine, which Step 0 may delete.
+# check_bundle <dir>: exit unless <dir> is missing, empty but for a
+# .DS_Store, or a directory that looks like a bundle, one with a bin/wine,
+# which Step 0 may delete.
 check_bundle() {
     if { [ -e "$1" ] || [ -L "$1" ]; } && [ ! -d "$1" ]; then
         echo "Error: $1 exists and is not a directory; not deleting what is not a bundle"
         exit 1
     fi
-    if [ -d "$1" ] && [ ! -e "$1/bin/wine" ] && [ ! -L "$1/bin/wine" ] && [ -n "$(ls -A "$1")" ]; then
+    if [ -d "$1" ] && [ ! -e "$1/bin/wine" ] && [ ! -L "$1/bin/wine" ] && has_entries "$1"; then
         echo "Error: $1 is not empty and has no bin/wine; not deleting what is not a bundle"
         exit 1
     fi
 }
 
-# tree_entries <dir>: print the path of everything under <dir>, relative to
-# it, sorted bytewise.
+# A Finder window showing a directory of the bundle writes a .DS_Store into
+# it at any time, also while this script runs. Such a file is not part of the
+# bundle: tree_entries leaves it out, so the lists Step 6 compares do not
+# depend on when one appeared, and remove_ds_store deletes them from the
+# bundle and from the runtime-only copy, which must not ship one.
+
+# tree_entries <dir>: print the path of everything under <dir> but regular
+# files named .DS_Store, relative to it, sorted bytewise.
 tree_entries() {
     (
         set -o pipefail
         cd "$1"
-        find . -mindepth 1 | sed 's|^\./||' | LC_ALL=C sort
+        find . -mindepth 1 ! \( -name .DS_Store -type f \) | sed 's|^\./||' | LC_ALL=C sort
     )
+}
+
+# remove_ds_store <dir>: delete every regular file named .DS_Store under
+# <dir>; a directory or symlink of that name stays.
+remove_ds_store() {
+    find "$1" -name .DS_Store -type f -exec rm -f {} +
+}
+
+# remove_empty_dir <dir>: rmdir <dir>, which holds nothing but .DS_Store
+# files, deleting those first. One can appear between the two, so a failed
+# rmdir is tried again; a third failure is real and exits.
+remove_empty_dir() {
+    local _
+    for _ in 1 2; do
+        remove_ds_store "$1"
+        if rmdir "$1" 2>/dev/null; then
+            return 0
+        fi
+        sleep 1
+    done
+    remove_ds_store "$1"
+    rmdir "$1"
 }
 
 # copy_runtime: copy the finished bundle to RUNTIME_WINE_DIR and remove from
@@ -4665,21 +4694,22 @@ tree_entries() {
 # symlinks, modes and extended attributes, and clones the files on APFS; the
 # copy of wine.app is byte for byte the one Step 4g signed, so its signature
 # holds without signing it again. Only the topmost of the listed paths are
-# removed, which takes everything under them along.
+# removed, which takes everything under them along, and so are the
+# .DS_Store files ditto copied.
 copy_runtime() {
-    local wine_cd runtime_cd dangling f
+    local wine_cd runtime_cd dangling f p dev_paths=()
     ditto --clone "$WINE_DIR" "$RUNTIME_WINE_DIR"
     awk '{
         n = split($0, p, "/"); a = ""
         for (i = 1; i < n; i++) { a = a (i > 1 ? "/" : "") p[i]; if (a in top) next }
         top[$0] = 1; print
     }' "$DEV_ONLY" > "$TMP_DIR/dev-only-top.list"
-    (
-        set -o pipefail
-        cd "$RUNTIME_WINE_DIR"
-        tr '\n' '\0' < "$TMP_DIR/dev-only-top.list" | xargs -0 rm -rf
-    )
-    echo "  $(wc -l < "$TMP_DIR/dev-only-top.list" | tr -d ' ') development paths removed from the copy."
+    while IFS= read -r p; do
+        dev_paths+=("$RUNTIME_WINE_DIR/$p")
+    done < "$TMP_DIR/dev-only-top.list"
+    remove_tree "${dev_paths[@]}"
+    remove_ds_store "$RUNTIME_WINE_DIR"
+    echo "  ${#dev_paths[@]} development paths removed from the copy."
     # What is left has to be the bundle without those paths, nothing more
     # or less.
     tree_entries "$WINE_DIR" > "$TMP_DIR/full-final.list"
@@ -4910,8 +4940,7 @@ echo "==> Step 2: Flatten prefix"
 mv "$DIST_DIR$INSTALL_PREFIX" "$WINE_DIR"
 # Left behind is the empty parent of the prefix (/usr of /usr/local), unless
 # a Finder window showing <dest> put a .DS_Store into it.
-rm -f "$DIST_DIR/$INSTALL_TOP/.DS_Store"
-rmdir "$DIST_DIR/$INSTALL_TOP"
+remove_empty_dir "$DIST_DIR/$INSTALL_TOP"
 
 # ── Step 2c: x86_64 link libraries ─────────────────────────────────────
 # A full bundle carries Wine's link libraries, so it can serve as the Wine
@@ -5927,7 +5956,9 @@ fi
 
 # ── Step 6: Runtime-only copy ───────────────────────────────────────────
 # With --runtime-dest, the runtime-only bundle from the full one, after the
-# smoke test, so that a bundle that fails it is not copied.
+# smoke test, so that a bundle that fails it is not copied. The full bundle
+# loses its .DS_Store files first, with or without the copy.
+remove_ds_store "$WINE_DIR"
 if [ -n "$RUNTIME_DEST" ]; then
     time_mark "Step 6: Runtime-only copy"
     echo "==> Step 6: Runtime-only copy"

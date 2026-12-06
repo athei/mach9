@@ -407,12 +407,25 @@ absolute_path() {
     echo "${path:-/}"
 }
 
+# has_entries <path>: succeed when <path> exists and holds anything but a
+# .DS_Store file, which a Finder window showing a directory writes into it at
+# any time; a directory or symlink of that name counts. A symlink to a
+# directory is read through (find -H), so one that an override names is
+# judged by what its directory holds; a path that is not a directory holds
+# something.
+has_entries() {
+    [ -e "$1" ] || return 1
+    [ -d "$1" ] || return 0
+    [ -n "$(find -H "$1" -mindepth 1 -maxdepth 1 ! \( -name .DS_Store -type f \) -print -quit)" ]
+}
+
 # claim_tree <dir> <name> [<wipe>]: make <dir> the tree <name>, emptied first
 # when <wipe> is 1, and mark it. Every tree a script fills or deletes goes
 # through here first, since an override can point one anywhere. Exit unless
-# <dir> is missing, empty, or marked as that same tree. A directory with no
-# marker is also taken when its parent is BUILD_TOP or another tree: the default
-# places of trees made before there were markers. A git checkout never is.
+# <dir> is missing, empty but for a .DS_Store (has_entries), or marked as
+# that same tree. A directory with no marker is also taken when its parent
+# is BUILD_TOP or another tree: the default places of trees made before there
+# were markers. A git checkout never is.
 claim_tree() {
     local dir="$1" mark="$2" found parent
     if [ -z "$dir" ]; then
@@ -424,7 +437,7 @@ claim_tree() {
             echo "Error: $dir is the tree '$found', not '$mark'"
             exit 1
         fi
-    elif [ -e "$dir" ] && [ -n "$(ls -A "$dir")" ]; then
+    elif has_entries "$dir"; then
         parent=$(dirname "$(canonical_path "$dir")")
         if [ -e "$dir/.git" ] || { [ "$parent" != "$(canonical_path "$BUILD_TOP")" ] \
             && [ ! -f "$parent/$TREE_MARKER" ]; }; then
