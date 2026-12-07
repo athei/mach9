@@ -1407,6 +1407,7 @@ smoke_test() {
     check_attach_runs "${wine_env[@]}"
     check_terminate_runs "${wine_env[@]}"
     check_ntdll_runs "${wine_env[@]}"
+    check_overlapped_runs "${wine_env[@]}"
     check_tls_runs "${wine_env[@]}"
     check_vcruntime_runs "${wine_env[@]}"
     check_reloc_runs "${wine_env[@]}"
@@ -3123,6 +3124,39 @@ check_ntdll_runs() {
             exit 1
         fi
         grep "$want" "$log" | sed 's/^/    /'
+    done
+}
+
+# check_overlapped_runs <env-command>...: build smoke/overlapped.c for each
+# arch of SMOKE_PE_ARCHS and run it in the booted throwaway prefix, and exit
+# with the log unless overlapped reads on a named pipe and a loopback socket
+# completed with their OVERLAPPED at each offset 0 to 15 from a 64-byte
+# boundary, as on Windows: on ARM64, an atomic store or load of the status
+# that spans a 16-byte boundary faults (smoke/overlapped.c says how). A failed
+# read prints a line; the fault ends the process. Clean runs took at most
+# 0.04 seconds for aarch64, 0.05 for x86_64 and 0.07 for i686 in 60 runs each
+# with the wineserver already running, as here. The limit is that of
+# check_exceptflags_runs, whose programs take as long, and the program's own
+# wait for a read gives up after a second, within it.
+OVERLAPPED_SECS=2
+check_overlapped_runs() {
+    local arch exe log want
+    for arch in $SMOKE_PE_ARCHS; do
+        exe="$TMP_DIR/overlapped-$arch.exe"
+        log="$TMP_DIR/overlapped-$arch.log"
+        "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/overlapped.c" -lws2_32
+        time_mark "smoke: overlapped.exe $arch"
+        echo "  Running overlapped.exe for $arch..."
+        run_limited "$OVERLAPPED_SECS" "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
+        smoke_check "overlapped.exe for $arch" "$OVERLAPPED_SECS" "$log"
+        want="wine-build smoke test: $arch overlapped check ok"
+        if ! grep -q "$want" "$log"; then
+            echo "Error: overlapped.exe for $arch did not print '$want'"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+        echo "    $want"
     done
 }
 
