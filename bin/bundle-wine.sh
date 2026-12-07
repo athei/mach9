@@ -5369,9 +5369,12 @@ if in_list mtld3d "$D3D9_IMPLS"; then
     # 64-bit dir, like DXMT's, so an x64 game loads their ARM64EC half and a
     # native ARM64 program their ARM64 half, and compatdb.so gives both
     # mtld3d. They have to be ARM64X for that, which check_trees_arm64x
-    # checks with every other tree before the markers are stamped. The
-    # tarball's native/ holds unmarked d3d9.dll builds for a d3d9=native
-    # override and is not used: the trees load as builtins. Its
+    # checks with every other tree before the markers are stamped. Its
+    # i386-windows also has a d3d8.dll, a Direct3D 8 frontend over its
+    # d3d9.dll, which is not installed: D3D8 stays on wined3d until the d3d8
+    # family gets its trees (mach9 #299). The tarball's native/ holds
+    # unmarked d3d9.dll and d3d8.dll builds for a native override and is not
+    # used: the trees load as builtins. Its
     # prefix-markers/ holds the syswow64 and system32-arm64 placeholders for
     # installs into an existing prefix and is not used either: the prefixes
     # this bundle creates get their markers from wine.inf's wildcard over the
@@ -5788,7 +5791,8 @@ done
 # unmarked one in native/, and an mtld3d.dll its placeholder in
 # prefix-markers/; only a byte comparison proves the right copy landed in
 # the tree. Step 4e kept a copy of both as they were installed, before
-# stripping.
+# stripping. The release's d3d8.dll is not compared: Step 4 does not install
+# it (mach9 #299).
 if in_list mtld3d "$D3D9_IMPLS"; then
     for arch in i386-windows "$PE64_DIR"; do
         for dll in d3d9 mtld3d; do
