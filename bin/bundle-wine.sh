@@ -1403,6 +1403,7 @@ smoke_test() {
     check_menurect_runs "${wine_env[@]}"
     check_unixcall_runs "${wine_env[@]}"
     check_unixfault_runs "${wine_env[@]}"
+    check_unixload_runs "${wine_env[@]}"
     check_ecimport_runs "${wine_env[@]}"
     check_linger_runs "${wine_env[@]}"
     smoke_stop
@@ -3300,6 +3301,43 @@ check_unixfault_runs() {
             cat "$log"
             smoke_stop
             exit 1
+        done
+    done
+}
+
+# check_unixload_runs <env-command>...: build smoke/unixload.c for each arch of
+# SMOKE_PE_ARCHS and its unix library smoke/unixloadlib.c for the host beside
+# it, run each case in the booted throwaway prefix as a process of its own,
+# and exit with the log unless it printed its check line: while a thread is
+# suspended inside dlopen() and another has ntdll load a builtin's unix
+# library (load) or unload a builtin whose unix library is loaded (unload),
+# VirtualQuery() has to return (smoke/unixload.c says how). A failure prints
+# a line; a deadlock leaves the program in VirtualQuery() until the limit.
+# The library's constructor runs for a second and the program waits 0.6
+# seconds of its own before it resumes the thread; a clean run took at most
+# 1.11 seconds in 60 runs, and the limit of 4 is the shortest whole one past
+# three times that.
+UNIXLOAD_SECS=4
+check_unixload_runs() {
+    local arch exe log want case
+    xcrun clang -O2 -shared -o "$TMP_DIR/unixloadlib.so" "$REPO_DIR/smoke/unixloadlib.c"
+    for arch in $SMOKE_PE_ARCHS; do
+        exe="$TMP_DIR/unixload-$arch.exe"
+        "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/unixload.c"
+        for case in load unload; do
+            log="$TMP_DIR/unixload-$arch-$case.log"
+            time_mark "smoke: unixload.exe $arch $case"
+            echo "  Running unixload.exe $case for $arch..."
+            run_limited "$UNIXLOAD_SECS" "$log" "$@" "$WINE_DIR/bin/wine" "$exe" "$case"
+            smoke_check "unixload.exe $case for $arch" "$UNIXLOAD_SECS" "$log"
+            want="wine-build smoke test: $arch unixload $case check ok"
+            if ! grep -q "$want" "$log"; then
+                echo "Error: unixload.exe $case for $arch did not print '$want'"
+                cat "$log"
+                smoke_stop
+                exit 1
+            fi
+            echo "    $want"
         done
     done
 }
