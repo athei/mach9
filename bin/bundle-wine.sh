@@ -1222,6 +1222,8 @@ check_default_trees() {
 # Metal shader validation, check_dxmt_runs for a second run of each case,
 # check_child_env_runs exports FEX_X87REDUCEDPRECISION=0 on one run per arch,
 # and check_linger_runs sets WINE_COMPATDB_APP_PID on one run.
+# check_modeclip_runs, the last check, turns win32u's EmulateModeset on in
+# the prefix.
 # The checks that need a Vulkan device change on a Mac without a Metal 4 GPU
 # (metal4_probe), and the ones that need an OpenGL context on a Mac without
 # an accelerated OpenGL renderer (gl_probe). Each probe decides only its own
@@ -1414,6 +1416,8 @@ smoke_test() {
     check_unixload_runs "${wine_env[@]}"
     check_ecimport_runs "${wine_env[@]}"
     check_linger_runs "${wine_env[@]}"
+    # Last: it turns EmulateModeset on in the prefix.
+    check_modeclip_runs "${wine_env[@]}"
     smoke_stop
     echo "  Programs for $SMOKE_PE_ARCHS run and load their Direct3D trees."
 }
@@ -3527,6 +3531,60 @@ check_linger_runs() {
         exit 1
     fi
     echo "    wine returned with 42 while the child ran."
+}
+
+# check_modeclip_runs <env-command>...: build smoke/modeclip.c for aarch64 and
+# run it in the booted throwaway prefix with win32u's EmulateModeset on and
+# WINEDEBUG=trace+cursor, and exit with the log unless the Mac driver clipped
+# the cursor to a rect between the program's "mode set" and "mode clip:
+# foreground" lines, before the program sets a clip of its own: win32u has to
+# clip the cursor to a fullscreen foreground window after a display mode
+# change without a button press (smoke/modeclip.c says how). The program
+# itself fails unless GetCursorPos reads a cursor held at the clip's edges
+# inside the clip and reads back each pixel SetCursorPos set. It runs once
+# changing the mode at once and once after the popup had the fullscreen clip
+# of the desktop's mode; in both the request comes within win32u's guard
+# second after the mode change's clip reset. The architecture does not
+# matter: the code is on the unix side. win32u reads EmulateModeset once per
+# process, and explorer.exe computes the desktop's modes when it starts, so
+# the session is ended before and after the runs, and the check runs last. In
+# the bundle step the run without settling, which starts explorer.exe, took
+# 2.9 seconds and the other one 4.2; the limit of 13 is the shortest whole one
+# past three times the longer.
+check_modeclip_runs() {
+    local exe="$TMP_DIR/modeclip-aarch64.exe" log settle want
+    local range='/wine-build smoke test: aarch64 mode set/,/wine-build smoke test: aarch64 mode clip: foreground/p'
+    "$MINGW_DIR/bin/aarch64-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/modeclip.c"
+    smoke_stop
+    log="$TMP_DIR/modeclip-reg.log"
+    run_limited 120 "$log" "$@" "$WINE_DIR/bin/wine" reg add \
+        'HKCU\Software\Wine\X11 Driver' /v EmulateModeset /t REG_SZ /d Y /f
+    smoke_check "turning EmulateModeset on (reg add)" 120 "$log"
+    smoke_stop
+    for settle in 0 1500; do
+        time_mark "smoke: modeclip.exe $settle"
+        echo "  Running modeclip.exe with a settle time of $settle ms..."
+        log="$TMP_DIR/modeclip-$settle.log"
+        run_limited 13 "$log" "$@" WINEDEBUG=-all,trace+cursor "$WINE_DIR/bin/wine" "$exe" "$settle"
+        smoke_check "modeclip.exe $settle" 13 "$log"
+        want="wine-build smoke test: aarch64 mode clip done"
+        if ! grep -qF "$want" "$log"; then
+            echo "Error: modeclip.exe $settle did not print '$want'"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+        if ! sed -n "$range" "$log" | grep -q 'macdrv_ClipCursor (-*[0-9]'; then
+            echo "Error: after the display mode change of modeclip.exe $settle, the Mac driver"
+            echo "did not clip the cursor to a rect"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+        sed -n "$range" "$log" | grep -m1 'macdrv_ClipCursor (-*[0-9]' \
+            | sed 's/^[0-9a-f]*:trace:cursor:/    /'
+    done
+    smoke_stop
 }
 
 # linger_status <what> <log>: after a run_limited of linger.exe or of
