@@ -24,6 +24,21 @@ fn d3d9_values_parse_and_print() {
 }
 
 #[test]
+fn d3d8_values_parse_and_print() {
+    assert_eq!("wined3d".parse(), Ok(D3d8::Wined3d));
+    assert_eq!("MtlD3D".parse(), Ok(D3d8::Mtld3d));
+    assert_eq!(
+        "dxvk".parse::<D3d8>(),
+        Err(FieldError::BadValue {
+            key: Key::D3d8,
+            value: "dxvk".into(),
+            expected: &["mtld3d", "wined3d"],
+        })
+    );
+    assert_eq!(D3d8::Mtld3d.as_str(), "mtld3d");
+}
+
+#[test]
 fn every_value_reads_back_from_its_lowercase_spelling_in_any_case() {
     fn check<T>(all: &[T])
     where
@@ -38,6 +53,7 @@ fn every_value_reads_back_from_its_lowercase_spelling_in_any_case() {
     }
     check(Dxgi::ALL);
     check(D3d9::ALL);
+    check(D3d8::ALL);
     check(Wined3d::ALL);
     check(OpenGl::ALL);
 }

@@ -5,11 +5,13 @@
  * the renderer works; it prints the adapter it got, and one line per step
  * that fails.
  *
- * Built as is, it uses Direct3D 8, which always goes through wined3d. Wine
- * builds no 64-bit d3d8.dll ("configure: Disable d3d8.dll on 64-bit
- * targets."), so the x86_64 build defines SMOKE_D3D9 and uses Direct3D 9
- * instead, which goes through wined3d when compatdb gives the process the
- * wined3d d3d9 tree. */
+ * Built as is, it uses Direct3D 8, which goes through wined3d when compatdb
+ * gives the process the wined3d d3d8 tree, as it does for an i386 process
+ * when no rule sets d3d8, and through mtld3d with a d3d8=mtld3d rule, which
+ * bundle-wine.sh also runs it with. Wine builds no 64-bit d3d8.dll ("configure: Disable d3d8.dll on
+ * 64-bit targets."), so the x86_64 build defines SMOKE_D3D9 and uses
+ * Direct3D 9 instead, which goes through wined3d when compatdb gives the
+ * process the wined3d d3d9 tree. */
 
 #include <stdio.h>
 #include <windows.h>

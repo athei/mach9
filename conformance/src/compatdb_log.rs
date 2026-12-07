@@ -9,7 +9,10 @@
 //! `scalar_unset_line` in `compatdb/src/lib.rs`:
 //!
 //! - `dxgi = <impl> (from <dir>), <source>` when the tree was prepended, and
-//!   `dxgi = <impl>, <source>: <why not>` when it was not; `d3d9` alike.
+//!   `dxgi = <impl>, <source>: <why not>` when it was not; `d3d9` and `d3d8`
+//!   alike. A prepended `d3d8` tree can be followed by why it is not the one
+//!   a rule asked for, and a 64-bit process gets no `d3d8` tree
+//!   (`apply_trees` in `compatdb/src/lib.rs`).
 //! - `opengl = <impl>, <source>` when ntdll took the value,
 //!   `opengl = <impl>, <source>: ntdll lacks set_compat_opengl, ignored`
 //!   when it did not, and `opengl = unset (upstream: ...)` when no rule set
@@ -24,7 +27,7 @@
 
 use std::fmt;
 
-use compatdb_core::{D3d9, Dxgi, Key, OpenGl, Wined3d};
+use compatdb_core::{D3d8, D3d9, Dxgi, Key, OpenGl, Wined3d};
 
 /// The prefix of every line `compatdb.so` writes.
 const PREFIX: &str = "compatdb: ";
@@ -137,6 +140,18 @@ impl<'a> Processes<'a> {
         })
     }
 
+    /// The D3D8 tree every process of `exe` got, as for [`Self::dxgi`]. A
+    /// 64-bit process has none, which counts as not applied.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::dxgi`].
+    pub fn d3d8(&self, exe: &str) -> Result<D3d8, ImplError> {
+        self.agreed(exe, Key::D3d8.as_str(), |value, line| {
+            tree(value, line, |name| name.parse().ok())
+        })
+    }
+
     /// The OpenGL every process of `exe` got: the value ntdll took, or
     /// [`OpenGl::Cgl`], Apple's, when no rule set one.
     ///
@@ -226,7 +241,7 @@ impl<'a> Processes<'a> {
     }
 }
 
-/// The tree of a `dxgi` or `d3d9` line from the text after `<family> = `:
+/// The tree of a `dxgi`, `d3d9` or `d3d8` line from the text after `<family> = `:
 /// `<impl> (from <dir>), ...` when it was prepended.
 fn tree<T>(value: &str, line: &str, parse: impl Fn(&str) -> Option<T>) -> Result<T, ImplError> {
     let end = value.find([' ', ',']).unwrap_or(value.len());

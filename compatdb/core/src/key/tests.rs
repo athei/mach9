@@ -87,6 +87,7 @@ fn each_key_has_its_kind() {
             (Key::Arch, KeyKind::Matcher),
             (Key::Dxgi, word),
             (Key::D3d9, word),
+            (Key::D3d8, word),
             (Key::Wined3d, word),
             (Key::OpenGl, word),
             (Key::DpiAware, bool),
@@ -114,6 +115,7 @@ fn the_values_of_a_scalar_are_its_spellings_then_default() {
     }
     assert_eq!(Key::Dxgi.values(), names(Dxgi::ALL));
     assert_eq!(Key::D3d9.values(), names(D3d9::ALL));
+    assert_eq!(Key::D3d8.values(), names(D3d8::ALL));
     assert_eq!(Key::Wined3d.values(), names(Wined3d::ALL));
     assert_eq!(Key::OpenGl.values(), names(OpenGl::ALL));
     for &key in Key::ALL {
@@ -149,6 +151,10 @@ fn a_scalar_reads_its_values_in_any_case_and_names_the_ones_it_takes() {
     assert_eq!(
         Scalar::Wined3d.parse_value("Vulkan"),
         Ok(ScalarValue::Wined3d(Wined3d::Vulkan))
+    );
+    assert_eq!(
+        Scalar::D3d8.parse_value("MTLD3D"),
+        Ok(ScalarValue::D3d8(D3d8::Mtld3d))
     );
     for (text, on) in [("true", true), ("TRUE", true), ("False", false)] {
         assert_eq!(
@@ -186,6 +192,7 @@ fn a_scalar_value_prints_in_lowercase() {
     for (value, text) in [
         (ScalarValue::Dxgi(Dxgi::Dxmt), "dxmt"),
         (ScalarValue::D3d9(D3d9::Mtld3d), "mtld3d"),
+        (ScalarValue::D3d8(D3d8::Wined3d), "wined3d"),
         (ScalarValue::Wined3d(Wined3d::Gl), "gl"),
         (ScalarValue::OpenGl(OpenGl::Egl), "egl"),
         (ScalarValue::Bool(true), "true"),
@@ -203,6 +210,7 @@ fn the_labels_are_the_ones_a_launcher_shows() {
         [
             "DXGI",
             "D3D9",
+            "D3D8",
             "wined3d renderer",
             "OpenGL",
             "DPI-aware",

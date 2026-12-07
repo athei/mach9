@@ -58,12 +58,42 @@ impl D3d9 {
     }
 }
 
+/// Which D3D8 implementation a 32-bit process loads. Neither implementation
+/// has a 64-bit `d3d8.dll`: Wine builds none, and mtld3d ships none.
+///
+/// mtld3d's `d3d8.dll` runs on top of mtld3d's own `d3d9.dll`, so it needs
+/// [`D3d9::Mtld3d`] in the same process; Wine's runs on wined3d directly and
+/// works with either [`D3d9`].
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum D3d8 {
+    /// mtld3d's D3D8 frontend, on mtld3d's D3D9.
+    Mtld3d,
+    /// Wine's own, on wined3d: what upstream Wine loads, and so what a
+    /// process gets when no rule names an implementation.
+    Wined3d,
+}
+
+impl D3d8 {
+    /// Every implementation.
+    pub const ALL: &'static [Self] = &[Self::Mtld3d, Self::Wined3d];
+
+    /// The wire spelling, which is also the `lib/wine/d3d8/<name>` tree.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Mtld3d => "mtld3d",
+            Self::Wined3d => "wined3d",
+        }
+    }
+}
+
 /// Which renderer wined3d, Wine's own Direct3D, draws with in a process.
 ///
 /// One `wined3d.dll` serves every wined3d user in a process (the wined3d trees
-/// of [`Dxgi`] and [`D3d9`], D3D8 and `DirectDraw`), and it reads its settings
-/// once, so this is a setting of the process, not of a family. It chooses no
-/// tree: [`Dxgi`] and [`D3d9`] still decide whether wined3d is used at all.
+/// of [`Dxgi`], [`D3d9`] and [`D3d8`], and `DirectDraw`), and it reads its
+/// settings once, so this is a setting of the process, not of a family. It
+/// chooses no tree: [`Dxgi`], [`D3d9`] and [`D3d8`] still decide whether
+/// wined3d is used at all.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Wined3d {
     /// OpenGL, wined3d's own default.
@@ -184,6 +214,15 @@ impl FromStr for D3d9 {
     }
 }
 
+impl FromStr for D3d8 {
+    type Err = FieldError;
+
+    /// The implementation spelled `s`, ASCII-case-insensitively.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        parse_word(Key::D3d8, Self::ALL, Self::as_str, s)
+    }
+}
+
 impl FromStr for Wined3d {
     type Err = FieldError;
 
@@ -209,6 +248,12 @@ impl fmt::Display for Dxgi {
 }
 
 impl fmt::Display for D3d9 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl fmt::Display for D3d8 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }

@@ -369,6 +369,7 @@ fn read_field(
         // The scalar settings returned above.
         Key::Dxgi
         | Key::D3d9
+        | Key::D3d8
         | Key::Wined3d
         | Key::OpenGl
         | Key::DpiAware

@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Arch, D3d9, Dxgi, OpenGl, Table, Wined3d};
+use crate::{Arch, D3d8, D3d9, Dxgi, OpenGl, Table, Wined3d};
 
 /// What a test returns, so a missing value fails it through `?` rather
 /// than a panic in the test body.
@@ -74,6 +74,7 @@ fn set_reads_each_scalar_in_any_case_and_default_resets_it() -> TestResult {
     for (key, text) in [
         (Key::Dxgi, "WineD3D"),
         (Key::D3d9, "mtld3d"),
+        (Key::D3d8, "MtlD3D"),
         (Key::Wined3d, "Vulkan"),
         (Key::OpenGl, "CGL"),
         (Key::DpiAware, "false"),
@@ -86,6 +87,7 @@ fn set_reads_each_scalar_in_any_case_and_default_resets_it() -> TestResult {
     }
     assert_eq!(rule.dxgi(), Setting::Set(Dxgi::Wined3d));
     assert_eq!(rule.d3d9(), Setting::Set(D3d9::Mtld3d));
+    assert_eq!(rule.d3d8(), Setting::Set(D3d8::Mtld3d));
     assert_eq!(rule.wined3d(), Setting::Set(Wined3d::Vulkan));
     assert_eq!(rule.opengl(), Setting::Set(OpenGl::Cgl));
     assert_eq!(rule.dpi_aware(), Setting::Set(false));
@@ -500,6 +502,7 @@ const fn sample(key: Key) -> &'static str {
         Key::Arch => "aarch64",
         Key::Dxgi => "dxmt",
         Key::D3d9 => "default",
+        Key::D3d8 => "mtld3d",
         Key::Wined3d => "gl",
         Key::OpenGl => "egl",
         Key::DllOverrides => "d3d12=",
@@ -522,6 +525,7 @@ fn allowed_on_any_is_what_a_rule_for_every_process_takes() -> TestResult {
         [
             Key::Dxgi,
             Key::D3d9,
+            Key::D3d8,
             Key::Wined3d,
             Key::OpenGl,
             Key::DpiAware,

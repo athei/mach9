@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use compatdb_core::{
-    Arch, D3d9, DebugChannel, DllOverride, Dxgi, Fingerprint, OpenGl, Scalar, Setting, Source,
-    VersionInfo, check_env_name,
+    Arch, D3d8, D3d9, DebugChannel, DllOverride, Dxgi, Fingerprint, OpenGl, Scalar, Setting,
+    Source, VersionInfo, check_env_name,
 };
 use toml_edit::DocumentMut;
 
@@ -201,7 +201,7 @@ fn default_resets_a_setting() {
 /// values the key takes.
 #[test]
 fn a_value_its_key_does_not_take_is_an_error() {
-    for key in [Key::Dxgi, Key::Wined3d, Key::D3d9] {
+    for key in [Key::Dxgi, Key::Wined3d, Key::D3d9, Key::D3d8] {
         let error = error_of(&block("a", &[exe_line("a.exe"), text(key, "bogus")]));
         assert_eq!(
             error,
@@ -956,9 +956,11 @@ fn the_launchers_own_rule_takes_the_keys_a_rule_for_every_process_holds() {
         let taken = key.allowed_on_any() && *key != Key::Arguments;
         assert_eq!(keys.contains(key), taken, "{key}");
     }
+    assert!(keys.contains(&Key::D3d8));
     let wined3d = D3d9::Wined3d.to_string();
     let fields = BTreeMap::from([
         (Key::D3d9, Value::One(wined3d)),
+        (Key::D3d8, Value::One(D3d8::Mtld3d.to_string())),
         (Key::MetalHud, Value::One(true.to_string())),
         (Key::DllOverrides, Value::List(vec![String::from("a=n")])),
     ]);
@@ -966,6 +968,7 @@ fn the_launchers_own_rule_takes_the_keys_a_rule_for_every_process_holds() {
         launch_rule(&fields),
         Ok(every()
             .with_d3d9(D3d9::Wined3d)
+            .with_d3d8(D3d8::Mtld3d)
             .with_metal_hud(true)
             .with_dll_override(DllOverride::new("a=n").unwrap()))
     );

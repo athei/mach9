@@ -194,6 +194,7 @@ fn the_builder_sets_what_the_getters_read() -> TestResult {
         .with_arch(Arch::I386)
         .with_dxgi(Dxgi::Wined3d)
         .with_d3d9(Setting::Reset)
+        .with_d3d8(D3d8::Mtld3d)
         .with_wined3d(Wined3d::Vulkan)
         .with_opengl(OpenGl::Cgl)
         .with_dpi_aware(false)
@@ -217,6 +218,7 @@ fn the_builder_sets_what_the_getters_read() -> TestResult {
     assert_eq!(rule.arch(), Some(Arch::I386));
     assert_eq!(rule.dxgi(), Setting::Set(Dxgi::Wined3d));
     assert_eq!(rule.d3d9(), Setting::Reset);
+    assert_eq!(rule.d3d8(), Setting::Set(D3d8::Mtld3d));
     assert_eq!(rule.wined3d(), Setting::Set(Wined3d::Vulkan));
     assert_eq!(rule.opengl(), Setting::Set(OpenGl::Cgl));
     assert_eq!(rule.dpi_aware(), Setting::Set(false));
@@ -278,6 +280,7 @@ fn a_rule_reads_and_writes_each_scalar_by_its_key() {
     let values = [
         (Scalar::Dxgi, ScalarValue::Dxgi(Dxgi::Wined3d)),
         (Scalar::D3d9, ScalarValue::D3d9(D3d9::Mtld3d)),
+        (Scalar::D3d8, ScalarValue::D3d8(D3d8::Mtld3d)),
         (Scalar::Wined3d, ScalarValue::Wined3d(Wined3d::Vulkan)),
         (Scalar::OpenGl, ScalarValue::OpenGl(OpenGl::Cgl)),
         (Scalar::DpiAware, ScalarValue::Bool(false)),

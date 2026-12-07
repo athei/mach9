@@ -381,6 +381,7 @@ impl Rule {
             // The scalar settings returned above.
             Key::Dxgi
             | Key::D3d9
+            | Key::D3d8
             | Key::Wined3d
             | Key::OpenGl
             | Key::DpiAware
@@ -463,6 +464,7 @@ impl Rule {
             Key::Exe | Key::Company | Key::Product | Key::OriginalFilename | Key::Arch => false,
             Key::Dxgi
             | Key::D3d9
+            | Key::D3d8
             | Key::Wined3d
             | Key::OpenGl
             | Key::DpiAware

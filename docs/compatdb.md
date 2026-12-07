@@ -31,10 +31,12 @@
 | `dxgi` | D3D10, D3D10.1, D3D11 | `wined3d` | `lib/wine/dxgi/wined3d/` |
 | `d3d9` | D3D9 | `mtld3d` ([mtld3d](internals.md#mtld3d)) | `lib/wine/d3d9/mtld3d/` |
 | `d3d9` | D3D9 | `wined3d` | `lib/wine/d3d9/wined3d/` |
+| `d3d8` | D3D8, 32-bit only | `mtld3d` ([mtld3d](internals.md#mtld3d)) | `lib/wine/d3d8/mtld3d/` |
+| `d3d8` | D3D8, 32-bit only | `wined3d` | `lib/wine/d3d8/wined3d/` |
 
-- Which tree a process gets is [`Rule::dxgi`][dxgi] and
-  [`Rule::d3d9`][d3d9]. compatdb.so prepends one tree per family to the
-  process's builtin search path, so a process sees one coherent set of
+- Which tree a process gets is [`Rule::dxgi`][dxgi], [`Rule::d3d9`][d3d9]
+  and [`Rule::d3d8`][d3d8]. compatdb.so prepends one tree per family to
+  the process's builtin search path, so a process sees one coherent set of
   modules.
 - The default directories hold only fake-module markers for these DLLs
   ([Direct3D trees](maintenance.md#direct3d-trees)), so a process gets
@@ -48,7 +50,13 @@
   D3D12 from it. Under that rule `d3d12.dll` fails to load with error
   126; the smoke test checks that it does and that `dxgi.dll` still
   loads.
-- D3D8 and DirectDraw stay on wined3d.
+- Only an i386 process gets a `d3d8` tree, after its `d3d9` tree: neither
+  implementation has a 64-bit `d3d8.dll`. Unset, it is wined3d, and no
+  built-in rule sets it.
+- mtld3d's `d3d8.dll` runs on mtld3d's `d3d9.dll`. A process whose `d3d9`
+  is wined3d gets the wined3d `d3d8` tree even under `d3d8=mtld3d`, and
+  its `d3d8` line says why.
+- DirectDraw stays on wined3d.
 
 ### Native ARM64 programs
 
@@ -56,9 +64,10 @@
   the ARM64 half of their ARM64X modules. Whether it can load a Direct3D
   name at all depends on the name's marker
   ([limitations](internals.md#limitations)).
-- `default_dxgi`, `default_d3d9`, `effective_dxgi` and `effective_d3d9` in
-  the crate's [`runtime`][runtime] module decide the tree when no rule
-  names one.
+- `default_dxgi`, `default_d3d9`, `default_d3d8` and their `effective_`
+  counterparts in the crate's [`runtime`][runtime] module decide the tree
+  when no rule names one, and `d3d8_tree` the `d3d8` tree beside the
+  `d3d9` one.
 - A 64-bit process loads the Direct3D trees from `aarch64-windows`, as Wine
   on an arm64 host loads its builtins from there. An i386 process uses
   `i386-windows`.
@@ -153,7 +162,9 @@ with `compatdb:`.
 | `warning: WINE_COMPATDB_FILE not read: <reason>; ...` | The file cannot be used and adds no rules; `WINE_COMPATDB` and the built-in rules still apply |
 | `warning: WINE_COMPATDB line <n>: ...`, `warning: WINE_COMPATDB_FILE line <n>: ...` | A field or line of the rules it ignored, in the variable or the file; a matcher field it cannot read drops the whole line ([parsing][parsing]) |
 | `WINE_PROF_SERVICE = <name>: ...` | Whether the process [checked in](#profiler-check-in), or why it did not; only when the variable is set |
-| `dxgi = <impl> (from <path>), <source>`, `d3d9 = ...` | The trees it prepended; a family no rule chose gets `wined3d` |
+| `dxgi = <impl> (from <path>), <source>`, `d3d9 = ...`, `d3d8 = ...` | The trees it prepended; a family no rule chose gets `wined3d` |
+| `d3d8 = wined3d (from <path>), <source>: mtld3d needs d3d9 = mtld3d, ...` | A rule asked for mtld3d's D3D8, which the process's wined3d D3D9 cannot run |
+| `d3d8 = <impl>, <source>: no tree, ...` | A 64-bit process, which gets no `d3d8` tree |
 | `wined3d = ...` | The wined3d renderer a rule set, or the one a `WINE_D3D_CONFIG` from a rule's `env` or inherited asks for; unset, wined3d's registry settings or its default decide |
 | `metal_hud = <value>, <source>` | The HUD setting; its variables are in the `env` lines |
 | `vulkan_capture = true, <source>: Ctrl+Shift+P records into <folder>` | The capture layer is loaded and the chord armed; its variables are in the `env` lines ([Vulkan capture](internals.md#vulkan-capture)) |
@@ -173,7 +184,8 @@ with `compatdb:`.
 
 To confirm a tree took effect, look at the running process's mapped files,
 for example `lsof -p <pid> | grep -i dxgi.dll`. A path under
-`lib/wine/dxgi/<impl>/` or `lib/wine/d3d9/<impl>/` proves it.
+`lib/wine/dxgi/<impl>/`, `lib/wine/d3d9/<impl>/` or `lib/wine/d3d8/<impl>/`
+proves it.
 
 [spec]: https://mach9.app/compatdb_core/
 [format]: https://mach9.app/compatdb_core/#format
@@ -186,6 +198,7 @@ for example `lsof -p <pid> | grep -i dxgi.dll`. A path under
 [runtime]: https://mach9.app/compatdb_core/runtime/index.html
 [dxgi]: https://mach9.app/compatdb_core/struct.Rule.html#method.dxgi
 [d3d9]: https://mach9.app/compatdb_core/struct.Rule.html#method.d3d9
+[d3d8]: https://mach9.app/compatdb_core/struct.Rule.html#method.d3d8
 [env]: https://mach9.app/compatdb_core/struct.Rule.html#method.env
 [arguments-override]: https://mach9.app/compatdb_core/struct.Rule.html#method.arguments_override
 [fold-profiler]: https://mach9.app/compatdb_core/struct.Resolution.html#method.fold_profiler_env

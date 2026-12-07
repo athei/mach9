@@ -9,10 +9,11 @@
 # test keeps the two equal.
 #
 # `expect` names the implementations the exe's tests must run on, in
-# compatdb's spelling: `dxgi` (the DXGI-family tree), `opengl` (the Mac
-# driver's OpenGL) and `wined3d` (wined3d's renderer; an unset line counts as
-# wined3d's default, gl). The runner reads them from the compatdb: block of
-# the test process and stops before it trusts any result that ran elsewhere.
+# compatdb's spelling: `dxgi` (the DXGI-family tree), `d3d8` (the D3D8 tree,
+# i386 only), `opengl` (the Mac driver's OpenGL) and `wined3d` (wined3d's
+# renderer; an unset line counts as wined3d's default, gl). The runner reads
+# them from the compatdb: block of the test process and stops before it
+# trusts any result that ran elsewhere.
 #
 # Each [[exe.unit]] is one START_TEST(name) entry, the argument that selects
 # the unit on the test's command line; its file is <dir>/<name>.c unless
@@ -88,7 +89,7 @@ whole = true
 name = "d3d8"
 dir = "dlls/d3d8/tests"
 pe_dirs = ["i386-windows"]
-expect = { opengl = "egl", wined3d = "gl" }
+expect = { d3d8 = "wined3d", opengl = "egl", wined3d = "gl" }
 
 [[exe.unit]]
 name = "device"

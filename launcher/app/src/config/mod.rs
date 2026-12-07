@@ -406,8 +406,8 @@ mod tests {
     use std::fs;
 
     use compatdb_core::{
-        D3d9, DEFAULT_VALUE, DllOverride, Dxgi, Exe, Fingerprint, OpenGl, Rule, Setting, Table,
-        VersionInfo, Wined3d,
+        D3d8, D3d9, DEFAULT_VALUE, DllOverride, Dxgi, Exe, Fingerprint, OpenGl, Rule, Setting,
+        Table, VersionInfo, Wined3d,
     };
 
     use super::*;
@@ -523,6 +523,7 @@ mod tests {
                         text(Key::Company, "Acme"),
                         text(Key::Dxgi, Dxgi::Wined3d),
                         text(Key::D3d9, D3d9::Mtld3d),
+                        text(Key::D3d8, D3d8::Mtld3d),
                         text(Key::Wined3d, Wined3d::Vulkan),
                         list(Key::DebugChannels, &["+b"]),
                         list(Key::Arguments, &["--x"]),
@@ -556,6 +557,7 @@ mod tests {
         let tool = config.rules.table.resolve("Tool.exe", &acme, None);
         assert_eq!(tool.dxgi(), Some(Dxgi::Wined3d));
         assert_eq!(tool.d3d9(), Some(D3d9::Mtld3d));
+        assert_eq!(tool.d3d8(), Some(D3d8::Mtld3d));
         assert_eq!(tool.wined3d(), Some(Wined3d::Vulkan));
         let other = config
             .rules
@@ -563,6 +565,7 @@ mod tests {
             .resolve("Other.exe", &VersionInfo::default(), None);
         assert_eq!(other.dxgi(), Some(Dxgi::Dxmt));
         assert_eq!(other.d3d9(), Some(D3d9::Wined3d));
+        assert_eq!(other.d3d8(), None);
         assert_eq!(other.wined3d(), Some(Wined3d::Gl));
         let rule = named(&config, "tool");
         assert_eq!(rule.arguments(), ["--x"]);
@@ -765,7 +768,7 @@ mod tests {
     /// The settings layer checks the value and says what its key takes.
     #[test]
     fn a_value_its_key_does_not_take_is_fatal() {
-        for key in [Key::Dxgi, Key::Wined3d, Key::D3d9] {
+        for key in [Key::Dxgi, Key::Wined3d, Key::D3d9, Key::D3d8] {
             let support = TempSupport::new("bad-value");
             let executable = support.executable();
             let game = support.game(

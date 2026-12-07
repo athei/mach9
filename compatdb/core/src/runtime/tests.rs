@@ -18,6 +18,21 @@ fn without_a_rule_every_arch_gets_wined3d_and_otherwise_what_it_asks_for() {
         for d3d9 in [D3d9::Mtld3d, D3d9::Wined3d] {
             assert_eq!(effective_d3d9(Some(d3d9), arch), d3d9);
         }
+        assert_eq!(default_d3d8(arch), D3d8::Wined3d, "{arch:?}");
+        assert_eq!(effective_d3d8(None, arch), D3d8::Wined3d, "{arch:?}");
+        for d3d8 in [D3d8::Mtld3d, D3d8::Wined3d] {
+            assert_eq!(effective_d3d8(Some(d3d8), arch), d3d8);
+        }
+    }
+}
+
+/// mtld3d's D3D8 runs only beside mtld3d's D3D9; Wine's runs beside either.
+#[test]
+fn mtld3d_for_d3d8_needs_mtld3d_for_d3d9() {
+    assert_eq!(d3d8_tree(D3d8::Mtld3d, D3d9::Mtld3d), D3d8::Mtld3d);
+    assert_eq!(d3d8_tree(D3d8::Mtld3d, D3d9::Wined3d), D3d8::Wined3d);
+    for d3d9 in [D3d9::Mtld3d, D3d9::Wined3d] {
+        assert_eq!(d3d8_tree(D3d8::Wined3d, d3d9), D3d8::Wined3d, "{d3d9:?}");
     }
 }
 

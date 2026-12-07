@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    Argument, D3d9, DebugChannel, DllOverride, Dxgi, ENV_VAR, EnvEntry, FILE_ENV_VAR, OpenGl,
+    Argument, D3d8, D3d9, DebugChannel, DllOverride, Dxgi, ENV_VAR, EnvEntry, FILE_ENV_VAR, OpenGl,
     PROF_SERVICE_VAR, Rule, Scalar, ScalarValue, Setting, Source, Specificity, Table, VersionInfo,
     Wined3d, metal_hud_env, runtime,
 };
@@ -235,6 +235,16 @@ impl Resolution {
     pub fn d3d9(&self) -> Option<D3d9> {
         match self.scalar(Scalar::D3d9).value {
             Some(ScalarValue::D3d9(d3d9)) => Some(d3d9),
+            _ => None,
+        }
+    }
+
+    /// The D3D8 implementation (see [`Rule::d3d8`]), `None` when no rule
+    /// sets it.
+    #[must_use]
+    pub fn d3d8(&self) -> Option<D3d8> {
+        match self.scalar(Scalar::D3d8).value {
+            Some(ScalarValue::D3d8(d3d8)) => Some(d3d8),
             _ => None,
         }
     }

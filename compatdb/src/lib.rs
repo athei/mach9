@@ -10,8 +10,8 @@
 //! compiled in, appends the ones passed in
 //! [`ENV_VAR`](compatdb_core::ENV_VAR), then those of the file
 //! [`FILE_ENV_VAR`](compatdb_core::FILE_ENV_VAR) names, resolves the rules
-//! that match this process and applies them: the D3D9 and DXGI trees, the
-//! wined3d renderer, DLL load-order overrides, the DPI awareness, large
+//! that match this process and applies them: the DXGI, D3D9 and D3D8 trees,
+//! the wined3d renderer, DLL load-order overrides, the DPI awareness, large
 //! address awareness, whether the Mac driver reads raw mouse input from
 //! GameController, the Metal HUD, and command-line/environment rewrites. It
 //! logs a rule's `WINEDEBUG` channels, which Wine has read already. The
@@ -43,11 +43,11 @@ use std::{
 };
 
 use compatdb_core::{
-    APP_PID_VAR, ArgumentsDropped, DllOverrideReset, EnvEntry, EnvStep, Key, Origin, Resolution,
-    Scalar, Table, VersionInfo, Wined3d,
+    APP_PID_VAR, ArgumentsDropped, D3d8, D3d9, DllOverrideReset, EnvEntry, EnvStep, Key, Origin,
+    Resolution, Scalar, Table, VersionInfo, Wined3d,
     runtime::{
-        Arch, STEAM_APP_VAR, append_cmdline_each, basename_of, effective_d3d9, effective_dxgi,
-        env_to_apply, env_value, steam_app, wined3d_renderer_in,
+        Arch, STEAM_APP_VAR, append_cmdline_each, basename_of, d3d8_tree, effective_d3d8,
+        effective_d3d9, effective_dxgi, env_to_apply, env_value, steam_app, wined3d_renderer_in,
     },
 };
 
@@ -102,32 +102,7 @@ extern "C" fn run() {
     log_lines(&lines);
     prof::check_in(service.as_deref(), &process.exe);
 
-    // Every process gets one tree of each family prepended: a rule's choice,
-    // which for most is a built-in `*` rule's, or wined3d, upstream Wine's,
-    // when no rule names one. Every tree serves every arch. Purely additive:
-    // the default dirs hold nothing that could conflict, so nothing is ever
-    // disabled.
-    //
-    // Every key gets a line, with where its value came from or, unset, what
-    // upstream Wine does instead, so the block is the whole configuration of
-    // the process.
-    let pe_dir = process.arch.pe_dir();
-    let dxgi = effective_dxgi(resolution.dxgi(), process.arch);
-    apply::tree(
-        &nt,
-        pe_dir,
-        Scalar::Dxgi.as_str(),
-        dxgi.as_str(),
-        &scalar_source(&resolution, Scalar::Dxgi),
-    );
-    let d3d9 = effective_d3d9(resolution.d3d9(), process.arch);
-    apply::tree(
-        &nt,
-        pe_dir,
-        Scalar::D3d9.as_str(),
-        d3d9.as_str(),
-        &scalar_source(&resolution, Scalar::D3d9),
-    );
+    apply_trees(&nt, process.arch, &resolution);
     // One renderer for every wined3d user in the process, whichever tree or
     // API brought wined3d in. A renderer a rule sets travels as an env
     // entry, applied with the rest below, whose line shows it. Without one,
@@ -202,6 +177,56 @@ extern "C" fn run() {
     apply::unix_env(&env);
 }
 
+/// Prepend the Direct3D trees of a process of `arch`, each with its log line.
+///
+/// Every process gets one tree of each family prepended: a rule's choice,
+/// which for most is a built-in `*` rule's, or wined3d, upstream Wine's,
+/// when no rule names one. The dxgi and d3d9 trees serve every arch; the
+/// d3d8 trees only i386. Purely additive: the default dirs hold nothing that
+/// could conflict, so nothing is ever disabled.
+///
+/// Every key gets a line, with where its value came from or, unset, what
+/// upstream Wine does instead, so the block is the whole configuration of
+/// the process.
+fn apply_trees(nt: &Ntdll, arch: Arch, resolution: &Resolution) {
+    let pe_dir = arch.pe_dir();
+    let dxgi = effective_dxgi(resolution.dxgi(), arch);
+    apply::tree(
+        nt,
+        pe_dir,
+        Scalar::Dxgi.as_str(),
+        dxgi.as_str(),
+        &scalar_source(resolution, Scalar::Dxgi),
+        "",
+    );
+    let d3d9 = effective_d3d9(resolution.d3d9(), arch);
+    apply::tree(
+        nt,
+        pe_dir,
+        Scalar::D3d9.as_str(),
+        d3d9.as_str(),
+        &scalar_source(resolution, Scalar::D3d9),
+        "",
+    );
+    // Prepended after the d3d9 tree, so it comes first; it holds only
+    // d3d8.dll, and mtld3d's imports the d3d9 tree's d3d9.dll.
+    let d3d8 = effective_d3d8(resolution.d3d8(), arch);
+    let source = scalar_source(resolution, Scalar::D3d8);
+    if arch == Arch::I386 {
+        let tree = d3d8_tree(d3d8, d3d9);
+        apply::tree(
+            nt,
+            pe_dir,
+            Scalar::D3d8.as_str(),
+            tree.as_str(),
+            &source,
+            &d3d8_note(d3d8, tree, d3d9),
+        );
+    } else {
+        log::line(&d3d8_no_tree_line(d3d8, &source));
+    }
+}
+
 /// Hand the settings ntdll stores for Wine to read later to their hooks, each
 /// with its log line: the DPI awareness, large address awareness, the
 /// `GameController` mouse setting, whether no-execute stays on and which
@@ -271,6 +296,33 @@ fn scalar_source(resolution: &Resolution, scalar: Scalar) -> String {
 /// rule set or the last rule for it reset.
 fn scalar_unset_line(resolution: &Resolution, scalar: Scalar) -> String {
     format!("  {scalar} = {}", scalar_source(resolution, scalar))
+}
+
+/// What follows the source on the `d3d8` line of an i386 process that asks
+/// for `asked` and gets the tree `tree` beside the D3D9 tree `d3d9`: nothing
+/// when it gets what it asks for, and otherwise why not (see
+/// [`d3d8_tree`]).
+fn d3d8_note(asked: D3d8, tree: D3d8, d3d9: D3d9) -> String {
+    if asked == tree {
+        String::new()
+    } else {
+        format!(
+            ": {asked} needs {} = {}, the process has {} = {d3d9}",
+            Scalar::D3d9,
+            D3d9::Mtld3d,
+            Scalar::D3d9
+        )
+    }
+}
+
+/// The log line of the D3D8 setting of a 64-bit process, `d3d8` from
+/// `source`, which gets no tree: neither implementation has a 64-bit
+/// `d3d8.dll`.
+fn d3d8_no_tree_line(d3d8: D3d8, source: &str) -> String {
+    format!(
+        "  {} = {d3d8}, {source}: no tree, neither implementation has a 64-bit d3d8.dll",
+        Scalar::D3d8
+    )
 }
 
 /// The log line of the setting `key` that no rule set.

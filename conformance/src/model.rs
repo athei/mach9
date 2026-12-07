@@ -5,7 +5,7 @@
 
 use std::{collections::BTreeSet, str::FromStr};
 
-use compatdb_core::{Dxgi, OpenGl, Wined3d};
+use compatdb_core::{D3d8, Dxgi, OpenGl, Wined3d};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value};
 
 /// The `wine-tests.toml` next to `Cargo.toml`.
@@ -37,6 +37,8 @@ pub struct Exe {
 pub struct Expect {
     /// The DXGI-family tree.
     pub dxgi: Option<Dxgi>,
+    /// The D3D8 tree, which only an i386 process has.
+    pub d3d8: Option<D3d8>,
     /// The OpenGL the Mac driver gives the process.
     pub opengl: Option<OpenGl>,
     /// The renderer of wined3d. A process whose `wined3d` line says
@@ -186,6 +188,7 @@ fn parse_exe(table: &Table) -> Result<Exe, String> {
         Some(item) => parse_expect(item, &context)?,
         None => Expect {
             dxgi: None,
+            d3d8: None,
             opengl: None,
             wined3d: None,
         },
@@ -231,20 +234,21 @@ fn parse_exe(table: &Table) -> Result<Exe, String> {
     })
 }
 
-/// The `expect` table of an exe: `dxgi`, `opengl` and `wined3d`, each a
-/// value in compatdb's spelling.
+/// The `expect` table of an exe: `dxgi`, `d3d8`, `opengl` and `wined3d`,
+/// each a value in compatdb's spelling.
 fn parse_expect(item: &Item, context: &str) -> Result<Expect, String> {
     let table = item
         .as_table_like()
         .ok_or_else(|| format!("{context}: `expect` must be a table"))?;
     if let Some((key, _)) = table
         .iter()
-        .find(|(key, _)| !["dxgi", "opengl", "wined3d"].contains(key))
+        .find(|(key, _)| !["dxgi", "d3d8", "opengl", "wined3d"].contains(key))
     {
         return Err(format!("{context}: unknown key `expect.{key}`"));
     }
     Ok(Expect {
         dxgi: expect_value(table, "dxgi", context)?,
+        d3d8: expect_value(table, "d3d8", context)?,
         opengl: expect_value(table, "opengl", context)?,
         wined3d: expect_value(table, "wined3d", context)?,
     })

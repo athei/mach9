@@ -18,7 +18,8 @@ script's header says what it builds and stages.
   and turn on FEX's reduced x87 precision
   ([`builtin::fex_reduced_x87_precision`](https://mach9.app/compatdb_core/builtin/fn.fex_reduced_x87_precision.html)).
 - Direct3D comes from [DXMT](#dxmt), [vkd3d-proton](#vkd3d-proton) and
-  [mtld3d](#mtld3d), in the trees `DXGI_IMPLS` and `D3D9_IMPLS` name.
+  [mtld3d](#mtld3d), in the trees `DXGI_IMPLS`, `D3D9_IMPLS` and
+  `D3D8_IMPLS` name.
   Their 64-bit DLLs are ARM64X: an x64 game loads the ARM64EC half, so
   they run natively and only the game's own code goes through FEX, and a
   native ARM64 program loads the ARM64 half.
@@ -714,6 +715,10 @@ tarball. It refuses one whose 64-bit DLLs are not ARM64X, since
 compatdb.so gives native ARM64 programs the mtld3d tree too
 ([native ARM64 programs](compatdb.md#native-arm64-programs)).
 
+- The tarball's i386 `d3d8.dll`, mtld3d's D3D8 on its own `d3d9.dll`, goes
+  into the `d3d8/mtld3d` tree, which a process gets only from a rule
+  ([Direct3D backends](compatdb.md#direct3d-backends)).
+
 ## Vulkan
 
 Wine's Vulkan (`vulkan-1.dll`, `winevulkan`) runs on KosmicKrisp, Mesa's
@@ -748,7 +753,7 @@ can, per game.
   flags
   ([`kosmickrisp.rst`](https://gitlab.freedesktop.org/mesa/mesa/-/blob/main/docs/drivers/kosmickrisp.rst));
   the bundle sets none.
-- wined3d (the `wined3d` trees, D3D8 and DirectDraw) keeps its OpenGL
+- wined3d (the `wined3d` trees and DirectDraw) keeps its OpenGL
   renderer, which reaches Direct3D 11 on Zink ([OpenGL](#opengl)) and a
   lower feature level on Apple's OpenGL. Its Vulkan renderer is not the
   default because it still crashes in many of Wine's conformance tests and

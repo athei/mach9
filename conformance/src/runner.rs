@@ -421,6 +421,12 @@ pub fn check_expect(expect: &Expect, output: &str, exe_file: &str) -> Result<(),
             return Err(mismatch("dxgi", got.as_str(), want.as_str()));
         }
     }
+    if let Some(want) = expect.d3d8 {
+        let got = processes.d3d8(exe_file).map_err(|e| unknown("d3d8", e))?;
+        if got != want {
+            return Err(mismatch("d3d8", got.as_str(), want.as_str()));
+        }
+    }
     if let Some(want) = expect.opengl {
         let got = processes
             .opengl(exe_file)

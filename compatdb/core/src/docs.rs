@@ -86,6 +86,7 @@ impl Key {
             Self::Arch => variant!(Arch),
             Self::Dxgi => variant!(Dxgi),
             Self::D3d9 => variant!(D3d9),
+            Self::D3d8 => variant!(D3d8),
             Self::Wined3d => variant!(Wined3d),
             Self::OpenGl => variant!(OpenGl),
             Self::DpiAware => variant!(DpiAware),

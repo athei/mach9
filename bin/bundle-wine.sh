@@ -159,10 +159,16 @@ in_list() {
     return 1
 }
 
-# family_impls <family>: print the trees of <family> (dxgi or d3d9), in the
-# order a default-dir marker prefers them (DXGI_IMPLS or D3D9_IMPLS).
+# family_impls <family>: print the trees of <family> (dxgi, d3d9 or d3d8), in
+# the order a default-dir marker prefers them (DXGI_IMPLS, D3D9_IMPLS or
+# D3D8_IMPLS).
 family_impls() {
-    if [ "$1" = dxgi ]; then echo "$DXGI_IMPLS"; else echo "$D3D9_IMPLS"; fi
+    case "$1" in
+        dxgi) echo "$DXGI_IMPLS" ;;
+        d3d9) echo "$D3D9_IMPLS" ;;
+        d3d8) echo "$D3D8_IMPLS" ;;
+        *) echo "Error: no Direct3D family $1" >&2; exit 1 ;;
+    esac
 }
 
 # family_dlls <family> <arch-dir>: print the name, without .dll, of every DLL
@@ -187,7 +193,7 @@ family_dlls() {
 # only. Exits, through pe_is_arm64x, on a DLL llvm-readobj cannot read.
 check_trees_arm64x() {
     local family impl f bad=0
-    for family in dxgi d3d9; do
+    for family in dxgi d3d9 d3d8; do
         for impl in $(family_impls "$family"); do
             for f in "$WINE_DIR/lib/wine/$family/$impl/$PE64_DIR"/*.dll; do
                 [ -f "$f" ] || continue
@@ -1390,6 +1396,7 @@ smoke_test() {
     check_streamout_runs "${wine_env[@]}"
     check_dxmt_runs "${wine_env[@]}"
     check_wined3d_device "${wine_env[@]}"
+    check_d3d8_mtld3d "${wine_env[@]}"
     check_wined3d_cs_runs "${wine_env[@]}"
     check_wmadec_runs "${wine_env[@]}"
     check_fex_runs "${wine_env[@]}"
@@ -1514,12 +1521,13 @@ check_child_env_runs() {
 # check_wined3d_device <env-command>...: build smoke/wined3d.c for x86_64 and
 # i686 and run it twice in the booted throwaway prefix, with the winediag
 # channel on, on which wined3d reports a renderer it was told to use. The
-# i686 program creates a Direct3D 8 device, which always goes through
-# wined3d. Wine builds no 64-bit d3d8.dll ("configure: Disable d3d8.dll on
-# 64-bit targets."), so the x86_64 program is built with SMOKE_D3D9 and
-# creates a Direct3D 9 device instead, with a WINE_COMPATDB rule giving it
-# the wined3d d3d9 tree in both runs, which compatdb.so must report in each,
-# or the run would not go through wined3d. In the first run, where only that
+# i686 program creates a Direct3D 8 device on the wined3d d3d8 tree, which
+# compatdb gives an i386 process when no rule sets d3d8. Wine builds no
+# 64-bit d3d8.dll ("configure: Disable d3d8.dll on 64-bit targets."), so the
+# x86_64 program is built with SMOKE_D3D9 and creates a Direct3D 9 device
+# instead, with a WINE_COMPATDB rule giving it the wined3d d3d9 tree in both
+# runs. compatdb.so must report the program's wined3d tree in each run, or
+# the run would not go through wined3d. In the first run, where only that
 # rule is added to the built-in ones, each program must create a device and
 # wined3d must not report the Vulkan renderer: wined3d on Vulkan is opt-in,
 # and <env-command> drops the caller's WINE_D3D_CONFIG. In the second the
@@ -1540,18 +1548,17 @@ check_wined3d_device() {
     for arch in x86_64 i686; do
         exe="$TMP_DIR/wined3d-$arch.exe"
         rule="exe=$(basename "$exe")$GL_SETTING"
-        # The compatdb line each run must show for the tree the program's
-        # rule asks for; none for d3d8, which no tree decides.
+        # The compatdb line each run must show for the program's wined3d
+        # tree.
         if [ "$arch" = x86_64 ]; then
             api=d3d9
             flags=(-DSMOKE_D3D9)
             rule+=";d3d9=wined3d"
-            tree="compatdb: .*d3d9 = wined3d (from"
         else
             api=d3d8
             flags=()
-            tree=""
         fi
+        tree="compatdb: .*$api = wined3d (from"
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 "${flags[@]}" -o "$exe" "$REPO_DIR/smoke/wined3d.c"
         time_mark "smoke: wined3d.exe $arch ($api)"
         if [ "$ZINK_GL" -eq 0 ] && [ "$ACCEL_GL" -eq 0 ]; then
@@ -1571,9 +1578,9 @@ check_wined3d_device() {
                 smoke_stop
                 exit 1
             fi
-            if [ -n "$tree" ] && ! grep -q "$tree" "$log"; then
-                echo "Error: compatdb.so did not give wined3d.exe for $arch the wined3d d3d9 tree"
-                echo "its rule asks for (no '$tree' line), so the run proves nothing about wined3d"
+            if ! grep -q "$tree" "$log"; then
+                echo "Error: compatdb.so did not give wined3d.exe for $arch the wined3d $api tree"
+                echo "(no '$tree' line), so the run proves nothing about wined3d"
                 cat "$log"
                 smoke_stop
                 exit 1
@@ -1590,7 +1597,7 @@ check_wined3d_device() {
         smoke_check "wined3d.exe for $arch ($api) with wined3d on Vulkan" 120 "$log"
         check_rules_read "wined3d.exe for $arch ($api) with wined3d on Vulkan" "$log"
         for want in "wine-build smoke test: $arch $api device on " \
-                    "err:winediag:.*Using the Vulkan renderer\." ${tree:+"$tree"}; do
+                    "err:winediag:.*Using the Vulkan renderer\." "$tree"; do
             if ! grep -q "$want" "$log"; then
                 echo "Error: wined3d.exe for $arch ($api) with wined3d on Vulkan did not print '$want'"
                 cat "$log"
@@ -1608,8 +1615,8 @@ check_wined3d_device() {
 # OpenGL renderer, with wined3d's errors and the OpenGL driver's errors and
 # warnings in the log, and exit unless it failed as wined3d_no_gl describes,
 # had FreeType, did not report the Vulkan renderer or a failure to load
-# OpenGL (an error of macdrv_OpenGLInit), and, when <tree> is not empty, got
-# the compatdb line <tree> for its wined3d tree. That still shows that the
+# OpenGL (an error of macdrv_OpenGLInit), and got the compatdb line <tree>
+# for its wined3d tree. That still shows that the
 # program's <api> DLL, wined3d, winemac.drv and Apple's OpenGL all load; only
 # the accelerated renderer is missing. A failure prints the log without the
 # driver's warnings about each GL function it did not find, which run to
@@ -1633,9 +1640,9 @@ check_wined3d_no_gl() {
     elif ! wined3d_no_gl "$arch" "$api" "$RUN_STATUS" "$log"; then
         echo "Error: wined3d.exe for $arch ($api) failed (status $RUN_STATUS), but not with wined3d"
         echo "finding no adapter after winemac.drv found no accelerated OpenGL renderer"
-    elif [ -n "$tree" ] && ! grep "$tree" "$log" >/dev/null; then
-        echo "Error: compatdb.so did not give wined3d.exe for $arch the wined3d d3d9 tree"
-        echo "its rule asks for (no '$tree' line), so the run proves nothing about wined3d"
+    elif ! grep "$tree" "$log" >/dev/null; then
+        echo "Error: compatdb.so did not give wined3d.exe for $arch the wined3d $api tree"
+        echo "(no '$tree' line), so the run proves nothing about wined3d"
     else
         check_freetype "wined3d.exe for $arch ($api)" "$log"
         check_rules_read "wined3d.exe for $arch ($api)" "$log"
@@ -1668,6 +1675,39 @@ wined3d_no_gl() {
                 "err:d3d:wined3d_adapter_gl_init Failed to get a GL context"; do
         grep "$want" "$log" >/dev/null || return 1
     done
+}
+
+# check_d3d8_mtld3d <env-command>...: run the i686 wined3d.exe that
+# check_wined3d_device built, a Direct3D 8 program, in the booted throwaway
+# prefix with a WINE_COMPATDB rule that sets d3d8=mtld3d, and exit unless
+# compatdb.so gives it the mtld3d d3d8 tree and the mtld3d d3d9 tree the
+# built-in rules give, and the program loads mtld3d.dll and creates its
+# device. A +loaddll line names a builtin by its placeholder in syswow64, not
+# by the tree it came from; mtld3d.dll tells the trees apart, since only
+# mtld3d's d3d8.dll imports it and Wine's imports wined3d.dll alone.
+# wined3d's renderer checks do not apply. The limit is check_wined3d_device's.
+check_d3d8_mtld3d() {
+    local exe="$TMP_DIR/wined3d-i686.exe" log="$TMP_DIR/d3d8-mtld3d.log" want
+    in_list mtld3d "$D3D8_IMPLS" || return 0
+    time_mark "smoke: wined3d.exe i686 (d3d8) on mtld3d"
+    echo "  Running wined3d.exe for i686 (d3d8) with d3d8=mtld3d..."
+    run_limited 120 "$log" "$@" WINEDEBUG=-all,+loaddll \
+        WINE_COMPATDB="exe=$(basename "$exe");d3d8=mtld3d" "$WINE_DIR/bin/wine" "$exe"
+    smoke_check "wined3d.exe for i686 (d3d8) with d3d8=mtld3d" 120 "$log"
+    check_rules_read "wined3d.exe for i686 (d3d8) with d3d8=mtld3d" "$log"
+    for want in "compatdb: .*d3d8 = mtld3d (from .*), WINE_COMPATDB line 1\$" \
+                "compatdb: .*d3d9 = mtld3d (from" \
+                "trace:loaddll:.* Loaded L\".*d3d8\\.dll\" at .*: builtin" \
+                "trace:loaddll:.* Loaded L\".*mtld3d\\.dll\" at .*: builtin" \
+                "wine-build smoke test: i686 d3d8 device on "; do
+        if ! grep -q "$want" "$log"; then
+            echo "Error: wined3d.exe for i686 (d3d8) with d3d8=mtld3d did not print '$want'"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+    done
+    grep "wine-build smoke test: i686 " "$log" | sed 's/^/    /'
 }
 
 # check_wined3d_cs_runs <env-command>...: build smoke/wined3dcs.c for x86_64
@@ -3784,8 +3824,8 @@ check_tree_loads() {
     [ "$arch" = i686 ] || dir="$PE64_DIR"
     exe="$TMP_DIR/trees-$arch.exe"
     "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/hello.c"
-    for family in dxgi d3d9; do
-        if [ "$family" = dxgi ]; then other=d3d9.dll; else other=dxgi.dll; fi
+    for family in dxgi d3d9 d3d8; do
+        if [ "$family" = d3d9 ]; then other=dxgi.dll; else other=d3d9.dll; fi
         for impl in $(family_impls "$family"); do
             [ -d "$WINE_DIR/lib/wine/$family/$impl/$dir" ] || continue
             names=()
@@ -5352,15 +5392,16 @@ echo "    share/licenses: $GFXR_LICENSES"
 # ── Step 4: Direct3D backends ───────────────────────────────────────────
 # Direct3D comes from third-party implementations that talk to Metal
 # directly, plus Wine's own wined3d as the fallback for each: DXMT for D3D10
-# and D3D11, and mtld3d for D3D9. D3D12 is vkd3d-proton on Vulkan, in the
-# dxmt tree only, with no wined3d fallback. The trees are DXGI_IMPLS and
-# D3D9_IMPLS in profile.sh. Every one lives in its own tree under
-# lib/wine/dxgi/<impl> or lib/wine/d3d9/<impl>, with <pe64>-windows,
-# i386-windows and, where it has a unix half, <unix> subdirectories; the
-# default dirs hold only fake-module markers, and compatdb.so (Step 4b)
-# picks one tree per family per process.
-# D3D8 and DDraw stay on wined3d only. Nothing below rewrites install names,
-# re-signs, or walks the otool closure.
+# and D3D11, and mtld3d for D3D9 and, opt-in, D3D8. D3D12 is vkd3d-proton on
+# Vulkan, in the dxmt tree only, with no wined3d fallback. The trees are
+# DXGI_IMPLS, D3D9_IMPLS and D3D8_IMPLS in profile.sh. Every one lives in its
+# own tree under lib/wine/dxgi/<impl>, lib/wine/d3d9/<impl> or
+# lib/wine/d3d8/<impl>, with <pe64>-windows, i386-windows and, where it has a
+# unix half, <unix> subdirectories; a d3d8 tree has i386-windows only. The
+# default dirs hold only fake-module markers, and compatdb.so (Step 4b) picks
+# one tree per family per process.
+# DDraw stays on wined3d only. Nothing below rewrites install names, re-signs,
+# or walks the otool closure.
 time_mark "Step 4: Direct3D backends"
 echo "==> Step 4: Direct3D backends"
 
@@ -5379,6 +5420,7 @@ d3d64="$WINE_DIR/lib/wine/$PE64_DIR"
 d3d32="$WINE_DIR/lib/wine/i386-windows"
 tree="$WINE_DIR/lib/wine/dxgi"
 d3d9tree="$WINE_DIR/lib/wine/d3d9"
+d3d8tree="$WINE_DIR/lib/wine/d3d8"
 
 # wined3d (both arches): Wine's own dxgi/d3d10/d3d10core/d3d11/d3d10_1 from the
 # build tree. No d3d12 (Step 3b); wined3d.dll itself stays in the default dir
@@ -5459,15 +5501,16 @@ if in_list mtld3d "$D3D9_IMPLS"; then
     # native ARM64 program their ARM64 half, and compatdb.so gives both
     # mtld3d. They have to be ARM64X for that, which check_trees_arm64x
     # checks with every other tree before the markers are stamped. Its
-    # i386-windows also has a d3d8.dll, a Direct3D 8 frontend over its
-    # d3d9.dll, which is not installed: D3D8 stays on wined3d until the d3d8
-    # family gets its trees (mach9 #299). The tarball's native/ holds
-    # unmarked d3d9.dll and d3d8.dll builds for a native override and is not
-    # used: the trees load as builtins. Its
-    # prefix-markers/ holds the syswow64 and system32-arm64 placeholders for
-    # installs into an existing prefix and is not used either: the prefixes
-    # this bundle creates get their markers from wine.inf's wildcard over the
-    # default dirs (stamped below).
+    # i386-windows also has a d3d8.dll, a Direct3D 8 frontend that imports
+    # d3d9.dll and mtld3d.dll, which goes into the d3d8/mtld3d tree. It has
+    # no 64-bit d3d8.dll. compatdb.so gives a process that tree only when
+    # its d3d9 tree is mtld3d too, so the frontend's imports resolve to
+    # mtld3d's. The tarball's native/ holds unmarked d3d9.dll and d3d8.dll
+    # builds for a native override and is not used: the trees load as
+    # builtins. Its prefix-markers/ holds the syswow64 and system32-arm64
+    # placeholders for installs into an existing prefix and is not used
+    # either: the prefixes this bundle creates get their markers from
+    # wine.inf's wildcard over the default dirs (stamped below).
     echo "  Installing mtld3d..."
     mkdir -p "$TMP_DIR/mtld3d"
     tar xf "$MTLD3D_TAR" -C "$TMP_DIR/mtld3d"
@@ -5489,6 +5532,14 @@ if in_list mtld3d "$D3D9_IMPLS"; then
     done
     mkdir -p "$d3d9tree/mtld3d/$UNIX_DIR"
     cp "$MTLD3D_SRC/$UNIX_DIR/mtld3d.so" "$d3d9tree/mtld3d/$UNIX_DIR/"
+    if in_list mtld3d "$D3D8_IMPLS"; then
+        if [ ! -f "$MTLD3D_SRC/i386-windows/d3d8.dll" ]; then
+            echo "Error: $(basename "$MTLD3D_TAR") has no i386-windows/d3d8.dll"
+            exit 1
+        fi
+        mkdir -p "$d3d8tree/mtld3d/i386-windows"
+        cp "$MTLD3D_SRC/i386-windows/d3d8.dll" "$d3d8tree/mtld3d/i386-windows/"
+    fi
 fi
 if in_list wined3d "$D3D9_IMPLS"; then
     for arch in i386-windows "$PE64_DIR"; do
@@ -5502,6 +5553,19 @@ if in_list wined3d "$D3D9_IMPLS"; then
     done
 fi
 
+# D3D8, i386 only: Wine's d3d8.dll needs only wined3d.dll, which stays in the
+# default dir. Wine builds no 64-bit d3d8.dll here, so there is no 64-bit
+# tree and no 64-bit marker.
+if in_list wined3d "$D3D8_IMPLS"; then
+    mkdir -p "$d3d8tree/wined3d/i386-windows"
+    src="$BUILD_DIR/dlls/d3d8/i386-windows/d3d8.dll"
+    if [ ! -f "$src" ]; then
+        echo "Error: $src not found (run build-wine.sh first)"
+        exit 1
+    fi
+    cp "$src" "$d3d8tree/wined3d/i386-windows/"
+fi
+
 # ── Direct3D: fake-module markers in the default dirs ───────────────────
 # The default <arch>-windows dirs ship NO real Direct3D. compatdb.so always
 # loads and prepends exactly one tree per family per process (the arch
@@ -5512,11 +5576,11 @@ fi
 # wildcard stamps a system32/syswow64 placeholder for each, which is what
 # lets the prepended tree supply the real DLL (a builtin will not load
 # without its placeholder). Each marker is made with `--dll` naming the real
-# DLL of the first tree in the order of DXGI_IMPLS or D3D9_IMPLS that has it,
-# but winebuild does not copy that DLL's exports into a fake module: the
-# marker has no export table, and none is needed, since the loader only
-# checks that the placeholder is there and which machine it says before it
-# loads the real DLL. In i386-windows every marker is i386. In the 64-bit
+# DLL of the first tree in the order of DXGI_IMPLS, D3D9_IMPLS or D3D8_IMPLS
+# that has it, but winebuild does not copy that DLL's exports into a fake
+# module: the marker has no export table, and none is needed, since the
+# loader only checks that the placeholder is there and which machine it says
+# before it loads the real DLL. In i386-windows every marker is i386. In the 64-bit
 # dir the placeholder's machine decides which module the loader accepts, and
 # one placeholder serves every process and every tree of the family:
 #  - An x64 process, which runs as ARM64EC, accepts an AMD64 placeholder, and
@@ -5543,7 +5607,7 @@ mark() { # <out-dir> <arch-dir> <real-dll> <name>
         "$WINEBUILD" --fake-module -o "$1/$4.dll" -b aarch64-windows -marm64x --dll "$3"
     fi
 }
-for family in dxgi d3d9; do
+for family in dxgi d3d9 d3d8; do
     impls=$(family_impls "$family")
     for arch in i386-windows "$PE64_DIR"; do
         if [ "$arch" = i386-windows ]; then default="$d3d32"; else default="$d3d64"; fi
@@ -5560,7 +5624,8 @@ done
 # ── Step 4b: Compat database ────────────────────────────────────────────
 # compatdb.so is what turns the trees above into a working Direct3D: ntdll
 # dlopens <ntdll_dir>/compatdb.so in every process and the library prepends
-# one dxgi/ and one d3d9/ tree, chosen per process from its built-in rules
+# one dxgi/ and one d3d9/ tree, and in an i386 process one d3d8/ tree, chosen
+# per process from its built-in rules
 # plus whatever WINE_COMPATDB and the file WINE_COMPATDB_FILE names carry.
 # Built here from the compatdb/ crate for RUST_TARGET.
 time_mark "Step 4b: Compat database"
@@ -5713,6 +5778,9 @@ if in_list mtld3d "$D3D9_IMPLS"; then
         mkdir -p "$TMP_DIR/installed/$arch"
         cp -p "$d3d9tree/mtld3d/$arch/d3d9.dll" "$d3d9tree/mtld3d/$arch/mtld3d.dll" "$TMP_DIR/installed/$arch/"
     done
+    if in_list mtld3d "$D3D8_IMPLS"; then
+        cp -p "$d3d8tree/mtld3d/i386-windows/d3d8.dll" "$TMP_DIR/installed/i386-windows/"
+    fi
 fi
 if [ "$KEEP_SYMBOLS" -eq 1 ]; then
     echo "    --keep-symbols: the PE files keep their DWARF and COFF symbols"
@@ -5852,6 +5920,12 @@ if in_list wined3d "$D3D9_IMPLS"; then
     WANT+=("lib/wine/d3d9/wined3d/i386-windows/d3d9.dll"
            "lib/wine/d3d9/wined3d/$PE64_DIR/d3d9.dll")
 fi
+if in_list mtld3d "$D3D8_IMPLS"; then
+    WANT+=("lib/wine/d3d8/mtld3d/i386-windows/d3d8.dll")
+fi
+if in_list wined3d "$D3D8_IMPLS"; then
+    WANT+=("lib/wine/d3d8/wined3d/i386-windows/d3d8.dll")
+fi
 if [ "$RUNTIME_ONLY" -eq 0 ]; then
     WANT+=("lib/wine/x86_64-windows/libwinecrt0.a" "lib/wine/x86_64-windows/libntdll.a")
     for pe in $WINE_TEST_PE_DIRS; do
@@ -5876,12 +5950,11 @@ for name in "Segoe MDL2 Assets" "Segoe Fluent Icons"; do
         MISSING=1
     fi
 done
-# A d3d9.dll named like mtld3d's could still be Wine's or the tarball's
-# unmarked one in native/, and an mtld3d.dll its placeholder in
+# A d3d9.dll or d3d8.dll named like mtld3d's could still be Wine's or the
+# tarball's unmarked one in native/, and an mtld3d.dll its placeholder in
 # prefix-markers/; only a byte comparison proves the right copy landed in
-# the tree. Step 4e kept a copy of both as they were installed, before
-# stripping. The release's d3d8.dll is not compared: Step 4 does not install
-# it (mach9 #299).
+# the tree. Step 4e kept a copy of each as it was installed, before
+# stripping.
 if in_list mtld3d "$D3D9_IMPLS"; then
     for arch in i386-windows "$PE64_DIR"; do
         for dll in d3d9 mtld3d; do
@@ -5891,6 +5964,11 @@ if in_list mtld3d "$D3D9_IMPLS"; then
             fi
         done
     done
+    if in_list mtld3d "$D3D8_IMPLS" \
+        && ! cmp -s "$MTLD3D_SRC/i386-windows/d3d8.dll" "$TMP_DIR/installed/i386-windows/d3d8.dll"; then
+        echo "  ERROR: d3d8/mtld3d/i386-windows/d3d8.dll is not the release's i386-windows/d3d8.dll"
+        MISSING=1
+    fi
 fi
 # The emulator Wine loads by default has to be FEX, not the stub it replaced.
 for pair in libwow64fex:xtajit libarm64ecfex:xtajit64; do
@@ -5919,7 +5997,7 @@ if [ $MISSING -ne 0 ]; then
     echo "Error: copied-in components are not installed correctly"
     exit 1
 fi
-echo "  Direct3D trees (dxgi: $DXGI_IMPLS; d3d9: $D3D9_IMPLS) and the other copied-in components in place."
+echo "  Direct3D trees (dxgi: $DXGI_IMPLS; d3d9: $D3D9_IMPLS; d3d8: $D3D8_IMPLS) and the other copied-in components in place."
 
 # Every name a Direct3D tree supplies has a marker in the default dir, with
 # the machine Step 4 gives it: i386 in i386-windows, and a hybrid one (ARM64
@@ -5928,7 +6006,7 @@ echo "  Direct3D trees (dxgi: $DXGI_IMPLS; d3d9: $D3D9_IMPLS) and the other copi
 # name, fails the step.
 time_mark "Step 5: marker machines"
 BADMARK=0
-for family in dxgi d3d9; do
+for family in dxgi d3d9 d3d8; do
     for arch in i386-windows "$PE64_DIR"; do
         for dll in $(family_dlls "$family" "$arch"); do
             f="$WINE_DIR/lib/wine/$arch/$dll.dll"

@@ -27,7 +27,7 @@ pub use self::{
     },
     version::version_info,
 };
-use crate::{D3d9, Dxgi, OpenGl, Wined3d};
+use crate::{D3d8, D3d9, Dxgi, OpenGl, Wined3d};
 
 /// The DXGI-family implementation a process loads when no rule names one.
 ///
@@ -70,6 +70,42 @@ pub const fn effective_d3d9(requested: Option<D3d9>, arch: Arch) -> D3d9 {
     match requested {
         Some(want) => want,
         None => default_d3d9(arch),
+    }
+}
+
+/// The D3D8 implementation a process loads when no rule names one.
+///
+/// That is wined3d, as in upstream Wine, for every arch. Only an i386
+/// process gets a D3D8 tree: neither implementation has a 64-bit
+/// `d3d8.dll`.
+#[must_use]
+pub const fn default_d3d8(_arch: Arch) -> D3d8 {
+    D3d8::Wined3d
+}
+
+/// The D3D8 implementation a process asks for: the requested one, or
+/// [`default_d3d8`] for the arch when nothing was requested.
+/// [`d3d8_tree`] says which tree it gets.
+#[must_use]
+pub const fn effective_d3d8(requested: Option<D3d8>, arch: Arch) -> D3d8 {
+    match requested {
+        Some(want) => want,
+        None => default_d3d8(arch),
+    }
+}
+
+/// The D3D8 tree of a process that asks for `d3d8` and loads the D3D9 tree
+/// `d3d9`.
+///
+/// mtld3d's `d3d8.dll` imports `d3d9.dll` and `mtld3d.dll` and runs on
+/// mtld3d's D3D9, so it works only beside [`D3d9::Mtld3d`]; beside
+/// [`D3d9::Wined3d`] the process gets Wine's `d3d8.dll`, which works with
+/// either. `compatdb.so` logs why when the two differ.
+#[must_use]
+pub const fn d3d8_tree(d3d8: D3d8, d3d9: D3d9) -> D3d8 {
+    match (d3d8, d3d9) {
+        (D3d8::Mtld3d, D3d9::Wined3d) => D3d8::Wined3d,
+        (d3d8, _) => d3d8,
     }
 }
 

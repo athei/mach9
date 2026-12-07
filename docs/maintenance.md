@@ -29,10 +29,11 @@ variable; the loader app is the only entry point
 
 ## Direct3D trees
 
-Each tree under `lib/wine/dxgi/` and `lib/wine/d3d9/` holds one
-implementation; `DXGI_IMPLS` and `D3D9_IMPLS` in
+Each tree under `lib/wine/dxgi/`, `lib/wine/d3d9/` and `lib/wine/d3d8/`
+holds one implementation; `DXGI_IMPLS`, `D3D9_IMPLS` and `D3D8_IMPLS` in
 [`profile.sh`](../bin/lib/profile.sh) list them, and Step 4 of
-[`bundle-wine.sh`](../bin/bundle-wine.sh) fills them.
+[`bundle-wine.sh`](../bin/bundle-wine.sh) fills them. The `d3d8` trees
+have only `i386-windows`.
 
 - Every module a family's trees supply is replaced in the default
   `<arch>-windows/` directory by a fake-module marker, which wineboot

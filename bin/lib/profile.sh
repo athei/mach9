@@ -308,9 +308,12 @@ UNIX_DIR=aarch64-unix
 PE64_DIR=aarch64-windows
 RUST_TARGET=aarch64-apple-darwin
 # The Direct3D trees, in the order a default-dir marker prefers them. Each
-# name is a tree under lib/wine/dxgi or lib/wine/d3d9.
+# name is a tree under lib/wine/dxgi, lib/wine/d3d9 or lib/wine/d3d8. The
+# d3d8 trees hold only i386-windows: neither implementation has a 64-bit
+# d3d8.dll.
 DXGI_IMPLS="dxmt wined3d"
 D3D9_IMPLS="mtld3d wined3d"
+D3D8_IMPLS="mtld3d wined3d"
 # The link-library tree for the x86_64 PE archives and the tests of
 # WINE_TESTS, and the Wine SDK build-wine.sh stages from it and the main
 # build.

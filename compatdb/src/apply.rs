@@ -21,16 +21,18 @@ use compatdb_core::{
 use crate::{Process, log, ntdll::Ntdll};
 
 /// Prepend `lib/wine/<family>/<name>` to the builtin search path, where
-/// `family` is `dxgi` or `d3d9` and `name` the implementation's tree. The
-/// tree counts as present when it has the process's builtin directory,
+/// `family` is `dxgi`, `d3d9` or `d3d8` and `name` the implementation's tree.
+/// The tree counts as present when it has the process's builtin directory,
 /// `pe_dir` ([`Arch::pe_dir`](compatdb_core::runtime::Arch::pe_dir)).
 ///
-/// Every process gets one tree per family. The default dirs hold only
-/// fake-module markers for these DLLs, so this is purely additive and nothing
-/// is ever disabled. If the tree is missing the process falls back to whatever
-/// the default dir holds, which is a load failure for that API. `source`
-/// says in the log where the choice came from.
-pub fn tree(nt: &Ntdll, pe_dir: &str, family: &str, name: &str, source: &str) {
+/// Every process gets one tree per family, an i386 one also of `d3d8`. The
+/// default dirs hold only fake-module markers for these DLLs, so this is
+/// purely additive and nothing is ever disabled. If the tree is missing the
+/// process falls back to whatever the default dir holds, which is a load
+/// failure for that API. `source` says in the log where the choice came
+/// from, and `note`, empty or starting with `: `, follows it on the line of
+/// a prepended tree.
+pub fn tree(nt: &Ntdll, pe_dir: &str, family: &str, name: &str, source: &str, note: &str) {
     let Some(lib_wine) = lib_wine_dir() else {
         log::line(&format!(
             "  {family} = {name}, {source}: cannot locate lib/wine"
@@ -58,7 +60,7 @@ pub fn tree(nt: &Ntdll, pe_dir: &str, family: &str, name: &str, source: &str) {
     // ntdll keeps the pointer without copying, so it must outlive the process.
     nt.prepend_dll_path(c_side.into_raw());
     log::line(&format!(
-        "  {family} = {name} (from {}), {source}",
+        "  {family} = {name} (from {}), {source}{note}",
         side.display()
     ));
 }

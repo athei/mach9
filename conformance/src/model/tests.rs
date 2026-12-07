@@ -173,20 +173,27 @@ fn pe_dirs_take_only_the_bundle_directories() {
 }
 
 /// The DXGI-family tests need DXMT, the OpenGL and wined3d ones Mesa's EGL
-/// with wined3d on OpenGL, and vulkan-1 and dinput nothing.
+/// with wined3d on OpenGL, the D3D8 ones Wine's D3D8 as well, and vulkan-1
+/// and dinput nothing.
 #[test]
 fn the_builtin_config_expects_the_default_implementations() {
     let config = Config::builtin().unwrap();
     for exe in &config.exes {
         let expect = &exe.expect;
-        let got = (expect.dxgi, expect.opengl, expect.wined3d);
+        let got = (expect.dxgi, expect.d3d8, expect.opengl, expect.wined3d);
         let wanted = match exe.name.as_str() {
             "d3d10" | "d3d10_1" | "d3d10core" | "d3d11" | "d3d12" | "dxgi" | "d2d1" => {
-                (Some(Dxgi::Dxmt), None, None)
+                (Some(Dxgi::Dxmt), None, None, None)
             }
-            "d3d8" | "ddraw" => (None, Some(OpenGl::Egl), Some(Wined3d::Gl)),
-            "opengl32" => (None, Some(OpenGl::Egl), None),
-            "vulkan-1" | "dinput" => (None, None, None),
+            "d3d8" => (
+                None,
+                Some(D3d8::Wined3d),
+                Some(OpenGl::Egl),
+                Some(Wined3d::Gl),
+            ),
+            "ddraw" => (None, None, Some(OpenGl::Egl), Some(Wined3d::Gl)),
+            "opengl32" => (None, None, Some(OpenGl::Egl), None),
+            "vulkan-1" | "dinput" => (None, None, None, None),
             other => panic!("no expectation for {other}"),
         };
         assert_eq!(got, wanted, "{}", exe.name);
@@ -204,8 +211,12 @@ fn expect_takes_compatdb_values_only() {
     assert_eq!(config.exes[0].expect.opengl, Some(OpenGl::Cgl));
     assert_eq!(config.exes[0].expect.wined3d, Some(Wined3d::Vulkan));
     assert_eq!(config.exes[0].expect.dxgi, None);
+    assert_eq!(config.exes[0].expect.d3d8, None);
+    let config = with("{ d3d8 = \"MTLD3D\" }").unwrap();
+    assert_eq!(config.exes[0].expect.d3d8, Some(D3d8::Mtld3d));
     for (expect, error) in [
         ("{ dxgi = \"metal\" }", "exe x: `expect.dxgi`: "),
+        ("{ d3d8 = \"dxvk\" }", "exe x: `expect.d3d8`: "),
         ("{ d3d9 = \"mtld3d\" }", "unknown key `expect.d3d9`"),
         ("{ opengl = 1 }", "`expect.opengl` must be a string"),
         ("\"dxmt\"", "`expect` must be a table"),

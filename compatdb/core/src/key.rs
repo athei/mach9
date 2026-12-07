@@ -1,7 +1,7 @@
 //! The keys of a rule's fields and the values of its scalar settings.
 //!
 //! The case rule: every word the format itself defines (a key, a value of
-//! `arch`, `dxgi`, `d3d9`, `wined3d` or `opengl`, `true`, `false` and
+//! `arch`, `dxgi`, `d3d9`, `d3d8`, `wined3d` or `opengl`, `true`, `false` and
 //! `default`) is matched ASCII-case-insensitively and always written in
 //! lowercase. User data (the `exe`, the fingerprint values, env names and
 //! values, arguments and the text of a DLL override) is kept byte for byte.
@@ -10,7 +10,7 @@ use std::{fmt, str::FromStr};
 
 #[cfg(doc)]
 use crate::{Arch, Exe, Rule, Setting, Table, metal_hud_env};
-use crate::{D3d9, DEFAULT_VALUE, Dxgi, FieldError, OpenGl, Wined3d};
+use crate::{D3d8, D3d9, DEFAULT_VALUE, Dxgi, FieldError, OpenGl, Wined3d};
 
 /// The one-line summary of each key in plain text: the first paragraph of
 /// the key's variant doc, and what [`Key::summary`] returns.
@@ -36,6 +36,9 @@ macro_rules! summary {
     };
     (D3d9) => {
         "The D3D9 implementation the process loads."
+    };
+    (D3d8) => {
+        "The D3D8 implementation a 32-bit process loads."
     };
     (Wined3d) => {
         "The renderer wined3d draws with in the process."
@@ -131,6 +134,11 @@ pub enum Key {
     /// `d3d9`, a [`D3d9`] (see [`Rule::d3d9`]). Unset: wined3d, as in
     /// upstream Wine.
     D3d9,
+    #[doc = summary!(D3d8)]
+    ///
+    /// `d3d8`, a [`D3d8`] (see [`Rule::d3d8`]). Unset: wined3d, as in
+    /// upstream Wine.
+    D3d8,
     #[doc = summary!(Wined3d)]
     ///
     /// `wined3d`, a [`Wined3d`] for the whole process (see
@@ -242,6 +250,7 @@ impl Key {
         Self::Arch,
         Self::Dxgi,
         Self::D3d9,
+        Self::D3d8,
         Self::Wined3d,
         Self::OpenGl,
         Self::DpiAware,
@@ -269,6 +278,7 @@ impl Key {
             Self::Arch => "arch",
             Self::Dxgi => "dxgi",
             Self::D3d9 => "d3d9",
+            Self::D3d8 => "d3d8",
             Self::Wined3d => "wined3d",
             Self::OpenGl => "opengl",
             Self::DpiAware => "dpi_aware",
@@ -293,6 +303,7 @@ impl Key {
         match self {
             Self::Dxgi => Some(Scalar::Dxgi),
             Self::D3d9 => Some(Scalar::D3d9),
+            Self::D3d8 => Some(Scalar::D3d8),
             Self::Wined3d => Some(Scalar::Wined3d),
             Self::OpenGl => Some(Scalar::OpenGl),
             Self::DpiAware => Some(Scalar::DpiAware),
@@ -343,6 +354,7 @@ impl Key {
             Self::Arch => "Architecture",
             Self::Dxgi => "DXGI",
             Self::D3d9 => "D3D9",
+            Self::D3d8 => "D3D8",
             Self::Wined3d => "wined3d renderer",
             Self::OpenGl => "OpenGL",
             Self::DpiAware => "DPI-aware",
@@ -389,7 +401,7 @@ impl Key {
         match self {
             Self::Arch => &["aarch64", "x86_64", "i386"],
             Self::Dxgi => &["dxmt", "wined3d", DEFAULT_VALUE],
-            Self::D3d9 => &["mtld3d", "wined3d", DEFAULT_VALUE],
+            Self::D3d9 | Self::D3d8 => &["mtld3d", "wined3d", DEFAULT_VALUE],
             Self::Wined3d => &["gl", "vulkan", DEFAULT_VALUE],
             Self::OpenGl => &["egl", "cgl", DEFAULT_VALUE],
             Self::DpiAware
@@ -424,6 +436,7 @@ impl Key {
             Self::Arch => summary!(Arch),
             Self::Dxgi => summary!(Dxgi),
             Self::D3d9 => summary!(D3d9),
+            Self::D3d8 => summary!(D3d8),
             Self::Wined3d => summary!(Wined3d),
             Self::OpenGl => summary!(OpenGl),
             Self::DpiAware => summary!(DpiAware),
@@ -457,6 +470,7 @@ impl Key {
             Self::Product => "Some Game",
             Self::Arch => "aarch64",
             Self::Dxgi | Self::D3d9 => "wined3d",
+            Self::D3d8 => "mtld3d",
             Self::Wined3d => "vulkan",
             Self::OpenGl => "cgl",
             Self::DpiAware | Self::Gcmouse | Self::ForceNx => "false",
@@ -503,6 +517,9 @@ pub enum Scalar {
     Dxgi,
     /// [`Key::D3d9`]: the D3D9 implementation. Unset: wined3d.
     D3d9,
+    /// [`Key::D3d8`]: the D3D8 implementation of a 32-bit process. Unset:
+    /// wined3d.
+    D3d8,
     /// [`Key::Wined3d`]: the renderer of wined3d. Unset: what
     /// `WINE_D3D_CONFIG` or the registry says, otherwise OpenGL.
     Wined3d,
@@ -536,6 +553,7 @@ impl Scalar {
     pub const ALL: &'static [Self] = &[
         Self::Dxgi,
         Self::D3d9,
+        Self::D3d8,
         Self::Wined3d,
         Self::OpenGl,
         Self::DpiAware,
@@ -553,6 +571,7 @@ impl Scalar {
         match self {
             Self::Dxgi => Key::Dxgi,
             Self::D3d9 => Key::D3d9,
+            Self::D3d8 => Key::D3d8,
             Self::Wined3d => Key::Wined3d,
             Self::OpenGl => Key::OpenGl,
             Self::DpiAware => Key::DpiAware,
@@ -575,7 +594,7 @@ impl Scalar {
     #[must_use]
     pub const fn value_kind(self) -> ValueKind {
         match self {
-            Self::Dxgi | Self::D3d9 | Self::Wined3d | Self::OpenGl => ValueKind::Word,
+            Self::Dxgi | Self::D3d9 | Self::D3d8 | Self::Wined3d | Self::OpenGl => ValueKind::Word,
             Self::DpiAware
             | Self::LargeAddressAware
             | Self::Gcmouse
@@ -591,7 +610,7 @@ impl Scalar {
     #[must_use]
     pub const fn upstream(self) -> &'static str {
         match self {
-            Self::Dxgi | Self::D3d9 => "wined3d",
+            Self::Dxgi | Self::D3d9 | Self::D3d8 => "wined3d",
             Self::Wined3d => {
                 "the OpenGL renderer, unless WINE_D3D_CONFIG or wined3d's registry settings name \
                  another"
@@ -622,6 +641,7 @@ impl Scalar {
         let value = match self {
             Self::Dxgi => text.parse().ok().map(ScalarValue::Dxgi),
             Self::D3d9 => text.parse().ok().map(ScalarValue::D3d9),
+            Self::D3d8 => text.parse().ok().map(ScalarValue::D3d8),
             Self::Wined3d => text.parse().ok().map(ScalarValue::Wined3d),
             Self::OpenGl => text.parse().ok().map(ScalarValue::OpenGl),
             Self::DpiAware
@@ -654,6 +674,8 @@ pub enum ScalarValue {
     Dxgi(Dxgi),
     /// A value of [`Scalar::D3d9`].
     D3d9(D3d9),
+    /// A value of [`Scalar::D3d8`].
+    D3d8(D3d8),
     /// A value of [`Scalar::Wined3d`].
     Wined3d(Wined3d),
     /// A value of [`Scalar::OpenGl`].
@@ -669,6 +691,7 @@ impl ScalarValue {
         match self {
             Self::Dxgi(value) => value.as_str(),
             Self::D3d9(value) => value.as_str(),
+            Self::D3d8(value) => value.as_str(),
             Self::Wined3d(value) => value.as_str(),
             Self::OpenGl(value) => value.as_str(),
             Self::Bool(true) => "true",

@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Arch, D3d9, DebugChannel, Dxgi, KeyKind, OpenGl, Origin, VersionInfo, Wined3d};
+use crate::{Arch, D3d8, D3d9, DebugChannel, Dxgi, KeyKind, OpenGl, Origin, VersionInfo, Wined3d};
 
 /// What a test returns, so a missing value fails it through `?` rather
 /// than a panic in the test body.
@@ -754,6 +754,7 @@ fn every_field_a_record_can_carry_is_a_key_in_the_order_of_key_all() -> TestResu
         arch: Some(Arch::Aarch64),
         dxgi: Setting::Set(Dxgi::Dxmt),
         d3d9: Setting::Set(D3d9::Mtld3d),
+        d3d8: Setting::Set(D3d8::Mtld3d),
         wined3d: Setting::Set(Wined3d::Gl),
         opengl: Setting::Set(OpenGl::Egl),
         dpi_aware: Setting::Set(true),

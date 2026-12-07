@@ -425,10 +425,10 @@
 //! - Matchers: [`Key::Exe`], [`Key::Company`], [`Key::Product`],
 //!   [`Key::OriginalFilename`], [`Key::Arch`].
 //! - Scalar settings, each a [`Scalar`] with a [`Setting`]:
-//!   [`Key::Dxgi`], [`Key::D3d9`], [`Key::Wined3d`], [`Key::OpenGl`],
-//!   [`Key::DpiAware`], [`Key::LargeAddressAware`], [`Key::Gcmouse`],
-//!   [`Key::ForceNx`], [`Key::MetalHud`], [`Key::VulkanCapture`],
-//!   [`Key::MetalCapture`].
+//!   [`Key::Dxgi`], [`Key::D3d9`], [`Key::D3d8`], [`Key::Wined3d`],
+//!   [`Key::OpenGl`], [`Key::DpiAware`], [`Key::LargeAddressAware`],
+//!   [`Key::Gcmouse`], [`Key::ForceNx`], [`Key::MetalHud`],
+//!   [`Key::VulkanCapture`], [`Key::MetalCapture`].
 //! - Lists: [`Key::DllOverrides`], [`Key::ArgumentsOverride`],
 //!   [`Key::Arguments`], [`Key::DebugChannels`].
 //! - Environment entries: [`Key::Env`].
@@ -472,6 +472,7 @@
 //! | Give one game the cursor's mouse movement | `exe=Game.exe;gcmouse=false` |
 //! | Give every process wined3d for D3D10 and D3D11, and no D3D12 | `exe=*;dxgi=wined3d` |
 //! | Give every process wined3d for D3D9 | `exe=*;d3d9=wined3d` |
+//! | Give one 32-bit game mtld3d for D3D8 | `exe=Game.exe;d3d8=mtld3d` |
 //! | Hide D3D12 from one game, keeping DXMT for D3D10 and D3D11 | `exe=Game.exe;dll_overrides=d3d12,d3d12core=` |
 //! | Give one game Wine's D3DX9 instead of its native copy | `exe=Game.exe;dll_overrides=d3dx9_43=b` |
 //! | Change a vkd3d-proton setting for one game | `exe=Game.exe;env=VKD3D_CONFIG=<options>` |
@@ -637,7 +638,7 @@ pub use crate::{
         retired_values,
     },
     table::{RulesText, Source, Table},
-    value::{D3d9, Dxgi, METAL_HUD_ENV, OpenGl, Wined3d, metal_hud_env},
+    value::{D3d8, D3d9, Dxgi, METAL_HUD_ENV, OpenGl, Wined3d, metal_hud_env},
     version::VersionInfo,
 };
 

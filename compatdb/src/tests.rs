@@ -27,6 +27,49 @@ fn a_native_arm64_program_gets_dxmt_and_mtld3d_and_either_tree_a_rule_asks_for()
     }
 }
 
+/// No built-in rule sets d3d8, so a process asks for wined3d unless a rule
+/// of the caller asks for mtld3d, which it gets only beside mtld3d's D3D9;
+/// the d3d8 line says why when it does not.
+#[test]
+fn the_d3d8_line_says_why_a_process_does_not_get_mtld3d() -> TestResult {
+    let game = Table::builtin().resolve("game.exe", &VersionInfo::default(), None);
+    assert_eq!(game.d3d8(), None);
+    assert_eq!(
+        scalar_source(&game, Scalar::D3d8),
+        "unset (upstream: wined3d)"
+    );
+    assert_eq!(effective_d3d8(game.d3d8(), Arch::I386), D3d8::Wined3d);
+
+    let table =
+        Table::parse_strict("exe=game.exe;d3d8=mtld3d\nexe=old.exe;d3d8=mtld3d;d3d9=wined3d")?
+            .with_builtin();
+    let version = VersionInfo::default();
+    let game = table.resolve("game.exe", &version, None);
+    let d3d9 = effective_d3d9(game.d3d9(), Arch::I386);
+    let asked = effective_d3d8(game.d3d8(), Arch::I386);
+    assert_eq!(
+        (asked, d3d8_tree(asked, d3d9)),
+        (D3d8::Mtld3d, D3d8::Mtld3d)
+    );
+    assert_eq!(d3d8_note(asked, d3d8_tree(asked, d3d9), d3d9), "");
+
+    let old = table.resolve("old.exe", &version, None);
+    let d3d9 = effective_d3d9(old.d3d9(), Arch::I386);
+    let asked = effective_d3d8(old.d3d8(), Arch::I386);
+    assert_eq!(d3d8_tree(asked, d3d9), D3d8::Wined3d);
+    assert_eq!(
+        d3d8_note(asked, d3d8_tree(asked, d3d9), d3d9),
+        ": mtld3d needs d3d9 = mtld3d, the process has d3d9 = wined3d"
+    );
+
+    assert_eq!(
+        d3d8_no_tree_line(D3d8::Mtld3d, &scalar_source(&old, Scalar::D3d8)),
+        "  d3d8 = mtld3d, WINE_COMPATDB line 2: no tree, neither implementation has a 64-bit \
+         d3d8.dll"
+    );
+    Ok(())
+}
+
 /// The source of the built-in rule for World of Warcraft, as the log
 /// names it.
 fn wow() -> Origin {

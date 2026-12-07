@@ -590,6 +590,15 @@ fn every_process_gets_the_wildcard_defaults() {
     assert_eq!(resolution.env, wildcard_env());
     assert_eq!(resolution.dxgi(), Some(Dxgi::Dxmt));
     assert_eq!(resolution.d3d9(), Some(D3d9::Mtld3d));
+    // D3D8 stays Wine's until a game is measured on mtld3d's: no built-in
+    // rule, for every process or for one program, sets it.
+    assert_eq!(resolution.d3d8(), None);
+    assert!(
+        Table::builtin()
+            .rules()
+            .iter()
+            .all(|rule| rule.d3d8().is_unset())
+    );
     assert_eq!(resolution.arguments, [] as [&str; 0]);
     // Every value comes from a built-in `*` rule.
     let set: Vec<Scalar> = Scalar::ALL
@@ -1070,7 +1079,7 @@ fn default_hands_a_setting_back_to_upstream_wine() {
     assert_eq!(game.dpi_aware(), None);
     assert_eq!(game.gcmouse(), None);
     assert_eq!(game.force_nx(), None);
-    // Each says which rule reset it; wined3d, large_address_aware,
+    // Each says which rule reset it; d3d8, wined3d, large_address_aware,
     // metal_hud and vulkan_capture, which no built-in `*` rule sets, the line
     // leaves alone.
     for &scalar in Scalar::ALL {
@@ -1078,7 +1087,8 @@ fn default_hands_a_setting_back_to_upstream_wine() {
         assert_eq!(state.set_by, None, "{scalar}");
         let reset = !matches!(
             scalar,
-            Scalar::Wined3d
+            Scalar::D3d8
+                | Scalar::Wined3d
                 | Scalar::LargeAddressAware
                 | Scalar::MetalHud
                 | Scalar::VulkanCapture

@@ -85,6 +85,47 @@ fn a_tree_that_was_not_prepended_is_not_applied() {
     );
 }
 
+/// An i386 process names its d3d8 tree, also when it is not the one a rule
+/// asked for; a 64-bit process has none.
+#[test]
+fn the_d3d8_tree_of_an_i386_process_and_none_of_a_64_bit_one() {
+    for (line, tree) in [
+        (
+            "d3d8 = wined3d (from /Users/me/dist/wine/lib/wine/d3d8/wined3d), unset (upstream: \
+             wined3d)",
+            D3d8::Wined3d,
+        ),
+        (
+            "d3d8 = mtld3d (from /Users/me/dist/wine/lib/wine/d3d8/mtld3d), WINE_COMPATDB line 1",
+            D3d8::Mtld3d,
+        ),
+        (
+            "d3d8 = wined3d (from /Users/me/dist/wine/lib/wine/d3d8/wined3d), WINE_COMPATDB line \
+             1: mtld3d needs d3d9 = mtld3d, the process has d3d9 = wined3d",
+            D3d8::Wined3d,
+        ),
+    ] {
+        let text = format!("compatdb: d3d8_test.exe [i386]\ncompatdb:   {line}\n");
+        assert_eq!(
+            Processes::parse(&text).d3d8("d3d8_test.exe"),
+            Ok(tree),
+            "{line}"
+        );
+    }
+    let line = "d3d8 = wined3d, unset (upstream: wined3d): no tree, neither implementation has a \
+                64-bit d3d8.dll";
+    let text = format!("compatdb: a.exe [x86_64 (arm64ec)]\ncompatdb:   {line}\n");
+    assert_eq!(
+        Processes::parse(&text).d3d8("a.exe"),
+        Err(ImplError::NotApplied(line.to_owned()))
+    );
+    // A block from a compatdb.so without the key has no line.
+    assert_eq!(
+        Processes::parse(WHOLE).d3d8("ddraw_test.exe"),
+        Err(ImplError::NoLine)
+    );
+}
+
 #[test]
 fn an_unset_opengl_is_apple_s_and_a_missing_hook_is_not_applied() {
     let unset = "compatdb: a.exe [aarch64] company=\"Valve\"\ncompatdb:   opengl = unset \

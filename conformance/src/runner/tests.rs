@@ -1,4 +1,4 @@
-use compatdb_core::{Dxgi, OpenGl};
+use compatdb_core::{D3d8, Dxgi, OpenGl};
 
 use super::*;
 use crate::scratch::Scratch;
@@ -224,6 +224,7 @@ fn bad_selections_are_errors() {
 fn expect(dxgi: Option<Dxgi>, opengl: Option<OpenGl>, wined3d: Option<Wined3d>) -> Expect {
     Expect {
         dxgi,
+        d3d8: None,
         opengl,
         wined3d,
     }
@@ -279,6 +280,37 @@ fn the_expected_implementations_are_checked() {
         .err()
         .unwrap_or_default();
     assert_eq!(error, "d3d11_test.exe runs with wined3d = vulkan, not gl");
+}
+
+/// The d3d8 suite's process names its D3D8 tree, which must be the one
+/// its `expect` names.
+#[test]
+fn the_expected_d3d8_tree_is_checked() {
+    let exe = "d3d8_test.exe";
+    let block = |tree: &str| {
+        format!(
+            "compatdb: {exe} [i386]\ncompatdb:   d3d8 = {tree} (from \
+             /Users/me/dist/wine/lib/wine/d3d8/{tree}), built-in\n"
+        )
+    };
+    let wined3d = Expect {
+        d3d8: Some(D3d8::Wined3d),
+        ..expect(None, None, None)
+    };
+    check_expect(&wined3d, &block("wined3d"), exe).unwrap();
+    assert_eq!(
+        check_expect(&wined3d, &block("mtld3d"), exe)
+            .err()
+            .unwrap_or_default(),
+        "d3d8_test.exe runs with d3d8 = mtld3d, not wined3d"
+    );
+    assert_eq!(
+        check_expect(&wined3d, PASS, "d3d11_test.exe")
+            .err()
+            .unwrap_or_default(),
+        "cannot tell the d3d8 of d3d11_test.exe: a compatdb block of the process lacks the \
+         setting"
+    );
 }
 
 #[test]

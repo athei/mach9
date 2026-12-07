@@ -1,8 +1,8 @@
 //! A rule: the processes it matches and the settings it applies to them.
 
 use crate::{
-    Arch, Argument, D3d9, DebugChannel, DllOverride, Dxgi, EnvEntry, Exe, Fingerprint, OpenGl,
-    Scalar, ScalarValue, Specificity, VersionInfo, Wined3d,
+    Arch, Argument, D3d8, D3d9, DebugChannel, DllOverride, Dxgi, EnvEntry, Exe, Fingerprint,
+    OpenGl, Scalar, ScalarValue, Specificity, VersionInfo, Wined3d,
 };
 #[cfg(doc)]
 use crate::{Origin, Resolution, Source, Table, builtin, metal_hud_env};
@@ -30,6 +30,8 @@ pub struct Rule {
     pub(crate) dxgi: Setting<Dxgi>,
     /// See [`Rule::d3d9`].
     pub(crate) d3d9: Setting<D3d9>,
+    /// See [`Rule::d3d8`].
+    pub(crate) d3d8: Setting<D3d8>,
     /// See [`Rule::wined3d`].
     pub(crate) wined3d: Setting<Wined3d>,
     /// See [`Rule::opengl`].
@@ -135,6 +137,7 @@ impl Rule {
             arch: None,
             dxgi: Setting::Unset,
             d3d9: Setting::Unset,
+            d3d8: Setting::Unset,
             wined3d: Setting::Unset,
             opengl: Setting::Unset,
             dpi_aware: Setting::Unset,
@@ -192,6 +195,13 @@ impl Rule {
     #[must_use]
     pub fn with_d3d9(mut self, d3d9: impl Into<Setting<D3d9>>) -> Self {
         self.d3d9 = d3d9.into();
+        self
+    }
+
+    /// The rule with `d3d8` for [`Rule::d3d8`].
+    #[must_use]
+    pub fn with_d3d8(mut self, d3d8: impl Into<Setting<D3d8>>) -> Self {
+        self.d3d8 = d3d8.into();
         self
     }
 
@@ -366,10 +376,29 @@ impl Rule {
         self.d3d9
     }
 
+    /// The D3D8 implementation a 32-bit process loads (see [`D3d8`]):
+    /// `compatdb.so` prepends its tree, `lib/wine/d3d8/<name>`, to ntdll's
+    /// builtin DLL search path when an i386 process loads, after the tree
+    /// of [`Rule::d3d9`]. A 64-bit process gets no tree, since neither
+    /// implementation has a 64-bit `d3d8.dll`; its log line says so.
+    ///
+    /// [`D3d8::Mtld3d`] runs on mtld3d's `d3d9.dll`, so it needs the
+    /// process's D3D9 to be [`D3d9::Mtld3d`], from this rule or another.
+    /// Where the D3D9 is wined3d, `compatdb.so` gives the process Wine's
+    /// `d3d8.dll` instead and its log line says why (see
+    /// [`runtime::d3d8_tree`](crate::runtime::d3d8_tree)).
+    ///
+    /// With no rule setting it, the process gets wined3d, as in upstream
+    /// Wine; no built-in rule sets it. `DirectDraw` stays on wined3d.
+    #[must_use]
+    pub const fn d3d8(&self) -> Setting<D3d8> {
+        self.d3d8
+    }
+
     /// The renderer of wined3d, for every wined3d user in the process (see
-    /// [`Wined3d`]): the wined3d trees of [`Rule::dxgi`] and [`Rule::d3d9`],
-    /// D3D8 and `DirectDraw` share one wined3d, which reads its settings
-    /// once. It chooses no tree.
+    /// [`Wined3d`]): the wined3d trees of [`Rule::dxgi`], [`Rule::d3d9`] and
+    /// [`Rule::d3d8`], and `DirectDraw` share one wined3d, which reads its
+    /// settings once. It chooses no tree.
     ///
     /// Set, `compatdb.so` names the renderer in `WINE_D3D_CONFIG`, after
     /// the rules' own `env` entries: the options a rule's `env` gives the
@@ -694,6 +723,7 @@ impl Rule {
         match scalar {
             Scalar::Dxgi => self.dxgi.map(ScalarValue::Dxgi),
             Scalar::D3d9 => self.d3d9.map(ScalarValue::D3d9),
+            Scalar::D3d8 => self.d3d8.map(ScalarValue::D3d8),
             Scalar::Wined3d => self.wined3d.map(ScalarValue::Wined3d),
             Scalar::OpenGl => self.opengl.map(ScalarValue::OpenGl),
             Scalar::DpiAware => self.dpi_aware.map(ScalarValue::Bool),
@@ -736,6 +766,10 @@ impl Rule {
             }),
             Scalar::D3d9 => put(&mut self.d3d9, setting, |value| match value {
                 ScalarValue::D3d9(d3d9) => Some(d3d9),
+                _ => None,
+            }),
+            Scalar::D3d8 => put(&mut self.d3d8, setting, |value| match value {
+                ScalarValue::D3d8(d3d8) => Some(d3d8),
                 _ => None,
             }),
             Scalar::Wined3d => put(&mut self.wined3d, setting, |value| match value {
