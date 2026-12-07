@@ -25,7 +25,6 @@ ddraw/ddraw7/test_coop_level_mode_set issue=113  # AppKit moves the full screen 
 
 d3d10core/d3d10core/test_depth_bias issue=80  # the D16 lines
 d3d10core/d3d10core/test_stream_output_resume issue=75
-d3d11/d3d11/test_d3d9_sharing  # accepted: mtld3d creates no shared D3DPOOL_DEFAULT texture (0x8876086a, d3d11.c:35870); the test then releases a NULL texture (d3d11.c:35877)
 d3d11/d3d11/test_depth_bias issue=80  # the D16 lines
 d3d11/d3d11/test_quad_tessellation issue=75
 d3d11/d3d11/test_so_statistics_query issue=75  # geometry shader with 4 streams
