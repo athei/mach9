@@ -27,9 +27,21 @@
  * holds it on the last raw pixel inside the clip, and GetCursorPos has to read
  * it inside (0,0)-(640,480): a raw point maps to the virtual pixel that holds
  * the raw pixel's centre. Each pixel of a row and of a column set with
- * SetCursorPos has to read back as set. The program then restores the mode,
- * prints "mode clip done" and exits with 0. A failed call or check prints why
- * and exits with 1. */
+ * SetCursorPos has to read back as set. The program then restores the mode.
+ *
+ * It then looks for a listed mode with the width of the desktop's mode and an
+ * odd difference in height, or the height and an odd difference in width,
+ * such as 1728x1080 on a 1728x1117 display with RetinaMode off (the default).
+ * Such a mode scales 1:1 and is centred on the display, so each of its edges
+ * falls on half a raw pixel, where rounding the wrong way moves a rect or a
+ * point by one pixel. It changes to that mode, moves the popup onto it and
+ * pumps messages for 0.3 seconds. The popup's window rect and GetClipCursor
+ * have to give the mode's rect, GetClipCursor after a ClipCursor to
+ * (100,100)-(300,200) has to give that rect, and under a ClipCursor to the
+ * mode the cursor checks above have to pass, row 0 and column 0 included.
+ * Without such a mode it prints so and skips this part. The program then
+ * restores the mode, prints "mode clip done" and exits with 0. A failed call
+ * or check prints why and exits with 1. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -70,14 +82,14 @@ static void pump(DWORD ms)
     }
 }
 
-/* Under a clip to the 640x480 mode: the cursor set past each corner has to
- * read back inside the clip, right and bottom exclusive, and each pixel on a
- * row and a column has to read back as set. */
-static void check_cursor(const char *what)
+/* Under a clip to the mode, <width> by <height>: the cursor set past each
+ * corner has to read back inside the clip, right and bottom exclusive, and
+ * each pixel on a row and a column has to read back as set. */
+static void check_cursor(const char *what, LONG width, LONG height)
 {
     static const POINT corners[] = {{-10000, -10000}, {10000, 10000}};
     POINT pt;
-    int i;
+    LONG i;
 
     for (i = 0; i < 2; i++)
     {
@@ -85,11 +97,11 @@ static void check_cursor(const char *what)
         GetCursorPos(&pt);
         printf(PREFIX "mode clip: %s, cursor set to (%ld,%ld) reads (%ld,%ld)\n", what,
                corners[i].x, corners[i].y, pt.x, pt.y);
-        if (pt.x < 0 || pt.y < 0 || pt.x >= 640 || pt.y >= 480) fail("the cursor reads outside the clip");
+        if (pt.x < 0 || pt.y < 0 || pt.x >= width || pt.y >= height) fail("the cursor reads outside the clip");
     }
-    for (i = 0; i < 640 + 480; i++)
+    for (i = 0; i < width + height; i++)
     {
-        POINT set = {i < 640 ? i : 320, i < 640 ? 240 : i - 640};
+        POINT set = {i < width ? i : width / 2, i < width ? height / 2 : i - width};
 
         SetCursorPos(set.x, set.y);
         GetCursorPos(&pt);
@@ -102,9 +114,69 @@ static void check_cursor(const char *what)
     }
 }
 
-int main(int argc, char **argv)
+/* fail unless <got> is <want> */
+static void check_rect(const char *what, const RECT *got, const RECT *want)
+{
+    printf(PREFIX "mode clip: %s (%ld,%ld)-(%ld,%ld)\n", what, got->left, got->top, got->right, got->bottom);
+    if (!EqualRect(got, want)) fail("the rect is not the one set");
+}
+
+/* The part in a mode whose edges fall on half a raw pixel; <desktop> is the
+ * desktop's mode at start, which is the display's raw size. */
+static void check_half_pixel_mode(HWND hwnd, const DEVMODEA *desktop)
 {
     DEVMODEA mode = {.dmSize = sizeof(mode)};
+    DWORD width = desktop->dmPelsWidth, height = desktop->dmPelsHeight, i;
+    BOOL found = FALSE;
+    RECT rect, want;
+    LONG ret;
+
+    for (i = 0; !found && EnumDisplaySettingsA(NULL, i, &mode); i++)
+    {
+        found = (mode.dmPelsWidth == width && mode.dmPelsHeight < height && (height - mode.dmPelsHeight) % 2) ||
+                (mode.dmPelsHeight == height && mode.dmPelsWidth < width && (width - mode.dmPelsWidth) % 2);
+    }
+    if (!found)
+    {
+        printf(PREFIX "mode clip: no mode of %lux%lu starts on half a raw pixel\n", width, height);
+        return;
+    }
+
+    mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+    if ((ret = ChangeDisplaySettingsExA(NULL, &mode, NULL, CDS_FULLSCREEN, NULL)) != DISP_CHANGE_SUCCESSFUL)
+    {
+        printf(PREFIX "mode clip failed: ChangeDisplaySettingsEx to %lux%lu returned %ld\n",
+               mode.dmPelsWidth, mode.dmPelsHeight, ret);
+        ExitProcess(1);
+    }
+    SetWindowPos(hwnd, HWND_TOP, 0, 0, mode.dmPelsWidth, mode.dmPelsHeight, 0);
+    /* not "mode set": bundle-wine.sh looks for the macdrv_ClipCursor rect of
+       the first part after that line */
+    printf(PREFIX "mode clip: half pixel mode %lux%lu on %lux%lu\n", mode.dmPelsWidth, mode.dmPelsHeight,
+           width, height);
+    pump(300);
+
+    SetRect(&want, 0, 0, mode.dmPelsWidth, mode.dmPelsHeight);
+    GetWindowRect(hwnd, &rect);
+    check_rect("half pixel mode, window rect", &rect, &want);
+    GetClipCursor(&rect);
+    check_rect("half pixel mode, GetClipCursor", &rect, &want);
+    SetRect(&want, 100, 100, 300, 200);
+    if (!ClipCursor(&want)) fail("ClipCursor failed");
+    GetClipCursor(&rect);
+    check_rect("half pixel mode, ClipCursor (100,100)-(300,200), GetClipCursor", &rect, &want);
+    SetRect(&want, 0, 0, mode.dmPelsWidth, mode.dmPelsHeight);
+    if (!ClipCursor(&want)) fail("ClipCursor failed");
+    GetClipCursor(&rect);
+    check_rect("half pixel mode, ClipCursor to the mode, GetClipCursor", &rect, &want);
+    check_cursor("half pixel mode", mode.dmPelsWidth, mode.dmPelsHeight);
+    ClipCursor(NULL);
+    ChangeDisplaySettingsExA(NULL, NULL, NULL, 0, NULL);
+}
+
+int main(int argc, char **argv)
+{
+    DEVMODEA mode = {.dmSize = sizeof(mode)}, desktop = {.dmSize = sizeof(desktop)};
     WNDCLASSA wc = {0};
     DWORD settle;
     LONG ret;
@@ -114,6 +186,7 @@ int main(int argc, char **argv)
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc != 2) fail("usage: modeclip.exe <settle-ms>");
     settle = strtoul(argv[1], NULL, 10);
+    if (!EnumDisplaySettingsA(NULL, ENUM_CURRENT_SETTINGS, &desktop)) fail("EnumDisplaySettings failed");
 
     wc.lpfnWndProc = DefWindowProcA;
     wc.hInstance = GetModuleHandleA(NULL);
@@ -143,12 +216,14 @@ int main(int argc, char **argv)
     GetClipCursor(&clip);
     printf(PREFIX "mode clip: foreground %d, GetClipCursor (%ld,%ld)-(%ld,%ld)\n",
            GetForegroundWindow() == hwnd, clip.left, clip.top, clip.right, clip.bottom);
-    check_cursor("auto clip");
+    check_cursor("auto clip", 640, 480);
     SetRect(&clip, 0, 0, 640, 480);
     if (!ClipCursor(&clip)) fail("ClipCursor failed");
-    check_cursor("ClipCursor");
+    check_cursor("ClipCursor", 640, 480);
     ClipCursor(NULL);
     ChangeDisplaySettingsExA(NULL, NULL, NULL, 0, NULL);
+
+    check_half_pixel_mode(hwnd, &desktop);
     DestroyWindow(hwnd);
     printf(PREFIX "mode clip done\n");
     return 0;

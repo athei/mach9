@@ -3575,7 +3575,12 @@ check_linger_runs() {
 # clip the cursor to a fullscreen foreground window after a display mode
 # change without a button press (smoke/modeclip.c says how). The program
 # itself fails unless GetCursorPos reads a cursor held at the clip's edges
-# inside the clip and reads back each pixel SetCursorPos set. It runs once
+# inside the clip and reads back each pixel SetCursorPos set, and, in a mode
+# whose edges fall on half a raw pixel when the display lists one (1728x1080
+# on a 1728x1117 display with RetinaMode off), unless the popup's window rect,
+# GetClipCursor after a ClipCursor and these cursor checks give back what was
+# set, row 0 and column 0 included; the step prints that mode, or the line
+# that says the display lists none. It runs once
 # changing the mode at once and once after the popup had the fullscreen clip
 # of the desktop's mode; in both the request comes within win32u's guard
 # second after the mode change's clip reset. The architecture does not
@@ -3583,7 +3588,7 @@ check_linger_runs() {
 # process, and explorer.exe computes the desktop's modes when it starts, so
 # the session is ended before and after the runs, and the check runs last. In
 # the bundle step the run without settling, which starts explorer.exe, took
-# 2.9 seconds and the other one 4.2; the limit of 13 is the shortest whole one
+# 3.3 seconds and the other one 4.5; the limit of 14 is the shortest whole one
 # past three times the longer.
 check_modeclip_runs() {
     local exe="$TMP_DIR/modeclip-aarch64.exe" log settle want
@@ -3599,8 +3604,8 @@ check_modeclip_runs() {
         time_mark "smoke: modeclip.exe $settle"
         echo "  Running modeclip.exe with a settle time of $settle ms..."
         log="$TMP_DIR/modeclip-$settle.log"
-        run_limited 13 "$log" "$@" WINEDEBUG=-all,trace+cursor "$WINE_DIR/bin/wine" "$exe" "$settle"
-        smoke_check "modeclip.exe $settle" 13 "$log"
+        run_limited 14 "$log" "$@" WINEDEBUG=-all,trace+cursor "$WINE_DIR/bin/wine" "$exe" "$settle"
+        smoke_check "modeclip.exe $settle" 14 "$log"
         want="wine-build smoke test: aarch64 mode clip done"
         if ! grep -qF "$want" "$log"; then
             echo "Error: modeclip.exe $settle did not print '$want'"
@@ -3617,6 +3622,9 @@ check_modeclip_runs() {
         fi
         sed -n "$range" "$log" | grep -m1 'macdrv_ClipCursor (-*[0-9]' \
             | sed 's/^[0-9a-f]*:trace:cursor:/    /'
+        # the half pixel part's mode, or why it was skipped
+        grep -E '^wine-build smoke test: aarch64 mode clip: (half pixel mode [0-9]+x[0-9]+ on|no mode of)' "$log" \
+            | sed 's/^wine-build smoke test: aarch64 mode clip: /    /'
     done
     smoke_stop
 }
