@@ -1,0 +1,39 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_EXT_shader_image_int64 : require
+// The maximums of smoke/vkatomic64umax.c: every invocation applies
+// imageAtomicMax to texel (0, 0) of an R64_UINT view and leaves its result
+// unused, the form KosmicKrisp runs natively on an image with Metal atomic
+// usage while no other 64-bit image atomic of the device takes its lock.
+// Each invocation has its own value: the high word has one of 32 values,
+// half of them with bit 63 set, so the low word often decides and a signed
+// comparison picks another maximum. value() in vkatomic64umax.c computes the
+// same. vkatomic64umax.comp.h is its SPIR-V:
+// glslangValidator -V --target-env vulkan1.3 --vn vkatomic64umax_comp -o vkatomic64umax.comp.h vkatomic64umax.comp
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, r64ui) uniform u64image2D texel;
+
+layout(push_constant) uniform Round
+{
+    uint seed;
+};
+
+uint mix32(uint h)
+{
+    h ^= h >> 16;
+    h *= 0x7feb352du;
+    h ^= h >> 15;
+    h *= 0x846ca68bu;
+    h ^= h >> 16;
+    return h;
+}
+
+void main()
+{
+    uint h = mix32(gl_GlobalInvocationID.x ^ (seed * 0x9e3779b9u));
+    uint64_t value = (uint64_t(h & 0x8000000fu) << 32) | uint64_t(mix32(h));
+
+    imageAtomicMax(texel, ivec2(0, 0), value);
+}

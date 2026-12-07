@@ -1288,6 +1288,7 @@ smoke_test() {
     check_vkr64view_host
     check_vkatomic64_host
     check_vkatomic64lanes_host
+    check_vkatomic64umax_host
     check_vktimestamp_host
     check_vksplit_host
     check_vkstatsfs_host
@@ -2367,6 +2368,56 @@ check_vkatomic64lanes_host() {
         exit 1
     fi
     echo "    KosmicKrisp: $(grep -c '^vkatomic64lanes: .*: ok' "$log") cases of 64-bit atomics on one word fit a serial order and the lane order of the subgroup lock"
+}
+
+# check_vkatomic64umax_host: build smoke/vkatomic64umax.c for the host and
+# run it as check_vkatomic64_host runs smoke/vkatomic64.c. Exit unless 64-bit
+# image maximums with an unused result, every lane on one texel with its own
+# value, leave the largest value on an image with Metal atomic usage and on
+# one without. KosmicKrisp runs this form natively on the first and under
+# its lock on the second while no other 64-bit image atomic of the device
+# takes the lock; Unreal Engine 5's Nanite rasterizers use only this form
+# (#170). The program's device has no other such atomic, and the output must
+# have KosmicKrisp's warning about a 64-bit view of an image without atomic
+# usage once, after the line that says the first image's descriptor was
+# written: the warning comes from the bit the shader's branch reads. The
+# program prints the time of a contended dispatch on each image; nothing
+# checks it. The limit is a few times a clean run with a cold shader cache,
+# and the probe's watchdog ends a hang before it. Skipped like
+# check_vkalias_host on a Mac without a Metal 4 GPU.
+check_vkatomic64umax_host() {
+    local log="$TMP_DIR/vkatomic64umax.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include" counts
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host check of 64-bit image maximums with an unused result: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vkatomic64umax.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkatomic64umax" "$REPO_DIR/smoke/vkatomic64umax.c"
+    echo "  Running the host check of 64-bit image maximums with an unused result on lib/external/libvulkan.1.dylib..."
+    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        "$TMP_DIR/vkatomic64umax" "$EXT_DIR/libvulkan.1.dylib"
+    # The warnings before and after the marker line.
+    counts=$(awk '/^vkatomic64umax: wrote the descriptor of the image with atomic usage$/ { after = 1 }
+        /storage view of an image without Metal atomic usage/ { if (after) a++; else b++ }
+        END { print b + 0, a + 0, after + 0 }' "$log")
+    if [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vkatomic64umax.c did not exit within 10 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: 64-bit image maximums with an unused result left another value than the largest on the bundle's KosmicKrisp"
+    elif [ "$RUN_STATUS" -ne 0 ]; then
+        echo "Error: smoke/vkatomic64umax.c could not run a case on the bundle's KosmicKrisp, a missing feature, a failed setup, submit or wait or its watchdog included (status $RUN_STATUS)"
+    elif [ "$counts" != "0 1 1" ]; then
+        echo "Error: the bundle's KosmicKrisp did not warn about the 64-bit view of an image without atomic usage exactly once, after the descriptor of the image with atomic usage (warnings before, after, marker seen: $counts)"
+    else
+        sed -n 's/^vkatomic64umax: \(.*\): ok, .*; \([0-9]*\) invocations take \(.*\) ms from .*/    KosmicKrisp: 64-bit image maximums with an unused result, \1: the largest value; \2 invocations in \3 ms/p' "$log"
+        return 0
+    fi
+    cat "$log"
+    exit 1
 }
 
 # check_vktimestamp_host: build smoke/vktimestamp.c for the host and run it on
