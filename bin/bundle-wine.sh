@@ -1399,6 +1399,7 @@ smoke_test() {
     check_ntdll_runs "${wine_env[@]}"
     check_tls_runs "${wine_env[@]}"
     check_vcruntime_runs "${wine_env[@]}"
+    check_reloc_runs "${wine_env[@]}"
     check_menurect_runs "${wine_env[@]}"
     check_unixcall_runs "${wine_env[@]}"
     check_unixfault_runs "${wine_env[@]}"
@@ -3085,6 +3086,56 @@ check_vcruntime_runs() {
             exit 1
         fi
         grep "wine-build smoke test: $arch vcruntime version:" "$log" | sed 's/^/    /'
+    done
+}
+
+# check_reloc_runs <env-command>...: build smoke/reloc.c for each arch of
+# SMOKE_PE_ARCHS, let it write a copy of itself whose base relocation
+# directory points into the zero fill of .data, as in an NSIS installer with
+# a mingw stub, and run both in the booted throwaway prefix. Exit with the log
+# unless the program is consistent where the loader put it and the copy runs
+# at its preferred base, as Windows runs such an exe; moved, the copy gets no
+# fixups (smoke/reloc.c says how). Neither waits; a copy moved without
+# fixups crashes, and winedbg writes its backtrace within the limit, that of
+# check_tls_runs.
+check_reloc_runs() {
+    local arch exe stale log want
+    for arch in $SMOKE_PE_ARCHS; do
+        exe="$TMP_DIR/reloc-$arch.exe"
+        stale="$TMP_DIR/reloc-stale-$arch.exe"
+        log="$TMP_DIR/reloc-$arch.log"
+        "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -Wl,--dynamicbase -o "$exe" "$REPO_DIR/smoke/reloc.c"
+        time_mark "smoke: reloc.exe $arch"
+        echo "  Running reloc.exe for $arch and its copy with a stale relocation directory..."
+        run_limited 10 "$log" "$@" "$WINE_DIR/bin/wine" "$exe" stale "$stale"
+        smoke_check "reloc.exe for $arch writing its copy" 10 "$log"
+        if ! grep -q "wine-build smoke test: $arch reloc: wrote " "$log"; then
+            echo "Error: reloc.exe for $arch did not write its copy"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+        log="$TMP_DIR/reloc-$arch-good.log"
+        run_limited 10 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
+        smoke_check "reloc.exe for $arch" 10 "$log"
+        want="wine-build smoke test: $arch reloc: pointers consistent ("
+        if ! grep -qF "$want" "$log"; then
+            echo "Error: reloc.exe for $arch did not print '$want'"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+        log="$TMP_DIR/reloc-stale-$arch.log"
+        run_limited 10 "$log" "$@" "$WINE_DIR/bin/wine" "$stale"
+        smoke_check "reloc.exe for $arch with a stale relocation directory" 10 "$log"
+        want="wine-build smoke test: $arch reloc: pointers consistent (at preferred base)"
+        if ! grep -qF "$want" "$log"; then
+            echo "Error: reloc.exe for $arch with a stale relocation directory did not print '$want'"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+        grep "wine-build smoke test: $arch reloc: " "$log" | sed 's/^/    /'
     done
 }
 
