@@ -958,17 +958,17 @@ check_minos() {
     echo "  load on older systems (--strict-floor makes this an error)"
 }
 
-# check_floor_newer_imports: exit if a unix module, the loader or wineserver
-# imports a function of FLOOR_NEWER_FUNCS (profile.sh) while the floor is
-# below that function's version. profile.sh keeps such functions from
-# configure, but a build tree configured before that, or one whose configure
-# ran without the override, still calls them, weak-imported, and minos does
-# not show it. The unix modules of the default dir (DXMT's winemetal.so
-# among them, which the dxmt tree links to) and of the d3d9 trees are
-# checked. A path that resolves to a file already checked (the loader's
-# symlinks) is skipped. A module that checks availability before it calls
-# the function would be flagged as well, although it is safe; none in the
-# bundle does that today.
+# check_floor_newer_imports: exit if a unix module, the loader, a dylib it
+# links from wine.app or wineserver imports a function of FLOOR_NEWER_FUNCS
+# (profile.sh) while the floor is below that function's version. profile.sh
+# keeps such functions from configure, but a build tree configured before
+# that, or one whose configure ran without the override, still calls them,
+# weak-imported, and minos does not show it. The unix modules of the
+# default dir (DXMT's winemetal.so among them, which the dxmt tree links to)
+# and of the d3d9 trees are checked. A path that resolves to a file already
+# checked (the loader's symlinks) is skipped. A module that checks
+# availability before it calls the function would be flagged as well,
+# although it is safe; none in the bundle does that today.
 check_floor_newer_imports() {
     local func name f real rel syms seen checked=0 bad=0 files=()
     if ! command -v nm >/dev/null; then
@@ -976,8 +976,8 @@ check_floor_newer_imports() {
         exit 1
     fi
     files=("$WINE_DIR/bin/wine" "$WINE_DIR/bin/wineserver" "$unixdir/wine"
-           "$unixdir/wine.app/Contents/MacOS/wine" "$unixdir"/*.so
-           "$WINE_DIR"/lib/wine/d3d9/*/"$UNIX_DIR"/*.so)
+           "$unixdir/wine.app/Contents/MacOS/wine" "$unixdir"/wine.app/Contents/Frameworks/*.dylib
+           "$unixdir"/*.so "$WINE_DIR"/lib/wine/d3d9/*/"$UNIX_DIR"/*.so)
     for func in $FLOOR_NEWER_FUNCS; do
         macos_newer "${func#*:}" "$MACOS_FLOOR" || continue
         checked=$((checked + 1))
@@ -1246,6 +1246,7 @@ smoke_test() {
         exit 1
     }
     echo "  Testing: $version"
+    check_realloc_probe
     metal4_probe
     if [ "$METAL4" -eq 1 ]; then
         echo "  Metal 4 GPU for KosmicKrisp: $METAL_DEVICES"
@@ -4368,6 +4369,54 @@ gl_probe() {
     esac
 }
 
+# check_realloc_probe [<probe>]: exit unless dyld applies the interposers of
+# wine.app's winerealloc.dylib in a Wine process with 4K pages and the kernel
+# still refuses to grow a mapping in place there, which is why wine.app has
+# the library (internals.md, loader app). With WINE_REALLOC_PROBE set, the
+# library makes the loader, once it has 4K pages, grow a block past 2 MB
+# through libmalloc's binding to realloc, which dyld patches, and try the
+# kernel call, print both results and exit before ntdll loads, so the prefix
+# it names stays empty. <probe>, "simulate-fixed", tests this check against a
+# kernel that grows the mapping.
+check_realloc_probe() {
+    local log="$TMP_DIR/realloc-probe.log" kr applied
+    run_limited 30 "$log" env WINEPREFIX="$TMP_DIR/realloc-probe-prefix" \
+        WINE_REALLOC_PROBE="${1:-1}" "$WINE_DIR/bin/wine"
+    applied=$(sed -n 's/^winerealloc: interposers \([a-z ]*\): .*/\1/p' "$log")
+    kr=$(sed -n 's/^winerealloc: mach_vm_reallocate with 4K pages: \([0-9-]*\) .*/\1/p' "$log")
+    if [ "$RUN_STATUS" -ne 0 ] || [ -z "$applied" ] || [ -z "$kr" ]; then
+        echo "Error: the realloc probe of wine.app's winerealloc.dylib failed (status $RUN_STATUS):"
+        cat "$log"
+        exit 1
+    fi
+    if [ "$applied" != applied ]; then
+        echo "Error: the realloc interposer wine.app/Contents/Frameworks/winerealloc.dylib is"
+        echo "linked but not applied: dyld did not patch realloc in a Wine process."
+        cat "$log"
+        exit 1
+    fi
+    echo "  dyld applies the realloc interposers of winerealloc.dylib."
+    case "$kr" in
+        46)
+            echo "  The kernel still does not grow a mapping in place with 4K pages"
+            echo "  (mach_vm_reallocate: KERN_NOT_SUPPORTED): wine.app needs winerealloc.dylib."
+            ;;
+        0)
+            echo "Error: the kernel now grows a block of over 2 MB in place in a process with"
+            echo "4K pages (mach_vm_reallocate returned KERN_SUCCESS). The realloc interposer"
+            echo "wine.app/Contents/Frameworks/winerealloc.dylib (loader/realloc.c in Wine) and"
+            echo "the loader's link to it can be removed."
+            exit 1
+            ;;
+        *)
+            echo "Error: mach_vm_reallocate in a process with 4K pages returned $kr, neither"
+            echo "KERN_NOT_SUPPORTED nor KERN_SUCCESS:"
+            cat "$log"
+            exit 1
+            ;;
+    esac
+}
+
 # check_exec_path_runs <env-command>...: run cmd.exe through bin/wine in the
 # booted throwaway prefix under the host program smoke/exepath.c, which
 # prints the executable path the kernel holds for the process, and exit with
@@ -5249,6 +5298,7 @@ com.apple.security.device.audio-input"
 # package_loader: make the wine.app `make install` left in lib/wine/<unix>
 # Mach9's loader app and sign it:
 #   lib/wine/<unix>/wine.app/Contents/{MacOS/wine, Info.plist, PkgInfo, embedded.provisionprofile}
+#   lib/wine/<unix>/wine.app/Contents/Frameworks/winerealloc.dylib
 #   lib/wine/<unix>/wine -> wine.app/Contents/MacOS/wine
 #   bin/wine -> ../lib/wine/<unix>/wine.app/Contents/MacOS/wine
 # make install leaves Mach9's Info.plist (write_loader_info_plist in
@@ -5257,15 +5307,22 @@ com.apple.security.device.audio-input"
 # profile). ntdll starts Wine processes through wine.app/Contents/MacOS/wine
 # itself; the link next to it is for whatever starts the loader by its old
 # path, and bin/wine, which make install fills with Wine's launcher program,
-# becomes a link to the loader. The profile is copied in. The app is signed
-# as a whole, without --deep (nothing inside it is code but the loader), with
-# the hardened runtime and, unless LOADER_TIMESTAMP=0, a secure timestamp
-# from Apple's server, which replaces the ad hoc signature.
+# becomes a link to the loader. The profile is copied in. The dylibs in
+# Contents/Frameworks, which the loader links (winerealloc.dylib, the realloc
+# interposer for 4K pages), are signed first, then the app as a whole without
+# --deep, so no entitlement reaches the dylibs. Each signature has the
+# hardened runtime and, unless LOADER_TIMESTAMP=0, a secure timestamp from
+# Apple's server, and replaces the ad hoc one.
 package_loader() {
-    local app="$unixdir/wine.app" ents="$TMP_DIR/loader-entitlements.plist" key
+    local app="$unixdir/wine.app" ents="$TMP_DIR/loader-entitlements.plist" key dylib
     if [ ! -f "$app/Contents/MacOS/wine" ] || [ -L "$app/Contents/MacOS/wine" ]; then
         echo "Error: no loader binary at $UNIX_DIR/wine.app/Contents/MacOS/wine (make install"
         echo "builds it from Wine's arm64-patched branch at wine-11.23 or later)"
+        exit 1
+    fi
+    if [ ! -f "$app/Contents/Frameworks/winerealloc.dylib" ]; then
+        echo "Error: no $UNIX_DIR/wine.app/Contents/Frameworks/winerealloc.dylib (make install"
+        echo "builds it from Wine's arm64-patched branch with the realloc interposer)"
         exit 1
     fi
     cp "$LOADER_PROFILE" "$app/Contents/embedded.provisionprofile"
@@ -5291,6 +5348,14 @@ package_loader() {
     for key in $LOADER_RUNTIME_ENTITLEMENTS; do
         /usr/libexec/PlistBuddy -c "Add :$key bool true" "$ents" >/dev/null
     done
+    for dylib in "$app"/Contents/Frameworks/*.dylib; do
+        echo "    wine.app/Contents/Frameworks/${dylib##*/}"
+        if ! codesign --force --options runtime "$(loader_timestamp_flag)" --sign "$LOADER_IDENTITY" \
+                "$dylib"; then
+            echo "Error: signing ${dylib##*/} failed"
+            exit 1
+        fi
+    done
     echo "    wine.app ($LOADER_BUNDLE_ID)"
     if ! codesign --force --options runtime "$(loader_timestamp_flag)" --sign "$LOADER_IDENTITY" \
             --entitlements "$ents" "$app"; then
@@ -5315,13 +5380,40 @@ loader_timestamp_flag() {
 check_loader_app() {
     local bundle="${1:-$WINE_DIR}"
     local app="$bundle/lib/wine/$UNIX_DIR/wine.app" info signed="$TMP_DIR/signed-entitlements.plist" key want got pair
-    local version pagezero
-    if ! codesign --verify --strict "$app" 2>"$TMP_DIR/codesign.log"; then
+    local version pagezero dylib dylibs=()
+    if ! codesign --verify --deep --strict "$app" 2>"$TMP_DIR/codesign.log"; then
         echo "Error: wine.app does not verify:"
         cat "$TMP_DIR/codesign.log"
         exit 1
     fi
     check_embedded_info_plist "$app/Contents/MacOS/wine" "$app/Contents/Info.plist" || exit 1
+    # The interposers act only from a library the loader links. The app
+    # claims disable-library-validation, so dyld would load the dylibs with
+    # any signature; they are held to the app's identity and team, the
+    # hardened runtime and the app's timestamp setting because an app that
+    # embeds the bundle leaves wine.app as it is, and notarization and the
+    # launcher's verify_batch (codesign-bundle.sh) want exactly that on every
+    # Mach-O. The --deep --strict verify above checks that they are intact.
+    if ! otool -L "$app/Contents/MacOS/wine" \
+            | grep -q '^[[:space:]]*@executable_path/../Frameworks/winerealloc.dylib '; then
+        echo "Error: the loader does not link @executable_path/../Frameworks/winerealloc.dylib"
+        exit 1
+    fi
+    for dylib in "$app"/Contents/Frameworks/*; do
+        [ -e "$dylib" ] || continue
+        info=$(codesign -dvv "$dylib" 2>&1)
+        if ! grep -qxF "Authority=$LOADER_IDENTITY_NAME" <<< "$info" \
+            || ! grep -qxF "TeamIdentifier=$LOADER_TEAM" <<< "$info" \
+            || ! grep -q '^CodeDirectory.*flags=.*runtime' <<< "$info" \
+            || { [ "$LOADER_TIMESTAMP" = 1 ] && ! grep -q '^Timestamp=' <<< "$info"; }; then
+            echo "Error: wine.app/Contents/Frameworks/${dylib##*/} is not signed by $LOADER_IDENTITY_NAME"
+            echo "with the hardened runtime and the loader's timestamp setting:"
+            echo "$info"
+            exit 1
+        fi
+        dylibs+=("${dylib##*/}")
+    done
+    echo "  wine.app's loader links ${dylibs[*]}, signed like the app."
     info=$(codesign -dvv "$app" 2>&1)
     if ! grep -qxF "Authority=$LOADER_IDENTITY_NAME" <<< "$info" \
         || ! grep -qxF "TeamIdentifier=$LOADER_TEAM" <<< "$info"; then
@@ -6520,7 +6612,7 @@ check_no_leaks "$EXT_DIR"/*.dylib "$EXT_DIR"/gstreamer-1.0/*.dylib
 check_no_leaks "$unixdir"/*.so \
                "$WINE_DIR"/lib/wine/dxgi/*/"$UNIX_DIR"/*.so \
                "$WINE_DIR"/lib/wine/d3d9/*/"$UNIX_DIR"/*.so \
-               "$unixdir/wine.app/Contents/MacOS/wine"
+               "$unixdir/wine.app/Contents/MacOS/wine" "$unixdir"/wine.app/Contents/Frameworks/*.dylib
 check_rpath_deps "$EXT_DIR"/*.dylib "$EXT_DIR"/gstreamer-1.0/*.dylib
 if [ $LEAKED -ne 0 ]; then
     echo "Error: bundle is not self-contained"
@@ -6556,6 +6648,7 @@ WANT=("lib/wine/$UNIX_DIR/compatdb.so"
       "lib/external/$GST_LIBGSTREAMER" "lib/external/gstreamer-1.0"
       "$ICON_FONT" "$ICON_FONT_LICENSE"
       "lib/wine/$UNIX_DIR/wine.app/Contents/MacOS/wine"
+      "lib/wine/$UNIX_DIR/wine.app/Contents/Frameworks/winerealloc.dylib"
       "lib/wine/$UNIX_DIR/wine.app/Contents/Info.plist"
       "lib/wine/$UNIX_DIR/wine.app/Contents/embedded.provisionprofile"
       "${LICENSE_WANT[@]}")
