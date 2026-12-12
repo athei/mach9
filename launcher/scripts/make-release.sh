@@ -32,9 +32,15 @@
 # bundle (make-dmg.sh) and adds the appcast and the deltas (appcast.sh).
 # <out> then holds exactly the files to attach to the release. Every release
 # has its DMG under that one name, which the download link asks
-# releases/latest/download for.
+# releases/latest/download for. A bundle that is signed, notarized and
+# stapled already, as the release workflow hands it over after it stapled
+# the Wine bundle with the same ticket, passes the first two steps
+# unchanged: both commands stop on a stapled bundle.
 #
 # Options:
+#   --check               Run the checks above and stop, before anything is
+#                         signed, so a bundle the workflow signs and
+#                         notarizes itself is checked first.
 #   --version <version>   The release version, X.Y.Z or X.Y.Z-rc.N.
 #                         Default: the workspace version.
 #   --out <dir>           Where the release files go. It has to be empty or
@@ -69,10 +75,12 @@ PROFILE=""
 NOTARIZE=1
 ADHOC=0
 FORCE=0
+CHECK_ONLY=0
 APP=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --check) CHECK_ONLY=1; shift ;;
     --version) VERSION="${2:?--version needs a value}"; shift 2 ;;
     --out) OUT="${2:?--out needs a path}"; shift 2 ;;
     --profile) PROFILE="${2:?--profile needs a keychain profile name}"; shift 2 ;;
@@ -182,6 +190,11 @@ if [[ -e "$OUT" ]]; then
 fi
 
 "$LAUNCHER_DIR/scripts/appcast.sh" --preflight "$VERSION"
+
+if [[ $CHECK_ONLY -eq 1 ]]; then
+  echo "==> $APP passes the checks of a $VERSION release"
+  exit 0
+fi
 
 # --- release -----------------------------------------------------------------------
 

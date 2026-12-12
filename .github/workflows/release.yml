@@ -3,18 +3,20 @@ name: Build
 # Builds the bundle and Mach9.app around it on a hosted runner, from the
 # Wine branch in pins/wine-src.ref and the pins of this commit, and signs
 # the loader and the app with the identity in the secrets of the job's
-# environment. A tag vX.Y.Z or vX.Y.Z-rc.N also notarizes the app, builds
-# its DMG, appcast and deltas, and attaches them, the bundle, its symbols
-# and the list of its sources to a draft release of that tag
-# (docs/maintenance.md, releases).
+# environment. A tag vX.Y.Z or vX.Y.Z-rc.N also notarizes the app and the
+# full Wine bundle, staples the runtime-only one with the app's ticket,
+# builds the app's DMG, appcast and deltas, and attaches them, both Wine
+# bundles, their symbols and the list of their sources to a draft release
+# of that tag (docs/maintenance.md, releases).
 # A push to main that changes a file the build reads, the schedule and a
 # pull request to main build, bundle, assemble and sign the same, pack the
-# app's DMG, check what packaging needs without packing, and publish
-# nothing.
+# app's DMG, check what notarization and packaging need without submitting
+# or packing, and publish nothing.
 #
 # A manual run is a test build, on main only: it builds as a push to main
-# does and also notarizes the app, uploads its DMG as an artifact of the
-# run and names the sources in the job summary. Its app's
+# does and also notarizes the app and the full Wine bundle, staples the
+# runtime-only one, as a release does, uploads the app's DMG as an artifact
+# of the run and names the sources in the job summary. Its app's
 # CFBundleShortVersionString is the workspace version with the commit; its
 # CFBundleVersion, which Sparkle compares, is the workspace version's,
 # which has to be the latest published release's, so the next release is
@@ -608,7 +610,7 @@ jobs:
           key: ${{ steps.keys.outputs.llvm15 }}
 
       # The secrets reach this step only. The keychain it sets up signs the
-      # loader in the bundle step and the app further down.
+      # Wine bundle's code in the bundle step and the app further down.
       - name: Import the signing identity
         env:
           MACOS_SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12 }}
@@ -626,27 +628,6 @@ jobs:
           DXMT_REF: ${{ steps.forks.outputs.dxmt }}
           VKD3D_PROTON_REF: ${{ steps.forks.outputs.vkd3d }}
         run: scripts/bin/bundle-wine.sh --strict-floor --symbols --yes --runtime-dest "$RUNNER_TEMP/runtime"
-
-      # Only a release packs the trees, naming the tarballs after its tag.
-      # Any other run passes --notes-only: package.sh runs every check it
-      # makes before packing, writes the notes, and packs only a small part
-      # of each tree with the same code, which it lists and deletes. A change
-      # that breaks any of that fails on main or in its pull request before a
-      # tag needs it, without spending the time to pack tarballs that would
-      # be kept nowhere. A run on a pull request passes its number and
-      # GITHUB_SHA, the commit that merges it into main, which the checkout
-      # holds and the notes name.
-      - name: Package
-        env:
-          PR_NUMBER: ${{ github.event.number }}
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            scripts/bin/ci/package.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/release"
-          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            scripts/bin/ci/package.sh --notes-only "pr$PR_NUMBER-${GITHUB_SHA:0:11}" "$RUNNER_TEMP/release"
-          else
-            scripts/bin/ci/package.sh --notes-only "main-${GITHUB_SHA:0:11}" "$RUNNER_TEMP/release"
-          fi
 
       # The pinned Sparkle release the launcher links and the app ships, and
       # the tools that build the appcast (fetch-sparkle.sh), in the place
@@ -722,16 +703,138 @@ jobs:
           path: scripts/target/launcher/sparkle
           key: ${{ steps.keys.outputs.sparkle }}
 
-      # What a release does with the app short of notarizing it: sign it with
-      # the Developer ID identity of the keychain above, then pack its DMG on
-      # the runner, Finder styling included (Pack the DMG, below). A change
-      # that breaks either fails on main or in its pull request before a tag
-      # needs it. A test build notarizes the app in between.
-      - name: Sign Mach9.app
-        if: "!startsWith(github.ref, 'refs/tags/')"
+      # The checks make-release.sh makes of the app before it signs anything,
+      # here, since a release signs and notarizes the app in the steps below
+      # and make-release.sh finds it stapled.
+      - name: Check Mach9.app for the release
+        if: startsWith(github.ref, 'refs/tags/')
         env:
           APP: ${{ steps.app.outputs.path }}
-        run: scripts/launcher/scripts/codesign-bundle.sh sign "$APP"
+          VERSION: ${{ steps.app.outputs.version }}
+          SPARKLE_ED_KEY: ${{ secrets.SPARKLE_ED_KEY }}
+        run: |
+          scripts/launcher/scripts/make-release.sh --check --version "$VERSION" --out "$RUNNER_TEMP/app-release" "$APP"
+
+      # Sign the app with the Developer ID identity of the keychain above. It
+      # leaves the wine.app inside alone, which bundle-wine.sh signed. Any run
+      # other than a release then packs its DMG on the runner, Finder styling
+      # included (Pack the DMG, below), so a change that breaks either fails
+      # on main or in its pull request before a tag needs it. A release and
+      # a test build notarize the app in between. The app's wine.app has to
+      # have the CDHash of the runtime-only bundle's, or the ticket of the
+      # app's submission would not cover the runtime-only bundle a release
+      # staples with it.
+      - name: Sign Mach9.app
+        env:
+          APP: ${{ steps.app.outputs.path }}
+        run: |
+          scripts/launcher/scripts/codesign-bundle.sh sign "$APP"
+          runtime=$(codesign -dvvv "$RUNNER_TEMP/runtime/wine/wine.app" 2>&1 | sed -n 's/^CDHash=//p')
+          embedded=$(codesign -dvvv "$APP/Contents/Resources/wine/wine.app" 2>&1 | sed -n 's/^CDHash=//p')
+          if [ -z "$runtime" ] || [ "$runtime" != "$embedded" ]; then
+            echo "The app's wine.app has the CDHash '$embedded', the runtime-only bundle's '$runtime'."
+            echo "The ticket of the app's submission would not cover the runtime-only bundle."
+            exit 1
+          fi
+          echo "The app's wine.app is the runtime-only bundle's, CDHash $runtime."
+
+      # What a release does with the Wine bundles short of notarizing them:
+      # the pre-flight of codesign-bundle.sh notarize on the wine.app of the
+      # runtime-only bundle, which the app holds, and of the full one, which
+      # a release and a test build notarize on its own.
+      - name: Check the Wine bundles for notarization
+        if: "!startsWith(github.ref, 'refs/tags/')"
+        run: |
+          scripts/launcher/scripts/codesign-bundle.sh notarize --dry-run "$RUNNER_TEMP/runtime/wine/wine.app"
+          scripts/launcher/scripts/codesign-bundle.sh notarize --dry-run dist/wine/wine.app
+
+      # notarytool reads the App Store Connect API key from a file. Only this
+      # step and the ones that notarize, Notarize Mach9.app, Notarize the
+      # full Wine bundle and Release Mach9.app, get the notarization secrets;
+      # the file is deleted at the end of the job.
+      - name: Write the notarization key
+        if: startsWith(github.ref, 'refs/tags/') || env.MACH9_TEST_BUILD == 'true'
+        env:
+          NOTARY_API_KEY: ${{ secrets.NOTARY_API_KEY }}
+        run: |
+          umask 077
+          printf '%s' "$NOTARY_API_KEY" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/notary-key.p8"
+          if [ ! -s "$RUNNER_TEMP/notary-key.p8" ]; then
+            echo "NOTARY_API_KEY is not set in the environment release."
+            exit 1
+          fi
+
+      # A release and a test build are notarized and stapled, so Gatekeeper
+      # opens them on any Mac, before a DMG is packed around them. A test
+      # build gets no appcast and no deltas: no copy in the field is ever
+      # offered it.
+      - name: Notarize Mach9.app
+        if: startsWith(github.ref, 'refs/tags/') || env.MACH9_TEST_BUILD == 'true'
+        env:
+          APP: ${{ steps.app.outputs.path }}
+          NOTARY_KEY_PATH: ${{ runner.temp }}/notary-key.p8
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: scripts/launcher/scripts/codesign-bundle.sh notarize "$APP"
+
+      # The runtime-only bundle's wine.app is, byte for byte, the one the app
+      # holds, so the ticket of the app's submission covers it, and stapler
+      # finds that ticket by its CDHash. Stapled, the Wine bundle opens
+      # offline as the app does. The ticket service can lag behind the
+      # accepted submission for a nested CDHash, so stapler is tried a few
+      # times before the step fails. A test build runs this step and the
+      # next, so a release is not the first run to submit and staple the
+      # Wine bundles.
+      - name: Staple the runtime-only Wine bundle
+        if: startsWith(github.ref, 'refs/tags/') || env.MACH9_TEST_BUILD == 'true'
+        run: |
+          app=$RUNNER_TEMP/runtime/wine/wine.app
+          for try in 1 2 3 4 5; do
+            if xcrun stapler staple "$app"; then
+              break
+            fi
+            if [ "$try" -eq 5 ]; then
+              echo "stapler found no ticket for the runtime-only bundle's wine.app after $try tries."
+              exit 1
+            fi
+            sleep 30
+          done
+          xcrun stapler validate "$app"
+          spctl -a -t exec -vv "$app"
+
+      # The full bundle's wine.app holds the development files too, so its
+      # seal and CDHash are its own (bundle-wine.sh, copy_runtime) and it
+      # needs a submission of its own.
+      - name: Notarize the full Wine bundle
+        if: startsWith(github.ref, 'refs/tags/') || env.MACH9_TEST_BUILD == 'true'
+        env:
+          NOTARY_KEY_PATH: ${{ runner.temp }}/notary-key.p8
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: scripts/launcher/scripts/codesign-bundle.sh notarize dist/wine/wine.app
+
+      # Only a release packs the trees, naming the tarballs after its tag,
+      # after their wine.app is stapled. Any other run, a test build with its
+      # stapled bundles included, passes --notes-only:
+      # package.sh runs every check it makes before packing, writes the
+      # notes, and packs only a small part of each tree with the same code,
+      # which it lists and deletes. A change that breaks any of that fails on
+      # main or in its pull request before a tag needs it, without spending
+      # the time to pack tarballs that would be kept nowhere. A run on a pull
+      # request passes its number and GITHUB_SHA, the commit that merges it
+      # into main, which the checkout holds and the notes name.
+      - name: Package
+        env:
+          PR_NUMBER: ${{ github.event.number }}
+        run: |
+          runtime=$RUNNER_TEMP/runtime
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            scripts/bin/ci/package.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/release" "$runtime"
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            scripts/bin/ci/package.sh --notes-only "pr$PR_NUMBER-${GITHUB_SHA:0:11}" "$RUNNER_TEMP/release" "$runtime"
+          else
+            scripts/bin/ci/package.sh --notes-only "main-${GITHUB_SHA:0:11}" "$RUNNER_TEMP/release" "$runtime"
+          fi
 
       # appcast.sh downloads the DMG of every release it makes a delta
       # from, and generate_appcast unpacks each to make the deltas. Nothing
@@ -745,35 +848,6 @@ jobs:
           df -h "$GITHUB_WORKSPACE"
           rm -rf src build dist scripts/target/debug "$RUNNER_TEMP/runtime" "$CCACHE_DIR"
           df -h "$GITHUB_WORKSPACE"
-
-      # notarytool reads the App Store Connect API key from a file. Only this
-      # step and the one that notarizes, Notarize Mach9.app in a test build
-      # or Release Mach9.app on a tag, get the notarization secrets; the file
-      # is deleted at the end of the job.
-      - name: Write the notarization key
-        if: startsWith(github.ref, 'refs/tags/') || env.MACH9_TEST_BUILD == 'true'
-        env:
-          NOTARY_API_KEY: ${{ secrets.NOTARY_API_KEY }}
-        run: |
-          umask 077
-          printf '%s' "$NOTARY_API_KEY" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/notary-key.p8"
-          if [ ! -s "$RUNNER_TEMP/notary-key.p8" ]; then
-            echo "NOTARY_API_KEY is not set in the environment release."
-            exit 1
-          fi
-
-      # A test build is notarized and stapled, so Gatekeeper opens it on any
-      # Mac, before its DMG is packed around it, as make-release.sh does for
-      # a release. It gets no appcast and no deltas: no copy in the field is
-      # ever offered it.
-      - name: Notarize Mach9.app
-        if: env.MACH9_TEST_BUILD == 'true'
-        env:
-          APP: ${{ steps.app.outputs.path }}
-          NOTARY_KEY_PATH: ${{ runner.temp }}/notary-key.p8
-          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
-          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
-        run: scripts/launcher/scripts/codesign-bundle.sh notarize "$APP"
 
       # A test build's DMG has the version in its name, which it keeps as
       # the artifact below, so testers can tell builds apart.
@@ -826,7 +900,8 @@ jobs:
             cat "$RUNNER_TEMP/release/notes.md"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # Signs, notarizes and staples the app, packs its DMG, and builds the
+      # Packs the DMG of the app, which the steps above signed, notarized and
+      # stapled, so make-release.sh leaves it as it is, and builds the
       # appcast and the deltas into this release on the appcast of the latest
       # one (make-release.sh, appcast.sh). The DMG has the app's name alone,
       # which the download link asks releases/latest/download for and every
@@ -874,6 +949,7 @@ jobs:
           echo "Deltas: ${#deltas[@]}"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${flags[@]}" \
             "$RUNNER_TEMP/release/wine-$GITHUB_REF_NAME-macos-arm64.tar.xz" \
+            "$RUNNER_TEMP/release/wine-$GITHUB_REF_NAME-macos-arm64-dev.tar.xz" \
             "$RUNNER_TEMP/release/wine-$GITHUB_REF_NAME-macos-arm64-symbols.tar.xz" \
             "$RUNNER_TEMP/release/sources.txt" \
             "$app/$NAME.dmg" \

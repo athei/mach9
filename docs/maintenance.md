@@ -122,9 +122,9 @@ built before, which runs under Rosetta.
 
 | Trigger | What the run does |
 |---------|-------------------|
-| `v[0-9]*` tag | Builds the engine and the app, notarizes the app, builds its appcast and attaches everything to a draft release; never cancelled |
-| Push to `main` that changes a file the build or the app reads, the schedule | Builds and bundles, assembles and signs the app and its DMG, runs `package.sh --notes-only`, saves its caches when on `main`, publishes nothing |
-| By hand, on `main` only | A [test build](#test-builds): as on `main`, and also notarizes the app and uploads its DMG as an artifact of the run |
+| `v[0-9]*` tag | Builds the engine and the app, notarizes the app, staples its ticket to the runtime-only bundle's `wine.app`, notarizes the full bundle's `wine.app`, builds the app's appcast and attaches everything to a draft release; never cancelled |
+| Push to `main` that changes a file the build or the app reads, the schedule | Builds and bundles, assembles and signs the app and its DMG, runs the `codesign-bundle.sh notarize --dry-run` pre-flight on both bundles' `wine.app` and `package.sh --notes-only`, saves its caches when on `main`, publishes nothing |
+| By hand, on `main` only | A [test build](#test-builds): as on `main`, and also notarizes the app, staples its ticket to the runtime-only bundle's `wine.app`, notarizes the full bundle's `wine.app` and uploads the app's DMG as an artifact of the run |
 | Pull request to `main` (no `paths` filter, since its check is required) | As on `main`, in the environment `pull-request` after the owner approves it ([signing identity](#signing-identity)); saves no cache |
 
 - Every run is on a hosted runner of the floor's major macOS version,
@@ -187,12 +187,23 @@ A tag run fails before the expensive build when:
   `SPARKLE_ED_KEY` is not the key the app ships with, or the app's
   `LSMinimumSystemVersion` is missing or not a dotted version.
 
-After the build, a tag run frees disk space, then signs, notarizes and
-staples the app, packs its DMG, and builds the appcast with the deltas
-into this release ([`make-release.sh`](../launcher/scripts/make-release.sh),
-[`appcast.sh`](../launcher/scripts/appcast.sh)). The draft holds:
+After the build, a tag run:
 
-- the engine's tarballs, named after the tag;
+1. checks, signs, notarizes and staples the app;
+2. staples the app's ticket to the runtime-only bundle's `wine.app`, which
+   the app holds byte for byte;
+3. notarizes and staples the full bundle's `wine.app`, which has a seal of
+   its own ([loader app](internals.md#loader-app));
+4. packs the tarballs ([`package.sh`](../bin/ci/package.sh)) and frees disk
+   space;
+5. packs the app's DMG and builds the appcast with the deltas into this
+   release ([`make-release.sh`](../launcher/scripts/make-release.sh),
+   [`appcast.sh`](../launcher/scripts/appcast.sh)).
+
+The draft holds:
+
+- the engine's tarballs, named after the tag: the runtime-only bundle,
+  the full bundle as `-dev`, and the symbols;
 - `Mach9.dmg`, the name the download link asks
   `releases/latest/download` for;
 - the deltas from earlier releases into this one;
@@ -334,6 +345,8 @@ gh workflow run release.yml --repo athei/mach9 --ref main
 
 - A manual run on a tag or another branch is refused; a release comes
   from pushing its tag.
+- The run notarizes and staples both Wine bundles' `wine.app` as a
+  release does, so a release is not the first run to submit them.
 - The run signs, notarizes and staples the app and uploads its DMG,
   `Mach9-<version>.dmg`, as an artifact of the run, which expires after a
   short time. Its job summary links the DMG and names the sources the

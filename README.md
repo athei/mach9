@@ -81,10 +81,30 @@ Other defaults that differ from Wine, besides the built-in rules
   ([releases](docs/maintenance.md#releases)) or a local build
   ([building](docs/building.md)). Builds from before the app joined the
   releases are the `arm64-*` releases.
-- Copy the `wine/` tree into the app
+  - `wine-<tag>-macos-arm64.tar.xz` is the runtime to ship.
+  - `wine-<tag>-macos-arm64-dev.tar.xz` adds the headers, the link
+    libraries and Wine's tests, to build PE code against the bundle or to
+    run the tests. It is not for shipping.
+- The `wine/` tree holds `wine.app` and links into it, nothing else. The
+  Wine tree lies in `wine.app/Contents/SharedSupport/wine`, and `bin`,
+  `lib` and `share` at the root lead there
   ([bundle layout](docs/building.md#bundle-layout)).
+- Copy the `wine/` tree into the app with its links, as `ditto` does.
+- Start Wine through `bin/wine`, which lies outside `wine.app`, not
+  through `wine.app/Contents/MacOS/wine`: a process started from inside
+  `wine.app` leaves the launcher's launch record
+  ([loader app](docs/internals.md#loader-app)).
 - Sign the app without touching `wine.app`
   ([loader app](docs/internals.md#loader-app)).
+- `wine.app` is signed and notarized as a whole, the ticket stapled to it.
+  A file written into the tree breaks its seal. Wine still starts, since
+  macOS checks each binary against its own signature, but `codesign
+  --verify` on `wine.app` fails, and so does Gatekeeper's check of a
+  quarantined copy.
+- A tarball downloaded by a browser carries the quarantine attribute, and
+  the first start of Wine from it asks once for confirmation to open it. A
+  download without the attribute, by `curl` or a launcher's own updater,
+  starts without asking.
 - Keep `share/licenses/` in the copy: it has the licence texts of what the
   bundle ships and `SOURCES.md`, the source of each component under a GNU
   licence
