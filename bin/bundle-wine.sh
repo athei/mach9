@@ -1222,8 +1222,8 @@ check_default_trees() {
 # Metal shader validation, check_dxmt_runs for a second run of each case,
 # check_child_env_runs exports FEX_X87REDUCEDPRECISION=0 on one run per arch,
 # and check_linger_runs sets WINE_COMPATDB_APP_PID on one run.
-# check_modeclip_runs, the last check, turns win32u's EmulateModeset on in
-# the prefix.
+# check_registrymode_runs and check_modeclip_runs, the last checks, turn
+# win32u's EmulateModeset on in the prefix.
 # The checks that need a Vulkan device change on a Mac without a Metal 4 GPU
 # (metal4_probe), and the ones that need an OpenGL context on a Mac without
 # an accelerated OpenGL renderer (gl_probe). Each probe decides only its own
@@ -1420,9 +1420,10 @@ smoke_test() {
     check_ecimport_runs "${wine_env[@]}"
     check_linger_runs "${wine_env[@]}"
     check_desktopmode_runs "${wine_env[@]}"
-    # Before check_modeclip_runs: it needs EmulateModeset off.
+    # Before the next two: it needs EmulateModeset off.
     check_modeset_runs "${wine_env[@]}"
-    # Last: it turns EmulateModeset on in the prefix.
+    # These turn EmulateModeset on in the prefix.
+    check_registrymode_runs "${wine_env[@]}"
     check_modeclip_runs "${wine_env[@]}"
     smoke_stop
     echo "  Programs for $SMOKE_PE_ARCHS run and load their Direct3D trees."
@@ -3689,11 +3690,9 @@ check_linger_runs() {
 # take up to 4 times as long on a hosted runner, so the limit of a run is 15
 # seconds.
 check_desktopmode_runs() {
-    local exe="$TMP_DIR/desktopmode-aarch64.exe" hostmode="$TMP_DIR/hostmode"
-    local fifo="$TMP_DIR/hostmode.in" before changed
-    HOSTMODE_LOG="$TMP_DIR/hostmode.log"
+    local exe="$TMP_DIR/desktopmode-aarch64.exe" before changed
     "$MINGW_DIR/bin/aarch64-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/desktopmode.c"
-    xcrun clang -O2 -framework ApplicationServices -o "$hostmode" "$REPO_DIR/smoke/hostmode.c"
+    xcrun clang -O2 -framework ApplicationServices -o "$TMP_DIR/hostmode" "$REPO_DIR/smoke/hostmode.c"
     echo "  Reading the display mode in a persistent wineserver across a change of the Mac's mode..."
     smoke_stop
     # The server must not hold this script's output, which a caller may read
@@ -3706,33 +3705,12 @@ check_desktopmode_runs() {
     before=$DESKTOPMODE_SIZE
     sleep 2
 
-    rm -f "$fifo"
-    mkfifo "$fifo"
-    "$hostmode" <"$fifo" >"$HOSTMODE_LOG" 2>&1 &
-    HOSTMODE_PID=$!
-    exec 7>"$fifo"
-    for _ in $(seq 150); do
-        grep -qE '^hostmode: (set |not set: |no other mode)' "$HOSTMODE_LOG" && break
-        kill -0 "$HOSTMODE_PID" 2>/dev/null || break
-        sleep 0.1
-    done
-    if grep -qx "hostmode: no other mode" "$HOSTMODE_LOG"; then
-        hostmode_end
-        echo "    The Mac's main display lists no other mode: skipped."
+    if ! hostmode_start desktopmode; then
         smoke_stop
         return 0
     fi
-    if grep -q "^hostmode: not set: " "$HOSTMODE_LOG"; then
-        hostmode_end
-        if [ "$HOSTMODE_STATUS" -eq 3 ]; then
-            sed 's/^hostmode: /    /' "$HOSTMODE_LOG"
-            echo "    The Mac's main display did not take another mode: skipped."
-            smoke_stop
-            return 0
-        fi
-    fi
-    changed=$(sed -n 's/^hostmode: set \([0-9]*x[0-9]*\) points, .*/\1/p' "$HOSTMODE_LOG")
-    if ! grep -qx "hostmode: original $before points, .*" "$HOSTMODE_LOG" || [ -z "$changed" ]; then
+    changed=${HOSTMODE_SET%% points, *}
+    if [ "${HOSTMODE_ORIGINAL%% points, *}" != "$before" ]; then
         hostmode_end
         echo "Error: smoke/hostmode.c did not switch the Mac's main display from the $before"
         echo "desktopmode.exe read to another mode:"
@@ -3742,24 +3720,87 @@ check_desktopmode_runs() {
     fi
     desktopmode_run during "while the Mac's display is at $changed" "$changed" "$@"
     sleep 2
+    hostmode_restore
+    desktopmode_run after "after the change back" "$before" "$@"
+    smoke_stop
+}
+
+# hostmode_start <name> [<argument>]: start the smoke/hostmode.c that
+# check_desktopmode_runs built, with the argument, its output in
+# $TMP_DIR/hostmode-<name>.log (HOSTMODE_LOG) and its standard input on a FIFO
+# this shell holds open at descriptor 7, and wait for it to set a mode. Sets
+# HOSTMODE_ORIGINAL and HOSTMODE_SET to the modes it printed. Returns 1, saying
+# the check is skipped, when the display lists no such mode or does not take it
+# (hostmode exits with 3, as a virtual display may), and exits with the log
+# when hostmode fails otherwise.
+hostmode_start() {
+    local fifo="$TMP_DIR/hostmode.in"
+    HOSTMODE_LOG="$TMP_DIR/hostmode-$1.log"
+    shift
+    rm -f "$fifo"
+    mkfifo "$fifo"
+    "$TMP_DIR/hostmode" "$@" <"$fifo" >"$HOSTMODE_LOG" 2>&1 &
+    HOSTMODE_PID=$!
+    exec 7>"$fifo"
+    for _ in $(seq 150); do
+        grep -qE '^hostmode: (set |not set: |no other mode)' "$HOSTMODE_LOG" && break
+        kill -0 "$HOSTMODE_PID" 2>/dev/null || break
+        sleep 0.1
+    done
+    if grep -qx "hostmode: no other mode" "$HOSTMODE_LOG"; then
+        hostmode_end
+        echo "    The Mac's main display lists no other mode${1:+ for hostmode $1}: skipped."
+        return 1
+    fi
+    if grep -q "^hostmode: not set: " "$HOSTMODE_LOG"; then
+        hostmode_end
+        if [ "$HOSTMODE_STATUS" -eq 3 ]; then
+            sed 's/^hostmode: /    /' "$HOSTMODE_LOG"
+            echo "    The Mac's main display did not take another mode: skipped."
+            return 1
+        fi
+    fi
+    HOSTMODE_ORIGINAL=$(sed -n 's/^hostmode: original //p' "$HOSTMODE_LOG")
+    HOSTMODE_SET=$(sed -n 's/^hostmode: set //p' "$HOSTMODE_LOG")
+    if [ -z "$HOSTMODE_ORIGINAL" ] || [ -z "$HOSTMODE_SET" ]; then
+        hostmode_end
+        echo "Error: smoke/hostmode.c did not switch the Mac's main display to another mode:"
+        cat "$HOSTMODE_LOG"
+        smoke_stop
+        exit 1
+    fi
+}
+
+# hostmode_restore: end the smoke/hostmode.c hostmode_start started, print its
+# log, and exit with the log unless it set HOSTMODE_ORIGINAL back.
+hostmode_restore() {
     hostmode_end
-    if [ "$HOSTMODE_STATUS" -ne 0 ] || ! grep -qx "hostmode: restored $before points, .*" "$HOSTMODE_LOG"; then
-        echo "Error: smoke/hostmode.c did not set the Mac's main display back to $before:"
+    if [ "$HOSTMODE_STATUS" -ne 0 ] || ! grep -qxF "hostmode: restored $HOSTMODE_ORIGINAL" "$HOSTMODE_LOG"; then
+        echo "Error: smoke/hostmode.c did not set the Mac's main display back to $HOSTMODE_ORIGINAL:"
         cat "$HOSTMODE_LOG"
         smoke_stop
         exit 1
     fi
     sed 's/^hostmode: /    /' "$HOSTMODE_LOG"
-    desktopmode_run after "after the change back" "$before" "$@"
-    smoke_stop
+}
+
+# hostmode_wine_mode <mode>: print a mode as smoke/hostmode.c prints it, "<w>x<h>
+# points, <pw>x<ph> pixels, <hz> Hz", as winemac.drv lists it with RetinaMode
+# off: "<w>x<h>@<hz>", the rate truncated to whole hertz, and 60 for a rate of 0.
+hostmode_wine_mode() {
+    local hz=${1##*pixels, }
+    hz=${hz% Hz}
+    hz=${hz%%.*}
+    [ "$hz" != 0 ] || hz=60
+    echo "${1%% points, *}@$hz"
 }
 
 # hostmode_end: close the standard input of the smoke/hostmode.c
-# check_desktopmode_runs started, if it runs, wait for it to set the original
-# mode back and set HOSTMODE_STATUS to its exit status. Closing, unlike a
-# write, cannot raise SIGPIPE here when hostmode has already exited. Past 10
-# seconds hostmode gets SIGTERM, then SIGKILL, whose exit CoreGraphics also
-# reverts the mode on, and the check fails with its log.
+# hostmode_start started, if it runs, wait for it to set the original mode
+# back and set HOSTMODE_STATUS to its exit status. Closing, unlike a write,
+# cannot raise SIGPIPE here when hostmode has already exited. Past 10 seconds
+# hostmode gets SIGTERM, then SIGKILL, whose exit CoreGraphics also reverts
+# the mode on, and the check fails with its log.
 hostmode_end() {
     local pid="$HOSTMODE_PID" sig="" next
     [ -n "$pid" ] || return 0
@@ -3861,6 +3902,172 @@ check_modeset_runs() {
     fi
     grep -E '^wine-build smoke test: aarch64 mode set: ' "$log" \
         | sed 's/^wine-build smoke test: aarch64 mode set: /    /'
+}
+
+# check_registrymode_runs <env-command>...: build smoke/registrymode.c for
+# aarch64 and run it in the booted throwaway prefix, with win32u's
+# EmulateModeset off and then on, while smoke/hostmode.c switches the Mac's
+# main display to a mode of another size and back, and in a second run to
+# another rate and back, and exit with the logs unless the program reads the
+# display's mode as the current and the registry mode (ENUM_CURRENT_SETTINGS
+# and ENUM_REGISTRY_SETTINGS) at start and after each switch, in points
+# (RetinaMode is off) and whole hertz. With EmulateModeset on, which Mach9
+# sets, a third run sets a smaller mode with CDS_FULLSCREEN first, which has to
+# stay current while the registry mode follows the switch, and then resets it
+# with ChangeDisplaySettingsEx(NULL), which has to give the mode switched to.
+# Only explorer.exe, which runs as long as the program does, gets the Mac's
+# display change events. A wineserver used to keep the mode it first saw as
+# the registry mode, and with EmulateModeset on as the current one, so such a
+# reset switched the display back. win32u reads EmulateModeset once per
+# process and explorer.exe computes the desktop's modes when it starts, so the
+# session is ended around each setting; the check leaves it on. A switch the
+# display does not list or take skips its run (hostmode_start). Each run starts
+# after the hostmode of the run before has set the original mode back. A run
+# took 1.9 to 3.6 seconds on a MacBook Pro's panel. The display mode checks
+# take about twice as long on a hosted runner, whose display switches modes
+# too, so the limit of a run, and of the wait for each line of it, is 20
+# seconds, about 3 times that. The program waits 5 seconds for each change of
+# the modes before it says which one is missing.
+check_registrymode_runs() {
+    local emulate value arg orig app host
+    "$MINGW_DIR/bin/aarch64-w64-mingw32-clang" -O2 -o "$TMP_DIR/registrymode-aarch64.exe" \
+        "$REPO_DIR/smoke/registrymode.c"
+    REGISTRYMODE_WINE=("$@")
+    HOSTMODE_PID=""
+    for emulate in off on; do
+        if [ "$emulate" = on ]; then value=Y; else value=N; fi
+        REGISTRYMODE_EMULATE=$emulate
+        smoke_stop
+        run_limited 120 "$TMP_DIR/registrymode-reg-$emulate.log" "$@" "$WINE_DIR/bin/wine" reg add \
+            'HKCU\Software\Wine\X11 Driver' /v EmulateModeset /t REG_SZ /d "$value" /f
+        smoke_check "turning EmulateModeset $emulate (reg add)" 120 "$TMP_DIR/registrymode-reg-$emulate.log"
+        smoke_stop
+        for arg in "" --rate; do
+            registrymode_start "follow$arg-$emulate" follow 2
+            orig=$REGISTRYMODE_LINE
+            if ! hostmode_start "registrymode$arg-$emulate" $arg; then
+                registrymode_stop
+                continue
+            fi
+            registrymode_original "$orig"
+            host=$(hostmode_wine_mode "$HOSTMODE_SET")
+            registrymode_check "change 1" "current $host, registry $host"
+            hostmode_restore
+            registrymode_check "change 2" "$orig"
+            registrymode_end
+        done
+        [ "$emulate" = on ] || continue
+        registrymode_start "fullscreen-$emulate" fullscreen
+        orig=$REGISTRYMODE_LINE
+        registrymode_line "app mode"
+        app=${REGISTRYMODE_LINE%%,*}
+        echo "    app mode: $REGISTRYMODE_LINE"
+        if ! hostmode_start "registrymode-fullscreen-$emulate"; then
+            registrymode_stop
+            continue
+        fi
+        registrymode_original "$orig"
+        host=$(hostmode_wine_mode "$HOSTMODE_SET")
+        registrymode_check "change 1" "$app, registry $host"
+        registrymode_check "reset" "current $host, registry $host"
+        hostmode_restore
+        registrymode_check "change 2" "$orig"
+        registrymode_end
+    done
+    smoke_stop
+}
+
+# registrymode_start <name> <argument>...: start registrymode.exe with the
+# arguments for check_registrymode_runs, in the background, logging to
+# $TMP_DIR/registrymode-<name>.log, and wait for its start line. The program
+# must not hold hostmode's input open, so the subshell closes descriptor 7.
+registrymode_start() {
+    REGISTRYMODE_LOG="$TMP_DIR/registrymode-$1.log"
+    shift
+    REGISTRYMODE_WHAT="registrymode.exe $* with EmulateModeset $REGISTRYMODE_EMULATE"
+    time_mark "smoke: $REGISTRYMODE_WHAT"
+    echo "  Running $REGISTRYMODE_WHAT across a change of the Mac's mode..."
+    (
+        exec 7>&-
+        run_limited 20 "$REGISTRYMODE_LOG" "${REGISTRYMODE_WINE[@]}" "$WINE_DIR/bin/wine" \
+            "$TMP_DIR/registrymode-aarch64.exe" "$@"
+        exit "$RUN_STATUS"
+    ) &
+    REGISTRYMODE_PID=$!
+    registrymode_line start
+    echo "    start: $REGISTRYMODE_LINE"
+}
+
+# registrymode_line <what>: wait up to 20 seconds for the line of
+# registrymode.exe that starts with <what>, and set REGISTRYMODE_LINE to the
+# modes it gives ("current <mode>, registry <mode>"). Exit with the logs when
+# the program ends or the time runs out first.
+registrymode_line() {
+    local prefix="wine-build smoke test: aarch64 registry mode: $1 current " line="" running=1
+    for _ in $(seq 200); do
+        kill -0 "$REGISTRYMODE_PID" 2>/dev/null || running=0
+        line=$(grep -m1 "^$prefix" "$REGISTRYMODE_LOG" 2>/dev/null | tr -d '\r') || true
+        [ -z "$line" ] && [ "$running" -eq 1 ] || break
+        sleep 0.1
+    done
+    if [ -z "$line" ]; then
+        hostmode_end
+        echo "Error: $REGISTRYMODE_WHAT did not print its \"$1\" line"
+        cat "$REGISTRYMODE_LOG"
+        smoke_stop
+        exit 1
+    fi
+    REGISTRYMODE_LINE="current ${line#"$prefix"}"
+}
+
+# registrymode_original <modes>: exit with the logs unless <modes>, the start
+# line of registrymode.exe, gives the mode hostmode_start found the display
+# in as both modes.
+registrymode_original() {
+    local mode
+    mode=$(hostmode_wine_mode "$HOSTMODE_ORIGINAL")
+    [ "$1" != "current $mode, registry $mode" ] || return 0
+    hostmode_end
+    echo "Error: $REGISTRYMODE_WHAT read \"$1\" at start, while the Mac's display was at $mode"
+    cat "$REGISTRYMODE_LOG"
+    smoke_stop
+    exit 1
+}
+
+# registrymode_check <what> <modes>: wait for the <what> line of
+# registrymode.exe and exit with the logs unless it gives <modes>.
+registrymode_check() {
+    registrymode_line "$1"
+    echo "    $1: $REGISTRYMODE_LINE"
+    [ "$REGISTRYMODE_LINE" != "$2" ] || return 0
+    hostmode_end
+    echo "Error: $REGISTRYMODE_WHAT read \"$REGISTRYMODE_LINE\" for \"$1\", not \"$2\";"
+    echo "win32u has to take a change of the host's mode for a change of the registry mode,"
+    echo "and of the current one unless a program's mode is in place"
+    cat "$REGISTRYMODE_LOG"
+    smoke_stop
+    exit 1
+}
+
+# registrymode_end: wait for registrymode.exe and exit with its log unless it
+# printed its done line and ended cleanly.
+registrymode_end() {
+    RUN_STATUS=0
+    wait "$REGISTRYMODE_PID" || RUN_STATUS=$?
+    smoke_check "$REGISTRYMODE_WHAT" 20 "$REGISTRYMODE_LOG"
+    if ! grep -q "^wine-build smoke test: aarch64 registry mode: done" "$REGISTRYMODE_LOG"; then
+        echo "Error: $REGISTRYMODE_WHAT did not print its done line"
+        cat "$REGISTRYMODE_LOG"
+        smoke_stop
+        exit 1
+    fi
+}
+
+# registrymode_stop: end the session and with it registrymode.exe, which waits
+# for a switch that hostmode_start skipped.
+registrymode_stop() {
+    smoke_stop
+    wait "$REGISTRYMODE_PID" || true
 }
 
 # check_modeclip_runs <env-command>...: build smoke/modeclip.c for aarch64 and

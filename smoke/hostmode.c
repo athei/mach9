@@ -10,6 +10,10 @@
  *   hostmode <w>x<h>[@<hz>]     the mode of that size in points, and of that
  *                               refresh rate truncated to whole hertz, as
  *                               winemac.drv lists it
+ *   hostmode --rate             a mode of the current size in points whose
+ *                               refresh rate differs in whole hertz, at the
+ *                               current pixels per point when the display
+ *                               lists one, and of the closest rate among those
  *   hostmode --restore          only put the display back to its permanent
  *                               configuration (CGRestorePermanentDisplay-
  *                               Configuration) and print its mode
@@ -22,8 +26,8 @@
  * pixels, <hz> Hz". Keep its standard input open while the mode is to stay:
  * a caller that dies closes it, and the end of input restores the mode.
  *
- * Without another mode on the main display, or another one of the size
- * asked for, it prints "hostmode: no other mode" and exits with 0 without
+ * Without another mode on the main display, or another one of the size or
+ * rate asked for, it prints "hostmode: no other mode" and exits with 0 without
  * changing anything. When CoreGraphics refuses the change, or the display
  * then reports another mode, it prints "hostmode: not set: <why>", sets the
  * original mode again unless the display still reports it, prints
@@ -39,6 +43,7 @@
 
 #include <ApplicationServices/ApplicationServices.h>
 #include <errno.h>
+#include <math.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -96,10 +101,15 @@ static int same_mode(CGDisplayModeRef a, CGDisplayModeRef b)
            CGDisplayModeGetRefreshRate(a) == CGDisplayModeGetRefreshRate(b);
 }
 
+/* hz for pick_mode: another rate than the original's */
+#define OTHER_RATE -2
+
 /* The mode to set, retained, or NULL. With width 0, a mode of another size,
  * preferring the original's rate and scale, then the width closest to the
  * original's; otherwise one of that size (and rate unless hz is -1) other than
- * the original, preferring the original's scale. */
+ * the original, preferring the original's scale. With hz OTHER_RATE, the rate
+ * differs from the original's in whole hertz, and the closest one wins among
+ * those of the same rank. */
 static CGDisplayModeRef pick_mode(CGDirectDisplayID display, CGDisplayModeRef original, size_t width,
                                   size_t height, long hz)
 {
@@ -131,11 +141,15 @@ static CGDisplayModeRef pick_mode(CGDirectDisplayID display, CGDisplayModeRef or
         else
         {
             if (CGDisplayModeGetWidth(mode) != width || CGDisplayModeGetHeight(mode) != height) continue;
+            if (hz == OTHER_RATE && same_rate(mode, original)) continue;
             if (hz >= 0 && (long)CGDisplayModeGetRefreshRate(mode) != hz) continue;
             rank = same_scale(mode, original);
         }
-        distance = CGDisplayModeGetWidth(mode) > orig_width ? CGDisplayModeGetWidth(mode) - orig_width
-                                                            : orig_width - CGDisplayModeGetWidth(mode);
+        if (hz == OTHER_RATE)
+            distance = fabs(CGDisplayModeGetRefreshRate(mode) - CGDisplayModeGetRefreshRate(original)) * 1000;
+        else
+            distance = CGDisplayModeGetWidth(mode) > orig_width ? CGDisplayModeGetWidth(mode) - orig_width
+                                                                : orig_width - CGDisplayModeGetWidth(mode);
         if (rank > best_rank || (rank == best_rank && distance < best_distance))
         {
             best = mode;
@@ -259,9 +273,11 @@ int main(int argc, char **argv)
         CGDisplayModeRelease(mode);
         return 0;
     }
-    if (argc > 2 || (argc == 2 && !parse_mode(argv[1], &width, &height, &hz)))
+    if (argc == 2 && !strcmp(argv[1], "--rate"))
+        hz = OTHER_RATE;
+    else if (argc > 2 || (argc == 2 && !parse_mode(argv[1], &width, &height, &hz)))
     {
-        fprintf(stderr, "usage: hostmode [<width>x<height>[@<hz>] | --restore]\n");
+        fprintf(stderr, "usage: hostmode [<width>x<height>[@<hz>] | --rate | --restore]\n");
         return 2;
     }
     if (!(original = CGDisplayCopyDisplayMode(display)))
@@ -270,6 +286,11 @@ int main(int argc, char **argv)
         return 1;
     }
     print_mode("original", original);
+    if (hz == OTHER_RATE)
+    {
+        width = CGDisplayModeGetWidth(original);
+        height = CGDisplayModeGetHeight(original);
+    }
     if (!(mode = pick_mode(display, original, width, height, hz)))
     {
         printf("hostmode: no other mode\n");
