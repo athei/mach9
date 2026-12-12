@@ -51,7 +51,7 @@ fn a_request_is_answered_only_for_another_process_of_the_prefix() {
 fn a_process_is_the_bundles_when_its_executable_lies_in_it() {
     let bundle = Path::new("/root/dist/wine");
     assert!(in_bundle(
-        Path::new("/root/dist/wine/lib/wine/aarch64-unix/wine.app/Contents/MacOS/wine"),
+        Path::new("/root/dist/wine/wine.app/Contents/MacOS/wine"),
         bundle
     ));
     assert!(!in_bundle(Path::new("/root/dist/wine2/bin/wine"), bundle));

@@ -306,6 +306,59 @@ UNIX_DIR=aarch64-unix
 # them as well, and nothing in an aarch64-windows directory may be code an
 # x64 process would not run natively (check_pe64_native).
 PE64_DIR=aarch64-windows
+# Where the installed tree lies in a bundle's wine.app, WINE_APP_TREE_DIR in
+# Wine's configure.ac, from which the loader loads ntdll.so. The root of the
+# bundle holds wine.app and a symlink into the tree for each of its top
+# directories, so paths such as bin/wine and lib/wine/<arch> read as in an
+# installed Wine (bundle-wine.sh, Step 2b).
+APP_TREE=Contents/SharedSupport/wine
+
+# check_bundle_root <bundle>: exit unless the root of <bundle> holds
+# wine.app and, for each top directory of the tree in it, a symlink
+# <name> -> wine.app/APP_TREE/<name>, and nothing else but .DS_Store files,
+# and the tree's bin/wine and lib/wine/<unix>/wine are the links to the
+# loader Step 2b of bundle-wine.sh made. A file or directory beside wine.app
+# would lie outside its seal and its notarization ticket, and a link
+# missing would leave a path of an installed Wine unresolved. bundle-wine.sh
+# checks the bundles it writes, package.sh the ones it packs.
+check_bundle_root() {
+    local bundle="$1" tree="$1/wine.app/$APP_TREE" entry name bad=0
+    if [ ! -d "$bundle/wine.app" ] || [ -L "$bundle/wine.app" ]; then
+        echo "Error: $bundle has no wine.app"
+        exit 1
+    fi
+    for entry in "$bundle"/* "$bundle"/.[!.]* "$bundle"/..?*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        name=${entry##*/}
+        case "$name" in
+            wine.app) continue ;;
+            .DS_Store) [ -f "$entry" ] && [ ! -L "$entry" ] && continue ;;
+        esac
+        if [ ! -L "$entry" ] || [ "$(readlink "$entry")" != "wine.app/$APP_TREE/$name" ] \
+            || [ ! -d "$entry" ]; then
+            echo "  ERROR: $name at the root of the bundle is not a link to wine.app/$APP_TREE/$name"
+            bad=1
+        fi
+    done
+    for entry in "$tree"/*; do
+        [ -e "$entry" ] || continue
+        name=${entry##*/}
+        if [ ! -L "$bundle/$name" ]; then
+            echo "  ERROR: wine.app/$APP_TREE/$name has no link $name at the root of the bundle"
+            bad=1
+        fi
+    done
+    if [ "$(readlink "$tree/bin/wine")" != ../../../MacOS/wine ] \
+        || [ "$(readlink "$tree/lib/wine/$UNIX_DIR/wine")" != ../../../../../MacOS/wine ]; then
+        echo "  ERROR: bin/wine and lib/wine/$UNIX_DIR/wine are not the links to wine.app/Contents/MacOS/wine"
+        bad=1
+    fi
+    if [ "$bad" -ne 0 ]; then
+        echo "Error: the root of $bundle is not wine.app and the links into its tree"
+        exit 1
+    fi
+}
+
 RUST_TARGET=aarch64-apple-darwin
 # The Direct3D trees, in the order a default-dir marker prefers them. Each
 # name is a tree under lib/wine/dxgi, lib/wine/d3d9 or lib/wine/d3d8. The

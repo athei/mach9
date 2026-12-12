@@ -28,7 +28,7 @@ itself.
 | `bundle-wine.sh` | `--dest <dir>` | Writes `<dir>/wine` instead of the bundle in the [layout](#layout) |
 | `bundle-wine.sh` | `--yes` | Deletes an existing bundle without asking; a directory without `bin/wine` that holds anything but a `.DS_Store` is still refused |
 | `bundle-wine.sh` | `--runtime-only` | No development files; the flavor to put into an application |
-| `bundle-wine.sh` | `--runtime-dest <dir>` | Also writes the `--runtime-only` bundle to `<dir>/wine`, copied from the full bundle after its checks (Step 5 and the smoke test); the copy gets no `wine-symbols`, even with `--symbols`; excludes `--runtime-only` |
+| `bundle-wine.sh` | `--runtime-dest <dir>` | Also writes the `--runtime-only` bundle to `<dir>/wine`, copied from the full bundle after its checks (Step 5 and the smoke test), with its `wine.app` sealed again; the copy gets no `wine-symbols`, even with `--symbols`; excludes `--runtime-only` |
 | `bundle-wine.sh` | `--strict-floor` | A Mach-O above the floor is an error, not a warning ([Homebrew libraries and the floor](internals.md#homebrew-libraries-and-the-floor)), and so is a source the source notice names at a commit no public repository has ([licences](internals.md#licences)) |
 | `bundle-wine.sh` | `--symbols` | Also keeps the unstripped PE files in `wine-symbols` next to the bundle |
 | `bundle-wine.sh` | `--keep-symbols` | Skips the stripping in Step 4e, so the PE files keep their DWARF and COFF symbols; for local bundles that get debugged or profiled, and excludes `--symbols` |
@@ -91,12 +91,19 @@ pcsc-lite.
 
 ## Bundle layout
 
+The root of the bundle holds `wine.app` and links into it, nothing else.
+The Wine tree lies in `wine.app/Contents/SharedSupport/wine`, so the
+app's signature covers all of it ([loader app](internals.md#loader-app)).
+The paths below other than `wine.app/` are those of the links at the root.
+
 | Path | Contents |
 |------|----------|
+| `wine.app/` | The loader app: the loader in `Contents/MacOS`, the `realloc` interposer it links in `Contents/Frameworks`, its `Info.plist`, the embedded provisioning profile, and the Wine tree in `Contents/SharedSupport/wine` ([loader app](internals.md#loader-app)) |
+| `bin`, `lib`, `share`, `include` | Symlinks to the directories of the same name in the Wine tree; `include` in the full bundle only |
 | `bin/` | What `make install` creates; `bin/wine` is a symlink to the loader in `wine.app` |
+| `include/` | Full bundle only: Wine's headers |
 | `lib/wine/aarch64-windows/`, `lib/wine/i386-windows/` | Wine's PE modules, FEX's emulator DLLs (also as `xtajit.dll` and `xtajit64.dll`, the names Wine loads), and fake-module markers for the Direct3D DLLs |
-| `lib/wine/aarch64-unix/` | Wine's unix modules, `compatdb.so`, DXMT's `winemetal.so` and FEX's unix halves |
-| `lib/wine/aarch64-unix/wine.app/` | The loader, the `realloc` interposer it links in `Contents/Frameworks`, its `Info.plist` and the embedded provisioning profile ([loader app](internals.md#loader-app)) |
+| `lib/wine/aarch64-unix/` | Wine's unix modules, `compatdb.so`, DXMT's `winemetal.so` and FEX's unix halves; `wine` is a symlink to the loader in `wine.app` |
 | `lib/wine/dxgi/<impl>/`, `lib/wine/d3d9/<impl>/`, `lib/wine/d3d8/<impl>/` | One tree per Direct3D implementation ([Direct3D backends](compatdb.md#direct3d-backends)) |
 | `lib/wine/x86_64-windows/` | Full bundle only: the x86_64 link libraries of the [Wine SDK](internals.md#wine-sdk). Nothing reads the directory at run time |
 | `lib/wine/tests/<pe-dir>/` | Full bundle only: Wine's graphics, DirectInput and user32 conformance tests as `<name>_test.exe` ([graphics tests](internals.md#graphics-tests)) |

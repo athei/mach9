@@ -69,9 +69,10 @@ usage() {
 # --symbols, which would have nothing to split off. --runtime-dest also
 # writes the runtime-only bundle, the one --runtime-only would write, to
 # <dir>/wine: Step 6 copies the finished full bundle there, after the smoke
-# test, and removes what the full bundle has beyond it, so one run and one
-# smoke test give both. The copy has the PE files in the state the full
-# bundle has them in, and no wine-symbols of its own. It excludes
+# test, removes what the full bundle has beyond it and seals the copy's
+# wine.app again, so one run and one smoke test give both. The copy has the
+# PE files in the state the full bundle has them in, and no wine-symbols of
+# its own. It excludes
 # --runtime-only. --skip-smoke leaves out the smoke test and the preflight
 # checks only it needs, the validation layers and the llvm-mingw compilers,
 # for a local deploy of a build that was already tested.
@@ -110,6 +111,12 @@ WINE_DIR="$DIST_DIR/wine"
 # The PE files' symbols (Step 4e, with --symbols), next to the bundle and
 # never in it.
 SYMBOLS_DIR="$DIST_DIR/wine-symbols"
+# The loader app and the installed tree inside it at APP_TREE (profile.sh,
+# Step 2b). Every Mach-O the bundle ships lies in wine.app, so the app's
+# signature seals all of them and one notarization ticket stapled to it
+# covers them.
+APP_DIR="$WINE_DIR/wine.app"
+TREE_DIR="$APP_DIR/$APP_TREE"
 unixdir="$WINE_DIR/lib/wine/$UNIX_DIR"
 # make install writes the tree under <dest>/<INSTALL_PREFIX>, whose top
 # directory (/usr of /usr/local) Step 2 removes once it moved the tree away.
@@ -976,7 +983,7 @@ check_floor_newer_imports() {
         exit 1
     fi
     files=("$WINE_DIR/bin/wine" "$WINE_DIR/bin/wineserver" "$unixdir/wine"
-           "$unixdir/wine.app/Contents/MacOS/wine" "$unixdir"/wine.app/Contents/Frameworks/*.dylib
+           "$APP_DIR/Contents/MacOS/wine" "$APP_DIR"/Contents/Frameworks/*.dylib
            "$unixdir"/*.so "$WINE_DIR"/lib/wine/d3d9/*/"$UNIX_DIR"/*.so)
     for func in $FLOOR_NEWER_FUNCS; do
         macos_newer "${func#*:}" "$MACOS_FLOOR" || continue
@@ -2104,7 +2111,7 @@ check_dxmt_log() {
 # A second run checks glPolygonOffset on the 24-bit depth buffers Zink stores
 # as float (depth-bias).
 check_egl_host() {
-    local log="$TMP_DIR/egl.log" lib want
+    local log="$TMP_DIR/egl.log" lib want ext_real
     if [ "$METAL4" -eq 0 ]; then
         echo "  Skipping the host EGL check: Zink needs a KosmicKrisp device."
         return 0
@@ -2127,15 +2134,18 @@ check_egl_host() {
         cat "$log"
         exit 1
     fi
+    # dyld names a library by its real path, in the tree in wine.app, and not
+    # through the link lib at the root of the bundle.
+    ext_real=$(cd "$EXT_DIR" && pwd -P)
     for lib in libEGL.1.dylib "$MESA_GALLIUM" libvulkan.1.dylib libvulkan_kosmickrisp.dylib; do
-        want="egl: loaded $EXT_DIR/$lib"
+        want="egl: loaded $ext_real/$lib"
         if ! grep -xF "$want" "$log" >/dev/null; then
             echo "Error: smoke/egl.c did not load lib/external/$lib"
             cat "$log"
             exit 1
         fi
     done
-    if grep "^egl: loaded " "$log" | grep -vF "egl: loaded $EXT_DIR/" >/dev/null; then
+    if grep "^egl: loaded " "$log" | grep -vF "egl: loaded $ext_real/" >/dev/null; then
         echo "Error: smoke/egl.c loaded an EGL, gallium or Vulkan library from outside the bundle"
         cat "$log"
         exit 1
@@ -2740,7 +2750,7 @@ videoflip asfdemux qtdemux h264parse avdec_wmav2 avdec_h264"
 # glib and FFmpeg, gst-libav included, from lib/external and from nowhere
 # else. GST_LIBGSTREAMER comes from check_gstreamer_build.
 check_gst_host() {
-    local log="$TMP_DIR/gst.log" registry="$TMP_DIR/gst-registry.bin" e f want
+    local log="$TMP_DIR/gst.log" registry="$TMP_DIR/gst-registry.bin" e f want ext_real
     xcrun clang -O2 -o "$TMP_DIR/gst" "$REPO_DIR/smoke/gst.c"
     echo "  Running the host GStreamer check on lib/external/$GST_LIBGSTREAMER..."
     # shellcheck disable=SC2086 # one word per element
@@ -2770,14 +2780,16 @@ check_gst_host() {
             exit 1
         fi
     done
-    for want in "$EXT_DIR/$GST_LIBGSTREAMER" "$EXT_DIR/gstreamer-1.0/libgstlibav.dylib"; do
-        if ! grep -qxF "gst: loaded $want" "$log"; then
-            echo "Error: smoke/gst.c did not load ${want#"$WINE_DIR"/}"
+    # dyld names a library by its real path, as in check_egl_host.
+    ext_real=$(cd "$EXT_DIR" && pwd -P)
+    for want in "$GST_LIBGSTREAMER" gstreamer-1.0/libgstlibav.dylib; do
+        if ! grep -qxF "gst: loaded $ext_real/$want" "$log"; then
+            echo "Error: smoke/gst.c did not load lib/external/$want"
             cat "$log"
             exit 1
         fi
     done
-    if grep "^gst: loaded " "$log" | grep -vF "gst: loaded $EXT_DIR/" >/dev/null; then
+    if grep "^gst: loaded " "$log" | grep -vF "gst: loaded $ext_real/" >/dev/null; then
         echo "Error: smoke/gst.c loaded a GStreamer, glib or FFmpeg library from outside the bundle"
         cat "$log"
         exit 1
@@ -4451,7 +4463,7 @@ check_exec_path_runs() {
             exit 1
             ;;
     esac
-    if ! check_embedded_info_plist "$path" "$WINE_DIR/lib/wine/$UNIX_DIR/wine.app/Contents/Info.plist"; then
+    if ! check_embedded_info_plist "$path" "$APP_DIR/Contents/Info.plist"; then
         cat "$log"
         smoke_stop
         exit 1
@@ -5136,9 +5148,10 @@ check_test_components() {
 # see FEX_HARDWARE_TSO in the environment variables of README.md). That
 # entitlement is restricted: it is only honoured with a provisioning profile
 # that grants it, embedded in an app bundle, and a signature by a
-# certificate of the same team. So the loader is lib/wine/<unix>/wine.app,
-# which Wine's make install builds, the Wine processes ntdll starts run
-# from it, and the entry points outside Wine reach it through symlinks.
+# certificate of the same team. So the loader is wine.app, which Wine's make
+# install builds in lib/wine/<unix> and Step 2b moves to the root of the
+# bundle with the installed tree inside it, the Wine processes ntdll starts
+# run from it, and the entry points outside it reach it through symlinks.
 # Everything about the signature comes from the
 # profile in LOADER_PROFILE: the entitlements, the bundle identifier and the
 # team whose certificate signs.
@@ -5274,9 +5287,11 @@ loader_preflight() {
 #                                     covers what
 #                                     cs.allow-unsigned-executable-memory
 #                                     would allow, so that one is not claimed
-#   cs.disable-library-validation     the unix modules, Homebrew's dylibs and
-#                                     FEX's unixlibs are signed ad hoc, not by
-#                                     the loader's team
+#   cs.disable-library-validation     package_loader signs the bundle's own
+#                                     Mach-O files by the loader's team, but a
+#                                     module installed into the tree after the
+#                                     bundle step, such as a development build
+#                                     of mtld3d, is signed ad hoc
 #   device.audio-input                winecoreaudio's capture devices (voice
 #                                     chat); the runtime denies the microphone
 #                                     without it. Info.plist carries the
@@ -5295,41 +5310,165 @@ com.apple.security.cs.disable-executable-page-protection
 com.apple.security.cs.disable-library-validation
 com.apple.security.device.audio-input"
 
-# package_loader: make the wine.app `make install` left in lib/wine/<unix>
-# Mach9's loader app and sign it:
-#   lib/wine/<unix>/wine.app/Contents/{MacOS/wine, Info.plist, PkgInfo, embedded.provisionprofile}
-#   lib/wine/<unix>/wine.app/Contents/Frameworks/winerealloc.dylib
-#   lib/wine/<unix>/wine -> wine.app/Contents/MacOS/wine
-#   bin/wine -> ../lib/wine/<unix>/wine.app/Contents/MacOS/wine
+# macho_scan: read NUL-separated paths on stdin and print, NUL-separated,
+# those that are Mach-O files, thin or universal, by their magic, as
+# is_macho in launcher/scripts/codesign-bundle.sh judges them: Java class
+# files share the universal magic, and have their version, 45 or more, where
+# a universal file has its small slice count. One perl process reads every
+# file, as in pe_scan.
+macho_scan() {
+    perl -0 -ne '
+        chomp;
+        my $f = $_;
+        open(my $h, "<", $f) or die "Error: cannot open $f: $!\n";
+        binmode $h;
+        my $n = read($h, my $head, 8);
+        close $h;
+        next unless defined $n && $n >= 4;
+        my $magic = unpack("N", substr($head, 0, 4));
+        my $thin = grep { $_ == $magic } (0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe);
+        my $fat = ($magic == 0xcafebabe || $magic == 0xcafebabf)
+            && $n == 8 && unpack("N", substr($head, 4, 4)) < 30;
+        print "$f\0" if $thin || $fat;
+    '
+}
+
+# apple_signed <file>: succeed when <file> carries Apple's own signature,
+# which is left as it is, as codesign-bundle.sh does: re-signing it would
+# only replace Apple's authority, and the notary service takes it as it is.
+apple_signed() {
+    case "$(codesign -d -vv "$1" 2>&1)" in
+        *"Authority=Software Signing"*"Authority=Apple Code Signing Certification Authority"*) return 0 ;;
+    esac
+    return 1
+}
+
+# sign_machos <file>...: sign each Mach-O file, a path under SIGN_ROOT, with
+# LOADER_IDENTITY, the hardened runtime, the timestamp flag in
+# SIGN_TIMESTAMP and no entitlements, replacing its signature, unless Apple
+# signed it. Runs in parallel batches under xargs, so it reports instead of
+# exiting: an error goes to $SIGN_ERRORS/<n>. Prints "signed <file>" or
+# "apple <file>" for each, relative to SIGN_ROOT.
+sign_machos() {
+    local f rel out
+    for f in "$@"; do
+        rel="${f#"$SIGN_ROOT"/}"
+        if apple_signed "$f"; then
+            echo "apple $rel"
+            continue
+        fi
+        out="$SIGN_ERRORS/$(printf '%s' "$rel" | tr '/' '%')"
+        if ! codesign --force --options runtime "$SIGN_TIMESTAMP" --sign "$LOADER_IDENTITY" \
+                "$f" 2>"$out.log"; then
+            { echo "Error: signing $rel failed:"; cat "$out.log"; } > "$out"
+            rm -f "$out.log"
+            continue
+        fi
+        rm -f "$out.log"
+        echo "signed $rel"
+    done
+}
+
+# check_machos <file>...: print "FAIL(<reason>) <file>" for each Mach-O file
+# that does not carry a valid signature by LOADER_IDENTITY_NAME of team
+# LOADER_TEAM with the hardened runtime, a secure timestamp unless
+# LOADER_TIMESTAMP=0, and no get-task-allow, which the notary service
+# rejects; a file Apple signed only has to verify. Prints "OK <file>" for
+# each file that passes, so the caller can tell a batch that died from one
+# that found nothing wrong. Runs in parallel batches under xargs, as
+# sign_machos.
+check_machos() {
+    local f info ok
+    for f in "$@"; do
+        if ! codesign --verify --strict "$f" 2>/dev/null; then
+            echo "FAIL(signature) $f"
+            continue
+        fi
+        info=$(codesign -dvv "$f" 2>&1)
+        case "$info" in
+            *"Authority=Software Signing"*"Authority=Apple Code Signing Certification Authority"*)
+                echo "OK $f"
+                continue
+                ;;
+        esac
+        ok=1
+        if ! grep -qxF "Authority=$LOADER_IDENTITY_NAME" <<< "$info" \
+            || ! grep -qxF "TeamIdentifier=$LOADER_TEAM" <<< "$info"; then
+            echo "FAIL(not $LOADER_IDENTITY_NAME) $f"
+            ok=0
+        fi
+        if ! grep -q '^CodeDirectory.*flags=.*runtime' <<< "$info"; then
+            echo "FAIL(no hardened runtime) $f"
+            ok=0
+        fi
+        if [ "$LOADER_TIMESTAMP" = 1 ] && ! grep -q '^Timestamp=' <<< "$info"; then
+            echo "FAIL(no secure timestamp) $f"
+            ok=0
+        fi
+        if codesign -d --entitlements - --xml "$f" 2>/dev/null | grep -q get-task-allow; then
+            echo "FAIL(get-task-allow) $f"
+            ok=0
+        fi
+        if [ "$ok" -eq 1 ]; then
+            echo "OK $f"
+        fi
+    done
+}
+
+# seal_loader_app <app>: sign the loader app <app> as a whole with the
+# entitlements package_loader wrote, the hardened runtime and the timestamp
+# setting, without --deep: codesign signs its main executable,
+# Contents/MacOS/wine, with the entitlements and seals everything else in
+# it, the code in Contents/Frameworks and Contents/SharedSupport as it is
+# signed already, so no entitlement reaches another Mach-O.
+seal_loader_app() {
+    if ! codesign --force --options runtime "$(loader_timestamp_flag)" --sign "$LOADER_IDENTITY" \
+            --entitlements "$LOADER_ENTITLEMENTS" "$1"; then
+        if [ "$LOADER_TIMESTAMP" = 1 ]; then
+            echo "Error: signing $1 failed; a secure timestamp needs Apple's timestamp"
+            echo "server, so offline set LOADER_TIMESTAMP=0 (the result cannot be notarized)"
+        else
+            echo "Error: signing $1 failed"
+        fi
+        exit 1
+    fi
+}
+
+# The entitlements file package_loader writes and seal_loader_app signs
+# with.
+LOADER_ENTITLEMENTS="$TMP_DIR/loader-entitlements.plist"
+
+# package_loader: make the wine.app Step 2b put at the root of the bundle,
+# with the installed tree inside it, Mach9's loader app and sign it:
+#   wine.app/Contents/{MacOS/wine, Info.plist, PkgInfo, embedded.provisionprofile}
+#   wine.app/Contents/Frameworks/winerealloc.dylib
+#   wine.app/Contents/SharedSupport/wine/   the installed tree (APP_TREE)
 # make install leaves Mach9's Info.plist (write_loader_info_plist in
 # lib/loader.sh), which the loader also embeds, a PkgInfo and the loader,
 # which the build signed ad hoc (build-wine.sh configures no identity and no
-# profile). ntdll starts Wine processes through wine.app/Contents/MacOS/wine
-# itself; the link next to it is for whatever starts the loader by its old
-# path, and bin/wine, which make install fills with Wine's launcher program,
-# becomes a link to the loader. The profile is copied in. The dylibs in
+# profile), as it signed Wine's other Mach-O files, and Step 3 the libraries
+# it copies. The profile is copied in. Then, inside out: every Mach-O file
+# of the tree, in parallel batches (sign_machos), the dylibs in
 # Contents/Frameworks, which the loader links (winerealloc.dylib, the realloc
-# interposer for 4K pages), are signed first, then the app as a whole without
-# --deep, so no entitlement reaches the dylibs. Each signature has the
-# hardened runtime and, unless LOADER_TIMESTAMP=0, a secure timestamp from
-# Apple's server, and replaces the ad hoc one.
+# interposer for 4K pages), and the app as a whole with the entitlements
+# (seal_loader_app). Each signature is by LOADER_IDENTITY with the hardened
+# runtime and, unless LOADER_TIMESTAMP=0, a secure timestamp from Apple's
+# server, and replaces the ad hoc one; only code Apple signed keeps its
+# signature. The app's signature seals the tree, so this is the last step
+# that writes into it.
 package_loader() {
-    local app="$unixdir/wine.app" ents="$TMP_DIR/loader-entitlements.plist" key dylib
+    local app="$APP_DIR" key dylib e signed apple
     if [ ! -f "$app/Contents/MacOS/wine" ] || [ -L "$app/Contents/MacOS/wine" ]; then
-        echo "Error: no loader binary at $UNIX_DIR/wine.app/Contents/MacOS/wine (make install"
+        echo "Error: no loader binary at wine.app/Contents/MacOS/wine (make install"
         echo "builds it from Wine's arm64-patched branch at wine-11.23 or later)"
         exit 1
     fi
     if [ ! -f "$app/Contents/Frameworks/winerealloc.dylib" ]; then
-        echo "Error: no $UNIX_DIR/wine.app/Contents/Frameworks/winerealloc.dylib (make install"
+        echo "Error: no wine.app/Contents/Frameworks/winerealloc.dylib (make install"
         echo "builds it from Wine's arm64-patched branch with the realloc interposer)"
         exit 1
     fi
     cp "$LOADER_PROFILE" "$app/Contents/embedded.provisionprofile"
-    rm -f "$unixdir/wine"
-    ln -s wine.app/Contents/MacOS/wine "$unixdir/wine"
-    rm -f "$WINE_DIR/bin/wine"
-    ln -s "../lib/wine/$UNIX_DIR/wine.app/Contents/MacOS/wine" "$WINE_DIR/bin/wine"
 
     # Only what the loader needs: its identity and the cross-architecture
     # entitlement, all three granted by the profile,
@@ -5338,16 +5477,50 @@ package_loader() {
     # x18 (whether the mode works without the entitlement is untested), and
     # LOADER_RUNTIME_ENTITLEMENTS. Nothing else the profile allows (keychain
     # access groups) is claimed.
-    rm -f "$ents"
+    rm -f "$LOADER_ENTITLEMENTS"
     /usr/libexec/PlistBuddy \
         -c "Add :com.apple.application-identifier string $LOADER_TEAM.$LOADER_BUNDLE_ID" \
         -c "Add :com.apple.developer.team-identifier string $LOADER_TEAM" \
         -c 'Add :com.apple.developer.cross-architecture-support bool true' \
         -c 'Add :com.apple.security.custom-x18-abi-toggle bool true' \
-        "$ents" >/dev/null
+        "$LOADER_ENTITLEMENTS" >/dev/null
     for key in $LOADER_RUNTIME_ENTITLEMENTS; do
-        /usr/libexec/PlistBuddy -c "Add :$key bool true" "$ents" >/dev/null
+        /usr/libexec/PlistBuddy -c "Add :$key bool true" "$LOADER_ENTITLEMENTS" >/dev/null
     done
+
+    # pipefail in a subshell, so a failing find or perl stops the step
+    # instead of handing xargs an empty list.
+    (
+        set -o pipefail
+        find "$TREE_DIR" -type f -print0 | macho_scan > "$TMP_DIR/tree-machos"
+    )
+    if [ ! -s "$TMP_DIR/tree-machos" ]; then
+        echo "Error: no Mach-O file in wine.app/$APP_TREE"
+        exit 1
+    fi
+    SIGN_ROOT="$TREE_DIR"
+    SIGN_ERRORS="$TMP_DIR/sign-errors"
+    SIGN_TIMESTAMP=$(loader_timestamp_flag)
+    mkdir -p "$SIGN_ERRORS"
+    export LOADER_IDENTITY SIGN_ROOT SIGN_TIMESTAMP SIGN_ERRORS
+    export -f sign_machos apple_signed
+    xargs -0 -n 16 -P "$(sysctl -n hw.ncpu)" /bin/bash -c 'sign_machos "$@"' _ \
+        < "$TMP_DIR/tree-machos" > "$TMP_DIR/tree-signed"
+    if [ -n "$(ls "$SIGN_ERRORS")" ]; then
+        for e in $(ls "$SIGN_ERRORS" | LC_ALL=C sort); do
+            cat "$SIGN_ERRORS/$e"
+        done
+        if [ "$LOADER_TIMESTAMP" = 1 ]; then
+            echo "Error: signing the tree failed; a secure timestamp needs Apple's timestamp"
+            echo "server, so offline set LOADER_TIMESTAMP=0 (the result cannot be notarized)"
+        else
+            echo "Error: signing the tree failed"
+        fi
+        exit 1
+    fi
+    signed=$(grep -c '^signed ' "$TMP_DIR/tree-signed" || true)
+    apple=$(grep -c '^apple ' "$TMP_DIR/tree-signed" || true)
+    echo "    wine.app/$APP_TREE: $signed Mach-O files signed, $apple left as Apple signed them"
     for dylib in "$app"/Contents/Frameworks/*.dylib; do
         echo "    wine.app/Contents/Frameworks/${dylib##*/}"
         if ! codesign --force --options runtime "$(loader_timestamp_flag)" --sign "$LOADER_IDENTITY" \
@@ -5357,16 +5530,7 @@ package_loader() {
         fi
     done
     echo "    wine.app ($LOADER_BUNDLE_ID)"
-    if ! codesign --force --options runtime "$(loader_timestamp_flag)" --sign "$LOADER_IDENTITY" \
-            --entitlements "$ents" "$app"; then
-        if [ "$LOADER_TIMESTAMP" = 1 ]; then
-            echo "Error: signing wine.app failed; a secure timestamp needs Apple's timestamp"
-            echo "server, so offline set LOADER_TIMESTAMP=0 (the result cannot be notarized)"
-        else
-            echo "Error: signing wine.app failed"
-        fi
-        exit 1
-    fi
+    seal_loader_app "$app"
 }
 
 # loader_timestamp_flag: the codesign option for LOADER_TIMESTAMP.
@@ -5375,45 +5539,63 @@ loader_timestamp_flag() {
 }
 
 # check_loader_app [<bundle>]: fail unless wine.app carries a valid signature
-# by the profile's team with the entitlements package_loader gave it, and
-# both entry points lead to it, in <bundle>, or WINE_DIR without one.
+# by the profile's team with the entitlements package_loader gave it, every
+# Mach-O file in it is signed for notarization, and the root of the bundle is
+# laid out as Step 2b made it (check_bundle_root in profile.sh), in
+# <bundle>, or WINE_DIR without one.
 check_loader_app() {
     local bundle="${1:-$WINE_DIR}"
-    local app="$bundle/lib/wine/$UNIX_DIR/wine.app" info signed="$TMP_DIR/signed-entitlements.plist" key want got pair
-    local version pagezero dylib dylibs=()
+    local app="$bundle/wine.app" info signed="$TMP_DIR/signed-entitlements.plist" key want got pair
+    local version pagezero count checked
+    check_bundle_root "$bundle"
     if ! codesign --verify --deep --strict "$app" 2>"$TMP_DIR/codesign.log"; then
         echo "Error: wine.app does not verify:"
         cat "$TMP_DIR/codesign.log"
         exit 1
     fi
     check_embedded_info_plist "$app/Contents/MacOS/wine" "$app/Contents/Info.plist" || exit 1
-    # The interposers act only from a library the loader links. The app
-    # claims disable-library-validation, so dyld would load the dylibs with
-    # any signature; they are held to the app's identity and team, the
-    # hardened runtime and the app's timestamp setting because an app that
-    # embeds the bundle leaves wine.app as it is, and notarization and the
-    # launcher's verify_batch (codesign-bundle.sh) want exactly that on every
-    # Mach-O. The --deep --strict verify above checks that they are intact.
+    # The interposers act only from a library the loader links.
     if ! otool -L "$app/Contents/MacOS/wine" \
             | grep -q '^[[:space:]]*@executable_path/../Frameworks/winerealloc.dylib '; then
         echo "Error: the loader does not link @executable_path/../Frameworks/winerealloc.dylib"
         exit 1
     fi
-    for dylib in "$app"/Contents/Frameworks/*; do
-        [ -e "$dylib" ] || continue
-        info=$(codesign -dvv "$dylib" 2>&1)
-        if ! grep -qxF "Authority=$LOADER_IDENTITY_NAME" <<< "$info" \
-            || ! grep -qxF "TeamIdentifier=$LOADER_TEAM" <<< "$info" \
-            || ! grep -q '^CodeDirectory.*flags=.*runtime' <<< "$info" \
-            || { [ "$LOADER_TIMESTAMP" = 1 ] && ! grep -q '^Timestamp=' <<< "$info"; }; then
-            echo "Error: wine.app/Contents/Frameworks/${dylib##*/} is not signed by $LOADER_IDENTITY_NAME"
-            echo "with the hardened runtime and the loader's timestamp setting:"
-            echo "$info"
-            exit 1
-        fi
-        dylibs+=("${dylib##*/}")
-    done
-    echo "  wine.app's loader links ${dylibs[*]}, signed like the app."
+    echo "  wine.app's loader links winerealloc.dylib."
+    # Every Mach-O file of the app, the loader, the dylibs in
+    # Contents/Frameworks and the tree's, as notarization and the launcher's
+    # verify_batch (codesign-bundle.sh) want each one: the app claims
+    # disable-library-validation, so dyld would load them with any
+    # signature, and an app that embeds the bundle leaves wine.app as it is.
+    # The --deep --strict verify above checks only that they are intact.
+    (
+        set -o pipefail
+        find "$app" -type f -print0 | macho_scan > "$TMP_DIR/app-machos"
+    )
+    export LOADER_IDENTITY_NAME LOADER_TEAM LOADER_TIMESTAMP
+    export -f check_machos
+    # pipefail in a subshell, so a batch that died fails the step; the
+    # count of OK lines below catches one that died without a status.
+    (
+        set -o pipefail
+        xargs -0 -n 16 -P "$(sysctl -n hw.ncpu)" /bin/bash -c 'check_machos "$@"' _ \
+            < "$TMP_DIR/app-machos" | LC_ALL=C sort > "$TMP_DIR/app-machos-check"
+    ) || {
+        echo "Error: the signature check of wine.app's Mach-O files did not complete"
+        exit 1
+    }
+    if grep -qv '^OK ' "$TMP_DIR/app-machos-check"; then
+        grep -v '^OK ' "$TMP_DIR/app-machos-check" | sed "s|$app/|    wine.app/|"
+        echo "Error: Mach-O files in wine.app are not signed for notarization"
+        exit 1
+    fi
+    count=$(tr -cd '\0' < "$TMP_DIR/app-machos" | wc -c | tr -d ' ')
+    checked=$(grep -c '^OK ' "$TMP_DIR/app-machos-check" || true)
+    if [ "$count" -eq 0 ] || [ "$checked" -ne "$count" ]; then
+        echo "Error: the signature check of wine.app's Mach-O files passed $checked of $count"
+        exit 1
+    fi
+    echo "  wine.app's $count Mach-O files are signed by $LOADER_IDENTITY_NAME with the"
+    echo "  hardened runtime and the loader's timestamp setting, or by Apple."
     info=$(codesign -dvv "$app" 2>&1)
     if ! grep -qxF "Authority=$LOADER_IDENTITY_NAME" <<< "$info" \
         || ! grep -qxF "TeamIdentifier=$LOADER_TEAM" <<< "$info"; then
@@ -5456,11 +5638,6 @@ check_loader_app() {
     if [ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.team-identifier' "$signed" 2>/dev/null)" \
             != "$LOADER_TEAM" ]; then
         echo "Error: wine.app's team identifier is not $LOADER_TEAM"
-        exit 1
-    fi
-    if [ "$(readlink "$bundle/bin/wine")" != "../lib/wine/$UNIX_DIR/wine.app/Contents/MacOS/wine" ] \
-        || [ "$(readlink "$bundle/lib/wine/$UNIX_DIR/wine")" != "wine.app/Contents/MacOS/wine" ]; then
-        echo "Error: bin/wine and $UNIX_DIR/wine must be the symlinks into wine.app"
         exit 1
     fi
     # The floor rests on these two: the loader's __PAGEZERO, which a macOS
@@ -5580,14 +5757,17 @@ remove_empty_dir() {
 }
 
 # copy_runtime: copy the finished bundle to RUNTIME_WINE_DIR and remove from
-# the copy what DEV_ONLY lists, then check the copy. ditto keeps the
-# symlinks, modes and extended attributes, and clones the files on APFS; the
-# copy of wine.app is byte for byte the one Step 4g signed, so its signature
-# holds without signing it again. Only the topmost of the listed paths are
+# the copy what DEV_ONLY lists, then seal the copy's wine.app again and check
+# the copy. ditto keeps the symlinks, modes and extended attributes, and
+# clones the files on APFS. Only the topmost of the listed paths are
 # removed, which takes everything under them along, and so are the
-# .DS_Store files ditto copied.
+# .DS_Store files ditto copied. The development files lie in the tree inside
+# wine.app, so removing them breaks the seal Step 4g made; every Mach-O file
+# left is signed already, so only the app is signed again (seal_loader_app).
+# The copy's wine.app then has a CDHash of its own: it is the one an app
+# that embeds the copy carries, and the one the release staples a ticket to.
 copy_runtime() {
-    local wine_cd runtime_cd dangling f p dev_paths=()
+    local runtime_cd dangling f p dev_paths=()
     ditto --clone "$WINE_DIR" "$RUNTIME_WINE_DIR"
     awk '{
         n = split($0, p, "/"); a = ""
@@ -5619,15 +5799,14 @@ copy_runtime() {
         done <<< "$dangling"
         exit 1
     fi
-    # The loader checks of Step 5, on the copy.
+    echo "  Sealing the copy's wine.app"
+    seal_loader_app "$RUNTIME_WINE_DIR/wine.app"
+    # The loader checks of Step 5, on the copy: its wine.app verifies, with
+    # every Mach-O file in it, and its root holds the links into what is
+    # left of the tree.
     check_loader_app "$RUNTIME_WINE_DIR"
-    wine_cd=$(codesign -dvvv "$unixdir/wine.app" 2>&1 | sed -n 's/^CDHash=//p')
-    runtime_cd=$(codesign -dvvv "$RUNTIME_WINE_DIR/lib/wine/$UNIX_DIR/wine.app" 2>&1 | sed -n 's/^CDHash=//p')
-    if [ -z "$wine_cd" ] || [ "$wine_cd" != "$runtime_cd" ]; then
-        echo "Error: the copy of wine.app has the CDHash '$runtime_cd', the bundle's '$wine_cd'"
-        exit 1
-    fi
-    echo "  The copy's wine.app verifies, with the bundle's CDHash $wine_cd."
+    runtime_cd=$(codesign -dvvv "$RUNTIME_WINE_DIR/wine.app" 2>&1 | sed -n 's/^CDHash=//p')
+    echo "  The copy's wine.app verifies, with the CDHash $runtime_cd."
 }
 
 # The bundle's dylibs.
@@ -5832,6 +6011,39 @@ mv "$DIST_DIR$INSTALL_PREFIX" "$WINE_DIR"
 # a Finder window showing <dest> put a .DS_Store into it.
 remove_empty_dir "$DIST_DIR/$INSTALL_TOP"
 
+# ── Step 2b: Tree into the loader app ───────────────────────────────────
+# The installed tree moves into wine.app, which make install put in
+# lib/wine/<unix>, at APP_TREE, and wine.app to the root of the bundle (see
+# APP_TREE in profile.sh): the loader in Contents/MacOS loads ntdll.so from
+# the tree there, and ntdll starts Wine processes through Contents/MacOS/wine,
+# which it finds from its own directory. Each top directory of the tree gets
+# a symlink at the root, so the steps below and everything that uses the
+# bundle find the tree where an installed Wine has it. bin/wine, which make
+# install fills with Wine's launcher program, becomes a link to the loader:
+# it is the path a launcher starts, outside wine.app, so the first process
+# stays on the launcher's launch record (check_exec_path_runs). So does
+# lib/wine/<unix>/wine, for whatever starts the loader by its path in an
+# installed Wine. Every link is relative and stays inside the bundle.
+time_mark "Step 2b: Tree into the loader app"
+echo "==> Step 2b: Tree into the loader app"
+if [ ! -d "$WINE_DIR/lib/wine/$UNIX_DIR/wine.app" ]; then
+    echo "Error: make install left no lib/wine/$UNIX_DIR/wine.app (build-wine.sh builds it from"
+    echo "Wine's arm64-patched branch at wine-11.23 or later)"
+    exit 1
+fi
+mv "$WINE_DIR/lib/wine/$UNIX_DIR/wine.app" "$APP_DIR"
+mkdir -p "$TREE_DIR"
+for entry in "$WINE_DIR"/*; do
+    name=${entry##*/}
+    [ "$name" != wine.app ] || continue
+    echo "    $name -> wine.app/$APP_TREE/$name"
+    mv "$entry" "$TREE_DIR/$name"
+    ln -s "wine.app/$APP_TREE/$name" "$WINE_DIR/$name"
+done
+rm -f "$TREE_DIR/bin/wine" "$TREE_DIR/lib/wine/$UNIX_DIR/wine"
+ln -s ../../../MacOS/wine "$TREE_DIR/bin/wine"
+ln -s ../../../../../MacOS/wine "$TREE_DIR/lib/wine/$UNIX_DIR/wine"
+
 # ── Step 2c: x86_64 link libraries ─────────────────────────────────────
 # A full bundle carries Wine's link libraries, so it can serve as the Wine
 # SDK of PE code built against it. `make install` puts those of the build's
@@ -5884,18 +6096,32 @@ if [ "$RUNTIME_ONLY" -eq 0 ]; then
 fi
 
 # What a full bundle has beyond a runtime-only one, for Step 6: everything
-# install-dev, Step 2c and Step 2d added. The steps after this one do the
-# same in both. A list without the headers or the tests read nothing.
+# install-dev, Step 2c and Step 2d added, as paths in the bundle, and the
+# link to the headers at its root. The steps after this one do the same in
+# both. The install lists are of the tree, which Step 2b moved into wine.app,
+# so the paths of the tree are compared relative to it; what is in only one
+# of them is wine.app, which install-lib installed under lib/wine/<unix>.
+# A list without the headers or the tests read nothing.
 DEV_ONLY="$TMP_DIR/dev-only.list"
 if [ "$RUNTIME_ONLY" -eq 0 ]; then
-    tree_entries "$WINE_DIR" > "$TMP_DIR/full.list"
-    LC_ALL=C comm -13 "$TMP_DIR/install-lib.list" "$TMP_DIR/full.list" > "$DEV_ONLY"
+    # The links to the loader Step 2b made are runtime files whatever
+    # install-lib installed at their paths.
+    (
+        set -o pipefail
+        tree_entries "$TREE_DIR" | grep -vxF -e bin/wine -e "lib/wine/$UNIX_DIR/wine" \
+            > "$TMP_DIR/full.list"
+    )
+    LC_ALL=C comm -13 "$TMP_DIR/install-lib.list" "$TMP_DIR/full.list" > "$TMP_DIR/dev-tree.list"
     for want in include lib/wine/tests lib/wine/x86_64-windows; do
-        if ! grep -qxF "$want" "$DEV_ONLY"; then
+        if ! grep -qxF "$want" "$TMP_DIR/dev-tree.list"; then
             echo "Error: the list of development files has no $want"
             exit 1
         fi
     done
+    {
+        echo include
+        sed "s|^|wine.app/$APP_TREE/|" "$TMP_DIR/dev-tree.list"
+    } | LC_ALL=C sort > "$DEV_ONLY"
 fi
 
 # ── Step 3: Bundle dynamic libraries ────────────────────────────────────
@@ -6591,10 +6817,15 @@ if ! xattr -drs com.apple.quarantine "$WINE_DIR"; then
 fi
 
 # ── Step 4g: Loader app ─────────────────────────────────────────────────
-# Last of all that touches the loader, so nothing changes the signed bundle
-# after it is sealed.
+# Signs every Mach-O file of the bundle and seals wine.app, which holds the
+# whole tree (package_loader). Last of all that writes into the tree, so
+# nothing changes the bundle after it is sealed; Step 5 and the smoke test
+# only read it, and Step 6 checks that the seal still holds. A .DS_Store
+# that a Finder window wrote into the tree goes first: sealed, it would
+# break the seal when Step 6 removes it.
 time_mark "Step 4g: Loader app"
 echo "==> Step 4g: Loader app"
+remove_ds_store "$WINE_DIR"
 package_loader
 
 # ── Step 5: Verify ──────────────────────────────────────────────────────
@@ -6612,7 +6843,7 @@ check_no_leaks "$EXT_DIR"/*.dylib "$EXT_DIR"/gstreamer-1.0/*.dylib
 check_no_leaks "$unixdir"/*.so \
                "$WINE_DIR"/lib/wine/dxgi/*/"$UNIX_DIR"/*.so \
                "$WINE_DIR"/lib/wine/d3d9/*/"$UNIX_DIR"/*.so \
-               "$unixdir/wine.app/Contents/MacOS/wine" "$unixdir"/wine.app/Contents/Frameworks/*.dylib
+               "$APP_DIR/Contents/MacOS/wine" "$APP_DIR"/Contents/Frameworks/*.dylib
 check_rpath_deps "$EXT_DIR"/*.dylib "$EXT_DIR"/gstreamer-1.0/*.dylib
 if [ $LEAKED -ne 0 ]; then
     echo "Error: bundle is not self-contained"
@@ -6647,10 +6878,10 @@ WANT=("lib/wine/$UNIX_DIR/compatdb.so"
       "lib/wine/$PE64_DIR/winegstreamer.dll" "lib/wine/i386-windows/winegstreamer.dll"
       "lib/external/$GST_LIBGSTREAMER" "lib/external/gstreamer-1.0"
       "$ICON_FONT" "$ICON_FONT_LICENSE"
-      "lib/wine/$UNIX_DIR/wine.app/Contents/MacOS/wine"
-      "lib/wine/$UNIX_DIR/wine.app/Contents/Frameworks/winerealloc.dylib"
-      "lib/wine/$UNIX_DIR/wine.app/Contents/Info.plist"
-      "lib/wine/$UNIX_DIR/wine.app/Contents/embedded.provisionprofile"
+      "wine.app/Contents/MacOS/wine"
+      "wine.app/Contents/Frameworks/winerealloc.dylib"
+      "wine.app/Contents/Info.plist"
+      "wine.app/Contents/embedded.provisionprofile"
       "${LICENSE_WANT[@]}")
 # Wine builds winscard only when configure finds PCSC (build-wine.sh);
 # check_no_leaks above holds winscard.so to the system's framework.
@@ -6810,22 +7041,24 @@ fi
 # Step 4e stripped every PE file's symbols; none may be left, except with
 # --keep-symbols, which reports how many files carry them. One header scan
 # (pe_scan) finds the PE files and their COFF symbol tables, and llvm-objdump
-# reads their section tables in parallel batches (pe_debug_files).
+# reads their section tables in parallel batches (pe_debug_files). The scan
+# walks the tree in wine.app, where every file of the bundle but the app's
+# own lies, and names each file by its path in the tree.
 time_mark "Step 5: PE symbol check"
 (
     set -o pipefail
-    find "$WINE_DIR" -type f ! -name '*.a' -print0 | pe_scan > "$TMP_DIR/pe-scan"
+    find "$TREE_DIR" -type f ! -name '*.a' -print0 | pe_scan > "$TMP_DIR/pe-scan"
 )
 # A scan that came back empty, or without a module every bundle has, read
 # nothing and would pass for a clean bundle.
-if ! cut -f1 "$TMP_DIR/pe-scan" | grep -xF "$WINE_DIR/lib/wine/$PE64_DIR/ntdll.dll" >/dev/null; then
+if ! cut -f1 "$TMP_DIR/pe-scan" | grep -xF "$TREE_DIR/lib/wine/$PE64_DIR/ntdll.dll" >/dev/null; then
     echo "  ERROR: the PE scan found $(wc -l < "$TMP_DIR/pe-scan" | tr -d ' ') files, not lib/wine/$PE64_DIR/ntdll.dll"
     exit 1
 fi
 : > "$TMP_DIR/pe-check"
 : > "$TMP_DIR/pe-symboled"
 while IFS=$'\t' read -r f ptr count; do
-    rel="${f#"$WINE_DIR"/}"
+    rel="${f#"$TREE_DIR"/}"
     printf '%s\0' "$f" >> "$TMP_DIR/pe-check"
     if [ "$ptr" != 0 ] || [ "$count" != 0 ]; then
         echo "$rel" >> "$TMP_DIR/pe-symboled"
@@ -6837,12 +7070,12 @@ xargs -0 -n 64 -P "$(sysctl -n hw.ncpu)" /bin/bash -c 'pe_debug_files "$@"' _ \
     < "$TMP_DIR/pe-check" > "$TMP_DIR/pe-debug"
 unreadable=$(grep '^!' "$TMP_DIR/pe-debug" | LC_ALL=C sort | head -1)
 if [ -n "$unreadable" ]; then
-    echo "  ERROR: llvm-objdump cannot read ${unreadable#!"$WINE_DIR"/}:"
+    echo "  ERROR: llvm-objdump cannot read ${unreadable#!"$TREE_DIR"/}:"
     "$MINGW_DIR/bin/llvm-objdump" -h "${unreadable#!}" 2>&1 || true
     exit 1
 fi
 while IFS= read -r f; do
-    echo "${f#"$WINE_DIR"/}" >> "$TMP_DIR/pe-symboled"
+    echo "${f#"$TREE_DIR"/}" >> "$TMP_DIR/pe-symboled"
 done < "$TMP_DIR/pe-debug"
 if [ "$KEEP_SYMBOLS" -eq 1 ]; then
     symboled=$(LC_ALL=C sort -u "$TMP_DIR/pe-symboled" | wc -l | tr -d ' ')
@@ -6888,11 +7121,20 @@ else
     smoke_test
 fi
 
+# The full bundle loses its .DS_Store files, with or without a runtime-only
+# copy, and its wine.app has to verify still: a write into the tree after
+# Step 4g, by a step or a program the smoke test ran, would break the seal.
+remove_ds_store "$WINE_DIR"
+if ! codesign --verify --deep --strict "$APP_DIR" 2>"$TMP_DIR/codesign.log"; then
+    echo "Error: wine.app no longer verifies after Step 5 and the smoke test:"
+    cat "$TMP_DIR/codesign.log"
+    exit 1
+fi
+echo "  wine.app still verifies."
+
 # ── Step 6: Runtime-only copy ───────────────────────────────────────────
 # With --runtime-dest, the runtime-only bundle from the full one, after the
-# smoke test, so that a bundle that fails it is not copied. The full bundle
-# loses its .DS_Store files first, with or without the copy.
-remove_ds_store "$WINE_DIR"
+# smoke test, so that a bundle that fails it is not copied.
 if [ -n "$RUNTIME_DEST" ]; then
     time_mark "Step 6: Runtime-only copy"
     echo "==> Step 6: Runtime-only copy"

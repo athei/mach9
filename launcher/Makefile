@@ -159,8 +159,8 @@ endef
 app: build
 	@test -n "$(WINE_RUNTIME)" \
 	  || { echo "error: set WINE_RUNTIME to a tree bin/bundle-wine.sh --runtime-only wrote" >&2; exit 1; }
-	@test -d "$(WINE_RUNTIME)/lib/wine/aarch64-unix/wine.app" \
-	  || { echo "error: $(WINE_RUNTIME) has no lib/wine/aarch64-unix/wine.app, so it is no Wine runtime" >&2; exit 1; }
+	@test -d "$(WINE_RUNTIME)/wine.app" \
+	  || { echo "error: $(WINE_RUNTIME) has no wine.app, so it is no Wine runtime" >&2; exit 1; }
 	@test ! -e "$(WINE_RUNTIME)/lib/wine/tests" && test ! -e "$(WINE_RUNTIME)/lib/wine/x86_64-windows" \
 	  || { echo "error: $(WINE_RUNTIME) holds development files; bundle it with --runtime-only" >&2; exit 1; }
 	@test -f "$(WINE_RUNTIME)/share/licenses/SOURCES.md" \
