@@ -655,8 +655,9 @@ fn a_block_without_an_executable_is_left_out_with_a_warning() {
 
 /// A block named after a former built-in rule for one program gets three
 /// short sentences: one that extended it is told to add an `exe` with a
-/// fingerprint, and one that turned it off, with or without an `exe`, to
-/// reset the rule's keys in a rule for the program.
+/// fingerprint, and one that turned off a rule whose keys a built-in rule
+/// still sets, such as `nostale`, with or without an `exe`, to reset those
+/// keys in a rule for the program.
 #[test]
 fn a_block_named_after_a_former_program_rule_says_what_to_write_instead() {
     let why = "was the name of a built-in rule, and built-in rules can no longer be extended or \

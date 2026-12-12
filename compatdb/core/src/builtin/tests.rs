@@ -422,15 +422,17 @@ fn the_table_leaves_vulkan_1_alone() {
 }
 
 #[test]
-fn the_builtin_table_pins_the_launcher_and_round_trips() -> TestResult {
+fn the_builtin_table_pins_gta_iv_and_round_trips() -> TestResult {
     let table = Table::builtin();
-    let launcher = rule(&table, "Launcher.exe")?;
-    assert_eq!(launcher.dxgi, Setting::Set(Dxgi::Wined3d));
+    let gta = rule(&table, "GTAIV.exe")?;
     assert_eq!(
-        launcher.company().map(Fingerprint::as_str),
+        gta.company().map(Fingerprint::as_str),
         Some("Rockstar Games")
     );
-    let gta = rule(&table, "GTAIV.exe")?;
+    assert_eq!(
+        gta.product().map(Fingerprint::as_str),
+        Some("Grand Theft Auto IV")
+    );
     assert!(
         gta.arguments
             .first()
@@ -482,7 +484,7 @@ fn only_the_cef_helpers_set_env_and_it_turns_the_metal_hud_off() -> TestResult {
         }
     }
     let hud_off = wildcard_env_and(&hud_off);
-    assert_eq!(rule(&table, "Launcher.exe")?.env, []);
+    assert_eq!(rule(&table, "GTAIV.exe")?.env, []);
     // The resolved environment of a helper is that entry after the
     // wildcard ones.
     let steam = VersionInfo {
@@ -505,18 +507,20 @@ fn only_the_cef_helpers_set_env_and_it_turns_the_metal_hud_off() -> TestResult {
         table.resolve("SocialClubHelper.exe", &social, None).env,
         hud_off
     );
-    let launcher_version = VersionInfo {
+    // A game's fingerprinted rule applies, and its environment is the
+    // wildcard one alone.
+    let gta_version = VersionInfo {
         company: "Rockstar Games".into(),
-        product: "Rockstar Games Launcher".into(),
-        original_filename: "Launcher.exe".into(),
+        product: "Grand Theft Auto IV".into(),
+        original_filename: "GTAIV.exe".into(),
         arch: None,
     };
-    let resolution = table.resolve("Launcher.exe", &launcher_version, None);
+    let resolution = table.resolve("GTAIV.exe", &gta_version, None);
     assert_eq!(
-        resolution.scalar(Scalar::Dxgi).set_by.as_ref(),
-        Some(&Origin::BuiltInFor(
-            "Launcher.exe (Rockstar Games, Rockstar Games Launcher)".into()
-        ))
+        resolution.arguments_from,
+        [Origin::BuiltInFor(
+            "GTAIV.exe (Rockstar Games, Grand Theft Auto IV)".into()
+        )]
     );
     assert_eq!(resolution.env, wildcard_env());
     Ok(())
@@ -670,25 +674,27 @@ fn the_pins_for_one_program_beat_the_builtin_direct3d_rules() -> TestResult {
         game.scalar(Scalar::Dxgi).set_by.as_ref(),
         Some(&Origin::Line(2))
     );
+    // The helpers are pinned to DXMT, which the last `*` rule moved every
+    // other program off.
     assert_eq!(
-        rule(&table, "Launcher.exe")?.dxgi,
-        Setting::Set(Dxgi::Wined3d)
+        rule(&table, "SocialClubHelper.exe")?.dxgi,
+        Setting::Set(Dxgi::Dxmt)
     );
     Ok(())
 }
 
 #[test]
 fn a_launcher_rule_for_one_program_beats_the_fingerprinted_builtin_one() -> TestResult {
-    let launcher = rule(&Table::builtin(), "Launcher.exe")?.clone();
-    let version = version_of(&launcher);
+    let helper = rule(&Table::builtin(), "SocialClubHelper.exe")?.clone();
+    let version = version_of(&helper);
     // A rule naming the executable folds after the built-in rules naming
     // one, with its fingerprint or without one.
     for text in [
-        "exe=Launcher.exe;dxgi=dxmt",
-        "exe=Launcher.exe;company=Rockstar Games;dxgi=dxmt",
+        "exe=SocialClubHelper.exe;dxgi=wined3d",
+        "exe=SocialClubHelper.exe;company=Take-Two Interactive Software;dxgi=wined3d",
     ] {
-        let resolution = with_lines(text).resolve("Launcher.exe", &version, None);
-        assert_eq!(resolution.dxgi(), Some(Dxgi::Dxmt), "{text}");
+        let resolution = with_lines(text).resolve("SocialClubHelper.exe", &version, None);
+        assert_eq!(resolution.dxgi(), Some(Dxgi::Wined3d), "{text}");
         assert_eq!(
             resolution.scalar(Scalar::Dxgi).set_by.as_ref(),
             Some(&Origin::Line(1)),
@@ -1507,18 +1513,19 @@ fn a_steam_rule_keeps_the_switches_of_the_builtin_rules_for_a_program() -> TestR
 #[test]
 fn a_steam_rule_beats_the_builtin_pins_of_every_program_that_holds_the_id() -> TestResult {
     let id = Some(12210);
-    let table = with_lines("exe=steam:12210;dxgi=dxmt");
-    let launcher = version_of(rule(&table, "Launcher.exe")?);
+    let table = with_lines("exe=steam:12210;dxgi=wined3d");
+    let helper = version_of(rule(&table, "SocialClubHelper.exe")?);
+    let held = table.resolve("SocialClubHelper.exe", &helper, id);
+    assert_eq!(held.dxgi(), Some(crate::Dxgi::Wined3d));
     assert_eq!(
-        table.resolve("Launcher.exe", &launcher, id).dxgi(),
+        held.scalar(Scalar::Dxgi).set_by.as_ref(),
+        Some(&Origin::Line(1))
+    );
+    assert_eq!(
+        table.resolve("SocialClubHelper.exe", &helper, None).dxgi(),
         Some(crate::Dxgi::Dxmt)
     );
-    assert_eq!(
-        table.resolve("Launcher.exe", &launcher, None).dxgi(),
-        Some(crate::Dxgi::Wined3d)
-    );
 
-    let helper = version_of(rule(&table, "SocialClubHelper.exe")?);
     let hud = |text: &str, version: &VersionInfo, exe: &str| {
         let mut resolution = with_lines(text).resolve(exe, version, id);
         resolution.fold_derived_env();
@@ -1584,12 +1591,9 @@ fn the_rules_for_one_program_match_the_real_binaries_resources() {
         )]
     );
     let r = table.resolve("SocialClubHelper.exe", &social, None);
-    assert_eq!(
-        r.arguments_from,
-        [builtin(
-            "SocialClubHelper.exe (Take-Two Interactive Software, Social Club UI)"
-        )]
-    );
+    let social_rule = "SocialClubHelper.exe (Take-Two Interactive Software, Social Club UI)";
+    assert_eq!(r.arguments_from, [builtin(social_rule)]);
+    assert_eq!(r.scalar(Scalar::Dxgi).set_by, Some(builtin(social_rule)));
     let r = table.resolve("GTAIV.exe", &gta, None);
     assert_eq!(
         r.arguments_from,
@@ -1614,7 +1618,6 @@ fn the_rules_for_one_program_match_the_real_binaries_resources() {
     for exe in [
         "steamwebhelper.exe",
         "SocialClubHelper.exe",
-        "Launcher.exe",
         "GTAIV.exe",
         "NostaleClientX.exe",
         "AoK HD.exe",
@@ -1943,5 +1946,24 @@ fn every_former_name_of_a_builtin_rule_says_what_does_it_now() -> TestResult {
             );
         }
     }
+    Ok(())
+}
+
+#[test]
+fn the_former_launcher_rule_leaves_nothing_to_undo() -> TestResult {
+    // A block that extended the launcher's rule gets the same advice as one
+    // that extended any former rule for one program. No built-in rule sets
+    // anything for Launcher.exe, so there is nothing to undo.
+    let launcher = former("rockstar-launcher").ok_or("rockstar-launcher")?;
+    let nostale = former("nostale").ok_or("nostale")?;
+    assert_eq!(
+        launcher.instead_of_extending(),
+        nostale.instead_of_extending()
+    );
+    assert_eq!(
+        launcher.instead_of_turning_off(),
+        "That rule no longer exists; remove this one"
+    );
+    assert!(rule(&Table::builtin(), "Launcher.exe").is_err());
     Ok(())
 }

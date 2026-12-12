@@ -74,7 +74,6 @@ pub fn is_wine_program(exe: &str) -> bool {
 #[must_use]
 pub fn programs() -> Vec<Rule> {
     vec![
-        rockstar_games_launcher(),
         social_club_helper(),
         steam_web_helper(),
         bitwarden_arm64(),
@@ -95,9 +94,9 @@ pub fn programs() -> Vec<Rule> {
 /// which draws through OpenGL or Vulkan and reaches a lower feature level and
 /// frame rate on a Mac. D3D12 is vkd3d-proton in the same tree, which presents
 /// through DXMT's dxgi.dll; the wined3d tree has no D3D12 at all. A rule for
-/// one program with `dxgi = wined3d` gives it wined3d, as the Rockstar
-/// launcher's does, and a `*` rule with it gives wined3d to every process
-/// that no built-in rule for one program pins to a tree.
+/// one program with `dxgi = wined3d` gives it wined3d, and a `*` rule with it
+/// gives wined3d to every process that no built-in rule for one program pins
+/// to a tree.
 #[must_use]
 pub fn dxgi_dxmt() -> Rule {
     Rule {
@@ -366,23 +365,6 @@ fn d3dx_and_d3dcompiler_modules() -> impl Iterator<Item = String> {
     d3dx9.chain(d3dx10).chain(d3dx11).chain(d3dcompiler)
 }
 
-/// wined3d for the DXGI family in the Rockstar Games Launcher.
-///
-/// The Rockstar Games Launcher needs a real D3D10.1 device, which DXMT, the
-/// default, does not provide; wined3d does. Matched by its version resource,
-/// not its path, so it works wherever it is installed and never hits another
-/// game's Launcher.exe.
-#[must_use]
-pub fn rockstar_games_launcher() -> Rule {
-    Rule {
-        exe: Exe::literal("Launcher.exe"),
-        company: Some(Fingerprint::literal("Rockstar Games")),
-        product: Some(Fingerprint::literal("Rockstar Games Launcher")),
-        dxgi: Setting::Set(Dxgi::Wined3d),
-        ..Rule::default()
-    }
-}
-
 /// An in-process GPU, DXMT and no Metal HUD for the Rockstar Games
 /// Launcher's Social Club helper.
 ///
@@ -626,13 +608,26 @@ enum Did {
     },
 }
 
+/// What to do instead of extending a former built-in rule for one program.
+const EXTEND_PROGRAM_RULE: &str = "Add an `exe` with a `company`, `product` or \
+                                   `original_filename` to make it a rule for that program, or \
+                                   remove it";
+
+/// What to do instead of turning off a former built-in rule that sets
+/// nothing any more.
+const RULE_GONE: &str = "That rule no longer exists; remove this one";
+
 /// What changes what a former built-in rule for one program set.
 const PROGRAM_RULE: Did = Did::Other {
-    extend: Some(
-        "Add an `exe` with a `company`, `product` or `original_filename` to make it a rule for \
-         that program, or remove it",
-    ),
+    extend: Some(EXTEND_PROGRAM_RULE),
     off: "To undo what it set, give the program's `exe` a rule that sets those keys to `default`",
+};
+
+/// What replaces a former built-in rule for one program that is gone from
+/// [`programs`]: it sets nothing any more, so there is nothing to undo.
+const REMOVED_PROGRAM_RULE: Did = Did::Other {
+    extend: Some(EXTEND_PROGRAM_RULE),
+    off: RULE_GONE,
 };
 
 /// The former names of the built-in rules.
@@ -687,7 +682,7 @@ const FORMER: &[Former] = &[
         name: "vkd3d-proton-min-latency",
         did: Did::Other {
             extend: None,
-            off: "That rule no longer exists; remove this one",
+            off: RULE_GONE,
         },
     },
     Former {
@@ -701,7 +696,7 @@ const FORMER: &[Former] = &[
     },
     Former {
         name: "rockstar-launcher",
-        did: PROGRAM_RULE,
+        did: REMOVED_PROGRAM_RULE,
     },
     Former {
         name: "rockstar-social-club-ui",

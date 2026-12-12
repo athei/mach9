@@ -330,11 +330,13 @@
 //! to this order, and within one folds in table order with the rules for a
 //! basename ([`Specificity::Exe`], [`Specificity::ExeWithFingerprint`]). So it
 //! beats a built-in rule for a program in every process that holds the id,
-//! as a rule of the launcher for that program does: `exe=steam:12210;dxgi=dxmt`
-//! moves a Rockstar `Launcher.exe` that holds the id off the tree its built-in
-//! rule pins, and `exe=steam:12210;metal_hud=true` undoes the
-//! `MTL_HUD_ENABLED=0` of such a `SocialClubHelper.exe`. A fingerprint narrows
-//! the rule to the game: `exe=steam:12210;product=Grand Theft Auto IV;dxgi=dxmt`.
+//! as a rule of the launcher for that program does:
+//! `exe=steam:12210;dxgi=wined3d` moves a Rockstar `SocialClubHelper.exe`
+//! that holds the id off the DXMT its built-in rule pins, and
+//! `exe=steam:12210;metal_hud=true` undoes its `MTL_HUD_ENABLED=0`. A
+//! fingerprint narrows the rule to the game:
+//! `exe=steam:12210;product=Grand Theft Auto IV;metal_hud=true` leaves the
+//! helper's HUD off.
 //!
 //! So a launch-wide `*` rule replaces a built-in default but not what a
 //! built-in rule for one program sets: that fix survives launch-wide
@@ -489,7 +491,7 @@
 //! | Leave one game to upstream Wine for a setting | `exe=Game.exe;<key>=default` |
 //! | Replace the arguments the rules give one game | `exe=Game.exe;arguments_override=-windowed` |
 //! | Give one game no arguments from any rule | `exe=Game.exe;arguments_override=` |
-//! | Change what a built-in rule sets for one program | `exe=Launcher.exe;dxgi=dxmt` |
+//! | Change what a built-in rule sets for one program | `exe=SocialClubHelper.exe;dxgi=wined3d` |
 //! | Give every program that holds a Steam app id wined3d | `exe=steam:440;dxgi=wined3d` |
 //! | Give one game wined3d by its app id, and not the programs around it | `exe=steam:440;product=<product>;dxgi=wined3d` |
 //! | Give only the ARM64 build of a program an argument | `exe=Game.exe;company=<company>;arch=aarch64;arguments=-windowed` |
