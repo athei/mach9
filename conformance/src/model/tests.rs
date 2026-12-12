@@ -269,6 +269,23 @@ fn user32_runs_only_monitor_and_sysparams() {
 }
 
 #[test]
+fn fresh_prefix_is_a_boolean_and_off_by_default() {
+    let with = |value: &str| {
+        Config::parse(&format!(
+            "[[exe]]\nname = \"x\"\ndir = \"d\"\nfresh_prefix = {value}\n\n[[exe.unit]]\nname = \"x\"\n"
+        ))
+    };
+    assert!(with("true").unwrap().exes[0].fresh_prefix);
+    assert!(!with("false").unwrap().exes[0].fresh_prefix);
+    assert!(!Config::parse(&one_unit("")).unwrap().exes[0].fresh_prefix);
+    let error = with("\"yes\"").err().unwrap_or_default();
+    assert!(
+        error.contains("exe x: `fresh_prefix` must be true or false"),
+        "{error}"
+    );
+}
+
+#[test]
 fn duplicate_units_and_exes_are_errors() {
     let unit = one_unit("");
     let twice = format!("{unit}\n[[exe.unit]]\nname = \"x\"\n");

@@ -23,6 +23,11 @@
 # and `wine-macros --check` reads only their names, so it accepts a file of
 # unlisted START_TESTs whose brackets it cannot match.
 #
+# An exe with `fresh_prefix = true` changes state of the prefix that later
+# tests read. Each of its test processes runs in a prefix made fresh for it,
+# and so does the next test process of another exe, so its results do not
+# depend on what ran before it, and nothing after it sees what it left.
+#
 # A unit with `whole = true` runs as a whole: its START_TEST body mixes setup
 # and tests. Every other unit gets a block before START_TEST, written by
 # `conformance wine-macros --write`, that makes each test function the body
@@ -270,7 +275,11 @@ dir = "dlls/user32/tests"
 # Only the display code: monitor and sysparams cover win32u's display modes
 # and settings and the Mac driver's monitors. The prefix emulates mode
 # changes, so their ChangeDisplaySettings calls leave the Mac's display as
-# it is.
+# it is. Both write to the prefix: monitor saves the mode it restores with
+# CDS_UPDATEREGISTRY, sysparams writes system parameters with
+# SPIF_UPDATEINIFILE. A later run of monitor or sysparams in the same prefix
+# gives fewer failures (monitor.c:1406, sysparams.c:2859).
+fresh_prefix = true
 unlisted = [
     "broadcast",
     "class",

@@ -249,7 +249,8 @@ mtld3d's conformance suite runs the `d3d9_test.exe` of both directories.
   [`wine-tests.toml`](../conformance/wine-tests.toml). The two units change
   display modes, which the runner's prefix only emulates
   ([conformance runner](#conformance-runner)), so the Mac's display mode
-  stays as it is, and write system parameters into that prefix.
+  stays as it is, and write the saved mode and system parameters into that
+  prefix, so each runs in a prefix of its own (`fresh_prefix`).
 - They are plain executables, outside the directories Wine searches for
   modules.
 - `lib/wine/tests/VERSION` holds the `wine --version` string of the Wine
@@ -315,6 +316,10 @@ cargo run -p conformance -- record d3d11     # write the baselines again
   [`session.rs`](../conformance/src/session.rs)). Record baselines on a
   Retina display. The runner refuses to start while a wineserver of the
   same bundle runs.
+- The tests of an invocation share its prefix, except for an executable
+  that `wine-tests.toml` marks `fresh_prefix`, whose tests change what
+  later tests read (`user32`): each of its test processes, and the next
+  test process of another executable, runs in a prefix made fresh for it.
 - Each test process has to become the active application: one that stays
   in the background gets no activation or focus events, which the ddraw
   `test_coop_level_mode_set` tests depend on. macOS does not activate a

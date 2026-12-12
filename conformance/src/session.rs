@@ -10,8 +10,10 @@
 //! them: win32u reads `EmulateModeset` and the Mac driver its retina mode
 //! once per process, and the session's display modes are computed when
 //! its desktop starts. A restart is also what the runner does after a
-//! stall or a key that was not reached. [`Session::end`], or the drop of
-//! the session, ends every process of the prefix with `wineserver -k`.
+//! stall or a key that was not reached. [`Session::renew`] makes the prefix
+//! fresh again for a test that must not see what earlier tests left in it.
+//! [`Session::end`], or the drop of the session, ends every process of the
+//! prefix with `wineserver -k`.
 //!
 //! A build with `panic = "abort"`, as the workspace's release profile is,
 //! does not run the drop on a panic, so the session of a panicking runner
@@ -164,24 +166,47 @@ impl<'a> Session<'a> {
         };
         layout::fresh_dir(&session.work, WORK_TREE).map_err(Failure::Setup)?;
         session.end_leftover_server()?;
-        layout::fresh_dir(&session.prefix, PREFIX_TREE).map_err(Failure::Setup)?;
-        session.live = true;
-        session.step(
+        session.boot_fresh()?;
+        Ok(session)
+    }
+
+    /// End the session, then make the prefix and the working directory
+    /// fresh, boot the prefix, set [`SETTINGS`] and start the session
+    /// again, as [`Self::start`] does: for a test that has to run without
+    /// what earlier tests left in the prefix.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Failure::Setup`] when a directory is not the runner's or a
+    /// step fails, and [`Failure::Interrupted`] when `stop` is set
+    /// meanwhile.
+    pub fn renew(&mut self) -> Result<(), Failure> {
+        let _ = writeln!(&self.log, "[conformance] a fresh prefix");
+        self.stop_server(self.stop)?;
+        layout::fresh_dir(&self.work, WORK_TREE).map_err(Failure::Setup)?;
+        self.boot_fresh()
+    }
+
+    /// Make the prefix fresh, boot it, set [`SETTINGS`] and start the
+    /// persistent session. No server of the prefix may run.
+    fn boot_fresh(&mut self) -> Result<(), Failure> {
+        layout::fresh_dir(&self.prefix, PREFIX_TREE).map_err(Failure::Setup)?;
+        self.live = true;
+        self.step(
             "the prefix boot",
-            &bundle.wine,
+            &self.bundle.wine,
             &["cmd", "/c", "exit"],
             BOOT_LIMIT,
         )?;
         for (key, name, kind, data) in SETTINGS {
-            session.step(
+            self.step(
                 &format!("setting {key}\\{name}"),
-                &bundle.wine,
+                &self.bundle.wine,
                 &["reg", "add", key, "/v", name, "/t", kind, "/d", data, "/f"],
                 STEP_LIMIT,
             )?;
         }
-        session.restart()?;
-        Ok(session)
+        self.restart()
     }
 
     /// End the session and start it again: `wineserver -k` and `-w`, a

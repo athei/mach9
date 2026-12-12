@@ -4,6 +4,8 @@
 //! ([`crate::exec`]) in one session of a fresh prefix ([`crate::session`]),
 //! leg by leg and unit by unit: a wrapped unit's keys come from its listing
 //! (`WT_LIST=1`), which must be trustworthy, and a whole unit is one test.
+//! Each test process of an executable with `fresh_prefix`, and the next
+//! one of another executable, gets a fresh prefix first (`PrefixUse`).
 //! Before any result of an executable counts, the `compatdb:` block of its
 //! test process must name the implementations `wine-tests.toml` expects
 //! ([`check_expect`]).
@@ -597,6 +599,7 @@ impl Prepared<'_> {
             layer_env: layer_env.as_deref(),
             limits: options.limits,
             session,
+            prefix: PrefixUse::Unused,
             stop,
             timings: Vec::new(),
             resumed: 0,
@@ -720,6 +723,44 @@ fn add_run(runs: &mut Runs, id: &TestId, run: String) {
     }
 }
 
+/// Which test processes ran in the session's prefix since it was made
+/// fresh. A test of an executable with `fresh_prefix` changes state of the
+/// prefix that later tests read, such as the saved display mode and the
+/// system parameters, so it runs in a fresh prefix, and so does the next
+/// test of another executable.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PrefixUse {
+    /// None ran.
+    Unused,
+    /// Only those of executables without `fresh_prefix`.
+    Shared,
+    /// The last one was of an executable with `fresh_prefix`.
+    Changed,
+}
+
+impl PrefixUse {
+    /// Whether a test process of an executable with or without
+    /// `fresh_prefix` needs a fresh prefix first.
+    const fn needs_fresh(self, fresh_prefix: bool) -> bool {
+        match self {
+            Self::Unused => false,
+            Self::Shared => fresh_prefix,
+            Self::Changed => true,
+        }
+    }
+
+    /// The use after a test process of an executable with or without
+    /// `fresh_prefix`, in a prefix [`Self::needs_fresh`] made fresh when it
+    /// had to.
+    const fn after(fresh_prefix: bool) -> Self {
+        if fresh_prefix {
+            Self::Changed
+        } else {
+            Self::Shared
+        }
+    }
+}
+
 /// What every test of an invocation shares.
 struct Runner<'a> {
     bundle: &'a Bundle,
@@ -735,6 +776,9 @@ struct Runner<'a> {
     layer_env: Option<&'a [(OsString, OsString)]>,
     limits: Limits,
     session: Session<'a>,
+    /// Which test processes ran in the session's prefix since it was made
+    /// fresh.
+    prefix: PrefixUse,
     stop: &'a AtomicBool,
     /// Each test run in this invocation: its time, label and status.
     timings: Vec<(Duration, String, Status)>,
@@ -1098,7 +1142,8 @@ impl Runner<'_> {
     }
 
     /// Run the test process of `unit` on `leg` with the selection variable
-    /// `selection`, append its output and ending to `log`, and restart the
+    /// `selection`, in a fresh prefix first when [`PrefixUse::needs_fresh`]
+    /// says so, append its output and ending to `log`, and restart the
     /// session after a stall.
     fn spawn(
         &mut self,
@@ -1112,6 +1157,10 @@ impl Runner<'_> {
         if self.stop.load(Ordering::SeqCst) {
             return Err(Failure::Interrupted);
         }
+        if self.prefix.needs_fresh(plan.exe.fresh_prefix) {
+            self.session.renew()?;
+        }
+        self.prefix = PrefixUse::after(plan.exe.fresh_prefix);
         let dir = log.parent().unwrap_or(&self.run_dir).to_path_buf();
         fs::create_dir_all(&dir).map_err(|e| setup_io(&dir, &e))?;
         let exe_path = self.bundle.test_exe(leg, &plan.exe.name);

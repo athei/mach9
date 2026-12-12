@@ -57,6 +57,43 @@ fn a_leg_narrows_the_scope_unless_it_is_the_only_one() {
     assert_eq!(all.len(), config.exes.len());
 }
 
+/// Whether each test process of a sequence, given by whether its executable
+/// has `fresh_prefix`, gets a fresh prefix first, from a session that just
+/// started.
+fn renewals(fresh_prefix: &[bool]) -> Vec<bool> {
+    let mut prefix = PrefixUse::Unused;
+    fresh_prefix
+        .iter()
+        .map(|&fresh| {
+            let renew = prefix.needs_fresh(fresh);
+            prefix = PrefixUse::after(fresh);
+            renew
+        })
+        .collect()
+}
+
+#[test]
+fn a_test_that_changes_the_prefix_runs_in_a_fresh_one_and_so_does_the_next() {
+    assert_eq!(
+        renewals(&[false, false, true, true, false, false]),
+        [false, false, true, true, true, false]
+    );
+    assert_eq!(renewals(&[true, true]), [false, true]);
+    assert_eq!(renewals(&[false, false]), [false, false]);
+}
+
+#[test]
+fn only_user32_changes_the_prefix() {
+    let config = config();
+    let fresh: Vec<&str> = config
+        .exes
+        .iter()
+        .filter(|exe| exe.fresh_prefix)
+        .map(|exe| exe.name.as_str())
+        .collect();
+    assert_eq!(fresh, ["user32"]);
+}
+
 #[test]
 fn only_dinput_has_an_aarch64_leg() {
     let config = config();
