@@ -1420,6 +1420,8 @@ smoke_test() {
     check_ecimport_runs "${wine_env[@]}"
     check_linger_runs "${wine_env[@]}"
     check_desktopmode_runs "${wine_env[@]}"
+    # Before check_modeclip_runs: it needs EmulateModeset off.
+    check_modeset_runs "${wine_env[@]}"
     # Last: it turns EmulateModeset on in the prefix.
     check_modeclip_runs "${wine_env[@]}"
     smoke_stop
@@ -3827,6 +3829,38 @@ desktopmode_run() {
     fi
     DESKTOPMODE_EXPLORER=$explorer
     echo "    ${line#wine-build smoke test: aarch64 }"
+}
+
+# check_modeset_runs <env-command>...: build smoke/modeset.c for aarch64 and
+# run it in the booted throwaway prefix, where EmulateModeset is off, and exit
+# with the log unless it prints "mode set done": on a display that lists two
+# rates 1 Hz apart at the desktop's size, such as 59 and 60 Hz for the 59.94
+# and 60 Hz modes of a MacBook Pro's panel, each listed rate set at that size,
+# and each rate of a pair set while the other one is current, has to read back
+# through ENUM_CURRENT_SETTINGS, and the desktop's mode after the reset
+# (smoke/modeset.c says how). On a display without such a pair, such as a
+# hosted runner's, the program changes no mode, and the step prints the line
+# that says so. The architecture does not matter: the code is on the unix
+# side. The run sets real modes on the display: on a MacBook Pro's panel, ten
+# sets and the reset, with the wineserver started for it, took at most 11.2
+# seconds in three runs, and the limit of 34 is the shortest whole one past
+# three times that.
+check_modeset_runs() {
+    local exe="$TMP_DIR/modeset-aarch64.exe" log="$TMP_DIR/modeset.log" want
+    "$MINGW_DIR/bin/aarch64-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/modeset.c"
+    time_mark "smoke: modeset.exe"
+    echo "  Running modeset.exe with EmulateModeset off..."
+    run_limited 34 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
+    smoke_check "modeset.exe" 34 "$log"
+    want="wine-build smoke test: aarch64 mode set done"
+    if ! grep -qF "$want" "$log"; then
+        echo "Error: modeset.exe did not print '$want'"
+        cat "$log"
+        smoke_stop
+        exit 1
+    fi
+    grep -E '^wine-build smoke test: aarch64 mode set: ' "$log" \
+        | sed 's/^wine-build smoke test: aarch64 mode set: /    /'
 }
 
 # check_modeclip_runs <env-command>...: build smoke/modeclip.c for aarch64 and
