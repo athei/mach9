@@ -227,10 +227,11 @@ What goes in, and why, is the Wine SDK step of
 
 ### Graphics tests
 
-The SDK and a full bundle carry Wine's graphics conformance tests, and
-dinput's, as `lib/wine/tests/<pe-dir>/<name>_test.exe`, to test the
-bundle's own stack (mtld3d, DXMT, wined3d, the Vulkan loader, DirectInput)
-with nothing but the bundle.
+The SDK and a full bundle carry Wine's graphics conformance tests,
+dinput's and user32's, as `lib/wine/tests/<pe-dir>/<name>_test.exe`, to
+test the bundle's own stack (mtld3d, DXMT, wined3d, the Vulkan loader,
+DirectInput, and win32u's and the Mac driver's display code) with nothing
+but the bundle.
 mtld3d's conformance suite runs the `d3d9_test.exe` of both directories.
 
 - The tests are `WINE_TESTS` in
@@ -243,6 +244,12 @@ mtld3d's conformance suite runs the `d3d9_test.exe` of both directories.
   `lib/wine/tests/aarch64-windows`. Its test drivers are built for the
   test's machine and load into the native ARM64 `winedevice.exe`; under
   i386 the driver tests skip (wow64), and an x86_64 driver does not load.
+- Of `user32_test.exe` the runner runs only the `monitor` and `sysparams`
+  units; its other `START_TEST` parts are `unlisted` in
+  [`wine-tests.toml`](../conformance/wine-tests.toml). The two units change
+  display modes, which the runner's prefix only emulates
+  ([conformance runner](#conformance-runner)), so the Mac's display mode
+  stays as it is, and write system parameters into that prefix.
 - They are plain executables, outside the directories Wine searches for
   modules.
 - `lib/wine/tests/VERSION` holds the `wine --version` string of the Wine
@@ -299,7 +306,8 @@ cargo run -p conformance -- record d3d11     # write the baselines again
   the function, in one leg: a PE directory of the tests the executable is
   built for (`pe_dirs` in `wine-tests.toml`, `--leg` of `run` and
   `record`). A unit that `wine-tests.toml` marks `whole` runs as one
-  process with the key `*`.
+  process with the key `*`. A `START_TEST` part in the `unlisted` list of
+  its executable is no unit and never runs.
 - `run --help` and `record --help` list the options.
 - Each invocation boots a fresh prefix with the launcher's emulated
   display modes and the retina and DPI values its automatic setting gives

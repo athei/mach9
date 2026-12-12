@@ -5242,20 +5242,21 @@ if [ "$RUNTIME_ONLY" -eq 0 ]; then
 fi
 
 # ── Step 2d: Graphics tests ─────────────────────────────────────────────
-# Wine's graphics and DirectInput conformance tests (WINE_TESTS in
+# Wine's graphics, DirectInput and user32 conformance tests (WINE_TESTS in
 # wine-tests.sh), x86 code for i386 and x86_64 and, for some, native ARM64
 # code, from the Wine SDK, so the bundle's Direct3D, OpenGL, Vulkan and
-# DirectInput stack can be tested with nothing but the bundle. `make install`
-# installs no tests. They go into lib/wine/tests/<pe-dir>/ under the name of
-# their own machine, x86_64-windows and not PE64_DIR, where the 64-bit
-# builtins live: plain executables that Wine runs by path, outside the
-# directories it searches for modules. Development files only, like the
-# link libraries. tests/VERSION, the `wine --version` string of the Wine they
-# were built from, goes with them, so the directory taken alone still names
-# its build; Step 5 checks it against this bundle's wine. tests/COMPONENTS,
-# the commits of TEST_COMPONENTS (test_components), goes with them for the
-# same reason, in a file of its own, since mtld3d's conformance runner reads
-# the first line of VERSION; Step 5 checks its names and commits.
+# DirectInput stack and its display code can be tested with nothing but the
+# bundle. `make install` installs no tests. They go into
+# lib/wine/tests/<pe-dir>/ under the name of their own machine,
+# x86_64-windows and not PE64_DIR, where the 64-bit builtins live: plain
+# executables that Wine runs by path, outside the directories it searches
+# for modules. Development files only, like the link libraries.
+# tests/VERSION, the `wine --version` string of the Wine they were built
+# from, goes with them, so the directory taken alone still names its build;
+# Step 5 checks it against this bundle's wine. tests/COMPONENTS, the commits
+# of TEST_COMPONENTS (test_components), goes with them for the same reason,
+# in a file of its own, since mtld3d's conformance runner reads the first
+# line of VERSION; Step 5 checks its names and commits.
 if [ "$RUNTIME_ONLY" -eq 0 ]; then
     time_mark "Step 2d: Graphics tests"
     echo "==> Step 2d: Graphics tests"

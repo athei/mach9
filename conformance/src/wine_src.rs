@@ -20,6 +20,7 @@ use std::{
     path::Path,
 };
 
+use lex::Lexed;
 use scan::{Call, Source, StartTest};
 
 use crate::model::{Config, Dispatch, Exe, Selection, Unit, Wrapping};
@@ -50,7 +51,8 @@ pub struct UnitKeys {
 ///
 /// Returns one message per problem, each naming the file and line: a file
 /// or unit the config names that does not exist, a `START_TEST` the config
-/// does not name, a local call that is neither wrapped nor setup, a setup or
+/// names neither as a unit nor as unlisted, an unlisted name no source
+/// builds, a local call that is neither wrapped nor setup, a setup or
 /// dispatch helper the body does not call, a dispatch call that does not
 /// match its entry, a call after the body that a block would shadow, and a
 /// block that is missing, out of date, or present on a whole unit.
@@ -133,9 +135,14 @@ fn plan(config: &Config, root: &Path) -> Result<Vec<Plan>, Vec<String>> {
 }
 
 /// Compare the units the executable's `Makefile.in` builds with the
-/// config: report every `START_TEST` of its `SOURCES` the config does not
-/// name, and every configured unit its `SOURCES` do not build from the
-/// configured file.
+/// config: report every `START_TEST` of its `SOURCES` the config names
+/// neither as a unit nor as unlisted, every configured unit its `SOURCES` do
+/// not build from the configured file, and every unlisted name they do not
+/// build.
+///
+/// A file that does not parse is an error unless it is a unit's file, which
+/// [`plan_unit`] reports, or every `START_TEST` its tokens name is unlisted:
+/// nothing reads more of such a file than those names.
 fn check_units_listed(exe: &Exe, root: &Path, errors: &mut Vec<String>) {
     let files = match source_files(exe, root) {
         Ok(files) => files,
@@ -153,23 +160,40 @@ fn check_units_listed(exe: &Exe, root: &Path, errors: &mut Vec<String>) {
                 continue;
             }
         };
-        let source = match Source::new(&text) {
-            Ok(source) => source,
+        let names = match Source::new(&text) {
+            Ok(source) => source
+                .start_tests()
+                .into_iter()
+                .map(|test| test.name)
+                .collect(),
             Err(e) => {
-                if !exe.units.iter().any(|unit| unit.file == *file) {
-                    errors.push(format!("{file}:{e}"));
+                let names = start_test_names(&text);
+                if names.is_empty() || !names.iter().all(|name| exe.unlisted.contains(name)) {
+                    if !exe.units.iter().any(|unit| unit.file == *file) {
+                        errors.push(format!("{file}:{e}"));
+                    }
+                    continue;
                 }
-                continue;
+                names
             }
         };
-        for test in source.start_tests() {
-            if !exe.units.iter().any(|unit| unit.name == test.name) {
+        for name in names {
+            if !exe.units.iter().any(|unit| unit.name == name) && !exe.unlisted.contains(&name) {
                 errors.push(format!(
-                    "{file}: START_TEST({}) has no unit under exe {} in wine-tests.toml",
-                    test.name, exe.name
+                    "{file}: START_TEST({name}) has no unit under exe {} in wine-tests.toml",
+                    exe.name
                 ));
             }
-            built.push((test.name, file));
+            built.push((name, file));
+        }
+    }
+    for name in &exe.unlisted {
+        if !built.iter().any(|(built, _)| built == name) {
+            errors.push(format!(
+                "{}/Makefile.in: its SOURCES build no START_TEST({name}), which `unlisted` of \
+                 exe {} names",
+                exe.dir, exe.name
+            ));
         }
     }
     for unit in &exe.units {
@@ -184,6 +208,21 @@ fn check_units_listed(exe: &Exe, root: &Path, errors: &mut Vec<String>) {
             ));
         }
     }
+}
+
+/// The names of the `START_TEST(name)` tokens of `text`, wherever they are,
+/// for a file whose brackets do not match.
+fn start_test_names(text: &str) -> Vec<String> {
+    let lexed = Lexed::new(text);
+    (0..lexed.tokens.len())
+        .filter(|&index| {
+            lexed.text(index) == "START_TEST"
+                && lexed.text(index + 1) == "("
+                && lexed.is_ident(index + 2)
+                && lexed.text(index + 3) == ")"
+        })
+        .map(|index| lexed.text(index + 2).to_owned())
+        .collect()
 }
 
 /// The `.c` files of the `SOURCES` of the executable's `Makefile.in`,

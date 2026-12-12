@@ -684,13 +684,14 @@ commits stay at the top of the series. On a rebase:
    `cargo run -p conformance -- wine-macros --write <wine-src>`. It
    writes nothing, and the `--check` of `build-wine.sh` stops, while:
    - a `START_TEST` body has a call it cannot place;
-   - a `START_TEST` of a `SOURCES` file has no unit in the config (a new
-     upstream unit);
-   - the config names a unit, setup call or helper the sources no longer
-     have.
+   - a `START_TEST` of a `SOURCES` file is neither a unit nor `unlisted`
+     in the config (a new upstream unit);
+   - the config names a unit, an `unlisted` name, a setup call or a helper
+     the sources no longer have.
 3. Add, fix or remove that unit's entry in
    [`wine-tests.toml`](../conformance/wine-tests.toml) (its header says
-   how) and run `--write` again.
+   how), or its name in the executable's `unlisted` when it is not to run,
+   and run `--write` again.
 4. Commit the result in Wine with the dropped commit's message, and the
    config change in this repository.
 5. Run `build-wine.sh` and a full bundle step: the runner needs the full

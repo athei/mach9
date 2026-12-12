@@ -173,8 +173,8 @@ fn pe_dirs_take_only_the_bundle_directories() {
 }
 
 /// The DXGI-family tests need DXMT, the OpenGL and wined3d ones Mesa's EGL
-/// with wined3d on OpenGL, the D3D8 ones Wine's D3D8 as well, and vulkan-1
-/// and dinput nothing.
+/// with wined3d on OpenGL, the D3D8 ones Wine's D3D8 as well, and vulkan-1,
+/// dinput and user32 nothing.
 #[test]
 fn the_builtin_config_expects_the_default_implementations() {
     let config = Config::builtin().unwrap();
@@ -193,7 +193,7 @@ fn the_builtin_config_expects_the_default_implementations() {
             ),
             "ddraw" => (None, None, Some(OpenGl::Egl), Some(Wined3d::Gl)),
             "opengl32" => (None, None, Some(OpenGl::Egl), None),
-            "vulkan-1" | "dinput" => (None, None, None, None),
+            "vulkan-1" | "dinput" | "user32" => (None, None, None, None),
             other => panic!("no expectation for {other}"),
         };
         assert_eq!(got, wanted, "{}", exe.name);
@@ -224,6 +224,48 @@ fn expect_takes_compatdb_values_only() {
         let message = with(expect).err().unwrap_or_default();
         assert!(message.contains(error), "{expect}: {message}");
     }
+}
+
+#[test]
+fn unlisted_names_are_no_units() {
+    let with = |unlisted: &str| {
+        Config::parse(&format!(
+            "[[exe]]\nname = \"x\"\ndir = \"d\"\nunlisted = {unlisted}\n\n[[exe.unit]]\nname = \"x\"\n"
+        ))
+    };
+    let config = with("[\"msg\", \"win\"]").unwrap();
+    let exe = &config.exes[0];
+    assert_eq!(exe.unlisted, ["msg", "win"]);
+    let units: Vec<&str> = exe.units.iter().map(|u| u.name.as_str()).collect();
+    assert_eq!(units, ["x"]);
+    let config = Config::parse(&one_unit("")).unwrap();
+    assert_eq!(config.exes[0].unlisted, Vec::<String>::new());
+    for (unlisted, expected) in [
+        ("[\"x\"]", "exe x: x is both a unit and unlisted"),
+        ("[\"msg\", \"msg\"]", "duplicate unlisted of exe x msg"),
+        (
+            "[\"not a name\"]",
+            "`unlisted` holds a value that is not a valid name",
+        ),
+        ("\"msg\"", "`unlisted` must be an array of names"),
+    ] {
+        let error = with(unlisted).err().unwrap_or_default();
+        assert!(error.contains(expected), "{unlisted}: {error}");
+    }
+}
+
+/// The builtin user32 exe runs only its display units, as wholes.
+#[test]
+fn user32_runs_only_monitor_and_sysparams() {
+    let config = Config::builtin().unwrap();
+    let user32 = config.exes.iter().find(|e| e.name == "user32").unwrap();
+    let units: Vec<(&str, bool)> = user32
+        .units
+        .iter()
+        .map(|u| (u.name.as_str(), matches!(u.selection, Selection::Whole)))
+        .collect();
+    assert_eq!(units, [("monitor", true), ("sysparams", true)]);
+    assert_eq!(user32.unlisted.len(), 22);
 }
 
 #[test]

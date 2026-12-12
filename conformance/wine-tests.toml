@@ -1,5 +1,6 @@
-# The Wine test executables of the bundle's graphics and DirectInput tests,
-# their units and how each unit's test functions are selected one at a time.
+# The Wine test executables the bundle carries (its graphics, DirectInput and
+# user32 display tests), their units and how each unit's test functions are
+# selected one at a time.
 #
 # Each [[exe]] is <name>_test.exe, built from the SOURCES of
 # <dir>/Makefile.in (`dir` is relative to the Wine source root) for the PE
@@ -17,7 +18,10 @@
 #
 # Each [[exe.unit]] is one START_TEST(name) entry, the argument that selects
 # the unit on the test's command line; its file is <dir>/<name>.c unless
-# `file` names another.
+# `file` names another. Every START_TEST of the exe's sources is a unit or
+# named in the exe's `unlisted`: those are never planned, run or recorded,
+# and `wine-macros --check` reads only their names, so it accepts a file of
+# unlisted START_TESTs whose brackets it cannot match.
 #
 # A unit with `whole = true` runs as a whole: its START_TEST body mixes setup
 # and tests. Every other unit gets a block before START_TEST, written by
@@ -258,4 +262,47 @@ whole = true
 
 [[exe.unit]]
 name = "joystick8"
+whole = true
+
+[[exe]]
+name = "user32"
+dir = "dlls/user32/tests"
+# Only the display code: monitor and sysparams cover win32u's display modes
+# and settings and the Mac driver's monitors. The prefix emulates mode
+# changes, so their ChangeDisplaySettings calls leave the Mac's display as
+# it is.
+unlisted = [
+    "broadcast",
+    "class",
+    "clipboard",
+    "combo",
+    "cursoricon",
+    "dce",
+    "dde",
+    "dialog",
+    "edit",
+    "generated",
+    "input",
+    "listbox",
+    "menu",
+    "msg",
+    "resource",
+    "scroll",
+    "static",
+    "text",
+    "uitools",
+    "win",
+    "winstation",
+    "wsprintf",
+]
+
+# Both bodies mix setup and tests: monitor's runs a child's part when its
+# command line names one, and sysparams' runs most of its tests from a
+# thread while the body pumps the messages of its window.
+[[exe.unit]]
+name = "monitor"
+whole = true
+
+[[exe.unit]]
+name = "sysparams"
 whole = true

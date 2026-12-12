@@ -29,6 +29,10 @@ pub struct Exe {
     /// results count.
     pub expect: Expect,
     pub units: Vec<Unit>,
+    /// `START_TEST` names of its sources that are no unit, so they are
+    /// never planned or run; only the check that every `START_TEST` has a
+    /// unit reads them.
+    pub unlisted: Vec<String>,
 }
 
 /// The implementations an executable's tests must run on, as the
@@ -150,8 +154,8 @@ impl Config {
     /// does not know, a name that is not a C
     /// identifier, an unknown PE directory, a duplicate executable, unit,
     /// helper or name, a key position outside the helper's arguments, a name
-    /// in two of `dispatch`, `setup` and `tests`, or a whole unit with any of
-    /// them.
+    /// in two of `dispatch`, `setup` and `tests`, a whole unit with any of
+    /// them, or an `unlisted` name that is also a unit.
     pub fn parse(text: &str) -> Result<Self, String> {
         let doc: DocumentMut = text.parse().map_err(|e| format!("wine-tests.toml: {e}"))?;
         check_keys(doc.as_table(), "the top level", &["exe"])?;
@@ -181,7 +185,7 @@ fn parse_exe(table: &Table) -> Result<Exe, String> {
     check_keys(
         table,
         &context,
-        &["name", "dir", "pe_dirs", "expect", "unit"],
+        &["name", "dir", "pe_dirs", "expect", "unit", "unlisted"],
     )?;
     let dir = string(table, "dir", &context)?;
     let expect = match table.get("expect") {
@@ -225,12 +229,27 @@ fn parse_exe(table: &Table) -> Result<Exe, String> {
         units.iter().map(|unit| unit.name.as_str()),
         &format!("unit of exe {name}"),
     )?;
+    let unlisted = match table.get("unlisted") {
+        Some(item) => names(item, "unlisted", &context, is_ident)?,
+        None => Vec::new(),
+    };
+    unique(
+        unlisted.iter().map(String::as_str),
+        &format!("unlisted of {context}"),
+    )?;
+    if let Some(both) = unlisted
+        .iter()
+        .find(|name| units.iter().any(|unit| &unit.name == *name))
+    {
+        return Err(format!("{context}: {both} is both a unit and unlisted"));
+    }
     Ok(Exe {
         name,
         dir,
         pe_dirs,
         expect,
         units,
+        unlisted,
     })
 }
 

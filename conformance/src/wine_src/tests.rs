@@ -936,6 +936,74 @@ fn every_start_test_of_the_makefile_sources_needs_a_unit() {
     }
 }
 
+/// A file the bracket matching cannot follow: two signatures of one
+/// function that each open its body.
+const UNPARSED: &str = "#if 0\nstatic void f(void) {\n#else\nstatic void f(int a) {\n#endif\n}\n\n\
+                        START_TEST(unparsed)\n{\n    f();\n}\n";
+
+#[test]
+fn unlisted_start_tests_need_no_unit_and_no_parse() {
+    let tree = tree("unlisted-names");
+    tree.write(
+        "dlls/x/tests/Makefile.in",
+        &MAKEFILE.replace(
+            "\tresource.rc",
+            "\textra.c \\\n\tunparsed.c \\\n\tresource.rc",
+        ),
+    );
+    tree.write("dlls/x/tests/extra.c", &WHOLE.replace("whole", "extra"));
+    tree.write("dlls/x/tests/unparsed.c", UNPARSED);
+    let with = |unlisted: &str| {
+        Config::parse(&CONFIG.replace(
+            "dir = \"dlls/x/tests\"\n",
+            &format!("dir = \"dlls/x/tests\"\nunlisted = {unlisted}\n"),
+        ))
+        .unwrap()
+    };
+
+    let config = with("[\"extra\", \"unparsed\"]");
+    let plans = plan(&config, &tree.root).unwrap();
+    let units: Vec<&str> = plans.iter().map(|plan| plan.keys.unit.as_str()).collect();
+    assert_eq!(units, ["any_name", "whole", "third_arg"]);
+
+    let Err(errors) = plan(&with("[\"extra\", \"unparsed\", \"gone\"]"), &tree.root) else {
+        panic!("an unlisted name no source builds passed");
+    };
+    assert_eq!(
+        errors,
+        [
+            "dlls/x/tests/Makefile.in: its SOURCES build no START_TEST(gone), which `unlisted` \
+             of exe x names"
+        ]
+    );
+
+    let Err(errors) = plan(&with("[\"extra\"]"), &tree.root) else {
+        panic!("a file that does not parse passed without its START_TEST unlisted");
+    };
+    assert_eq!(
+        errors,
+        [
+            "dlls/x/tests/unparsed.c:1: the branches of this #if leave different brackets open, \
+             so the scan cannot follow them"
+        ]
+    );
+
+    tree.write(
+        "dlls/x/tests/unparsed.c",
+        &format!("{UNPARSED}\nSTART_TEST(listed)\n{{\n}}\n"),
+    );
+    let Err(errors) = plan(&with("[\"extra\", \"unparsed\"]"), &tree.root) else {
+        panic!("a file that does not parse passed with a START_TEST not unlisted");
+    };
+    assert!(
+        has_error(
+            &errors,
+            "dlls/x/tests/unparsed.c:1: the branches of this #if"
+        ),
+        "{errors:?}"
+    );
+}
+
 #[test]
 fn a_source_the_makefile_cannot_find_is_an_error() {
     let tree = tree("missing-source");
