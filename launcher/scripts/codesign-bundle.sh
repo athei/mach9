@@ -37,7 +37,9 @@
 # timestamp, no get-task-allow), so a bad bundle never costs an upload and a
 # round trip through Apple's queue. Then it packs a compressed DMG (hdiutil,
 # multithreaded LZFSE), submits with `notarytool submit --wait`, staples the
-# ticket, and Gatekeeper-assesses the result.
+# ticket, and Gatekeeper-assesses the result. It also takes a Wine bundle's
+# wine.app on its own, which holds the whole Wine tree; sign refuses that
+# one, since bin/bundle-wine.sh signs it with its provisioning profile.
 #
 # sign options:
 #   --identity <name|sha1>    Signing identity. Default: the single "Developer
@@ -268,15 +270,18 @@ identity_team() {
 # Check every Wine loader in the bundle, wine.app, which this script never
 # re-signs: it has to keep its provisioning profile, so the skip below covers
 # it, carry $LOADER_ENTITLEMENT, and, when a team is given, belong to that
-# team. A bundle without a loader has no Wine runtime, which Mach9 cannot be
-# shipped without. Each check names what to rebuild, since none of them can
-# be fixed here: the loader's signature comes from the Wine bundle.
+# team. The bundle may be a wine.app itself, which notarize takes for the
+# Wine bundle's own release. A bundle without a loader has no Wine runtime,
+# which Mach9 cannot be shipped without. Each check names what to rebuild,
+# since none of them can be fixed here: the loader's signature comes from
+# the Wine bundle.
 check_wine_loaders() {
   local team="$1" found=0 d rel got ents
   while IFS= read -r -d '' d; do
     [[ "$d" == */wine.app ]] || continue
     found=1
     rel="${d#"$APP"/}"
+    [[ "$d" != "$APP" ]] || rel="$(basename "$APP")"
     [[ -f "$d/Contents/embedded.provisionprofile" ]] \
       || die "$rel has no embedded.provisionprofile, so it would be re-signed without its entitlements; deploy a Wine bundle signed with its profile"
     ents="$TMP_DIR/loader-entitlements.plist"
@@ -290,12 +295,20 @@ check_wine_loaders() {
       [[ "$got" == "$team" ]] \
         || die "$rel is signed for team ${got:-none}, the bundle for team $team; deploy a Wine bundle signed by the same team"
     fi
-  done < "$TMP_DIR/bundles"
+  done < <(printf '%s\0' "$APP"; cat "$TMP_DIR/bundles")
   [[ "$found" == 1 ]] \
     || die "no wine.app in $(basename "$APP"): the Wine runtime is missing; deploy it first"
 }
 
 if [[ "$COMMAND" == "sign" ]]; then
+  # sign gives the app no entitlements and re-signs everything in it, which
+  # would strip a bundle that carries a provisioning profile of what the
+  # profile grants. Such a bundle, the Wine loader, is signed where it is
+  # built, by bin/bundle-wine.sh.
+  if [[ -f "$APP/Contents/embedded.provisionprofile" ]]; then
+    die "$(basename "$APP") carries an embedded.provisionprofile, so signing it here would drop its entitlements; bin/bundle-wine.sh signs it"
+  fi
+
   # Re-signing a notarized bundle is destructive: the new signature is not the
   # one the ticket was issued for, so a bundle that Gatekeeper accepted offline
   # a moment ago stops being accepted, and the only way back is another
@@ -622,7 +635,14 @@ if [[ "$COMMAND" == "notarize" ]]; then
     | sed -n 's/^[[:space:]]*id: \(.*\)$/\1/p' | head -1)"
   if ! grep -q 'status: Accepted' "$SUBMIT_LOG"; then
     if [[ -n "$sub_id" ]]; then
-      log_out="$(dirname "$APP")/$(basename "$APP" .app)-notarization-log.json"
+      log_dir="$(dirname "$APP")"
+      # A Wine bundle's wine.app sits at the root of the bundle, which may
+      # hold nothing else: a log there would ship in the bundle's tarball.
+      # It goes beside the bundle instead.
+      if [[ -f "$APP/Contents/embedded.provisionprofile" ]]; then
+        log_dir="$(dirname "$log_dir")"
+      fi
+      log_out="$log_dir/$(basename "$APP" .app)-notarization-log.json"
       xcrun notarytool log "$sub_id" "${NOTARY_AUTH[@]}" "$log_out" \
         >/dev/null 2>&1 || true
       die "notarization was not accepted (submission $sub_id); log: $log_out"
