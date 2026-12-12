@@ -1419,6 +1419,7 @@ smoke_test() {
     check_unixload_runs "${wine_env[@]}"
     check_ecimport_runs "${wine_env[@]}"
     check_linger_runs "${wine_env[@]}"
+    check_desktopmode_runs "${wine_env[@]}"
     # Last: it turns EmulateModeset on in the prefix.
     check_modeclip_runs "${wine_env[@]}"
     smoke_stop
@@ -3664,6 +3665,168 @@ check_linger_runs() {
         exit 1
     fi
     echo "    wine returned with 42 while the child ran."
+}
+
+# check_desktopmode_runs <env-command>...: in a persistent wineserver
+# (wineserver -p30) of the booted throwaway prefix, run smoke/desktopmode.c
+# for aarch64 before, while and after the host program smoke/hostmode.c
+# switches the Mac's main display to a mode of another size, each run and each
+# switch after the explorer.exe of the run before has exited, and exit with
+# the logs unless each run gets a new explorer.exe and reads the display's
+# size at that time, in points (RetinaMode is off), as its mode and its
+# primary monitor. Only the process that owns the desktop gets the Mac's
+# display change events, and explorer.exe exits a second after its last
+# client, so no Wine process sees either switch; a new desktop has to read the
+# display again rather than the layout the wineserver's registry still holds.
+# hostmode keeps its mode until its standard input ends; the runs do not
+# inherit the descriptor, so closing it, or the end of this script, sets the
+# original mode back. Without another mode on the display, or when the display
+# does not take the mode, as a virtual one may not, hostmode says so and the
+# check is skipped. A run took 0.6 to 0.9 seconds, and up to 3.7 as the first
+# process of a new wineserver right after the bundle changed; small programs
+# take up to 4 times as long on a hosted runner, so the limit of a run is 15
+# seconds.
+check_desktopmode_runs() {
+    local exe="$TMP_DIR/desktopmode-aarch64.exe" hostmode="$TMP_DIR/hostmode"
+    local fifo="$TMP_DIR/hostmode.in" before changed
+    HOSTMODE_LOG="$TMP_DIR/hostmode.log"
+    "$MINGW_DIR/bin/aarch64-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/desktopmode.c"
+    xcrun clang -O2 -framework ApplicationServices -o "$hostmode" "$REPO_DIR/smoke/hostmode.c"
+    echo "  Reading the display mode in a persistent wineserver across a change of the Mac's mode..."
+    smoke_stop
+    # The server must not hold this script's output, which a caller may read
+    # through a pipe, and it ends 30 seconds after its last process even when
+    # this script exits without smoke_stop.
+    "$@" "$WINE_DIR/bin/wineserver" -p30 >"$TMP_DIR/desktopmode-server.log" 2>&1 </dev/null
+    HOSTMODE_PID=""
+    DESKTOPMODE_EXPLORER=""
+    desktopmode_run before "before the change" "" "$@"
+    before=$DESKTOPMODE_SIZE
+    sleep 2
+
+    rm -f "$fifo"
+    mkfifo "$fifo"
+    "$hostmode" <"$fifo" >"$HOSTMODE_LOG" 2>&1 &
+    HOSTMODE_PID=$!
+    exec 7>"$fifo"
+    for _ in $(seq 150); do
+        grep -qE '^hostmode: (set |not set: |no other mode)' "$HOSTMODE_LOG" && break
+        kill -0 "$HOSTMODE_PID" 2>/dev/null || break
+        sleep 0.1
+    done
+    if grep -qx "hostmode: no other mode" "$HOSTMODE_LOG"; then
+        hostmode_end
+        echo "    The Mac's main display lists no other mode: skipped."
+        smoke_stop
+        return 0
+    fi
+    if grep -q "^hostmode: not set: " "$HOSTMODE_LOG"; then
+        hostmode_end
+        if [ "$HOSTMODE_STATUS" -eq 3 ]; then
+            sed 's/^hostmode: /    /' "$HOSTMODE_LOG"
+            echo "    The Mac's main display did not take another mode: skipped."
+            smoke_stop
+            return 0
+        fi
+    fi
+    changed=$(sed -n 's/^hostmode: set \([0-9]*x[0-9]*\) points, .*/\1/p' "$HOSTMODE_LOG")
+    if ! grep -qx "hostmode: original $before points, .*" "$HOSTMODE_LOG" || [ -z "$changed" ]; then
+        hostmode_end
+        echo "Error: smoke/hostmode.c did not switch the Mac's main display from the $before"
+        echo "desktopmode.exe read to another mode:"
+        cat "$HOSTMODE_LOG"
+        smoke_stop
+        exit 1
+    fi
+    desktopmode_run during "while the Mac's display is at $changed" "$changed" "$@"
+    sleep 2
+    hostmode_end
+    if [ "$HOSTMODE_STATUS" -ne 0 ] || ! grep -qx "hostmode: restored $before points, .*" "$HOSTMODE_LOG"; then
+        echo "Error: smoke/hostmode.c did not set the Mac's main display back to $before:"
+        cat "$HOSTMODE_LOG"
+        smoke_stop
+        exit 1
+    fi
+    sed 's/^hostmode: /    /' "$HOSTMODE_LOG"
+    desktopmode_run after "after the change back" "$before" "$@"
+    smoke_stop
+}
+
+# hostmode_end: close the standard input of the smoke/hostmode.c
+# check_desktopmode_runs started, if it runs, wait for it to set the original
+# mode back and set HOSTMODE_STATUS to its exit status. Closing, unlike a
+# write, cannot raise SIGPIPE here when hostmode has already exited. Past 10
+# seconds hostmode gets SIGTERM, then SIGKILL, whose exit CoreGraphics also
+# reverts the mode on, and the check fails with its log.
+hostmode_end() {
+    local pid="$HOSTMODE_PID" sig="" next
+    [ -n "$pid" ] || return 0
+    HOSTMODE_PID=""
+    exec 7>&-
+    for next in TERM KILL ""; do
+        for _ in $(seq 100); do
+            kill -0 "$pid" 2>/dev/null || break 2
+            sleep 0.1
+        done
+        [ -n "$next" ] || break
+        echo "Error: smoke/hostmode.c did not exit after its input ended; sending SIG$next"
+        kill -"$next" "$pid" 2>/dev/null || true
+        sig=$next
+    done
+    HOSTMODE_STATUS=0
+    wait "$pid" || HOSTMODE_STATUS=$?
+    [ -n "$sig" ] || return 0
+    cat "$HOSTMODE_LOG"
+    smoke_stop
+    exit 1
+}
+
+# desktopmode_run <name> <what> <size> <env-command>...: run desktopmode.exe
+# for check_desktopmode_runs and exit with its log unless it ran under another
+# explorer.exe than the run before (DESKTOPMODE_EXPLORER) and read <size>
+# (any when empty) as the primary display's mode and the primary monitor's
+# size. Sets DESKTOPMODE_SIZE and DESKTOPMODE_EXPLORER.
+desktopmode_run() {
+    local what="$2" want="$3" log="$TMP_DIR/desktopmode-$1.log" line explorer
+    shift 3
+    time_mark "smoke: desktopmode.exe $what"
+    echo "  Running desktopmode.exe $what..."
+    # For a redirection on a function call, bash keeps a copy of the
+    # descriptor it closes, at 10 or above, that the programs the function
+    # starts inherit; services.exe and the other processes the wineserver
+    # keeps would hold hostmode's input open. A subshell closes it for good.
+    RUN_STATUS=0
+    (
+        exec 7>&-
+        run_limited 15 "$log" "$@" "$WINE_DIR/bin/wine" "$TMP_DIR/desktopmode-aarch64.exe"
+        exit "$RUN_STATUS"
+    ) || RUN_STATUS=$?
+    [ "$RUN_STATUS" -eq 0 ] || hostmode_end
+    smoke_check "desktopmode.exe $what" 15 "$log"
+    line=$(grep "^wine-build smoke test: aarch64 desktop mode " "$log" | tr -d '\r') || true
+    DESKTOPMODE_SIZE=$(echo "$line" | sed -n 's/.* desktop mode \([0-9]*x[0-9]*\), .*/\1/p')
+    explorer=$(echo "$line" | sed -n 's/.*, explorer \([0-9]*\)$/\1/p')
+    if [ -z "$DESKTOPMODE_SIZE" ] || [ -z "$explorer" ] ||
+        ! echo "$line" | grep -qF ", primary monitor (0,0)-(${DESKTOPMODE_SIZE/x/,}), " ||
+        { [ -n "$want" ] && [ "$DESKTOPMODE_SIZE" != "$want" ]; }; then
+        hostmode_end
+        echo "Error: desktopmode.exe $what did not read ${want:-one size} as the display's"
+        echo "mode and primary monitor; a desktop that starts in a running wineserver has to"
+        echo "read the display again"
+        cat "$log"
+        smoke_stop
+        exit 1
+    fi
+    if [ "$explorer" = "$DESKTOPMODE_EXPLORER" ]; then
+        hostmode_end
+        echo "Error: desktopmode.exe $what ran under the explorer.exe of the run before"
+        echo "($explorer), which had to exit within 2 seconds after its last client"
+        cat "$log"
+        smoke_stop
+        exit 1
+    fi
+    DESKTOPMODE_EXPLORER=$explorer
+    echo "    ${line#wine-build smoke test: aarch64 }"
 }
 
 # check_modeclip_runs <env-command>...: build smoke/modeclip.c for aarch64 and
