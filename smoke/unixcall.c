@@ -82,6 +82,14 @@
  *                        42, and its unix process stays until the child
  *                        exits
  *
+ * One case checks the end of a process whose exit handlers are slow:
+ *
+ *   exit-slow            ExitProcess(42) with an exit handler of
+ *                        smoke/unixhold.c that sleeps for 600 ms; the
+ *                        process has to end with 42. The wineserver sent
+ *                        SIGKILL 0.48 s after the process closed its socket,
+ *                        while exit() ran its handlers (mach9 #306)
+ *
  * A block of the main queue on another thread ends the process with 3. A
  * unix process that ends with 0 counted the end of the main thread as that
  * of a thread that kept it.
@@ -337,6 +345,16 @@ static void check_main_quit(void)
     ExitProcess(42);
 }
 
+static void check_slow_exit(void)
+{
+    LONG status;
+
+    if ((status = dispatcher(unixlib[1], 4, &state))) FAIL("slow_exit() failed, %ld", status);
+    printf(PREFIX "%s check ok\n", name);
+    fflush(stdout);
+    ExitProcess(42);
+}
+
 /* linger-child: as smoke/linger.c's child */
 static int linger_child(HANDLE parent)
 {
@@ -387,11 +405,11 @@ int main(int argc, char **argv)
     if (strcmp(name, "exit") && strcmp(name, "suspended-exit") && strcmp(name, "exit-held")
         && strcmp(name, "terminate") && strcmp(name, "suspended-terminate") && strcmp(name, "terminate-held")
         && strcmp(name, "terminate-timeout") && strcmp(name, "terminate-exit") && strcmp(name, "terminate-exit-child")
-        && strcmp(name, "main-queue") && strcmp(name, "main-quit") && strcmp(name, "linger")
-        && !(argc == 3 && !strcmp(name, "linger-child")))
+        && strcmp(name, "main-queue") && strcmp(name, "main-quit") && strcmp(name, "exit-slow")
+        && strcmp(name, "linger") && !(argc == 3 && !strcmp(name, "linger-child")))
     {
         printf(PREFIX "usage: unixcall.exe exit|suspended-exit|exit-held|terminate|suspended-terminate"
-               "|terminate-held|terminate-timeout|terminate-exit|main-queue|main-quit|linger\n");
+               "|terminate-held|terminate-timeout|terminate-exit|main-queue|main-quit|exit-slow|linger\n");
         return 4;
     }
     if (!strcmp(name, "terminate-exit")) return run_child();
@@ -399,6 +417,7 @@ int main(int argc, char **argv)
     load();
     if (!strcmp(name, "main-queue")) check_main_queue();
     if (!strcmp(name, "main-quit")) check_main_quit();
+    if (!strcmp(name, "exit-slow")) check_slow_exit();
     if (!strcmp(name, "linger")) return linger_parent();
     if (!(thread = CreateThread(NULL, 0, caller, NULL, 0, NULL))) FAIL("CreateThread failed, %lu", GetLastError());
     wait_for(&state.inside, "the thread did not enter the unix call");

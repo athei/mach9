@@ -24,6 +24,10 @@
  * thread, on another, or not in time. quit_main() sends SIGQUIT to the main
  * thread, the signal that ends a thread of Wine's.
  *
+ * slow_exit() registers an exit handler that sleeps for 600 ms, as macOS's
+ * own handlers wait for system daemons: CoreAnalytics' waits for analyticsd
+ * for up to 300 ms.
+ *
  * The fields of struct state are those of the program's; each is written by
  * one side and read by the other.
  */
@@ -202,7 +206,17 @@ static int quit_main(void *args)
     return pthread_kill(main_thread, SIGQUIT);
 }
 
+static void sleep_at_exit(void)
+{
+    usleep(600000);
+}
+
+static int slow_exit(void *args)
+{
+    return atexit(sleep_at_exit);
+}
+
 /* What ntdll looks up in a unix library, an array of unixlib_entry_t in
  * Wine's include/wine/unixlib.h. */
 __attribute__((visibility("default"))) int (*const __wine_unix_call_funcs[])(void *) = {hold, watch, wait_main,
-                                                                                        quit_main};
+                                                                                        quit_main, slow_exit};

@@ -3367,22 +3367,26 @@ check_menurect_runs() {
 # without a TEB, runs on with its server requests failing: the main queue and
 # the main run loop stay on it, and waits for blocks on them end
 # (main-queue); a SIGQUIT to it neither ends the unix process nor moves the
-# main queue (main-quit); and a process that lingers for its child stays
-# until the child exits (linger, as the process WINE_COMPATDB_APP_PID names,
-# like check_linger_runs). The exit, held and main-thread cases end with 42
-# (smoke/unixcall.c says how). The program is aarch64 only: an x86 program
-# has no unix call of its own. A clean case other than the main-thread ones
-# took at most 0.16 seconds in 100 runs, and the program's own waits give up
-# after a second. The limit of 2 seconds is the shortest whole one past three
-# times that and past those waits, and far below the 30 seconds the held
-# cases' call keeps its lock, so it fails a process that waits for the call.
-# main-quit took at most 0.63 seconds in 50 runs on the bundle and fits it
-# too: its three waits give up after 0.4 seconds each, so with the 0.3
-# seconds it waits after its SIGQUIT a failing run prints its line within
-# the limit. terminate-timeout waits out the wineserver's second first, and
-# main-queue waits up to 2 seconds for the main thread, so each gets one
-# more. linger took at most 3.9 seconds in 50 runs on the bundle, as its
-# child exits 2 seconds after the parent; 12 is the shortest whole limit
+# main queue (main-quit); a process whose exit handler sleeps for 0.6 seconds
+# after it closed its server socket ends with its own status, not by the
+# wineserver's SIGKILL (exit-slow); and a process that lingers for its child
+# stays until the child exits (linger, as the process WINE_COMPATDB_APP_PID
+# names, like check_linger_runs). The exit, held, main-thread and exit-slow
+# cases end with 42 (smoke/unixcall.c says how). The program is aarch64 only:
+# an x86 program has no unix call of its own. A clean case other than the
+# main-thread ones and exit-slow took at most 0.16 seconds in 100 runs, and
+# the program's own waits give up after a second. The limit of 2 seconds is
+# the shortest whole one past three times that and past those waits, and far
+# below the 30 seconds the held cases' call keeps its lock, so it fails a
+# process that waits for the call. main-quit took at most 0.63 seconds in 50
+# runs on the bundle and fits it too: its three waits give up after 0.4
+# seconds each, so with the 0.3 seconds it waits after its SIGQUIT a failing
+# run prints its line within the limit. terminate-timeout waits out the
+# wineserver's second first, and main-queue waits up to 2 seconds for the
+# main thread, so each gets one more. exit-slow adds its handler's 0.6
+# seconds to the clean 0.16, and 3 is the shortest whole limit past three
+# times that. linger took at most 3.9 seconds in 50 runs on the bundle, as
+# its child exits 2 seconds after the parent; 12 is the shortest whole limit
 # past three times that.
 check_unixcall_runs() {
     local exe="$TMP_DIR/unixcall-aarch64.exe" log name want secs
@@ -3390,12 +3394,12 @@ check_unixcall_runs() {
     # Beside the program, which loads it by its path
     xcrun clang -O2 -shared -o "$TMP_DIR/unixhold.so" "$REPO_DIR/smoke/unixhold.c" -framework CoreFoundation
     for name in exit suspended-exit exit-held terminate suspended-terminate terminate-held terminate-timeout \
-        terminate-exit main-queue main-quit; do
+        terminate-exit main-queue main-quit exit-slow; do
         log="$TMP_DIR/unixcall-$name.log"
         want=0
-        case "$name" in exit | suspended-exit | exit-held | terminate-held | main-queue | main-quit) want=42 ;; esac
+        case "$name" in exit | suspended-exit | exit-held | terminate-held | main-queue | main-quit | exit-slow) want=42 ;; esac
         secs=2
-        case "$name" in terminate-timeout | main-queue) secs=3 ;; esac
+        case "$name" in terminate-timeout | main-queue | exit-slow) secs=3 ;; esac
         time_mark "smoke: unixcall.exe $name"
         echo "  Running unixcall.exe $name..."
         run_limited "$secs" "$log" "$@" "$WINE_DIR/bin/wine" "$exe" "$name"
