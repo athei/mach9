@@ -1411,6 +1411,7 @@ smoke_test() {
     check_overlapped_runs "${wine_env[@]}"
     check_tls_runs "${wine_env[@]}"
     check_vcruntime_runs "${wine_env[@]}"
+    check_d3dversion_runs "${wine_env[@]}"
     check_reloc_runs "${wine_env[@]}"
     check_menurect_runs "${wine_env[@]}"
     check_unixcall_runs "${wine_env[@]}"
@@ -3265,6 +3266,52 @@ check_vcruntime_runs() {
         fi
         grep "wine-build smoke test: $arch vcruntime version:" "$log" | sed 's/^/    /'
     done
+}
+
+# check_d3dversion_runs <env-command>...: build smoke/d3dversion.c for each
+# arch of SMOKE_PE_ARCHS and run it in the booted throwaway prefix on
+# d3d9.dll, with the mtld3d tree the built-in rules give, and the i686 build
+# once more on d3d8.dll with a WINE_COMPATDB rule that sets d3d8=mtld3d. Exit
+# with the log unless each run read the file version and ProductName of
+# mtld3d's DLL through the placeholder in its system directory
+# (smoke/d3dversion.c says how and why). Without the rule, Wine's d3d8.dll
+# answers with Wine's ProductName, which fails the run. Clean runs took at
+# most 0.05 seconds; it has no waits, so the limit is that of
+# check_vcruntime_runs.
+check_d3dversion_runs() {
+    local arch exe
+    [ "${D3D9_IMPLS%% *}" = mtld3d ] || return 0
+    for arch in $SMOKE_PE_ARCHS; do
+        exe="$TMP_DIR/d3dversion-$arch.exe"
+        "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/d3dversion.c" -lversion
+        run_d3dversion "$arch" d3d9 "$@" "$WINE_DIR/bin/wine" "$exe" d3d9.dll
+    done
+    in_list mtld3d "$D3D8_IMPLS" || return 0
+    run_d3dversion i686 d3d8 "$@" WINE_COMPATDB="exe=d3dversion-i686.exe;d3d8=mtld3d" \
+        "$WINE_DIR/bin/wine" "$TMP_DIR/d3dversion-i686.exe" d3d8.dll
+}
+
+# run_d3dversion <arch> <family> <command>...: run the d3dversion.exe for
+# <arch> that <command> starts on <family>.dll, and exit with its log unless
+# compatdb.so gave it the mtld3d tree of <family> and the program found
+# mtld3d's version in the DLL.
+run_d3dversion() {
+    local arch="$1" family="$2" log="$TMP_DIR/d3dversion-$1-$2.log" want
+    shift 2
+    time_mark "smoke: d3dversion.exe $arch $family.dll"
+    echo "  Running d3dversion.exe for $arch on $family.dll..."
+    run_limited 2 "$log" "$@"
+    smoke_check "d3dversion.exe for $arch on $family.dll" 2 "$log"
+    check_rules_read "d3dversion.exe for $arch on $family.dll" "$log"
+    for want in "compatdb: .*$family = mtld3d (from" "wine-build smoke test: $arch d3d version ok"; do
+        if ! grep -q "$want" "$log"; then
+            echo "Error: d3dversion.exe for $arch on $family.dll did not print '$want'"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+    done
+    grep "wine-build smoke test: $arch d3d version:" "$log" | sed 's/^/    /'
 }
 
 # check_reloc_runs <env-command>...: build smoke/reloc.c for each arch of
