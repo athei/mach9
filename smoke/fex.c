@@ -20,10 +20,11 @@
  * thread in such a block, IRETs to code selectors past the end of their table,
  * which must raise #GP, x87 operations that must leave the callee-saved
  * registers alone, x87 integer stores of NaN and out of range values, for i686
- * an errno write by 64-bit code before a syscall and a fault, and loads of SS,
- * on x86_64 also through IRETQ, with the selectors of Windows' GDT, also on new
- * threads. FEX has hung on or got most of these wrong; the others guard
- * behaviour that already worked.
+ * an errno write by 64-bit code before a syscall and a fault, loads of SS, on
+ * x86_64 also through IRETQ, with the selectors of Windows' GDT, also on new
+ * threads, and the processor count GetSystemInfo reports, which must match its
+ * active processor mask. FEX has hung on or got most of these wrong; the
+ * others guard behaviour that already worked.
  *
  * The cases run in order in one process, or just those named on the command
  * line; trapped_write_other, cross_process_smc, cross_process_rx,
@@ -3201,6 +3202,26 @@ static DWORD WINAPI ss_thread(void *arg)
     return 0;
 }
 
+/* GetSystemInfo must report as many processors as its active processor mask
+ * has bits: Dyson Sphere Program overflows its stack when they differ
+ * (FEX-Emu/FEX#6228). kernelbase returns MaximumProcessors as
+ * dwNumberOfProcessors, and FEX's processor information hook sets that field
+ * from the core count of its emulated CPUID leaf 1. */
+static void processor_count(void)
+{
+    SYSTEM_INFO info;
+    DWORD_PTR mask;
+    DWORD bits = 0;
+
+    GetSystemInfo(&info);
+    for (mask = info.dwActiveProcessorMask; mask; mask &= mask - 1) bits++;
+    printf("wine-build smoke test: %s dwNumberOfProcessors %lu, dwActiveProcessorMask %#llx\n", ARCH,
+           info.dwNumberOfProcessors, (unsigned long long)info.dwActiveProcessorMask);
+    if (info.dwNumberOfProcessors != bits)
+        FAIL("dwNumberOfProcessors %lu, but dwActiveProcessorMask %#llx has %lu bits", info.dwNumberOfProcessors,
+             (unsigned long long)info.dwActiveProcessorMask, bits);
+}
+
 static void ss_selectors(void)
 {
     static const BYTE code[] =
@@ -3319,6 +3340,7 @@ static const struct
     CASE(wow64_errno_slot),
 #endif
     CASE(ss_selectors),
+    CASE(processor_count),
 };
 
 static int selected(const char *name, int argc, char **argv)
