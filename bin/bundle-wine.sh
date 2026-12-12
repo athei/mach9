@@ -1294,6 +1294,7 @@ smoke_test() {
     check_vktimestamp_host
     check_vksplit_host
     check_vkstatsfs_host
+    check_vkmsltext_host
     check_vkhidden_host
     check_gst_host
 
@@ -2561,6 +2562,53 @@ check_vkstatsfs_host() {
         echo "Error: smoke/vkstatsfs.c could not run on the bundle's KosmicKrisp, a missing feature or a failed setup, submit or wait included (status $RUN_STATUS): $(tail -n 1 "$log")"
     else
         echo "    KosmicKrisp: a statistics query ended outside a render pass has the count of every fragment"
+        return 0
+    fi
+    cat "$log"
+    exit 1
+}
+
+# check_vkmsltext_host: build smoke/vkmsltext.c for the host and run it on the
+# bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c, with MESA_KK_DEBUG=msl and MESA_LOG_FILE added, so that
+# KosmicKrisp writes each MSL text it makes into a file the program measures.
+# Exit unless render pipelines whose fragment shader's MSL text is about
+# 144 KiB keep less than 1.25 times their extra text in the heap, and still
+# draw right, also under a fragment shader invocations query and when created
+# again from vkGetPipelineCacheData: KosmicKrisp kept each text in a buffer of
+# up to twice its length and copied the fragment shader's texts into the
+# vertex shader, which held gigabytes in a D3D12 game (#311). Expected on
+# an Apple M5 Max: 2.95 with neither half of that fix, 2.12 with the shorter
+# buffer alone, 1.89 with the move alone, 1.06 with both. Clean runs took
+# 0.2 to 0.5 seconds, a cold shader cache included; the program's watchdog
+# ends a run that takes 5 seconds, so the limit is a second above it.
+# Skipped like check_vkalias_host on a Mac without a Metal 4 GPU.
+check_vkmsltext_host() {
+    local log="$TMP_DIR/vkmsltext.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host MSL text check: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vkmsltext.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkmsltext" "$REPO_DIR/smoke/vkmsltext.c"
+    echo "  Running the host MSL text check on lib/external/libvulkan.1.dylib..."
+    run_limited 6 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        MESA_KK_DEBUG=msl MESA_LOG_FILE="$TMP_DIR/vkmsltext-msl.log" \
+        "$TMP_DIR/vkmsltext" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vkmsltext.c did not exit within 6 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: the bundle's KosmicKrisp keeps more than one copy of a render pipeline's MSL text, or keeps it in a larger buffer: $(grep ' times their extra MSL text' "$log")"
+    elif [ "$RUN_STATUS" -eq 3 ]; then
+        echo "Error: a render pipeline drew wrong on the bundle's KosmicKrisp, under a fragment shader invocations query or when created from pipeline cache data"
+    elif [ "$RUN_STATUS" -ne 0 ]; then
+        echo "Error: smoke/vkmsltext.c could not run on the bundle's KosmicKrisp, MSL texts of other sizes than it needs, a missing feature or a failed setup, submit or wait included (status $RUN_STATUS): $(tail -n 1 "$log")"
+    else
+        echo "    KosmicKrisp: $(sed -n 's/^vkmsltext: the large pipelines keep \([0-9.]*\) times their extra MSL text.*/render pipelines keep \1 times their MSL text/p' "$log"), and draw right from it"
         return 0
     fi
     cat "$log"

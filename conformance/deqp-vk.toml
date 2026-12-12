@@ -218,3 +218,21 @@ cases = [
     "dEQP-VK.renderpasses.dynamic_rendering.primary_cmd_buff.m10_feedback_loop.*",
     "dEQP-VK.multiview.multisample_resolve.*",
 ]
+
+# Pipelines whose MSL texts KosmicKrisp moves from the later stages into the
+# vertex shader, which alone compiles them again (#311): pipelines created
+# from pipeline caches, merged caches and cache data, which deserialize the
+# vertex shader's texts and an empty text of every other stage, with
+# geometry and tessellation stages among them, and the geometry and
+# tessellation cases, whose moved texts the vertex shader compiles into the
+# compute passes ahead of the render pipeline. The statistics pipeline, built
+# from the moved fragment statistics text, is in query.
+[[group]]
+name = "msl-text"
+issues = [311]
+cases = [
+    "dEQP-VK.pipeline.monolithic.cache.*",
+    "dEQP-VK.pipeline.monolithic.creation_feedback.*",
+    "dEQP-VK.geometry.*",
+    "dEQP-VK.tessellation.*",
+]
