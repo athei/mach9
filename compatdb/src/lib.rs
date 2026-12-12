@@ -229,8 +229,9 @@ fn apply_trees(nt: &Ntdll, arch: Arch, resolution: &Resolution) {
 
 /// Hand the settings ntdll stores for Wine to read later to their hooks, each
 /// with its log line: the DPI awareness, large address awareness, the
-/// `GameController` mouse setting, whether no-execute stays on and which
-/// OpenGL the Mac driver gives.
+/// `GameController` mouse setting, whether display mode changes stay
+/// virtual, whether no-execute stays on and which OpenGL the Mac driver
+/// gives.
 fn apply_hooks(nt: &Ntdll, process: &Process, resolution: &Resolution) {
     match resolution.dpi_aware() {
         Some(aware) => {
@@ -250,6 +251,13 @@ fn apply_hooks(nt: &Ntdll, process: &Process, resolution: &Resolution) {
     match resolution.gcmouse() {
         Some(on) => apply::gcmouse(nt, on, &scalar_source(resolution, Scalar::Gcmouse)),
         None => log::line(&scalar_unset_line(resolution, Scalar::Gcmouse)),
+    }
+    match resolution.emulate_modeset() {
+        Some(on) => {
+            let source = scalar_source(resolution, Scalar::EmulateModeset);
+            apply::emulate_modeset(nt, on, &source);
+        }
+        None => log::line(&scalar_unset_line(resolution, Scalar::EmulateModeset)),
     }
     match resolution.force_nx() {
         Some(on) => apply::force_nx(

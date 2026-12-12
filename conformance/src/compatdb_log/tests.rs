@@ -8,9 +8,9 @@ const WHOLE: &str = include_str!("../../tests/fixtures/output/whole.txt");
 fn lines_are_the_compatdb_lines_without_prefix() {
     let windows = PASS.replace('\n', "\r\n");
     let lines = lines(&windows);
-    assert_eq!(lines.len(), 17);
+    assert_eq!(lines.len(), 18);
     assert_eq!(lines[0], "d3d11_test.exe [x86_64 (arm64ec)]");
-    assert_eq!(lines[10], "  opengl = egl, built-in");
+    assert_eq!(lines[11], "  opengl = egl, built-in");
 }
 
 #[test]
@@ -136,6 +136,48 @@ fn an_unset_opengl_is_apple_s_and_a_missing_hook_is_not_applied() {
     assert_eq!(
         Processes::parse(&text).opengl("a.exe"),
         Err(ImplError::NotApplied(line.to_owned()))
+    );
+}
+
+#[test]
+fn emulate_modeset_is_a_rule_s_value_or_the_registry_s() {
+    for (line, value) in [
+        ("emulate_modeset = true, built-in", Some(true)),
+        ("emulate_modeset = false, WINE_COMPATDB line 1", Some(false)),
+        (
+            "emulate_modeset = unset (upstream: the registry's EmulateModeset, otherwise off: a \
+             mode change switches the display), reset by WINE_COMPATDB line 1",
+            None,
+        ),
+    ] {
+        let text = format!("compatdb: a.exe [i386]\ncompatdb:   {line}\n");
+        assert_eq!(
+            Processes::parse(&text).emulate_modeset("a.exe"),
+            Ok(value),
+            "{line}"
+        );
+    }
+    let line = "emulate_modeset = true, built-in: ntdll lacks set_compat_emulate_modeset, ignored";
+    let text = format!("compatdb: a.exe [i386]\ncompatdb:   {line}\n");
+    assert_eq!(
+        Processes::parse(&text).emulate_modeset("a.exe"),
+        Err(ImplError::NotApplied(line.to_owned()))
+    );
+    let text = "compatdb: a.exe [i386]\ncompatdb:   emulate_modeset = yes, built-in\n";
+    assert_eq!(
+        Processes::parse(text).emulate_modeset("a.exe"),
+        Err(ImplError::Unknown(String::from(
+            "emulate_modeset = yes, built-in"
+        )))
+    );
+    assert_eq!(
+        Processes::parse(PASS).emulate_modeset("d3d11_test.exe"),
+        Ok(Some(true))
+    );
+    // A block from a compatdb.so without the key has no line.
+    assert_eq!(
+        Processes::parse(WHOLE).emulate_modeset("ddraw_test.exe"),
+        Err(ImplError::NoLine)
     );
 }
 

@@ -42,6 +42,8 @@ pub struct Rule {
     pub(crate) large_address_aware: Setting<bool>,
     /// See [`Rule::gcmouse`].
     pub(crate) gcmouse: Setting<bool>,
+    /// See [`Rule::emulate_modeset`].
+    pub(crate) emulate_modeset: Setting<bool>,
     /// See [`Rule::force_nx`].
     pub(crate) force_nx: Setting<bool>,
     /// See [`Rule::metal_hud`].
@@ -143,6 +145,7 @@ impl Rule {
             dpi_aware: Setting::Unset,
             large_address_aware: Setting::Unset,
             gcmouse: Setting::Unset,
+            emulate_modeset: Setting::Unset,
             force_nx: Setting::Unset,
             metal_hud: Setting::Unset,
             vulkan_capture: Setting::Unset,
@@ -237,6 +240,13 @@ impl Rule {
     #[must_use]
     pub fn with_gcmouse(mut self, on: impl Into<Setting<bool>>) -> Self {
         self.gcmouse = on.into();
+        self
+    }
+
+    /// The rule with `on` for [`Rule::emulate_modeset`].
+    #[must_use]
+    pub fn with_emulate_modeset(mut self, on: impl Into<Setting<bool>>) -> Self {
+        self.emulate_modeset = on.into();
         self
     }
 
@@ -471,6 +481,42 @@ impl Rule {
     #[must_use]
     pub const fn gcmouse(&self) -> Setting<bool> {
         self.gcmouse
+    }
+
+    /// Whether win32u keeps the display mode changes of the process virtual,
+    /// what Wine's registry value `EmulateModeset` turns on. With `true`, a
+    /// `ChangeDisplaySettings` leaves the display as it is: win32u scales the
+    /// game's window onto it and maps the mouse into the mode. With `false`,
+    /// the Mac driver sets the mode on the display, refresh rate included,
+    /// and the desktop switches with it. win32u reads the value through
+    /// ntdll after the registry's, once per process, and takes it instead.
+    ///
+    /// With no rule setting it, the registry's `EmulateModeset` decides, and
+    /// without that value the display switches, as in upstream Wine.
+    /// [`builtin::emulate_modeset`] sets it for every process. The value is
+    /// the process's own: the programs it starts get their own rules' value.
+    ///
+    /// The display's mode list is the wineserver session's, built by the
+    /// process that last refreshed it, the desktop's `explorer.exe` at
+    /// session start and on each change of the Mac's display mode included.
+    /// A process with `true` builds Wine's list of virtual modes, one with
+    /// `false` the display's own. In a session whose desktop has `true`, a
+    /// program with `false`:
+    ///
+    /// - sets a mode the display has on the display, and a reset sets the
+    ///   desktop's mode back;
+    /// - gets `DISP_CHANGE_BADMODE` for a size the display lacks, such as
+    ///   `800x600` on a Mac laptop's built-in display, though it lists such
+    ///   sizes until its own first mode change rebuilds the list;
+    /// - leaves the display's list behind for the programs with `true` it
+    ///   runs beside, until the desktop rebuilds it.
+    ///
+    /// So for one game, `emulate_modeset=false` in a rule for every process
+    /// of its launch, in a session started for it, gives a session that
+    /// lists only the display's modes.
+    #[must_use]
+    pub const fn emulate_modeset(&self) -> Setting<bool> {
+        self.emulate_modeset
     }
 
     /// Whether no-execute stays permanently on in a 32-bit process, even when
@@ -729,6 +775,7 @@ impl Rule {
             Scalar::DpiAware => self.dpi_aware.map(ScalarValue::Bool),
             Scalar::LargeAddressAware => self.large_address_aware.map(ScalarValue::Bool),
             Scalar::Gcmouse => self.gcmouse.map(ScalarValue::Bool),
+            Scalar::EmulateModeset => self.emulate_modeset.map(ScalarValue::Bool),
             Scalar::ForceNx => self.force_nx.map(ScalarValue::Bool),
             Scalar::MetalHud => self.metal_hud.map(ScalarValue::Bool),
             Scalar::VulkanCapture => self.vulkan_capture.map(ScalarValue::Bool),
@@ -783,6 +830,7 @@ impl Rule {
             Scalar::DpiAware => put(&mut self.dpi_aware, setting, on),
             Scalar::LargeAddressAware => put(&mut self.large_address_aware, setting, on),
             Scalar::Gcmouse => put(&mut self.gcmouse, setting, on),
+            Scalar::EmulateModeset => put(&mut self.emulate_modeset, setting, on),
             Scalar::ForceNx => put(&mut self.force_nx, setting, on),
             Scalar::MetalHud => put(&mut self.metal_hud, setting, on),
             Scalar::VulkanCapture => put(&mut self.vulkan_capture, setting, on),

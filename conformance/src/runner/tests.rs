@@ -327,7 +327,8 @@ fn the_expected_d3d8_tree_is_checked() {
     let block = |tree: &str| {
         format!(
             "compatdb: {exe} [i386]\ncompatdb:   d3d8 = {tree} (from \
-             /Users/me/dist/wine/lib/wine/d3d8/{tree}), built-in\n"
+             /Users/me/dist/wine/lib/wine/d3d8/{tree}), built-in\ncompatdb:   emulate_modeset \
+             = true, built-in\n"
         )
     };
     let wined3d = Expect {
@@ -347,6 +348,47 @@ fn the_expected_d3d8_tree_is_checked() {
             .unwrap_or_default(),
         "cannot tell the d3d8 of d3d11_test.exe: a compatdb block of the process lacks the \
          setting"
+    );
+}
+
+/// Every test process has to run with the built-in `emulate_modeset`,
+/// whatever its `expect` asks for; a missing hook or line fails the check.
+#[test]
+fn every_test_process_has_emulate_modeset_on() {
+    let exe = "d3d11_test.exe";
+    let none = expect(None, None, None);
+    check_expect(&none, PASS, exe).unwrap();
+    let with = |line: &str| {
+        PASS.replace(
+            "compatdb:   emulate_modeset = true, built-in",
+            &format!("compatdb:   {line}"),
+        )
+    };
+    for (line, error) in [
+        (
+            "emulate_modeset = false, WINE_COMPATDB line 1",
+            "d3d11_test.exe runs with emulate_modeset = false, not true",
+        ),
+        (
+            "emulate_modeset = unset (upstream: the registry's EmulateModeset, otherwise off: a \
+             mode change switches the display), reset by WINE_COMPATDB line 1",
+            "d3d11_test.exe runs with emulate_modeset = unset, not true",
+        ),
+        (
+            "emulate_modeset = true, built-in: ntdll lacks set_compat_emulate_modeset, ignored",
+            "cannot tell the emulate_modeset of d3d11_test.exe: ",
+        ),
+    ] {
+        let got = check_expect(&none, &with(line), exe)
+            .err()
+            .unwrap_or_default();
+        assert!(got.starts_with(error), "{line}: {got}");
+    }
+    let without = PASS.replace("compatdb:   emulate_modeset = true, built-in\n", "");
+    assert_eq!(
+        check_expect(&none, &without, exe).err().unwrap_or_default(),
+        "cannot tell the emulate_modeset of d3d11_test.exe: a compatdb block of the process \
+         lacks the setting"
     );
 }
 

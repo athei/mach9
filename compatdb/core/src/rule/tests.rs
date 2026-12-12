@@ -200,6 +200,7 @@ fn the_builder_sets_what_the_getters_read() -> TestResult {
         .with_dpi_aware(false)
         .with_large_address_aware(true)
         .with_gcmouse(Setting::Reset)
+        .with_emulate_modeset(false)
         .with_force_nx(false)
         .with_metal_hud(true)
         .with_debug_channel(DebugChannel::new("+relay")?)
@@ -224,6 +225,7 @@ fn the_builder_sets_what_the_getters_read() -> TestResult {
     assert_eq!(rule.dpi_aware(), Setting::Set(false));
     assert_eq!(rule.large_address_aware(), Setting::Set(true));
     assert_eq!(rule.gcmouse(), Setting::Reset);
+    assert_eq!(rule.emulate_modeset(), Setting::Set(false));
     assert_eq!(rule.force_nx(), Setting::Set(false));
     assert_eq!(rule.metal_hud(), Setting::Set(true));
     assert_eq!(
@@ -286,6 +288,7 @@ fn a_rule_reads_and_writes_each_scalar_by_its_key() {
         (Scalar::DpiAware, ScalarValue::Bool(false)),
         (Scalar::LargeAddressAware, ScalarValue::Bool(true)),
         (Scalar::Gcmouse, ScalarValue::Bool(false)),
+        (Scalar::EmulateModeset, ScalarValue::Bool(false)),
         (Scalar::ForceNx, ScalarValue::Bool(true)),
         (Scalar::MetalHud, ScalarValue::Bool(false)),
     ];

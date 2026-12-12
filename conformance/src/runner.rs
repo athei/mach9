@@ -406,6 +406,11 @@ fn select_listed<'o>(
 /// names what `expect` asks for; a `wined3d` line that says `unset` counts
 /// as [`Wined3d::Gl`].
 ///
+/// Whatever `expect` asks for, the block has to give `emulate_modeset` the
+/// built-in rule's `true`: the session sets no
+/// `EmulateModeset`, so the tests run with virtual display mode changes only
+/// when ntdll took that value.
+///
 /// # Errors
 ///
 /// Returns a message naming the setting and what the block says.
@@ -446,7 +451,14 @@ pub fn check_expect(expect: &Expect, output: &str, exe_file: &str) -> Result<(),
             return Err(mismatch("wined3d", got.as_str(), want.as_str()));
         }
     }
-    Ok(())
+    let emulate_modeset = processes
+        .emulate_modeset(exe_file)
+        .map_err(|e| unknown("emulate_modeset", e))?;
+    match emulate_modeset {
+        Some(true) => Ok(()),
+        Some(false) => Err(mismatch("emulate_modeset", "false", "true")),
+        None => Err(mismatch("emulate_modeset", "unset", "true")),
+    }
 }
 
 /// What [`prepare`] checked and claimed: everything [`Prepared::run`]

@@ -1222,8 +1222,8 @@ check_default_trees() {
 # Metal shader validation, check_dxmt_runs for a second run of each case,
 # check_child_env_runs exports FEX_X87REDUCEDPRECISION=0 on one run per arch,
 # and check_linger_runs sets WINE_COMPATDB_APP_PID on one run.
-# check_registrymode_runs and check_modeclip_runs, the last checks, turn
-# win32u's EmulateModeset on in the prefix.
+# check_modeset_runs and one leg of check_registrymode_runs set a
+# WINE_COMPATDB rule that turns emulate_modeset off for every process.
 # The checks that need a Vulkan device change on a Mac without a Metal 4 GPU
 # (metal4_probe), and the ones that need an OpenGL context on a Mac without
 # an accelerated OpenGL renderer (gl_probe). Each probe decides only its own
@@ -1420,9 +1420,7 @@ smoke_test() {
     check_ecimport_runs "${wine_env[@]}"
     check_linger_runs "${wine_env[@]}"
     check_desktopmode_runs "${wine_env[@]}"
-    # Before the next two: it needs EmulateModeset off.
     check_modeset_runs "${wine_env[@]}"
-    # These turn EmulateModeset on in the prefix.
     check_registrymode_runs "${wine_env[@]}"
     check_modeclip_runs "${wine_env[@]}"
     smoke_stop
@@ -3873,8 +3871,11 @@ desktopmode_run() {
 }
 
 # check_modeset_runs <env-command>...: build smoke/modeset.c for aarch64 and
-# run it in the booted throwaway prefix, where EmulateModeset is off, and exit
-# with the log unless it prints "mode set done": on a display that lists two
+# run it in a new session of the booted throwaway prefix with a WINE_COMPATDB
+# rule that turns emulate_modeset off for every process, the desktop's
+# included, so the program lists and sets the display's own modes. Exit with
+# the log unless compatdb.so handed the value to ntdll and the program prints
+# "mode set done": on a display that lists two
 # rates 1 Hz apart at the desktop's size, such as 59 and 60 Hz for the 59.94
 # and 60 Hz modes of a MacBook Pro's panel, each listed rate set at that size,
 # and each rate of a pair set while the other one is current, has to read back
@@ -3890,9 +3891,17 @@ check_modeset_runs() {
     local exe="$TMP_DIR/modeset-aarch64.exe" log="$TMP_DIR/modeset.log" want
     "$MINGW_DIR/bin/aarch64-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/modeset.c"
     time_mark "smoke: modeset.exe"
-    echo "  Running modeset.exe with EmulateModeset off..."
-    run_limited 34 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
+    echo "  Running modeset.exe with emulate_modeset off..."
+    smoke_stop
+    run_limited 34 "$log" "$@" WINE_COMPATDB='exe=*;emulate_modeset=false' "$WINE_DIR/bin/wine" "$exe"
     smoke_check "modeset.exe" 34 "$log"
+    want="compatdb:   emulate_modeset = false, WINE_COMPATDB line 1"
+    if ! tr -d '\r' <"$log" | grep -qxF "$want"; then
+        echo "Error: compatdb.so did not print '$want' for modeset.exe"
+        cat "$log"
+        smoke_stop
+        exit 1
+    fi
     want="wine-build smoke test: aarch64 mode set done"
     if ! grep -qF "$want" "$log"; then
         echo "Error: modeset.exe did not print '$want'"
@@ -3906,13 +3915,15 @@ check_modeset_runs() {
 
 # check_registrymode_runs <env-command>...: build smoke/registrymode.c for
 # aarch64 and run it in the booted throwaway prefix, with win32u's
-# EmulateModeset off and then on, while smoke/hostmode.c switches the Mac's
+# EmulateModeset off, through a WINE_COMPATDB rule that turns emulate_modeset
+# off for every process, and then on, through the built-in rule, while
+# smoke/hostmode.c switches the Mac's
 # main display to a mode of another size and back, and in a second run to
 # another rate and back, and exit with the logs unless the program reads the
 # display's mode as the current and the registry mode (ENUM_CURRENT_SETTINGS
 # and ENUM_REGISTRY_SETTINGS) at start and after each switch, in points
-# (RetinaMode is off) and whole hertz. With EmulateModeset on, which Mach9
-# sets, a third run sets a smaller mode with CDS_FULLSCREEN first, which has to
+# (RetinaMode is off) and whole hertz. With EmulateModeset on, the bundle's
+# default, a third run sets a smaller mode with CDS_FULLSCREEN first, which has to
 # stay current while the registry mode follows the switch, and then resets it
 # with ChangeDisplaySettingsEx(NULL), which has to give the mode switched to.
 # Only explorer.exe, which runs as long as the program does, gets the Mac's
@@ -3920,7 +3931,7 @@ check_modeset_runs() {
 # the registry mode, and with EmulateModeset on as the current one, so such a
 # reset switched the display back. win32u reads EmulateModeset once per
 # process and explorer.exe computes the desktop's modes when it starts, so the
-# session is ended around each setting; the check leaves it on. A switch the
+# session is ended around each setting. A switch the
 # display does not list or take skips its run (hostmode_start). Each run starts
 # after the hostmode of the run before has set the original mode back. A run
 # took 1.9 to 3.6 seconds on a MacBook Pro's panel. The display mode checks
@@ -3929,18 +3940,14 @@ check_modeset_runs() {
 # seconds, about 3 times that. The program waits 5 seconds for each change of
 # the modes before it says which one is missing.
 check_registrymode_runs() {
-    local emulate value arg orig app host
+    local emulate arg orig app host
     "$MINGW_DIR/bin/aarch64-w64-mingw32-clang" -O2 -o "$TMP_DIR/registrymode-aarch64.exe" \
         "$REPO_DIR/smoke/registrymode.c"
-    REGISTRYMODE_WINE=("$@")
     HOSTMODE_PID=""
     for emulate in off on; do
-        if [ "$emulate" = on ]; then value=Y; else value=N; fi
+        REGISTRYMODE_WINE=("$@")
+        [ "$emulate" = on ] || REGISTRYMODE_WINE+=(WINE_COMPATDB='exe=*;emulate_modeset=false')
         REGISTRYMODE_EMULATE=$emulate
-        smoke_stop
-        run_limited 120 "$TMP_DIR/registrymode-reg-$emulate.log" "$@" "$WINE_DIR/bin/wine" reg add \
-            'HKCU\Software\Wine\X11 Driver' /v EmulateModeset /t REG_SZ /d "$value" /f
-        smoke_check "turning EmulateModeset $emulate (reg add)" 120 "$TMP_DIR/registrymode-reg-$emulate.log"
         smoke_stop
         for arg in "" --rate; do
             registrymode_start "follow$arg-$emulate" follow 2
@@ -4050,11 +4057,21 @@ registrymode_check() {
 }
 
 # registrymode_end: wait for registrymode.exe and exit with its log unless it
-# printed its done line and ended cleanly.
+# printed its done line and ended cleanly, and compatdb.so handed ntdll the
+# emulate_modeset of the run: the WINE_COMPATDB rule's false or the built-in
+# rule's true.
 registrymode_end() {
+    local want="compatdb:   emulate_modeset = true, built-in"
+    [ "$REGISTRYMODE_EMULATE" = on ] || want="compatdb:   emulate_modeset = false, WINE_COMPATDB line 1"
     RUN_STATUS=0
     wait "$REGISTRYMODE_PID" || RUN_STATUS=$?
     smoke_check "$REGISTRYMODE_WHAT" 20 "$REGISTRYMODE_LOG"
+    if ! tr -d '\r' <"$REGISTRYMODE_LOG" | grep -qxF "$want"; then
+        echo "Error: compatdb.so did not print '$want' for $REGISTRYMODE_WHAT"
+        cat "$REGISTRYMODE_LOG"
+        smoke_stop
+        exit 1
+    fi
     if ! grep -q "^wine-build smoke test: aarch64 registry mode: done" "$REGISTRYMODE_LOG"; then
         echo "Error: $REGISTRYMODE_WHAT did not print its done line"
         cat "$REGISTRYMODE_LOG"
@@ -4071,8 +4088,9 @@ registrymode_stop() {
 }
 
 # check_modeclip_runs <env-command>...: build smoke/modeclip.c for aarch64 and
-# run it in the booted throwaway prefix with win32u's EmulateModeset on and
-# WINEDEBUG=trace+cursor, and exit with the log unless the Mac driver clipped
+# run it in the booted throwaway prefix with win32u's EmulateModeset on, the
+# built-in emulate_modeset rule's value, and WINEDEBUG=trace+cursor, and exit
+# with the log unless the Mac driver clipped
 # the cursor to a rect between the program's "mode set" and "mode clip:
 # foreground" lines, before the program sets a clip of its own: win32u has to
 # clip the cursor to a fullscreen foreground window after a display mode
@@ -4087,9 +4105,8 @@ registrymode_stop() {
 # changing the mode at once and once after the popup had the fullscreen clip
 # of the desktop's mode; in both the request comes within win32u's guard
 # second after the mode change's clip reset. The architecture does not
-# matter: the code is on the unix side. win32u reads EmulateModeset once per
-# process, and explorer.exe computes the desktop's modes when it starts, so
-# the session is ended before and after the runs, and the check runs last. In
+# matter: the code is on the unix side. explorer.exe computes the desktop's
+# modes when it starts, so the session is ended before and after the runs. In
 # the bundle step the run without settling, which starts explorer.exe, took
 # 3.3 seconds and the other one 4.5; the limit of 14 is the shortest whole one
 # past three times the longer.
@@ -4097,11 +4114,6 @@ check_modeclip_runs() {
     local exe="$TMP_DIR/modeclip-aarch64.exe" log settle want
     local range='/wine-build smoke test: aarch64 mode set/,/wine-build smoke test: aarch64 mode clip: foreground/p'
     "$MINGW_DIR/bin/aarch64-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/modeclip.c"
-    smoke_stop
-    log="$TMP_DIR/modeclip-reg.log"
-    run_limited 120 "$log" "$@" "$WINE_DIR/bin/wine" reg add \
-        'HKCU\Software\Wine\X11 Driver' /v EmulateModeset /t REG_SZ /d Y /f
-    smoke_check "turning EmulateModeset on (reg add)" 120 "$log"
     smoke_stop
     for settle in 0 1500; do
         time_mark "smoke: modeclip.exe $settle"
@@ -4840,24 +4852,27 @@ check_capture_layer() {
 }
 
 # check_compat_hooks: exit unless ntdll exports the hooks compatdb.so hands
-# the settings of its built-in force_nx and opengl rules to:
-# set_compat_force_nx and set_compat_opengl. Without them compatdb.so only
-# logs that a hook is missing, and every 32-bit program without NX_COMPAT
-# runs with no-execute off and every process gets Apple's OpenGL. The same
-# for set_compat_capture, without which vulkan_capture and metal_capture
-# record nothing, and set_compat_linger_at_exit, without which a game that
-# its own launcher started from Finder or the Dock ends with the launcher.
+# the settings of its built-in force_nx, opengl and emulate_modeset rules to:
+# set_compat_force_nx, set_compat_opengl and set_compat_emulate_modeset.
+# Without them compatdb.so only logs that a hook is missing, and every 32-bit
+# program without NX_COMPAT runs with no-execute off, every process gets
+# Apple's OpenGL, and a display mode change switches the display unless the
+# registry says otherwise. The same for set_compat_capture, without which
+# vulkan_capture and metal_capture record nothing, and
+# set_compat_linger_at_exit, without which a game that its own launcher
+# started from Finder or the Dock ends with the launcher.
 check_compat_hooks() {
     local hook
-    for hook in set_compat_force_nx set_compat_opengl set_compat_capture set_compat_linger_at_exit; do
+    for hook in set_compat_force_nx set_compat_opengl set_compat_emulate_modeset set_compat_capture \
+        set_compat_linger_at_exit; do
         if ! nm -gU "$unixdir/ntdll.so" 2>/dev/null | awk '{print $NF}' | grep -xF "_$hook" >/dev/null; then
             echo "Error: $UNIX_DIR/ntdll.so does not export $hook, the hook through which"
             echo "compatdb.so hands that setting over; the Wine source lacks it"
             exit 1
         fi
     done
-    echo "  ntdll exports set_compat_force_nx, set_compat_opengl, set_compat_capture and"
-    echo "  set_compat_linger_at_exit."
+    echo "  ntdll exports set_compat_force_nx, set_compat_opengl, set_compat_emulate_modeset,"
+    echo "  set_compat_capture and set_compat_linger_at_exit."
 }
 
 # check_egl: exit unless OpenGL through Zink hangs together in the bundle:

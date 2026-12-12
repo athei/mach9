@@ -138,6 +138,22 @@ pub fn gcmouse(nt: &Ntdll, on: bool, source: &str) {
     log::line(&format!("  gcmouse = {on}, {source}"));
 }
 
+/// Tell ntdll whether win32u keeps the display mode changes of the process
+/// virtual (`EmulateModeset`). win32u reads the value after the registry's
+/// and takes it instead.
+///
+/// Logs the value only when it was handed over, like [`dpi_awareness`].
+pub fn emulate_modeset(nt: &Ntdll, on: bool, source: &str) {
+    if !nt.has_set_compat_emulate_modeset() {
+        log::line(&format!(
+            "  emulate_modeset = {on}, {source}: ntdll lacks set_compat_emulate_modeset, ignored"
+        ));
+        return;
+    }
+    nt.set_compat_emulate_modeset(i32::from(on));
+    log::line(&format!("  emulate_modeset = {on}, {source}"));
+}
+
 /// Tell ntdll whether no-execute stays permanently on. `true` keeps it on in a
 /// 32-bit process whatever its modules' `NX_COMPAT` flags say. ntdll acts only
 /// on `true`, so `false` is the same as no value, and the log says so. A

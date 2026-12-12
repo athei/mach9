@@ -135,6 +135,39 @@ included.
   app: a second Mach9 instance started in the same session stays until the
   first instance's processes have exited too.
 
+## Display mode changes
+
+The built-in `emulate_modeset` rule keeps the display mode changes of every
+process virtual ([`Rule::emulate_modeset`][emulate-modeset]). compatdb.so
+hands the value to ntdll's `set_compat_emulate_modeset`, and win32u takes it
+over the registry's `EmulateModeset` when it starts in the process. The
+launcher writes no `EmulateModeset` and removes the one earlier launchers
+wrote before a session boots, so `emulate_modeset=default` gives upstream
+Wine's off.
+
+The mode list a program reads is the wineserver session's. The process that
+last refreshed it built it: `explorer.exe` when the desktop starts and on
+each change of the Mac's display mode, and a program after its own mode
+change. Measured on a MacBook Pro's panel at 1728x1117 points, 120 Hz, in a
+session whose desktop has the built-in `true`:
+
+| Program's value | A mode the display has | A size the display lacks | Mode list it reads |
+|-----------------|------------------------|--------------------------|--------------------|
+| `true` | Virtual; the display keeps its mode | Virtual | Wine's virtual modes, or the display's after a program with `false` changed the mode |
+| `false` | Set on the display; a reset sets the desktop's mode back | `DISP_CHANGE_BADMODE` | Wine's virtual modes until its first mode change, then the display's |
+
+- A program with `false` follows a switch of the Mac's display mode in its
+  current and registry mode, as in a session where every process has
+  `false`.
+- A launch that needs real mode changes sets `exe=*;emulate_modeset=false`
+  (`emulate_modeset = false` at the top level of a game's config), so the
+  desktop builds the display's list too.
+- Mach9 restarts a running session whose desktop got another value, as it
+  does for retina mode and DPI
+  ([`session.rs`](../launcher/app/src/session.rs)). A Steam game runs in
+  Steam's session: the first launch decides, and a later launch with
+  another value restarts the session, Steam included.
+
 ## Logging and verification
 
 The library writes to Wine's stderr, once in every process at load, a
@@ -177,7 +210,7 @@ with `compatdb:`.
 | `dll_overrides <module>=default, <source>: ...` | The overrides an entry with the order `default` removed, or that there was none |
 | `arguments_override, <source>: dropped ...` | The arguments it dropped, each with its source |
 | `arguments_override, <source>: ignored, ...` | The rule is for a Steam app id, where the override does not apply ([`Rule::arguments_override`][arguments-override]) |
-| `dpi_aware`, `large_address_aware`, `gcmouse`, `force_nx`, `opengl` | The value; `large_address_aware` and `force_nx` note that they do nothing in a 64-bit process |
+| `dpi_aware`, `large_address_aware`, `gcmouse`, `emulate_modeset`, `force_nx`, `opengl` | The value; `large_address_aware` and `force_nx` note that they do nothing in a 64-bit process. Unset, `emulate_modeset` leaves it to the registry's `EmulateModeset` |
 | `linger_at_exit = on, ...`, `linger_at_exit = off, ...` | Whether the process [lingers at exit](#linger-at-exit): `WINE_COMPATDB_APP_PID` unset, or the pid it names and whether that is this process |
 | `env NAME=value, <source>: ...` | Whether the entry was set, removed, left alone because the process had the variable ([`Rule::env`][env]), and then whether the value of its unix environment went into its environment block, or replaced by a later entry, with the sources involved |
 | `<setting> = <value>, <source>: ntdll lacks <hook>, ignored` | ntdll lacks the hook; the setting is ignored |
@@ -200,6 +233,7 @@ proves it.
 [d3d9]: https://mach9.app/compatdb_core/struct.Rule.html#method.d3d9
 [d3d8]: https://mach9.app/compatdb_core/struct.Rule.html#method.d3d8
 [env]: https://mach9.app/compatdb_core/struct.Rule.html#method.env
+[emulate-modeset]: https://mach9.app/compatdb_core/struct.Rule.html#method.emulate_modeset
 [arguments-override]: https://mach9.app/compatdb_core/struct.Rule.html#method.arguments_override
 [fold-profiler]: https://mach9.app/compatdb_core/struct.Resolution.html#method.fold_profiler_env
 [app-pid]: https://mach9.app/compatdb_core/constant.APP_PID_VAR.html

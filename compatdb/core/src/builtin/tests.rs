@@ -585,6 +585,7 @@ fn every_process_gets_the_wildcard_defaults() {
         None
     );
     assert_eq!(resolution.gcmouse(), Some(true));
+    assert_eq!(resolution.emulate_modeset(), Some(true));
     assert_eq!(resolution.force_nx(), Some(true));
     assert_eq!(resolution.opengl(), Some(OpenGl::Egl));
     assert_eq!(resolution.env, wildcard_env());
@@ -606,7 +607,7 @@ fn every_process_gets_the_wildcard_defaults() {
         .copied()
         .filter(|&scalar| resolution.scalar(scalar).value.is_some())
         .collect();
-    assert_eq!(set.len(), 6);
+    assert_eq!(set.len(), 7);
     for scalar in set {
         assert_eq!(
             resolution.scalar(scalar).set_by,
@@ -886,6 +887,45 @@ fn a_launch_wide_rule_turns_gcmouse_off_and_a_game_rule_back_on() {
 }
 
 #[test]
+fn a_game_rule_gives_one_game_real_mode_changes() {
+    let table = with_lines("exe=Game.exe;emulate_modeset=false");
+    let game = table.resolve("game.exe", &VersionInfo::default(), None);
+    assert_eq!(game.emulate_modeset(), Some(false));
+    // Nothing else changes for that game, and every other process keeps
+    // the built-in value.
+    let mut expected = table.resolve("other.exe", &VersionInfo::default(), None);
+    assert_eq!(expected.emulate_modeset(), Some(true));
+    assert_eq!(
+        expected.scalar(Scalar::EmulateModeset).set_by.as_ref(),
+        Some(&Origin::BuiltIn)
+    );
+    set_by(
+        &mut expected,
+        Scalar::EmulateModeset,
+        ScalarValue::Bool(false),
+        &Origin::Line(1),
+    );
+    assert_eq!(game, expected);
+}
+
+#[test]
+fn default_hands_emulate_modeset_back_to_the_registry() {
+    let table = with_lines("exe=*;emulate_modeset=default\nexe=Game.exe;emulate_modeset=true");
+    let other = table.resolve("other.exe", &VersionInfo::default(), None);
+    assert_eq!(other.emulate_modeset(), None);
+    assert_eq!(
+        other.scalar(Scalar::EmulateModeset).reset_by.as_ref(),
+        Some(&Origin::Line(1))
+    );
+    let game = table.resolve("Game.exe", &VersionInfo::default(), None);
+    assert_eq!(game.emulate_modeset(), Some(true));
+    assert_eq!(
+        game.scalar(Scalar::EmulateModeset).set_by.as_ref(),
+        Some(&Origin::Line(2))
+    );
+}
+
+#[test]
 fn a_game_rule_gives_one_game_4_gb() {
     let table = with_lines("exe=old.exe;large_address_aware=true");
     let old = table.resolve("Old.exe", &VersionInfo::default(), None);
@@ -1070,7 +1110,7 @@ fn default_hands_a_setting_back_to_upstream_wine() {
     // For every process: each built-in `*` value becomes unset.
     let table = with_lines(
         "exe=*;dxgi=default;d3d9=default;opengl=default;dpi_aware=default;gcmouse=default;\
-         force_nx=default",
+         emulate_modeset=default;force_nx=default",
     );
     let game = table.resolve("game.exe", &VersionInfo::default(), None);
     assert_eq!(game.dxgi(), None);
@@ -1078,6 +1118,7 @@ fn default_hands_a_setting_back_to_upstream_wine() {
     assert_eq!(game.opengl(), None);
     assert_eq!(game.dpi_aware(), None);
     assert_eq!(game.gcmouse(), None);
+    assert_eq!(game.emulate_modeset(), None);
     assert_eq!(game.force_nx(), None);
     // Each says which rule reset it; d3d8, wined3d, large_address_aware,
     // metal_hud and vulkan_capture, which no built-in `*` rule sets, the line

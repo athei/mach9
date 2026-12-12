@@ -375,6 +375,7 @@ fn read_field(
         | Key::DpiAware
         | Key::LargeAddressAware
         | Key::Gcmouse
+        | Key::EmulateModeset
         | Key::ForceNx
         | Key::MetalHud
         | Key::VulkanCapture

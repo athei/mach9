@@ -153,7 +153,12 @@ fn launch(
     let (retina, dpi) = display_settings(cfg.retina_mode, cfg.dpi);
     log_config(cfg, support, &prefix);
 
-    let session = session::prepare(&prefix, support, &wineserver, retina, dpi)?;
+    let desktop = session::Desktop {
+        retina,
+        dpi,
+        emulate_modeset: session::desktop_emulate_modeset(&cfg.rules.table),
+    };
+    let session = session::prepare(&prefix, support, &wineserver, desktop)?;
     registry::ensure(
         &prefix,
         &wine,

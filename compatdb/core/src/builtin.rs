@@ -42,6 +42,7 @@ pub fn defaults() -> Vec<Rule> {
         d3d9_mtld3d(),
         dpi_aware(),
         gcmouse(),
+        emulate_modeset(),
         fex_reduced_x87_precision(),
         opengl_egl(),
         force_nx(),
@@ -158,6 +159,33 @@ pub fn gcmouse() -> Rule {
     Rule {
         exe: Exe::Any,
         gcmouse: Setting::Set(true),
+        ..Rule::default()
+    }
+}
+
+/// Virtual display mode changes in every process.
+///
+/// A fullscreen game sets its mode through `ChangeDisplaySettings`, as on
+/// Windows, and Direct3D does so for a game that picks a fullscreen mode.
+/// With the setting on, win32u leaves the display as it is, scales the
+/// game's window onto it and maps the mouse into the mode, so the desktop
+/// and the other windows keep their size. Upstream Wine's default is off:
+/// the Mac driver sets the mode on the display and the whole desktop
+/// switches resolution. win32u reads the value through ntdll after the
+/// registry's `EmulateModeset`, and without one the registry decides.
+///
+/// It matches every process, like the other [`defaults`], the desktop's
+/// `explorer.exe` included. A game that needs real mode changes, for
+/// example one whose timing follows its presents and that needs the display
+/// at the refresh rate it asks for, gets `emulate_modeset = false` in a `*`
+/// rule of its launch; a rule for the game alone leaves the session's mode
+/// list to the desktop ([`Rule::emulate_modeset`] says what that gives). A
+/// `*` rule with `default` hands every process back to the registry.
+#[must_use]
+pub fn emulate_modeset() -> Rule {
+    Rule {
+        exe: Exe::Any,
+        emulate_modeset: Setting::Set(true),
         ..Rule::default()
     }
 }

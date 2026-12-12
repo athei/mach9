@@ -957,6 +957,8 @@ fn the_launchers_own_rule_takes_the_keys_a_rule_for_every_process_holds() {
         assert_eq!(keys.contains(key), taken, "{key}");
     }
     assert!(keys.contains(&Key::D3d8));
+    // The desktop has to get it too, so it is set for the whole launch.
+    assert!(keys.contains(&Key::EmulateModeset));
     let wined3d = D3d9::Wined3d.to_string();
     let fields = BTreeMap::from([
         (Key::D3d9, Value::One(wined3d)),

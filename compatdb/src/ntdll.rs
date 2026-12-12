@@ -190,6 +190,7 @@ type FnAddLoadOrderOverride = unsafe extern "C" fn(*const u16);
 type FnSetCompatDpiAwareness = unsafe extern "C" fn(c_int);
 type FnSetCompatLargeAddressAware = unsafe extern "C" fn(c_int);
 type FnSetCompatGcmouse = unsafe extern "C" fn(c_int);
+type FnSetCompatEmulateModeset = unsafe extern "C" fn(c_int);
 type FnSetCompatForceNx = unsafe extern "C" fn(c_int);
 type FnSetCompatLingerAtExit = unsafe extern "C" fn(c_int);
 type FnSetCompatOpengl = unsafe extern "C" fn(c_int);
@@ -210,6 +211,7 @@ pub struct Ntdll {
     set_compat_dpi_awareness: Option<FnSetCompatDpiAwareness>,
     set_compat_large_address_aware: Option<FnSetCompatLargeAddressAware>,
     set_compat_gcmouse: Option<FnSetCompatGcmouse>,
+    set_compat_emulate_modeset: Option<FnSetCompatEmulateModeset>,
     set_compat_force_nx: Option<FnSetCompatForceNx>,
     set_compat_linger_at_exit: Option<FnSetCompatLingerAtExit>,
     set_compat_opengl: Option<FnSetCompatOpengl>,
@@ -247,6 +249,7 @@ impl Ntdll {
             let set_dpi = sym(b"set_compat_dpi_awareness\0");
             let set_laa = sym(b"set_compat_large_address_aware\0");
             let set_gcmouse = sym(b"set_compat_gcmouse\0");
+            let set_emulate_modeset = sym(b"set_compat_emulate_modeset\0");
             let set_force_nx = sym(b"set_compat_force_nx\0");
             let set_linger = sym(b"set_compat_linger_at_exit\0");
             let set_opengl = sym(b"set_compat_opengl\0");
@@ -273,6 +276,11 @@ impl Ntdll {
                 }),
                 set_compat_gcmouse: (!set_gcmouse.is_null())
                     .then(|| std::mem::transmute::<*mut c_void, FnSetCompatGcmouse>(set_gcmouse)),
+                set_compat_emulate_modeset: (!set_emulate_modeset.is_null()).then(|| {
+                    std::mem::transmute::<*mut c_void, FnSetCompatEmulateModeset>(
+                        set_emulate_modeset,
+                    )
+                }),
                 set_compat_force_nx: (!set_force_nx.is_null())
                     .then(|| std::mem::transmute::<*mut c_void, FnSetCompatForceNx>(set_force_nx)),
                 set_compat_linger_at_exit: (!set_linger.is_null()).then(|| {
@@ -399,6 +407,21 @@ impl Ntdll {
     /// through `ntdll_get_compat_gcmouse` when it reads its settings.
     pub fn set_compat_gcmouse(&self, value: c_int) {
         if let Some(f) = self.set_compat_gcmouse {
+            // SAFETY: the hook takes a plain int and only stores it.
+            unsafe { f(value) }
+        }
+    }
+
+    pub const fn has_set_compat_emulate_modeset(&self) -> bool {
+        self.set_compat_emulate_modeset.is_some()
+    }
+
+    /// Tell ntdll whether win32u keeps display mode changes virtual: 1 for
+    /// on, 0 for off. win32u reads the value back through
+    /// `ntdll_get_compat_emulate_modeset` after it reads `EmulateModeset`
+    /// from the registry, and the value replaces the registry's.
+    pub fn set_compat_emulate_modeset(&self, value: c_int) {
+        if let Some(f) = self.set_compat_emulate_modeset {
             // SAFETY: the hook takes a plain int and only stores it.
             unsafe { f(value) }
         }

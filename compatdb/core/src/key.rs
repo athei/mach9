@@ -56,6 +56,10 @@ macro_rules! summary {
     (Gcmouse) => {
         "Whether raw mouse movement comes from GameController instead of the cursor."
     };
+    (EmulateModeset) => {
+        "Whether the display mode changes of the process stay virtual instead of switching the \
+         display."
+    };
     (ForceNx) => {
         "Whether no-execute stays on in a 32-bit process."
     };
@@ -165,6 +169,12 @@ pub enum Key {
     /// `gcmouse` (see [`Rule::gcmouse`]). Unset: from GameController, as in
     /// upstream Wine.
     Gcmouse,
+    #[doc = summary!(EmulateModeset)]
+    ///
+    /// `emulate_modeset` (see [`Rule::emulate_modeset`]). Unset: the
+    /// registry's `EmulateModeset` decides, and without it the display
+    /// switches, as in upstream Wine.
+    EmulateModeset,
     #[doc = summary!(ForceNx)]
     ///
     /// `force_nx` (see [`Rule::force_nx`]). Unset: Wine turns it off for an
@@ -256,6 +266,7 @@ impl Key {
         Self::DpiAware,
         Self::LargeAddressAware,
         Self::Gcmouse,
+        Self::EmulateModeset,
         Self::ForceNx,
         Self::MetalHud,
         Self::VulkanCapture,
@@ -284,6 +295,7 @@ impl Key {
             Self::DpiAware => "dpi_aware",
             Self::LargeAddressAware => "large_address_aware",
             Self::Gcmouse => "gcmouse",
+            Self::EmulateModeset => "emulate_modeset",
             Self::ForceNx => "force_nx",
             Self::MetalHud => "metal_hud",
             Self::VulkanCapture => "vulkan_capture",
@@ -309,6 +321,7 @@ impl Key {
             Self::DpiAware => Some(Scalar::DpiAware),
             Self::LargeAddressAware => Some(Scalar::LargeAddressAware),
             Self::Gcmouse => Some(Scalar::Gcmouse),
+            Self::EmulateModeset => Some(Scalar::EmulateModeset),
             Self::ForceNx => Some(Scalar::ForceNx),
             Self::MetalHud => Some(Scalar::MetalHud),
             Self::VulkanCapture => Some(Scalar::VulkanCapture),
@@ -360,6 +373,7 @@ impl Key {
             Self::DpiAware => "DPI-aware",
             Self::LargeAddressAware => "Large-address-aware",
             Self::Gcmouse => "GameController mouse",
+            Self::EmulateModeset => "Emulate display mode changes",
             Self::ForceNx => "Force no-execute",
             Self::MetalHud => "Metal HUD",
             Self::VulkanCapture => "Vulkan capture",
@@ -407,6 +421,7 @@ impl Key {
             Self::DpiAware
             | Self::LargeAddressAware
             | Self::Gcmouse
+            | Self::EmulateModeset
             | Self::ForceNx
             | Self::MetalHud
             | Self::VulkanCapture
@@ -442,6 +457,7 @@ impl Key {
             Self::DpiAware => summary!(DpiAware),
             Self::LargeAddressAware => summary!(LargeAddressAware),
             Self::Gcmouse => summary!(Gcmouse),
+            Self::EmulateModeset => summary!(EmulateModeset),
             Self::ForceNx => summary!(ForceNx),
             Self::MetalHud => summary!(MetalHud),
             Self::VulkanCapture => summary!(VulkanCapture),
@@ -473,7 +489,7 @@ impl Key {
             Self::D3d8 => "mtld3d",
             Self::Wined3d => "vulkan",
             Self::OpenGl => "cgl",
-            Self::DpiAware | Self::Gcmouse | Self::ForceNx => "false",
+            Self::DpiAware | Self::Gcmouse | Self::EmulateModeset | Self::ForceNx => "false",
             Self::LargeAddressAware | Self::MetalHud | Self::VulkanCapture | Self::MetalCapture => {
                 "true"
             }
@@ -534,6 +550,9 @@ pub enum Scalar {
     /// [`Key::Gcmouse`]: raw mouse movement from GameController. Unset:
     /// from GameController.
     Gcmouse,
+    /// [`Key::EmulateModeset`]: display mode changes kept virtual. Unset:
+    /// the registry decides, otherwise the display switches.
+    EmulateModeset,
     /// [`Key::ForceNx`]: no-execute kept on in a 32-bit process. Unset:
     /// Wine's behaviour.
     ForceNx,
@@ -559,6 +578,7 @@ impl Scalar {
         Self::DpiAware,
         Self::LargeAddressAware,
         Self::Gcmouse,
+        Self::EmulateModeset,
         Self::ForceNx,
         Self::MetalHud,
         Self::VulkanCapture,
@@ -577,6 +597,7 @@ impl Scalar {
             Self::DpiAware => Key::DpiAware,
             Self::LargeAddressAware => Key::LargeAddressAware,
             Self::Gcmouse => Key::Gcmouse,
+            Self::EmulateModeset => Key::EmulateModeset,
             Self::ForceNx => Key::ForceNx,
             Self::MetalHud => Key::MetalHud,
             Self::VulkanCapture => Key::VulkanCapture,
@@ -598,6 +619,7 @@ impl Scalar {
             Self::DpiAware
             | Self::LargeAddressAware
             | Self::Gcmouse
+            | Self::EmulateModeset
             | Self::ForceNx
             | Self::MetalHud
             | Self::VulkanCapture
@@ -619,6 +641,9 @@ impl Scalar {
             Self::DpiAware => "the AppCompatFlags layer, then the manifest, otherwise unaware",
             Self::LargeAddressAware => "the executable's large-address-aware flag",
             Self::Gcmouse => "on, GameController's movement",
+            Self::EmulateModeset => {
+                "the registry's EmulateModeset, otherwise off: a mode change switches the display"
+            }
             Self::ForceNx => "no-execute off when the executable or a DLL lacks the NX_COMPAT flag",
             Self::MetalHud => {
                 "the MTL_HUD_ variables of the environment the process was started with"
@@ -647,6 +672,7 @@ impl Scalar {
             Self::DpiAware
             | Self::LargeAddressAware
             | Self::Gcmouse
+            | Self::EmulateModeset
             | Self::ForceNx
             | Self::MetalHud
             | Self::VulkanCapture

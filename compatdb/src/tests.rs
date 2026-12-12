@@ -324,6 +324,11 @@ fn an_unset_line_says_what_upstream_wine_does() {
         "  gcmouse = unset (upstream: on, GameController's movement)"
     );
     assert_eq!(
+        unset_line(Key::EmulateModeset),
+        "  emulate_modeset = unset (upstream: the registry's EmulateModeset, otherwise off: a \
+         mode change switches the display)"
+    );
+    assert_eq!(
         unset_line(Key::ForceNx),
         "  force_nx = unset (upstream: no-execute off when the executable or a DLL lacks the \
          NX_COMPAT flag)"

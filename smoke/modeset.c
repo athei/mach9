@@ -1,5 +1,6 @@
 /* The program bundle-wine.sh builds for aarch64 and runs under the bundled
- * wine with EmulateModeset off, the default, to check that the Mac driver sets
+ * wine with EmulateModeset off, through a WINE_COMPATDB rule that turns
+ * emulate_modeset off for every process, to check that the Mac driver sets
  * the display mode a ChangeDisplaySettingsEx asks for when the display lists
  * two rates under 1 Hz apart at one size.
  *

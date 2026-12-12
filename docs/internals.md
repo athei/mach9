@@ -365,7 +365,9 @@ cargo run -p conformance -- record d3d11     # write the baselines again
 - Before it trusts a result, the runner checks the test process's
   `compatdb:` lines ([logging](compatdb.md#logging-and-verification))
   against the `expect` of its executable in `wine-tests.toml`, and stops on
-  any other implementation.
+  any other implementation. Every test process also has to have
+  `emulate_modeset = true` from the built-in rule: the session sets no
+  `EmulateModeset`, so a missing hook would switch the display.
 - `record` writes `conformance/baselines/<suite>.txt`, which nobody edits
   by hand; `run` needs one. Its header has the bundle's `VERSION` and
   `COMPONENTS`, whose differences a run reports without failing. The

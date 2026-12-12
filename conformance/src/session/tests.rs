@@ -30,7 +30,6 @@ fn the_display_values_are_the_launcher_s_on_a_retina_display() {
     let retina_dpi = const_u32(&dpi, "UNSCALED") * const_u32(&dpi, "WINEMAC_RETINA_SCALE");
     assert_eq!(data("LogPixels"), retina_dpi.to_string());
     assert_eq!(data("RetinaMode"), "Y");
-    assert_eq!(data("EmulateModeset"), "Y");
     assert_eq!(data("ShowCrashDialog"), "0");
     let registry = launcher("registry.rs");
     for (key, name, kind, _) in SETTINGS {

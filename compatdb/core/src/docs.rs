@@ -92,6 +92,7 @@ impl Key {
             Self::DpiAware => variant!(DpiAware),
             Self::LargeAddressAware => variant!(LargeAddressAware),
             Self::Gcmouse => variant!(Gcmouse),
+            Self::EmulateModeset => variant!(EmulateModeset),
             Self::ForceNx => variant!(ForceNx),
             Self::MetalHud => variant!(MetalHud),
             Self::VulkanCapture => variant!(VulkanCapture),

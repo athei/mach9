@@ -760,6 +760,7 @@ fn every_field_a_record_can_carry_is_a_key_in_the_order_of_key_all() -> TestResu
         dpi_aware: Setting::Set(true),
         large_address_aware: Setting::Set(true),
         gcmouse: Setting::Set(true),
+        emulate_modeset: Setting::Set(true),
         force_nx: Setting::Set(true),
         metal_hud: Setting::Set(true),
         vulkan_capture: Setting::Set(true),

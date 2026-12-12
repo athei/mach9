@@ -1,12 +1,13 @@
 //! Reads the `compatdb:` lines of a test's output: which Direct3D tree and
-//! which OpenGL each process got.
+//! which OpenGL each process got, and whether its display mode changes stay
+//! virtual.
 //!
 //! `compatdb.so` writes one block per process to stderr when it loads
 //! (`docs/compatdb.md`, "Logging and verification"): a header line
 //! `compatdb: <exe> [<arch>]<fingerprint>`, then one line per setting,
-//! indented by two spaces. The lines read here are those of `apply::tree`
-//! and `apply::opengl` in `compatdb/src/apply.rs` and the unset line of
-//! `scalar_unset_line` in `compatdb/src/lib.rs`:
+//! indented by two spaces. The lines read here are those of `apply::tree`,
+//! `apply::opengl` and `apply::emulate_modeset` in `compatdb/src/apply.rs`
+//! and the unset line of `scalar_unset_line` in `compatdb/src/lib.rs`:
 //!
 //! - `dxgi = <impl> (from <dir>), <source>` when the tree was prepended, and
 //!   `dxgi = <impl>, <source>: <why not>` when it was not; `d3d9` and `d3d8`
@@ -17,6 +18,10 @@
 //!   `opengl = <impl>, <source>: ntdll lacks set_compat_opengl, ignored`
 //!   when it did not, and `opengl = unset (upstream: ...)` when no rule set
 //!   it, which leaves the process on Apple's OpenGL.
+//! - `emulate_modeset = <true|false>, <source>` when ntdll took the value,
+//!   with `: ntdll lacks set_compat_emulate_modeset, ignored` when it did
+//!   not, and `emulate_modeset = unset (upstream: ...)` when no rule set it,
+//!   which leaves it to the registry's `EmulateModeset`.
 //! - `wined3d = <renderer>, <source>` when a rule or a `WINE_D3D_CONFIG`
 //!   names a renderer, and `wined3d = unset (upstream: ...)` when neither
 //!   does (`wined3d_line` in `compatdb/src/lib.rs`).
@@ -190,6 +195,29 @@ impl<'a> Processes<'a> {
                 .and_then(|(name, _)| name.parse().ok())
                 .map(Some)
                 .ok_or_else(|| ImplError::Unknown(line.to_owned()))
+        })
+    }
+
+    /// Whether win32u keeps the display mode changes of every process of
+    /// `exe` virtual: the value ntdll took, or `None` when no rule set one
+    /// and the registry's `EmulateModeset` decides.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::dxgi`], with ntdll lacking the hook as not applied.
+    pub fn emulate_modeset(&self, exe: &str) -> Result<Option<bool>, ImplError> {
+        self.agreed(exe, Key::EmulateModeset.as_str(), |value, line| {
+            if value.starts_with("unset (upstream: ") {
+                return Ok(None);
+            }
+            if value.ends_with(": ntdll lacks set_compat_emulate_modeset, ignored") {
+                return Err(ImplError::NotApplied(line.to_owned()));
+            }
+            match value.split_once(", ").map(|(on, _)| on) {
+                Some("true") => Ok(Some(true)),
+                Some("false") => Ok(Some(false)),
+                _ => Err(ImplError::Unknown(line.to_owned())),
+            }
         })
     }
 

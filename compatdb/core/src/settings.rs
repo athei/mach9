@@ -387,6 +387,7 @@ impl Rule {
             | Key::DpiAware
             | Key::LargeAddressAware
             | Key::Gcmouse
+            | Key::EmulateModeset
             | Key::ForceNx
             | Key::MetalHud
             | Key::VulkanCapture
@@ -470,6 +471,7 @@ impl Rule {
             | Key::DpiAware
             | Key::LargeAddressAware
             | Key::Gcmouse
+            | Key::EmulateModeset
             | Key::ForceNx
             | Key::MetalHud
             | Key::VulkanCapture

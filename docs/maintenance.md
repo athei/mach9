@@ -586,6 +586,7 @@ code runs, and exports for it:
 | `set_compat_dpi_awareness` | Stored; win32u reads it through `ntdll_get_compat_dpi_awareness` when it first sets the process awareness |
 | `set_compat_large_address_aware` | ntdll raises a 32-bit process's address limit after the library returns |
 | `set_compat_gcmouse` | Stored; winemac reads it through `ntdll_get_compat_gcmouse` with its settings ([`Rule::gcmouse`][gcmouse]) |
+| `set_compat_emulate_modeset` | Stored; win32u reads it through `ntdll_get_compat_emulate_modeset` in `sysparams_init`, after the registry's `EmulateModeset`, and takes it instead when it is set ([`Rule::emulate_modeset`][emulate_modeset]) |
 | `set_compat_force_nx` | Stored; after the library returns, ntdll turns no-execute permanently on through the DEP mitigation option when it is 1 ([`Rule::force_nx`][force_nx]) |
 | `set_compat_opengl` | Stored; winemac reads it through `ntdll_get_compat_opengl` when the process first uses OpenGL ([`Rule::opengl`][opengl]) |
 | `set_compat_capture` | Stored; win32u reads it through `ntdll_get_compat_capture` when it loads the Vulkan loader, and samples the capture chord per present while it is set ([`Rule::vulkan_capture`][vulkan_capture], [`Rule::metal_capture`][metal_capture]) |
@@ -593,8 +594,8 @@ code runs, and exports for it:
 | `ntdll_get_unix_file_name` | Not a hook: the unix path of the executable, for the `captures` folder |
 
 On an ntdll without one of them, compatdb.so logs that and skips the
-setting; the bundle step checks the `force_nx`, `opengl`, `capture` and
-`linger_at_exit` hooks
+setting; the bundle step checks the `force_nx`, `opengl`,
+`emulate_modeset`, `capture` and `linger_at_exit` hooks
 ([what the bundle step checks](internals.md#what-the-bundle-step-checks)).
 
 - winemac exports `macdrv_functions`, the window, Metal and monitor
@@ -622,6 +623,7 @@ setting; the bundle step checks the `force_nx`, `opengl`, `capture` and
   ([Wine](#wine)).
 
 [gcmouse]: https://mach9.app/compatdb_core/struct.Rule.html#method.gcmouse
+[emulate_modeset]: https://mach9.app/compatdb_core/struct.Rule.html#method.emulate_modeset
 [force_nx]: https://mach9.app/compatdb_core/struct.Rule.html#method.force_nx
 [opengl]: https://mach9.app/compatdb_core/struct.Rule.html#method.opengl
 [vulkan_capture]: https://mach9.app/compatdb_core/struct.Rule.html#method.vulkan_capture

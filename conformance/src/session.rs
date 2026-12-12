@@ -7,10 +7,12 @@
 //! ends a leftover server of the runner's own prefix first. It then makes
 //! the prefix fresh, boots it, sets the registry values, and starts the
 //! session again ([`Session::restart`]) so that the desktop starts with
-//! them: win32u reads `EmulateModeset` and the Mac driver its retina mode
-//! once per process, and the session's display modes are computed when
-//! its desktop starts. A restart is also what the runner does after a
-//! stall or a key that was not reached. [`Session::renew`] makes the prefix
+//! them: the Mac driver reads its retina mode once per process, and the
+//! session's display modes are computed when its desktop starts. Whether
+//! display mode changes stay virtual is compatdb's built-in
+//! `emulate_modeset` rule, not a registry value. A restart is also what the
+//! runner does after a stall or a key that was not reached.
+//! [`Session::renew`] makes the prefix
 //! fresh again for a test that must not see what earlier tests left in it.
 //! [`Session::end`], or the drop of the session, ends every process of the
 //! prefix with `wineserver -k`.
@@ -62,18 +64,12 @@ static NEVER: AtomicBool = AtomicBool::new(false);
 /// baselines are recorded on one. The launcher's detection of the display
 /// lives in its binary, so these are the values it produces, not a call of
 /// it.
-pub const SETTINGS: [(&str, &str, &str, &str); 4] = [
+pub const SETTINGS: [(&str, &str, &str, &str); 3] = [
     (
         r"HKCU\Software\Wine\WineDbg",
         "ShowCrashDialog",
         "REG_DWORD",
         "0",
-    ),
-    (
-        r"HKCU\Software\Wine\X11 Driver",
-        "EmulateModeset",
-        "REG_SZ",
-        "Y",
     ),
     (
         r"HKCU\Software\Wine\Mac Driver",

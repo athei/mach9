@@ -290,6 +290,13 @@ impl Resolution {
         self.switch(Scalar::Gcmouse)
     }
 
+    /// Whether display mode changes stay virtual (see
+    /// [`Rule::emulate_modeset`]), `None` when no rule sets it.
+    #[must_use]
+    pub fn emulate_modeset(&self) -> Option<bool> {
+        self.switch(Scalar::EmulateModeset)
+    }
+
     /// Whether no-execute stays on (see [`Rule::force_nx`]), `None` when no
     /// rule sets it.
     #[must_use]

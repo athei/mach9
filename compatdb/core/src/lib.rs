@@ -378,7 +378,8 @@
 //!   the programs it starts, whose default finds the variable set. A
 //!   value it removes does not: the default sets it again in the child.
 //!   The settings ntdll stores for the process (`dpi_aware`,
-//!   `large_address_aware`, `gcmouse`, `force_nx`, `opengl`) are its own:
+//!   `large_address_aware`, `gcmouse`, `emulate_modeset`, `force_nx`,
+//!   `opengl`) are its own:
 //!   a child gets the value of its own rules.
 //!
 //! [`Resolution`] keeps where each value came from ([`Origin`],
@@ -427,7 +428,8 @@
 //! - Scalar settings, each a [`Scalar`] with a [`Setting`]:
 //!   [`Key::Dxgi`], [`Key::D3d9`], [`Key::D3d8`], [`Key::Wined3d`],
 //!   [`Key::OpenGl`], [`Key::DpiAware`], [`Key::LargeAddressAware`],
-//!   [`Key::Gcmouse`], [`Key::ForceNx`], [`Key::MetalHud`],
+//!   [`Key::Gcmouse`], [`Key::EmulateModeset`], [`Key::ForceNx`],
+//!   [`Key::MetalHud`],
 //!   [`Key::VulkanCapture`], [`Key::MetalCapture`].
 //! - Lists: [`Key::DllOverrides`], [`Key::ArgumentsOverride`],
 //!   [`Key::Arguments`], [`Key::DebugChannels`].
@@ -470,6 +472,7 @@
 //! | Let the registry and the manifest decide DPI awareness | `exe=*;dpi_aware=default` |
 //! | Give one 32-bit game 4 GB | `exe=Game.exe;large_address_aware=true` |
 //! | Give one game the cursor's mouse movement | `exe=Game.exe;gcmouse=false` |
+//! | Let a game's launch switch the display to the modes it sets, in a session started for it ([`Rule::emulate_modeset`]) | `exe=*;emulate_modeset=false` |
 //! | Give every process wined3d for D3D10 and D3D11, and no D3D12 | `exe=*;dxgi=wined3d` |
 //! | Give every process wined3d for D3D9 | `exe=*;d3d9=wined3d` |
 //! | Give one 32-bit game mtld3d for D3D8 | `exe=Game.exe;d3d8=mtld3d` |
