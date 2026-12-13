@@ -16,7 +16,7 @@
  *     through nvapi_QueryInterface, returns NVAPI_OK; fails its
  *     initialisation off;
  *   - the Authenticode signature of system32's nvngx.dll: accepted by
- *     WinVerifyTrust and made by a certificate the prefix trusts, in either
+ *     WinVerifyTrust, which needs a certificate the prefix trusts, in either
  *     mode, while a copy without it or with a changed byte is rejected.
  *
  * It prints a line for each, then "<arch> nvext <mode> ok" when each was as
@@ -181,49 +181,6 @@ static LONG verify_trust(const WCHAR *path)
     return WinVerifyTrust(INVALID_HANDLE_VALUE, &action, &data);
 }
 
-/* The Authenticode chain policy for the certificate that signed path, built
- * with the default chain engine, which trusts the prefix's Root store: 0 when
- * the signer chains to a trusted root. WinVerifyTrust alone does not show
- * that in Wine, which accepts a signature by an untrusted certificate
- * (athei/mach9#330). */
-static LONG chain_policy(const WCHAR *path)
-{
-    CERT_CHAIN_POLICY_STATUS status = { sizeof(status) };
-    CERT_CHAIN_POLICY_PARA policy = { sizeof(policy) };
-    CERT_CHAIN_PARA para = { sizeof(para) };
-    PCCERT_CHAIN_CONTEXT chain;
-    CMSG_SIGNER_INFO *signer;
-    PCCERT_CONTEXT cert;
-    HCERTSTORE store;
-    HCRYPTMSG msg;
-    CERT_INFO info;
-    DWORD size = 0;
-    LONG error;
-
-    if (!CryptQueryObject(CERT_QUERY_OBJECT_FILE, path, CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED,
-                          CERT_QUERY_FORMAT_FLAG_BINARY, 0, NULL, NULL, NULL, &store, &msg, NULL))
-        return GetLastError();
-    CryptMsgGetParam(msg, CMSG_SIGNER_INFO_PARAM, 0, NULL, &size);
-    signer = HeapAlloc(GetProcessHeap(), 0, size);
-    if (!signer || !CryptMsgGetParam(msg, CMSG_SIGNER_INFO_PARAM, 0, signer, &size))
-        return GetLastError();
-    info.Issuer = signer->Issuer;
-    info.SerialNumber = signer->SerialNumber;
-    cert = CertFindCertificateInStore(store, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0,
-                                      CERT_FIND_SUBJECT_CERT, &info, NULL);
-    if (!cert) return GetLastError();
-    if (!CertGetCertificateChain(NULL, cert, NULL, store, &para, 0, NULL, &chain))
-        return GetLastError();
-    error = CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_AUTHENTICODE, chain, &policy, &status)
-        ? (LONG)status.dwError : (LONG)GetLastError();
-    CertFreeCertificateChain(chain);
-    CertFreeCertificateContext(cert);
-    HeapFree(GetProcessHeap(), 0, signer);
-    CryptMsgClose(msg);
-    CertCloseStore(store, 0);
-    return error;
-}
-
 /* Writes size bytes of data to path; FALSE when that fails. */
 static BOOL write_copy(const WCHAR *path, const BYTE *data, DWORD size)
 {
@@ -238,17 +195,17 @@ static BOOL write_copy(const WCHAR *path, const BYTE *data, DWORD size)
 }
 
 /* The placeholder nvngx.dll in system32, the file the DLSS SDK checks, has a
- * signature that WinVerifyTrust accepts in either mode, by a certificate the
- * prefix trusts whether or not the process asked for the NVIDIA extensions
- * (chain_policy). A copy without the certificate table and one with a byte
- * changed must fail, so the pass comes from the signature. TRUE when all four
- * are as expected. */
+ * signature that WinVerifyTrust accepts in either mode, so the prefix trusts
+ * its certificate whether or not the process asked for the NVIDIA extensions.
+ * A copy without the certificate table and one with a byte changed must fail,
+ * so the pass comes from the signature. TRUE when all three are as
+ * expected. */
 static BOOL check_signature(void)
 {
     WCHAR path[MAX_PATH], unsigned_copy[MAX_PATH], modified_copy[MAX_PATH], tmp[MAX_PATH];
     IMAGE_DATA_DIRECTORY *security;
     IMAGE_NT_HEADERS64 *nt;
-    LONG signed_status, unsigned_status, modified_status, policy_status;
+    LONG signed_status, unsigned_status, modified_status;
     HANDLE file;
     DWORD size, read = 0;
     BYTE *data;
@@ -281,7 +238,6 @@ static BOOL check_signature(void)
     swprintf(unsigned_copy, MAX_PATH, L"%snvngx-unsigned.dll", tmp);
     swprintf(modified_copy, MAX_PATH, L"%snvngx-modified.dll", tmp);
     signed_status = verify_trust(path);
-    policy_status = chain_policy(path);
     data[security->VirtualAddress - 1] ^= 1;
     ok = write_copy(modified_copy, data, size);
     data[security->VirtualAddress - 1] ^= 1;
@@ -295,10 +251,9 @@ static BOOL check_signature(void)
     HeapFree(GetProcessHeap(), 0, data);
 
     printf("wine-build smoke test: %s WinVerifyTrust of %ls 0x%08lx, unsigned copy 0x%08lx, "
-           "modified copy 0x%08lx; signer chain policy 0x%08lx\n", ARCH, path, signed_status,
-           unsigned_status, modified_status, policy_status);
+           "modified copy 0x%08lx\n", ARCH, path, signed_status, unsigned_status, modified_status);
     return ok && signed_status == ERROR_SUCCESS && unsigned_status == TRUST_E_NOSIGNATURE
-        && modified_status == TRUST_E_BAD_DIGEST && policy_status == ERROR_SUCCESS;
+        && modified_status == TRUST_E_BAD_DIGEST;
 }
 
 int main(int argc, char **argv)

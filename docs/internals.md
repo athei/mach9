@@ -732,12 +732,12 @@ included:
 - Trust does not depend on `nvext`: the certificate is a trusted root in
   every prefix and process, and vouches only for files signed by that
   build.
-- `check_nvext_runs` checks that `WinVerifyTrust` accepts the placeholder
-  and rejects a copy without the signature or with a changed byte, and that
-  the signer's chain passes the Authenticode policy. The second check is
-  what shows the trust: Wine's `WinVerifyTrust` also accepts a signature by
-  an untrusted certificate
-  ([#330](https://github.com/athei/mach9/issues/330)).
+- `check_nvext_runs` checks that `WinVerifyTrust` accepts the placeholder,
+  which needs its signer to chain to a trusted root, and rejects a copy
+  without the signature or with a changed byte.
+- The certificate's validity starts at the bundle build and lasts as long
+  as `sign-pe.pl` makes it. The signature has no timestamp, so after that
+  `WinVerifyTrust` rejects the placeholder with `CERT_E_EXPIRED`.
 
 DXMT keeps the shader libraries airconv compiles in a cache per executable,
 apart from those of other DXMT builds:

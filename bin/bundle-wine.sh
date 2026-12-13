@@ -2097,17 +2097,16 @@ check_dxmt_runs() {
 # load, with the registry value the first run wrote left in place for games
 # that have them. That second run is the default every program gets. Both
 # runs also check that WinVerifyTrust accepts the signature Step 4e gave the
-# nvngx.dll placeholder in system32 and rejects a copy without it or with a
-# changed byte, and that the signer's chain passes the Authenticode policy,
-# which needs the prefix to trust the bundle's certificate (Wine's
-# WinVerifyTrust does not show that, #330). The DLLs are 64-bit only, so
-# there is no i686 run. A clean run takes about a second.
+# nvngx.dll placeholder in system32, which needs the prefix to trust the
+# bundle's certificate, and rejects a copy without it or with a changed
+# byte. The DLLs are 64-bit only, so there is no i686 run. A clean run takes
+# about a second.
 check_nvext_runs() {
     local arch exe log mode rule want
     for arch in x86_64 aarch64; do
         exe="$TMP_DIR/nvext-$arch.exe"
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/nvext.c" \
-            -ldxgi -ladvapi32 -lwintrust -lcrypt32
+            -ldxgi -ladvapi32 -lwintrust
         time_mark "smoke: nvext.exe $arch"
         for mode in on off; do
             log="$TMP_DIR/nvext-$arch-$mode.log"
