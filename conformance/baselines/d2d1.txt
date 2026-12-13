@@ -1,10 +1,10 @@
 # Conformance baseline of d2d1_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record d2d1`: do not edit.
-# wine: wine-12.0-rc1-65-g80d812b78c8
-# component: dxmt=81279bdbd8b7900aef13221c3b78a88b5431c7e2
-# component: fex=9a6df92a85bc0b8605c010cc0db0353d4828e30c
-# component: mesa=c63c06b04f541ed2614a9be892195777b7c81af7
-# component: vkd3d-proton=9052aeea19b9d47eb11e6132da38f51883f76583
+# wine: wine-12.0-rc2-83-gf09cb251890
+# component: dxmt=86fa9653e34a1cc4a7bf322e5c2229b01f6a9f7e
+# component: fex=babdaa53b4dc2ae7e4344c97b179d09bc7f0bce7
+# component: mesa=15570c48cfdf9a45fe31175be5d1e3e7ca25f541
+# component: vkd3d-proton=029b50c47295528eb22943b9b63f83524dff05f5
 # component: vulkan-loader=fa218055ff4948b159f31d43f800c808a13d51df
 
 [i386-windows d2d1]
@@ -103,6 +103,8 @@ test_state_block ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_stroke_contains_point ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_stroke_style ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_svg_document ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_svg_element ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_svg_element_create_child ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_transform_graph ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_transformed_geometry ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_unit_mode ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -206,6 +208,8 @@ test_state_block ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_stroke_contains_point ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_stroke_style ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_svg_document ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_svg_element ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_svg_element_create_child ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_transform_graph ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_transformed_geometry ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_unit_mode ok failed=0 sites=0 todo_succeeded=0 skipped=0

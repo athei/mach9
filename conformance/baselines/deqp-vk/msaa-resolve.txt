@@ -1,6 +1,6 @@
 # Expected deqp-vk results of the group msaa-resolve: every case that does not pass.
 # Written by `cargo run -p conformance -- deqp-vk record --group msaa-resolve`: do not edit.
-# component: mesa=0f92e3ee43b7eef1614d70edccde095d9a7d2765
+# component: mesa=15570c48cfdf9a45fe31175be5d1e3e7ca25f541
 # component: vk-gl-cts=0d18b347943e5e843529a05c95220e27fe30c538
 # component: vulkan-loader=fa218055ff4948b159f31d43f800c808a13d51df
 # cases: 2782

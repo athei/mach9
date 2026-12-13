@@ -1,10 +1,10 @@
 # Conformance baseline of d3d11_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record d3d11`: do not edit.
-# wine: wine-12.0-rc1-68-g3fc35a2101c
-# component: dxmt=b247b28180af4009f2f6eb902aac080d9e0de775
-# component: fex=7cfbcc683c86a9f239e076437afb44e89a1e3903
-# component: mesa=9931d345cf3f3cd0e9f0ff887026526ac9eaebf3
-# component: vkd3d-proton=9052aeea19b9d47eb11e6132da38f51883f76583
+# wine: wine-12.0-rc2-83-gf09cb251890
+# component: dxmt=86fa9653e34a1cc4a7bf322e5c2229b01f6a9f7e
+# component: fex=babdaa53b4dc2ae7e4344c97b179d09bc7f0bce7
+# component: mesa=15570c48cfdf9a45fe31175be5d1e3e7ca25f541
+# component: vkd3d-proton=029b50c47295528eb22943b9b63f83524dff05f5
 # component: vulkan-loader=fa218055ff4948b159f31d43f800c808a13d51df
 
 [i386-windows d3d11]
@@ -152,7 +152,7 @@ test_stream_output ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_stream_output_components ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_stream_output_resume ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_stream_output_vs ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_swapchain_flip ok failed=0 sites=0 todo_succeeded=1 skipped=0
+test_swapchain_flip ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_swapchain_formats ok failed=0 sites=0 todo_succeeded=7 skipped=0
 test_swapchain_views ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_texture fail failed=48 sites=1 todo_succeeded=0 skipped=0
@@ -323,7 +323,7 @@ test_stream_output ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_stream_output_components ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_stream_output_resume ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_stream_output_vs ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_swapchain_flip ok failed=0 sites=0 todo_succeeded=1 skipped=0
+test_swapchain_flip ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_swapchain_formats ok failed=0 sites=0 todo_succeeded=7 skipped=0
 test_swapchain_views ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_texture fail failed=48 sites=1 todo_succeeded=0 skipped=0
