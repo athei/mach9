@@ -1,7 +1,7 @@
 # Conformance baseline of d3d10core_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record d3d10core`: do not edit.
-# wine: wine-12.0-rc2-83-gf09cb251890
-# component: dxmt=86fa9653e34a1cc4a7bf322e5c2229b01f6a9f7e
+# wine: wine-12.0-rc2-83-g4e399a66b98
+# component: dxmt=6b3be45f14bbc0bccd7841708d82afd618826b6f
 # component: fex=babdaa53b4dc2ae7e4344c97b179d09bc7f0bce7
 # component: mesa=15570c48cfdf9a45fe31175be5d1e3e7ca25f541
 # component: vkd3d-proton=029b50c47295528eb22943b9b63f83524dff05f5
@@ -44,7 +44,7 @@ test_depth_bias fail failed=30 sites=2 todo_succeeded=1 skipped=0
 test_depth_clip ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_depth_stencil_sampling fail failed=1 sites=1 todo_succeeded=0 skipped=0
 test_depthstencil_view_interfaces ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_desktop_window fail failed=1 sites=1 todo_succeeded=0 skipped=0
+test_desktop_window ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_device_interfaces fail failed=1 sites=1 todo_succeeded=0 skipped=0
 test_device_removed_reason ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_draw_depth_only ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -159,7 +159,7 @@ test_depth_bias fail failed=30 sites=2 todo_succeeded=1 skipped=0
 test_depth_clip ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_depth_stencil_sampling fail failed=1 sites=1 todo_succeeded=0 skipped=0
 test_depthstencil_view_interfaces ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_desktop_window fail failed=1 sites=1 todo_succeeded=0 skipped=0
+test_desktop_window ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_device_interfaces fail failed=1 sites=1 todo_succeeded=0 skipped=0
 test_device_removed_reason ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_draw_depth_only ok failed=0 sites=0 todo_succeeded=0 skipped=0
