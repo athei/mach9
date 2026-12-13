@@ -391,13 +391,29 @@ jobs:
       # The downloads redist.env pins: llvm-mingw here, mtld3d and the icon font
       # in the bundle step. Each is checked against its SHA-256 whether it was
       # cached or not.
-      # Saved at the end of the job, after the bundle step.
+      # Saved at the end of the job, after the bundle step. Without
+      # cache/trust-lists, which has a cache of its own.
       - name: Restore the pinned downloads
         id: redist
         uses: actions/cache/restore@v6
         with:
-          path: cache
+          path: |
+            cache
+            !cache/trust-lists
           key: ${{ steps.keys.outputs.redist }}
+
+      # The downloads of fetch-trust-lists.pl: Microsoft's root and disallowed
+      # lists and the root certificates. The newest entry comes back; the
+      # bundle step asks the server whether the lists changed since, so the
+      # cache only saves downloads. Saved under the lists' sequence numbers at
+      # the end of the job, so a new version of a list makes a new entry.
+      - name: Restore the trust list downloads
+        id: trust-lists
+        uses: actions/cache/restore@v6
+        with:
+          path: cache/trust-lists
+          key: trust-lists-${{ github.run_id }}
+          restore-keys: trust-lists-
 
       - name: Install llvm-mingw
         run: |
@@ -683,8 +699,19 @@ jobs:
         if: github.ref == 'refs/heads/main' && steps.redist.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
-          path: cache
+          path: |
+            cache
+            !cache/trust-lists
           key: ${{ steps.keys.outputs.redist }}
+
+      # Under a key from share/wine/TRUST_LISTS, the sequence numbers of the
+      # lists the bundle ships: saved when no entry has them yet.
+      - name: Save the trust list downloads
+        if: github.ref == 'refs/heads/main' && hashFiles('dist/wine/share/wine/TRUST_LISTS') != '' && steps.trust-lists.outputs.cache-matched-key != format('trust-lists-{0}', hashFiles('dist/wine/share/wine/TRUST_LISTS'))
+        uses: actions/cache/save@v6
+        with:
+          path: cache/trust-lists
+          key: trust-lists-${{ hashFiles('dist/wine/share/wine/TRUST_LISTS') }}
 
       - name: Save the cargo registry
         id: save-cargo

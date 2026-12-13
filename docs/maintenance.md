@@ -109,6 +109,14 @@ how:
   `redist.env`.
 - The script that builds a source pinned by tag and commit fails when the
   tag is not at the commit.
+- Microsoft's root and disallowed lists are not pinned; every bundle
+  fetches them ([trusted roots](internals.md#trusted-roots)). What is
+  pinned is `ANCHORS` in
+  [`fetch-trust-lists.pl`](../bin/fetch-trust-lists.pl), the Microsoft
+  roots their signer must chain to. When Microsoft moves the lists to a
+  new root, the bundle stops with "its signer does not chain to a
+  Microsoft root"; add the new root's SHA-1 and SHA-256 from Microsoft's
+  PKI repository.
 - A `*-src.ref` or `*_REF` that names an annotated tag stands for the
   commit the tag points to, not for the tag object (`src_ref_commit` in
   [`profile.sh`](../bin/lib/profile.sh)). After a change to that function,
@@ -479,7 +487,8 @@ the check.
 | Each staged directory | Runner image and the hash of its `KEY` ([commands](internals.md#commands)), saved under the `KEY` the build wrote |
 | ccache directory | Runner image, run ID and attempt; every run restores the newest by prefix |
 | DXMT's LLVM | The LLVM pin, the floor, the Xcode version and the runner image |
-| Pinned downloads | The `redist.env` lines that `pins-key.sh` hashes for it in `release.yml` |
+| Pinned downloads | The `redist.env` lines that `pins-key.sh` hashes for it in `release.yml`; `cache/trust-lists` is left out |
+| Trust list downloads (`cache/trust-lists`) | `share/wine/TRUST_LISTS` of the bundle, the sequence numbers of the lists; a run restores the newest entry |
 | cargo's registry | `Cargo.lock` |
 | Sparkle | The `redist.env` lines that `pins-key.sh` hashes for it, and `fetch-sparkle.sh` |
 | Xcode choice | Runner image, its version, and the hashes of `host.sh` and `profile.sh`; `brew-cache.yml` shares it |

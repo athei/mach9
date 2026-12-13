@@ -6843,6 +6843,26 @@ echo "    $UNIX_DIR/libwow64fex.so, libarm64ecfex.so"
 cp "$fexunix/libwow64fex.so" "$fexunix/libarm64ecfex.so" "$unixdir/"
 check_fex_save_slots "$fexpe/libwow64fex.dll" "$fexpe/libarm64ecfex.dll"
 
+# ── Step 4d: Trusted roots ──────────────────────────────────────────────
+# Windows trusts the roots of Microsoft's Trusted Root Program, each for the
+# usages Microsoft's root list gives it, and distrusts the certificates of
+# its disallowed list. macOS trusts other roots, so a signature that Windows
+# accepts can fail in Wine. fetch-trust-lists.pl downloads both lists as they
+# are now, with the roots, checks Microsoft's signatures on them and writes
+# them to share/wine/certs, which Wine's crypt32 imports into every prefix
+# (sync_data_dir_certs). The lists change often, so they are fetched on every
+# bundle and not pinned; the cache keeps the roots and lets a list that did
+# not change be confirmed without downloading it. A list that cannot be
+# downloaded or checked stops the bundle. share/wine/TRUST_LISTS records the
+# sequence number of each list and when it took effect.
+time_mark "Step 4d: Trusted roots"
+echo "==> Step 4d: Trusted roots"
+mkdir -p "$TMP_DIR/trust-lists"
+TMPDIR="$TMP_DIR/trust-lists" perl "$REPO_DIR/bin/fetch-trust-lists.pl" "$CACHE_DIR" \
+    "$WINE_DIR/share/wine/certs" "$WINE_DIR/share/wine/TRUST_LISTS"
+TMPDIR="$TMP_DIR/trust-lists" perl "$REPO_DIR/bin/fetch-trust-lists.pl" --self-test "$CACHE_DIR" \
+    "$WINE_DIR/share/wine/certs"
+
 # ── Step 4e: Split off PE symbols ───────────────────────────────────────
 # Wine, DXMT and FEX are built with DWARF debug info, and most PE files also
 # carry a COFF symbol table. Together they make up more than half the size
@@ -7003,6 +7023,8 @@ WANT=("lib/wine/$UNIX_DIR/compatdb.so"
       "wine.app/Contents/Frameworks/winerealloc.dylib"
       "wine.app/Contents/Info.plist"
       "wine.app/Contents/embedded.provisionprofile"
+      "share/wine/certs/authroot.p7c" "share/wine/certs/authroot.stl"
+      "share/wine/certs/disallowedcert.stl" "share/wine/TRUST_LISTS"
       "${LICENSE_WANT[@]}")
 # Wine builds winscard only when configure finds PCSC (build-wine.sh);
 # check_no_leaks above holds winscard.so to the system's framework.

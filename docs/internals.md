@@ -51,7 +51,9 @@ script's header says what it builds and stages.
   lists.
 - Network access:
   - The bundle step resolves each fork's ref (`*_REF` or its `*-src.ref`,
-    [paths](#paths)) and gets the loader's secure timestamp.
+    [paths](#paths)), gets the loader's secure timestamp and fetches
+    Microsoft's root and disallowed lists
+    ([trusted roots](#trusted-roots)).
   - `build-fex.sh`, `build-mesa.sh`, `build-dxmt.sh` and
     `build-vkd3d-proton.sh` resolve their ref against `*_REPO` on every
     run, which needs the network unless `*_REPO` is a local clone.
@@ -739,6 +741,85 @@ included:
   as `sign-pe.pl` makes it. The signature has no timestamp, so after that
   `WinVerifyTrust` rejects the placeholder with `CERT_E_EXPIRED`.
 
+## Trusted roots
+
+Windows trusts the roots of Microsoft's Trusted Root Program, each only for
+the usages Microsoft's root list (`authroot.stl`) gives it, and distrusts
+the certificates on Microsoft's disallowed list (`disallowedcert.stl`).
+macOS trusts a different set of roots, so without these a signature that
+Windows accepts can fail in Wine with `CERT_E_UNTRUSTEDROOT`.
+
+- Step 4d of `bundle-wine.sh` runs
+  [`fetch-trust-lists.pl`](../bin/fetch-trust-lists.pl) on every bundle. It
+  downloads both lists as they are now from Windows Update's
+  `ctldl.windowsupdate.com`, and the certificate of every root on the root
+  list. There is no pinned snapshot: the lists change often.
+- The script checks that each list is signed by a certificate for root
+  list signing that chains to a Microsoft root whose hash it pins, at the
+  time the list took effect, and that each root's SHA-1 is the one its
+  entry names. `openssl verify` trusts those roots alone: the default
+  certificate directory and store and `SSL_CERT_FILE` and `SSL_CERT_DIR`
+  are kept out. The host has no TLS certificate for its name, so the
+  downloads are plain HTTP and these checks are what makes them safe.
+- A list whose sequence number is lower than that of the list the cache
+  took before is a rollback and is refused.
+- A list or root that cannot be downloaded or fails a check stops the
+  bundle. Nothing falls back to an older copy.
+- The cache (`$CACHE_DIR/trust-lists`) keeps the roots by SHA-1, the lists
+  with the time the server last changed them, and their sequence numbers,
+  so a later bundle downloads only what changed. The lists are current with
+  any cache, as the server is asked each time; CI keeps the cache in an
+  entry of its own per version of the lists. The script's self-test, which
+  the step runs too, checks that a second fetch downloads nothing and that
+  each check rejects what it should.
+- `share/wine/certs` gets both lists and `authroot.p7c`, the roots as one
+  PKCS #7 bundle, without the Microsoft roots Wine's crypt32 adds itself.
+  `share/wine/TRUST_LISTS` records the sequence number of each list and
+  when it took effect.
+
+Our Wine's crypt32 uses them as Windows does (`rootstore.c`):
+
+- Roots are added on demand (`CRYPT_AddAuthRoot`). When a chain ends at a
+  root that is not trusted, or at a certificate whose issuer is missing,
+  crypt32 loads the root list once per process, checks its signature, and
+  looks the root or the issuer up in it. A listed root goes to the local
+  machine's AuthRoot store, which the Root store includes, and the chain is
+  built again. Later processes find it there without reading the list.
+- A chain that ends at a trusted root reads none of these files, and the
+  Root store holds only the Mac's roots and Wine's own until a chain needs
+  another.
+- An added root gets the properties of its root list entry: its name, the
+  usages it is trusted for, and when and for which usages it is disabled or
+  stops trusting what it issues. A root the Mac also trusts gets them too,
+  so the list decides its usages.
+- Chains honour these properties (`chain.c`). `WinVerifyTrust` asks for a
+  chain valid for code signing, so a root trusted only for TLS does not
+  validate a code signature (`CERT_E_WRONG_USAGE`).
+- The disable and NotBefore dates are compared with the chain's time, which
+  `WinVerifyTrust` sets to the time of a signature's timestamp, so a
+  signature timestamped before them still verifies, as Microsoft's
+  definitions of the root program say. A signature without a timestamp is
+  checked as of the current time, whatever its file's times.
+- The disallowed list goes into the local machine's Disallowed store.
+  `WinVerifyTrust` rejects a signer whose chain has a certificate on it.
+- A prefix applies the properties and imports the disallowed list once,
+  stamped with the folder's file names, sizes and times
+  (`HKLM\Software\Wine\DataDirCertificates`, `sync_data_dir_certs`). The
+  first Root store open after a bundle with other files applies them
+  again. It takes out what the import before added that the new files
+  lack, and the AuthRoot roots the new list drops or changes. A root that
+  an installer, the user or the Mac added only loses the list's
+  properties.
+- crypt32 checks the lists' signers the same way, and keeps the highest
+  sequence number of each list it applied. It refuses an older list and
+  keeps what it took from the newer one: the AuthRoot roots and the
+  properties of a root list, the entries of a disallowed list. While the
+  older root list ships, chains add no roots on demand, and the roots
+  already in AuthRoot stay trusted.
+- Wine's tests in `crypt32` and `wintrust` cover each property and the
+  Disallowed store. The dates follow Microsoft's definitions of the root
+  program; they are not checked against Windows.
+
 DXMT keeps the shader libraries airconv compiles in a cache per executable,
 apart from those of other DXMT builds:
 
@@ -1230,6 +1311,7 @@ validation layers and the llvm-mingw compilers.
 |--------|-------|
 | macOS SDK, formulae, Wine SDK, each staged component current against its pin or `*_REF` (which needs the network) and with its [licences](#licences), GStreamer's wraps the source notice names, under `--strict-floor` every git source of the source notice published, on a Mac with a Metal 4 GPU the validation layers at their pin, llvm-mingw tools, provisioning profile and identity, the built loader embedding its `wine.app`'s `Info.plist` with the profile's bundle identifier and the Wine source's version | Preflight: `check_*_build`, `check_wine_sdk`, `check_sources_published`, `loader_preflight`, `check_build_loader` |
 | No function of FEX's DLLs stores into the stack slot where its prologue saved a callee-saved register ([FEX](maintenance.md#fex)) | Step 4d: `check_fex_save_slots`, [`check-save-slots.pl`](../bin/check-save-slots.pl) |
+| Microsoft's root and disallowed lists signed by a certificate that chains to a pinned Microsoft root, each root's SHA-1 the one its entry names, a second fetch served from the cache, a changed list and a root under another hash rejected ([trusted roots](#trusted-roots)) | Step 4d: [`fetch-trust-lists.pl`](../bin/fetch-trust-lists.pl) and its `--self-test` |
 | Inherited `com.apple.quarantine` removed, nothing else | Step 4f |
 | No reference to `LEAK_PREFIXES`, no `@rpath` dependency outside the bundle, every dylib loads ([`smoke/dlopen.c`](../smoke/dlopen.c)), GStreamer loads only from the bundle | `check_no_leaks`, `check_rpath_deps`, `check_dylibs_load`, `check_gstreamer` |
 | Copied-in components and Wine's `winscard` (built only with PCSC), their [licences](#licences) and the source notice in place, the [icon font](#icon-font)'s aliases in `wine.inf`, mtld3d's DLLs the release's, FEX as `xtajit*.dll`, marker machines, native 64-bit PE ([Direct3D trees](maintenance.md#direct3d-trees)) | Step 5, `check_trees_arm64x`, `check_pe64_native` (`profile.sh`) |
