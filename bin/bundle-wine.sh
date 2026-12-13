@@ -2099,10 +2099,12 @@ check_dxmt_runs() {
 # runs also check that WinVerifyTrust accepts the signature Step 4e gave the
 # nvngx.dll placeholder in system32, which needs the prefix to trust the
 # bundle's certificate, and rejects a copy without it or with a changed
-# byte. The DLLs are 64-bit only, so there is no i686 run. A clean run takes
-# about a second.
+# byte, and the copy Step 4e signed with a key whose certificate the prefix
+# does not trust (CERT_E_UNTRUSTEDROOT). The DLLs are 64-bit only, so there
+# is no i686 run. A clean run takes about a second.
 check_nvext_runs() {
     local arch exe log mode rule want
+    cp "$TMP_DIR/nvngx-untrusted.dll" "$TMP_DIR/prefix/drive_c/nvngx-untrusted.dll"
     for arch in x86_64 aarch64; do
         exe="$TMP_DIR/nvext-$arch.exe"
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/nvext.c" \
@@ -2118,7 +2120,8 @@ check_nvext_runs() {
                 rule=()
                 want="compatdb: .*nvext = unset (upstream"
             fi
-            run_limited 30 "$log" "$@" "${rule[@]}" "$WINE_DIR/bin/wine" "$exe" "$mode"
+            run_limited 30 "$log" "$@" "${rule[@]}" "$WINE_DIR/bin/wine" "$exe" "$mode" \
+                'C:\nvngx-untrusted.dll'
             smoke_check "nvext.exe $mode for $arch" 30 "$log"
             for want in "wine-build smoke test: $arch nvext $mode ok" \
                         "compatdb: .*dxgi = ${DXGI_IMPLS%% *} (from" "$want"; do
@@ -6936,11 +6939,17 @@ fi
 # like the host's (sync_data_dir_certs), so the certificate of the build a
 # prefix runs replaces that of the build before. This runs after the
 # stripping, which would drop the signature, and before Step 4g seals wine.app.
+# A copy of nvngx.dll that a second throwaway key signs, whose certificate
+# goes nowhere, lets check_nvext_runs check that WinVerifyTrust rejects a
+# signer the prefix does not trust.
 if in_list dxmt "$DXGI_IMPLS"; then
     time_mark "Step 4e: Authenticode signatures"
     mkdir -p "$WINE_DIR/share/wine/certs"
+    cp "$WINE_DIR/lib/wine/$PE64_DIR/nvngx.dll" "$TMP_DIR/nvngx-untrusted.dll"
     TMPDIR="$TMP_DIR" perl "$REPO_DIR/bin/sign-pe.pl" "$WINE_DIR/share/wine/certs/$SIGNING_CERT" \
         "$WINE_DIR/lib/wine/$PE64_DIR/nvngx.dll" "$WINE_DIR/lib/wine/dxgi/dxmt/$PE64_DIR/nvngx.dll"
+    TMPDIR="$TMP_DIR" perl "$REPO_DIR/bin/sign-pe.pl" "$TMP_DIR/untrusted.cer" \
+        "$TMP_DIR/nvngx-untrusted.dll"
     echo "    nvngx.dll signed, certificate in share/wine/certs/$SIGNING_CERT"
 fi
 

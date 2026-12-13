@@ -1,5 +1,5 @@
 /* The console program bundle-wine.sh runs, for x86_64 and aarch64, to test
- * DXMT's NVIDIA extensions, which the compatdb key nvext turns on. Its
+ * DXMT's NVIDIA extensions, which the compatdb key nvext turns on. Its first
  * argument says whether the run's rule turned them on ("on") or the process
  * has no rule for them ("off"), and it checks what DXMT does in either case:
  *
@@ -17,7 +17,10 @@
  *     initialisation off;
  *   - the Authenticode signature of system32's nvngx.dll: accepted by
  *     WinVerifyTrust, which needs a certificate the prefix trusts, in either
- *     mode, while a copy without it or with a changed byte is rejected.
+ *     mode, while a copy without it or with a changed byte is rejected;
+ *   - the second argument, a copy of nvngx.dll signed with a key whose
+ *     certificate the prefix does not trust: rejected with
+ *     CERT_E_UNTRUSTEDROOT.
  *
  * It prints a line for each, then "<arch> nvext <mode> ok" when each was as
  * expected, and exits with 1 otherwise. */
@@ -256,15 +259,29 @@ static BOOL check_signature(void)
         && modified_status == TRUST_E_BAD_DIGEST;
 }
 
+/* A signature by a certificate that no trusted root vouches for: TRUE when
+ * WinVerifyTrust rejects the file at path with CERT_E_UNTRUSTEDROOT. */
+static BOOL check_untrusted_signer(const char *path)
+{
+    WCHAR pathW[MAX_PATH];
+    LONG status;
+
+    MultiByteToWideChar(CP_ACP, 0, path, -1, pathW, MAX_PATH);
+    status = verify_trust(pathW);
+    printf("wine-build smoke test: %s WinVerifyTrust of %s, signed by an untrusted key, "
+           "0x%08lx\n", ARCH, path, status);
+    return status == CERT_E_UNTRUSTEDROOT;
+}
+
 int main(int argc, char **argv)
 {
     char dir[MAX_PATH];
     BOOL on, has_path, ok = TRUE;
     UINT vendor;
 
-    if (argc != 2 || (strcmp(argv[1], "on") && strcmp(argv[1], "off")))
+    if (argc != 3 || (strcmp(argv[1], "on") && strcmp(argv[1], "off")))
     {
-        printf("usage: nvext.exe on|off\n");
+        printf("usage: nvext.exe on|off <nvngx.dll signed by an untrusted key>\n");
         return 2;
     }
     on = !strcmp(argv[1], "on");
@@ -280,6 +297,7 @@ int main(int argc, char **argv)
     ok &= check_ngx(on, has_path ? dir : "");
     ok &= check_nvapi(on);
     ok &= check_signature();
+    ok &= check_untrusted_signer(argv[2]);
     if (!ok) return 1;
     printf("wine-build smoke test: %s nvext %s ok\n", ARCH, argv[1]);
     return 0;
