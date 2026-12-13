@@ -774,6 +774,10 @@ Windows accepts can fail in Wine with `CERT_E_UNTRUSTEDROOT`.
   entry of its own per version of the lists. The script's self-test, which
   the step runs too, checks that a second fetch downloads nothing and that
   each check rejects what it should.
+- The smoke test checks that Wine takes the shipped lists: the Disallowed
+  store holds the disallowed list, and a chain adds a root of the root
+  list. Wine ignores a list it cannot verify, so this stops a bundle whose
+  lists would not work.
 - `share/wine/certs` gets both lists and `authroot.p7c`, the roots as one
   PKCS #7 bundle, without the Microsoft roots Wine's crypt32 adds itself.
   `share/wine/TRUST_LISTS` records the sequence number of each list and

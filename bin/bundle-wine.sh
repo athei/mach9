@@ -2100,15 +2100,18 @@ check_dxmt_runs() {
 # nvngx.dll placeholder in system32, which needs the prefix to trust the
 # bundle's certificate, and rejects a copy without it or with a changed
 # byte, and the copy Step 4e signed with a key whose certificate the prefix
-# does not trust (CERT_E_UNTRUSTEDROOT). The DLLs are 64-bit only, so there
-# is no i686 run. A clean run takes about a second.
+# does not trust (CERT_E_UNTRUSTEDROOT), and that Wine takes the lists Step 4d
+# shipped: the Disallowed store holds the disallowed list, and a chain to a
+# root of the root list adds that root. Wine ignores a list it cannot verify,
+# so this fails a bundle whose lists would not work. The DLLs are 64-bit only,
+# so there is no i686 run. A clean run takes about a second.
 check_nvext_runs() {
     local arch exe log mode rule want
     cp "$TMP_DIR/nvngx-untrusted.dll" "$TMP_DIR/prefix/drive_c/nvngx-untrusted.dll"
     for arch in x86_64 aarch64; do
         exe="$TMP_DIR/nvext-$arch.exe"
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/nvext.c" \
-            -ldxgi -ladvapi32 -lwintrust
+            -ldxgi -ladvapi32 -lwintrust -lcrypt32
         time_mark "smoke: nvext.exe $arch"
         for mode in on off; do
             log="$TMP_DIR/nvext-$arch-$mode.log"

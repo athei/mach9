@@ -20,7 +20,9 @@
  *     mode, while a copy without it or with a changed byte is rejected;
  *   - the second argument, a copy of nvngx.dll signed with a key whose
  *     certificate the prefix does not trust: rejected with
- *     CERT_E_UNTRUSTEDROOT.
+ *     CERT_E_UNTRUSTEDROOT;
+ *   - Microsoft's root and disallowed lists that the bundle ships: Wine
+ *     verifies and applies both.
  *
  * It prints a line for each, then "<arch> nvext <mode> ok" when each was as
  * expected, and exits with 1 otherwise. */
@@ -259,6 +261,73 @@ static BOOL check_signature(void)
         && modified_status == TRUST_E_BAD_DIGEST;
 }
 
+/* Microsoft's lists in the certs folder of Wine's data directory, which
+ * crypt32 takes only when they verify: TRUE when the local machine's
+ * Disallowed store holds a CTL, the disallowed list, and a chain to a root of
+ * authroot.p7c that the Root store lacks adds that root to the local
+ * machine's AuthRoot store, which takes the root list. */
+static BOOL check_trust_lists(void)
+{
+    WCHAR path[MAX_PATH + 32];
+    HCERTSTORE disallowed, roots, root, auth_root;
+    PCCERT_CONTEXT cert = NULL, found;
+    PCCERT_CHAIN_CONTEXT chain;
+    CERT_CHAIN_PARA para = { 0 };
+    PCCTL_CONTEXT ctl = NULL;
+    unsigned int ctls = 0;
+    char name[256] = "none";
+    BOOL added = FALSE;
+    DWORD len;
+
+    para.cbSize = sizeof(para);
+    disallowed = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, CERT_SYSTEM_STORE_LOCAL_MACHINE,
+                               L"Disallowed");
+    while (disallowed && (ctl = CertEnumCTLsInStore(disallowed, ctl))) ctls++;
+    if (disallowed) CertCloseStore(disallowed, 0);
+
+    /* WINEDATADIR is an NT path, \??\<dir>. */
+    len = GetEnvironmentVariableW(L"WINEDATADIR", path, MAX_PATH);
+    if (!len || len >= MAX_PATH || wcsncmp(path, L"\\??\\", 4))
+    {
+        printf("wine-build smoke test: %s WINEDATADIR is not an NT path\n", ARCH);
+        return FALSE;
+    }
+    path[1] = '\\';
+    wcscat(path, L"\\certs\\authroot.p7c");
+    roots = CertOpenStore(CERT_STORE_PROV_FILENAME_W, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0,
+                          CERT_STORE_OPEN_EXISTING_FLAG | CERT_STORE_READONLY_FLAG, path);
+    root = CertOpenSystemStoreW(0, L"Root");
+    auth_root = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, CERT_SYSTEM_STORE_LOCAL_MACHINE,
+                              L"AuthRoot");
+    while (roots && root && auth_root && (cert = CertEnumCertificatesInStore(roots, cert)))
+    {
+        if ((found = CertFindCertificateInStore(root, X509_ASN_ENCODING, 0, CERT_FIND_EXISTING, cert,
+                                                NULL)))
+        {
+            CertFreeCertificateContext(found);
+            continue;
+        }
+        CertGetNameStringA(cert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, NULL, name, sizeof(name));
+        if (CertGetCertificateChain(NULL, cert, NULL, NULL, &para, 0, NULL, &chain))
+            CertFreeCertificateChain(chain);
+        CertControlStore(auth_root, 0, CERT_STORE_CTRL_RESYNC, NULL);
+        if ((found = CertFindCertificateInStore(auth_root, X509_ASN_ENCODING, 0, CERT_FIND_EXISTING,
+                                                cert, NULL)))
+        {
+            CertFreeCertificateContext(found);
+            added = TRUE;
+        }
+        CertFreeCertificateContext(cert);
+        break;
+    }
+    if (auth_root) CertCloseStore(auth_root, 0);
+    if (root) CertCloseStore(root, 0);
+    if (roots) CertCloseStore(roots, 0);
+    printf("wine-build smoke test: %s %u CTLs in the Disallowed store, root list root \"%s\" %s\n",
+           ARCH, ctls, name, added ? "added to AuthRoot" : "not added to AuthRoot");
+    return ctls && added;
+}
+
 /* A signature by a certificate that no trusted root vouches for: TRUE when
  * WinVerifyTrust rejects the file at path with CERT_E_UNTRUSTEDROOT. */
 static BOOL check_untrusted_signer(const char *path)
@@ -298,6 +367,7 @@ int main(int argc, char **argv)
     ok &= check_nvapi(on);
     ok &= check_signature();
     ok &= check_untrusted_signer(argv[2]);
+    ok &= check_trust_lists();
     if (!ok) return 1;
     printf("wine-build smoke test: %s nvext %s ok\n", ARCH, argv[1]);
     return 0;
