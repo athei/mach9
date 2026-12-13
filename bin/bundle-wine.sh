@@ -1410,6 +1410,7 @@ smoke_test() {
     check_streamout_runs "${wine_env[@]}"
     check_dxmt_runs "${wine_env[@]}"
     check_nvext_runs "${wine_env[@]}"
+    check_otherwindow_runs "${wine_env[@]}"
     check_wined3d_device "${wine_env[@]}"
     check_d3d8_mtld3d "${wine_env[@]}"
     check_wined3d_cs_runs "${wine_env[@]}"
@@ -2148,6 +2149,46 @@ check_dxmt_log() {
             smoke_stop
             exit 1
         fi
+    done
+}
+
+# check_otherwindow_runs <env-command>...: build smoke/otherwindow.c for
+# x86_64 and i686 and run it in the booted throwaway prefix, and exit unless
+# its third process created Direct3D 11 swap chains on the windows of the
+# other two, on the default dxgi tree from compatdb.so, and a Vulkan surface
+# on the child window one of them made in the toplevel of the other, as the
+# GPU processes of Chromium-based programs do; smoke/otherwindow.c says
+# how. On a Mac without a Metal 4 GPU (METAL4=0, see metal4_probe) DXMT and
+# KosmicKrisp have no device for it, so the programs are only built there.
+# A clean run takes about 3 seconds, three Wine processes; the limit of 30
+# seconds leaves room for a loaded machine.
+check_otherwindow_runs() {
+    local arch exe log want
+    for arch in x86_64 i686; do
+        "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/otherwindow-$arch.exe" \
+            "$REPO_DIR/smoke/otherwindow.c" -ld3d11 -ldxgi -ldxguid
+    done
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the otherwindow.exe runs: DXMT and KosmicKrisp need a Metal 4 GPU."
+        return 0
+    fi
+    for arch in x86_64 i686; do
+        exe="$TMP_DIR/otherwindow-$arch.exe"
+        log="$TMP_DIR/otherwindow-$arch.log"
+        time_mark "smoke: otherwindow.exe $arch"
+        echo "  Running otherwindow.exe for $arch..."
+        run_limited 30 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
+        smoke_check "otherwindow.exe for $arch" 30 "$log"
+        for want in "wine-build smoke test: $arch other window ok" \
+                    "compatdb: .*dxgi = ${DXGI_IMPLS%% *} (from"; do
+            if ! grep -q "$want" "$log"; then
+                echo "Error: otherwindow.exe for $arch did not print '$want'"
+                cat "$log"
+                smoke_stop
+                exit 1
+            fi
+        done
+        grep "wine-build smoke test: $arch " "$log" | sed 's/^/    /'
     done
 }
 
