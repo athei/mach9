@@ -203,8 +203,9 @@ skip_current_dist "$GSTREAMER_DIST" GStreamer "$GSTREAMER_GIT_COMMIT" gstreamer_
 # ── Source ──────────────────────────────────────────────────────────────
 # The monorepo at the pinned tag, without its one submodule (media files of
 # the integration tests, in Git LFS), and in its subprojects/FFmpeg, where
-# meson's FFmpeg wrap would clone the head of a branch, the pinned commit of
-# that branch, fetched by hash. meson uses a subproject directory that
+# meson's FFmpeg wrap would clone the head of the branch it names, the
+# pinned commit of the FFmpeg port, fetched by hash, which may be of a newer
+# FFmpeg release than that branch. meson uses a subproject directory that
 # exists as it is, and downloads the other wraps into subprojects/ on the
 # first setup, checking each tarball against the checksum its wrap names.
 echo "==> GStreamer source: $GSTREAMER_GIT_URL $GSTREAMER_GIT_TAG"
@@ -216,11 +217,6 @@ if [ "$(git -C "$FFMPEG_SRC" rev-parse HEAD 2>/dev/null)" != "$GSTREAMER_FFMPEG_
     GIT_TERMINAL_PROMPT=0 git -C "$FFMPEG_SRC" fetch --quiet --depth 1 \
         "$GSTREAMER_FFMPEG_GIT_URL" "$GSTREAMER_FFMPEG_GIT_COMMIT"
     git -C "$FFMPEG_SRC" -c advice.detachedHead=false checkout --quiet --detach FETCH_HEAD
-fi
-if ! grep -qx "revision = $GSTREAMER_FFMPEG_GIT_BRANCH" "$GST_SRC/subprojects/FFmpeg.wrap"; then
-    echo "Error: $GST_SRC/subprojects/FFmpeg.wrap does not name the branch $GSTREAMER_FFMPEG_GIT_BRANCH;"
-    echo "pin the commit of the branch it names in redist.env"
-    exit 1
 fi
 
 # ── Build ───────────────────────────────────────────────────────────────
