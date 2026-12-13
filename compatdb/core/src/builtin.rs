@@ -368,10 +368,12 @@ fn d3dx_and_d3dcompiler_modules() -> impl Iterator<Item = String> {
 /// An in-process GPU, DXMT and no Metal HUD for the Rockstar Games
 /// Launcher's Social Club helper.
 ///
-/// The launcher's embedded browser (CEF): its GPU process cannot paint into a
-/// window owned by another process under winemac, so the sign-in page stays
-/// blank. Keeping the drawing in-process fixes it; the child --type=
-/// processes inherit the switches. It is pinned to DXMT to match Steam's CEF
+/// The launcher's embedded browser (CEF): its GPU process could not paint
+/// into a window owned by another process, so the sign-in page stayed blank.
+/// Keeping the drawing in-process fixes it; the child --type= processes
+/// inherit the switches. winemac and DXMT now draw into windows of other
+/// processes; the switch stays until the helper is checked on a build with
+/// that change ([mach9#334]). It is pinned to DXMT to match Steam's CEF
 /// helper ([`steam_web_helper`]), which embeds the browser the same way.
 ///
 /// The Metal HUD is for games and is noise on the launcher UI. It is turned
@@ -381,6 +383,8 @@ fn d3dx_and_d3dcompiler_modules() -> impl Iterator<Item = String> {
 /// resolution reports the HUD off; the `env` entry `MTL_HUD_ENABLED=0` after
 /// it then turns the HUD off explicitly rather than leaving the variable
 /// unset.
+///
+/// [mach9#334]: https://github.com/athei/mach9/issues/334
 #[must_use]
 pub fn social_club_helper() -> Rule {
     Rule {
@@ -397,8 +401,10 @@ pub fn social_club_helper() -> Rule {
 
 /// An in-process GPU, DXMT and no Metal HUD for Steam's web helper.
 ///
-/// Steam's embedded browser (CEF): its GPU process cannot paint into the
-/// browser's window (blank UI), so keep the GPU in-process. GPU rendering
+/// Steam's embedded browser (CEF): its GPU process could not paint into the
+/// browser's window (blank UI), so keep the GPU in-process. The switch stays
+/// until the helper is checked on a build in which winemac and DXMT draw into
+/// windows of other processes ([mach9#334]). GPU rendering
 /// stays on and goes through DXMT, which the Steam client runs well on; the
 /// dxgi pin keeps it there over the `*` rules, built-in or from
 /// `WINE_COMPATDB`, while a `WINE_COMPATDB` rule for the helper that
@@ -408,6 +414,8 @@ pub fn social_club_helper() -> Rule {
 /// `MTL_HUD_ENABLED=0`, for the same reason and in the same way as on the
 /// Social Club helper ([`social_club_helper`]); steam.exe, which starts the
 /// games, has no rule.
+///
+/// [mach9#334]: https://github.com/athei/mach9/issues/334
 #[must_use]
 pub fn steam_web_helper() -> Rule {
     Rule {
@@ -434,12 +442,16 @@ pub fn steam_web_helper() -> Rule {
 /// fails to start with `SBOX_ERROR_CANNOT_SETUP_INTERCEPTION_THUNK`, and the
 /// browser process stops at a fatal-log breakpoint ("GPU process isn't
 /// usable"). `--no-sandbox` turns the sandbox off. A separate GPU process
-/// cannot create the swap chain for the window under Wine, as with Steam's
-/// web helper ([`steam_web_helper`]), so the GPU stays in-process.
+/// could not create the swap chain for the window, as with Steam's web
+/// helper ([`steam_web_helper`]), so the GPU stays in-process until the app
+/// is checked on a build in which winemac and DXMT draw into windows of other
+/// processes ([mach9#334]).
 ///
 /// The x64 build has the same name and version strings, and its sandbox
 /// works: its ntdll exports have the Windows x64 stub layout. So the rule
 /// pins `arch`, and the x64 build keeps its sandbox.
+///
+/// [mach9#334]: https://github.com/athei/mach9/issues/334
 #[must_use]
 pub fn bitwarden_arm64() -> Rule {
     Rule {
