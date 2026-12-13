@@ -334,6 +334,18 @@ cargo run -p conformance -- record d3d11     # write the baselines again
   becomes active (`IOConsoleLocked` of `ioreg -n Root -d1`). They check
   the selection, the bundle, the baselines, the triage file, the state
   directory and the running wineservers before they take the activation.
+- dinput's `joystick8`, `force_feedback` and `hotplug` tests take their
+  virtual test devices to be the only game controllers, and fail and crash
+  with a real one attached (mach9 #244). So `run` and `record` refuse a
+  selection with a unit of an executable that `wine-tests.toml` marks
+  `no_game_controller` (`dinput`) while macOS lists a HID device with the
+  joystick, gamepad or multi-axis controller usage of the generic desktop
+  page (`ioreg -r -c IOHIDDevice`,
+  [`controllers.rs`](../conformance/src/controllers.rs)). The error names
+  each device. They check before they start and again before each unit and
+  second pass of that executable; a controller attached during a run stops
+  it there, and the same command continues once it is off. A selection
+  without such an executable never reads the list.
 - WindowServer loses Mach ports with every application that registers
   with it, and each test process is one, as is the AutoFill helper AppKit
   starts for it. When its port table is full, the kernel kills it and the
@@ -438,7 +450,7 @@ cargo run -p conformance -- record d3d11     # write the baselines again
 | Stale baseline | `run`: a key got better or is new: record the suite | 1 |
 | New validation messages | `run --validation`: a message of the [validation layers](#validation-layers) no known message names; the last line also gives the result of the comparison | 1 |
 | Unstable | `run`: a changed key gave its baseline's result the second time. `record`: a key gave two results and is written with the higher status and the larger of each count | 1 |
-| Error | Bad arguments, no baseline, or a bundle, state directory or implementation the runner cannot use; under `--validation` also layers that are missing or not at the pin, a test process that ran without them, and a resumed test whose log is missing | 2 |
+| Error | Bad arguments, no baseline, a game controller during a dinput run, or a bundle, state directory or implementation the runner cannot use; under `--validation` also layers that are missing or not at the pin, a test process that ran without them, and a resumed test whose log is missing | 2 |
 | Interrupted | Stopped by a signal, or for `run` and `record` by a quit request or a stop key | 130 |
 
 - The last line of the output names the result. What counts as worse or

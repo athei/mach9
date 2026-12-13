@@ -28,6 +28,10 @@
 # and so does the next test process of another exe, so its results do not
 # depend on what ran before it, and nothing after it sees what it left.
 #
+# An exe with `no_game_controller = true` has tests that take their virtual
+# test devices to be the only game controllers. `run` and `record` refuse it
+# while macOS lists a HID joystick, gamepad or multi-axis controller.
+#
 # A unit with `whole = true` runs as a whole: its START_TEST body mixes setup
 # and tests. Every other unit gets a block before START_TEST, written by
 # `conformance wine-macros --write`, that makes each test function the body
@@ -236,6 +240,9 @@ dir = "dlls/dinput/tests"
 # winedevice.exe is native ARM64, i386 skips the driver tests under wow64,
 # and x86_64 drivers do not load.
 pe_dirs = ["i386-windows", "x86_64-windows", "aarch64-windows"]
+# joystick8, force_feedback and hotplug count the game controllers and fail
+# and crash with a real one attached (mach9 #244).
+no_game_controller = true
 
 # Every unit of dinput_test.exe runs as a whole. `wine-macros --check` wants
 # a unit for each START_TEST of the exe, and whole units need no selection

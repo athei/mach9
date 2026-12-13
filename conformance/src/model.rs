@@ -36,6 +36,10 @@ pub struct Exe {
     /// Whether its tests change state of the prefix that later tests read,
     /// so that each of its test processes runs in a prefix of its own.
     pub fresh_prefix: bool,
+    /// Whether its tests take their virtual test devices to be the only
+    /// game controllers, so that they do not run while macOS lists one
+    /// ([`crate::controllers`]).
+    pub no_game_controller: bool,
 }
 
 /// The implementations an executable's tests must run on, as the
@@ -196,6 +200,7 @@ fn parse_exe(table: &Table) -> Result<Exe, String> {
             "unit",
             "unlisted",
             "fresh_prefix",
+            "no_game_controller",
         ],
     )?;
     let dir = string(table, "dir", &context)?;
@@ -254,12 +259,14 @@ fn parse_exe(table: &Table) -> Result<Exe, String> {
     {
         return Err(format!("{context}: {both} is both a unit and unlisted"));
     }
-    let fresh_prefix = match table.get("fresh_prefix") {
-        Some(item) => item
-            .as_bool()
-            .ok_or_else(|| format!("{context}: `fresh_prefix` must be true or false"))?,
-        None => false,
+    let flag = |key: &str| {
+        table.get(key).map_or(Ok(false), |item| {
+            item.as_bool()
+                .ok_or_else(|| format!("{context}: `{key}` must be true or false"))
+        })
     };
+    let fresh_prefix = flag("fresh_prefix")?;
+    let no_game_controller = flag("no_game_controller")?;
     Ok(Exe {
         name,
         dir,
@@ -268,6 +275,7 @@ fn parse_exe(table: &Table) -> Result<Exe, String> {
         units,
         unlisted,
         fresh_prefix,
+        no_game_controller,
     })
 }
 

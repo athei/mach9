@@ -53,6 +53,7 @@ use compatdb_core::Wined3d;
 use crate::{
     baseline::{Baseline, TRIAGE_FILE},
     compatdb_log::Processes,
+    controllers,
     diff::{self, Scope, Verdict},
     environment,
     exec::{self, Finished, Limits, Sampler, Spec},
@@ -336,6 +337,16 @@ pub fn plan<'c>(
         .collect()
 }
 
+/// The first executable of `plans` whose tests need no game controller
+/// attached, if any.
+#[must_use]
+pub fn needs_no_controller<'c>(plans: &[Plan<'c>]) -> Option<&'c Exe> {
+    plans
+        .iter()
+        .map(|plan| plan.exe)
+        .find(|exe| exe.no_game_controller)
+}
+
 /// The `(unit, key)` pairs of an `--only` text, `<unit>/<key>[,...]`.
 ///
 /// # Errors
@@ -483,13 +494,15 @@ pub struct Prepared<'c> {
 /// # Errors
 ///
 /// Returns [`Failure::Setup`] for a bad selection, a bad `--winedebug`
-/// ([`check_winedebug`]) or `--validation` ([`check_validation`]), a bundle
-/// without tests, a missing baseline of `run`, a list of known validation
-/// messages that does not parse, a partial `record` on another build, a
-/// state directory that is not the runner's or is in use, a wineserver of
-/// the bundle that serves another prefix, and a WindowServer whose Mach
-/// ports cannot be read or are above [`PORT_THRESHOLD`]
-/// ([`window_server::check`]).
+/// ([`check_winedebug`]) or `--validation` ([`check_validation`]), a game
+/// controller macOS lists, or a list it cannot read, while the selection
+/// has an executable whose tests need no controller attached
+/// ([`controllers::refusal`]), a bundle without tests, a missing baseline
+/// of `run`, a list of known validation messages that does not parse, a
+/// partial `record` on another build, a state directory that is not the
+/// runner's or is in use, a wineserver of the bundle that serves another
+/// prefix, and a WindowServer whose Mach ports cannot be read or are above
+/// [`PORT_THRESHOLD`] ([`window_server::check`]).
 pub fn prepare<'c>(config: &'c Config, options: &Options) -> Result<Prepared<'c>, Failure> {
     check_winedebug(options.mode, options.winedebug.as_deref()).map_err(Failure::Setup)?;
     check_validation(options.mode, options.validation.is_some()).map_err(Failure::Setup)?;
@@ -500,6 +513,9 @@ pub fn prepare<'c>(config: &'c Config, options: &Options) -> Result<Prepared<'c>
         options.only.as_deref(),
     )
     .map_err(Failure::Setup)?;
+    if let Some(exe) = needs_no_controller(&plans) {
+        controllers::refusal(&exe.name, controllers::listed()).map_err(Failure::Setup)?;
+    }
     let bundle = Bundle::open(&options.bundle).map_err(Failure::Setup)?;
     let header = Header::read(&bundle.tests).map_err(Failure::Setup)?;
     let triage = Triage::load(&options.baselines.join(TRIAGE_FILE)).map_err(Failure::Setup)?;
@@ -560,8 +576,11 @@ impl Prepared<'_> {
     /// executable on the wrong implementation, an I/O error, and a
     /// WindowServer whose Mach ports are above [`PORT_THRESHOLD`] before a
     /// unit or a second pass ([`window_server::between_units`]; [`prepare`]
-    /// refuses one whose ports cannot be read at the start), and
-    /// [`Failure::Interrupted`] once `stop` is set.
+    /// refuses one whose ports cannot be read at the start), a game
+    /// controller, or a list of them that cannot be read, before a unit or
+    /// a second pass of an executable whose tests need no controller
+    /// attached ([`controllers::refusal`]), and [`Failure::Interrupted`]
+    /// once `stop` is set.
     pub fn run(
         &self,
         options: &Options,
@@ -829,6 +848,7 @@ impl Runner<'_> {
         let again = run_again_in_order(&report, &order);
         if !again.is_empty() {
             check_window_server()?;
+            check_controllers(plan.exe)?;
         }
         let mut second = BTreeMap::new();
         for id in again {
@@ -869,6 +889,7 @@ impl Runner<'_> {
         let again = to_confirm_in_order(old, &first, &order);
         if !again.is_empty() {
             check_window_server()?;
+            check_controllers(plan.exe)?;
         }
         let mut second = BTreeMap::new();
         for id in again {
@@ -957,6 +978,7 @@ impl Runner<'_> {
                 .filter(|unit| plan.runs_unit(&unit.name))
             {
                 check_window_server()?;
+                check_controllers(plan.exe)?;
                 let keys = match &unit.selection {
                     Selection::Whole => vec![Key::Whole],
                     Selection::Wrapped(_) => self.listed_keys(plan, leg, &unit.name)?,
@@ -1327,6 +1349,16 @@ fn check_window_server() -> Result<(), Failure> {
         window_server::between_units(window_server::ports()).map_err(Failure::Setup)?
     {
         println!("{warning}");
+    }
+    Ok(())
+}
+
+/// Stop before the next unit or second pass of `exe` when its tests need no
+/// game controller attached and macOS lists one: one attached after the
+/// run started.
+fn check_controllers(exe: &Exe) -> Result<(), Failure> {
+    if exe.no_game_controller {
+        controllers::refusal(&exe.name, controllers::listed()).map_err(Failure::Setup)?;
     }
     Ok(())
 }

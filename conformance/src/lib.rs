@@ -16,8 +16,9 @@
 //! the bundle and its state directory ([`layout`]), runs each process tree
 //! under a watchdog ([`exec`]) with the scrubbed environment of
 //! [`environment`] in one Wine session of a fresh prefix ([`session`],
-//! [`procs`]), stops cleanly on a signal ([`interrupt`]), and stops before
-//! WindowServer runs out of Mach ports ([`window_server`]). The command
+//! [`procs`]), stops cleanly on a signal ([`interrupt`]), stops before
+//! WindowServer runs out of Mach ports ([`window_server`]), and keeps game
+//! controllers out of dinput's tests ([`controllers`]). The command
 //! line runs it beside [`activation`], which hands the activation to each
 //! test process.
 //!
@@ -34,6 +35,7 @@
 pub mod activation;
 pub mod baseline;
 pub mod compatdb_log;
+pub mod controllers;
 pub mod deqp;
 pub mod diff;
 pub mod environment;

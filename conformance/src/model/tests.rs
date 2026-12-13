@@ -286,6 +286,23 @@ fn fresh_prefix_is_a_boolean_and_off_by_default() {
 }
 
 #[test]
+fn no_game_controller_is_a_boolean_and_off_by_default() {
+    let with = |value: &str| {
+        Config::parse(&format!(
+            "[[exe]]\nname = \"x\"\ndir = \"d\"\nno_game_controller = {value}\n\n[[exe.unit]]\nname = \"x\"\n"
+        ))
+    };
+    assert!(with("true").unwrap().exes[0].no_game_controller);
+    assert!(!with("false").unwrap().exes[0].no_game_controller);
+    assert!(!Config::parse(&one_unit("")).unwrap().exes[0].no_game_controller);
+    let error = with("1").err().unwrap_or_default();
+    assert!(
+        error.contains("exe x: `no_game_controller` must be true or false"),
+        "{error}"
+    );
+}
+
+#[test]
 fn duplicate_units_and_exes_are_errors() {
     let unit = one_unit("");
     let twice = format!("{unit}\n[[exe.unit]]\nname = \"x\"\n");

@@ -94,6 +94,45 @@ fn only_user32_changes_the_prefix() {
     assert_eq!(fresh, ["user32"]);
 }
 
+/// The executable whose controller check a selection runs before it starts.
+fn controller_check(config: &Config, names: &[&str], only: Option<&str>) -> Option<String> {
+    let plans = plan(config, &suites(names), None, only).unwrap();
+    needs_no_controller(&plans).map(|exe| exe.name.clone())
+}
+
+#[test]
+fn only_a_selection_with_dinput_checks_for_controllers() {
+    let config = config();
+    let flagged: Vec<&str> = config
+        .exes
+        .iter()
+        .filter(|exe| exe.no_game_controller)
+        .map(|exe| exe.name.as_str())
+        .collect();
+    assert_eq!(flagged, ["dinput"]);
+    assert_eq!(
+        controller_check(&config, &["ddraw", "d3d11", "user32"], None),
+        None
+    );
+    assert_eq!(
+        controller_check(&config, &["d3d11", "dinput"], None).as_deref(),
+        Some("dinput")
+    );
+    assert_eq!(
+        controller_check(&config, &["all"], None).as_deref(),
+        Some("dinput")
+    );
+    assert_eq!(
+        controller_check(&config, &["dinput"], Some("device8/*")).as_deref(),
+        Some("dinput")
+    );
+    let x86 = plan(&config, &suites(&["all"]), Some(PeDir::X86_64), None).unwrap();
+    assert_eq!(
+        needs_no_controller(&x86).map(|exe| exe.name.as_str()),
+        Some("dinput")
+    );
+}
+
 #[test]
 fn only_dinput_has_an_aarch64_leg() {
     let config = config();
