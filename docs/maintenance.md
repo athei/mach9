@@ -651,6 +651,10 @@ setting; the bundle step checks the `force_nx`, `opengl`,
 - vcruntime140 carries msvcp140's version; `smoke/vcruntime.c` checks it.
   A Wine sync that changes msvcp140's version changes "vcruntime140: Add a
   version resource." to match.
+- ntdll redirects the exports of Valve's steamclient and overlay DLLs to
+  `lsteamclient.dll` when that DLL loads through the DLL search path. The
+  bundle ships none; `smoke/steamclient.c` checks the redirect with stub
+  DLLs.
 - The wineserver runs CrossOver's msync and prints the lines the smoke
   test looks for ([runtime](internals.md#runtime)).
 - The loader checks for its entitlement and re-execs itself with 4K pages

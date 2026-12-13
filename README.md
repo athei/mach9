@@ -109,6 +109,18 @@ Other defaults that differ from Wine, besides the built-in rules
   bundle ships and `SOURCES.md`, the source of each component under a GNU
   licence
   ([licences](docs/internals.md#licences)).
+- The bundle carries no Steam bridge. ntdll redirects Valve's
+  `steamclient` and overlay DLLs to `lsteamclient.dll` when that DLL
+  loads, and the bundle's smoke test covers the redirect with stub DLLs
+  only. A launcher that brings a port of Proton's lsteamclient keeps it
+  outside `wine.app`, in a directory named by `WINEDLLPATH`:
+  - the 64-bit PE half in `aarch64-windows/`, built as ARM64X, not in
+    `x86_64-windows/`, and the 32-bit one in `i386-windows/`;
+  - the unix half, an arm64 library, in `aarch64-unix/`;
+  - a copy or placeholder of the 64-bit PE half in the prefix's
+    `system32` and of the 32-bit one in its `syswow64`.
+
+  A DLL override that disables `lsteamclient` turns the redirect off.
 - Minimum macOS: [macOS floors](docs/maintenance.md#macos-floors).
 - Prefixes after an upgrade:
   [upgrade checklist](docs/maintenance.md#upgrade-checklist).

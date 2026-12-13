@@ -1429,6 +1429,7 @@ smoke_test() {
     check_unixcall_runs "${wine_env[@]}"
     check_unixfault_runs "${wine_env[@]}"
     check_unixload_runs "${wine_env[@]}"
+    check_steamclient_runs "${wine_env[@]}"
     check_ecimport_runs "${wine_env[@]}"
     check_linger_runs "${wine_env[@]}"
     check_desktopmode_runs "${wine_env[@]}"
@@ -3679,6 +3680,99 @@ check_unixload_runs() {
                 exit 1
             fi
             echo "    $want"
+        done
+    done
+}
+
+# check_steamclient_runs <env-command>...: build smoke/steamclient.c for i686,
+# x86_64 and aarch64 as a program, as the fake Valve DLL steamclient.dll or
+# steamclient64.dll, as a stub lsteamclient.dll and, for x86_64, as the
+# tier0_s64.dll the fake imports from, run the program in the booted
+# throwaway prefix from a directory of its own per case, and exit with the
+# log unless it printed its check line: with no lsteamclient.dll beside it
+# the fake loads as it is (inert), and with one ntdll redirects the fake's
+# exports to it (redirect), for x86_64 once with an x64 and once with an
+# ARM64EC lsteamclient.dll (smoke/steamclient.c says what each case checks).
+# Valve ships no ARM DLLs; the native case checks that a fake of ARM code,
+# ARM64 for aarch64 and ARM64EC for x86_64, with an lsteamclient.dll beside
+# it is left as it is, and that ntdll says so in an err line of the module
+# channel (STEAMCLIENT_ARM_ERR), which that case's run turns on. The program
+# has no waits; with the wineserver running, a clean run took at most 0.35
+# seconds in 350 runs, 50 of each case, and at most 1.1 seconds inside the
+# bundle step. The limit of 4 is the shortest whole one past three times
+# the latter.
+STEAMCLIENT_SECS=4
+STEAMCLIENT_ARM_ERR="which the redirect to lsteamclient does not support"
+check_steamclient_runs() {
+    local arch cc src="$REPO_DIR/smoke/steamclient.c" dir exe dll legs leg stub case_dir case debug log want
+    for arch in i686 x86_64 aarch64; do
+        cc="$MINGW_DIR/bin/$arch-w64-mingw32-clang"
+        dir="$TMP_DIR/steamclient-$arch"
+        exe="steamclient-$arch.exe"
+        mkdir "$dir"
+        "$cc" -O2 -o "$dir/$exe" "$src"
+        "$cc" -O2 -shared -DSTEAMCLIENT_LSTEAMCLIENT -o "$dir/lsteamclient-$arch.dll" "$src"
+        if [ "$arch" = i686 ]; then
+            dll=steamclient.dll
+            legs="none i686"
+            # A known link-time base for the program to compare with. lld sets
+            # dynamic base, so the wineserver maps the fake elsewhere.
+            "$cc" -O2 -shared -DSTEAMCLIENT_FAKE -Wl,--image-base,0x30000000 -o "$dir/$dll" "$src"
+        elif [ "$arch" = aarch64 ]; then
+            dll=steamclient64.dll
+            legs=native
+            "$cc" -O2 -shared -DSTEAMCLIENT_FAKE -o "$dir/native-$dll" "$src"
+        else
+            dll=steamclient64.dll
+            legs="none x86_64 arm64ec native"
+            "$cc" -O2 -shared -DSTEAMCLIENT_TIER0 -o "$dir/tier0_s64.dll" \
+                -Wl,--out-implib,"$dir/libtier0_s64.a" "$src"
+            "$cc" -O2 -shared -DSTEAMCLIENT_FAKE -o "$dir/$dll" "$src" -L"$dir" -ltier0_s64
+            "$MINGW_DIR/bin/arm64ec-w64-mingw32-clang" -O2 -shared -DSTEAMCLIENT_LSTEAMCLIENT \
+                -o "$dir/lsteamclient-arm64ec.dll" "$src"
+            "$MINGW_DIR/bin/arm64ec-w64-mingw32-clang" -O2 -shared -DSTEAMCLIENT_FAKE \
+                -o "$dir/native-$dll" "$src"
+        fi
+        for leg in $legs; do
+            case_dir="$dir/$leg"
+            mkdir "$case_dir"
+            cp "$dir/$exe" "$case_dir/"
+            stub=$leg
+            debug=-all
+            if [ "$leg" = none ]; then
+                case=inert
+                cp "$dir/$dll" "$case_dir/"
+                [ "$arch" = x86_64 ] && cp "$dir/tier0_s64.dll" "$case_dir/"
+            elif [ "$leg" = native ]; then
+                case=native
+                stub=$arch
+                debug=-all,err+module
+                cp "$dir/native-$dll" "$case_dir/$dll"
+                cp "$dir/lsteamclient-$stub.dll" "$case_dir/lsteamclient.dll"
+            else
+                case=redirect
+                cp "$dir/$dll" "$case_dir/"
+                cp "$dir/lsteamclient-$stub.dll" "$case_dir/lsteamclient.dll"
+            fi
+            log="$dir/$leg.log"
+            time_mark "smoke: steamclient.exe $arch $case $stub"
+            echo "  Running steamclient.exe $case for $arch, lsteamclient.dll: $stub..."
+            run_limited "$STEAMCLIENT_SECS" "$log" "$@" WINEDEBUG="$debug" "$WINE_DIR/bin/wine" "$case_dir/$exe" "$case"
+            smoke_check "steamclient.exe $case for $arch (lsteamclient.dll: $stub)" "$STEAMCLIENT_SECS" "$log"
+            want="wine-build smoke test: $arch steamclient $case check ok"
+            if ! grep -q "$want" "$log"; then
+                echo "Error: steamclient.exe $case for $arch (lsteamclient.dll: $stub) did not print '$want'"
+                cat "$log"
+                smoke_stop
+                exit 1
+            fi
+            if [ "$case" = native ] && ! grep -qF "$STEAMCLIENT_ARM_ERR" "$log"; then
+                echo "Error: steamclient.exe native for $arch: ntdll did not print '$STEAMCLIENT_ARM_ERR'"
+                cat "$log"
+                smoke_stop
+                exit 1
+            fi
+            echo "    $want (lsteamclient.dll: $stub)"
         done
     done
 }
