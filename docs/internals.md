@@ -1304,7 +1304,7 @@ release notes still name the branch, with that commit.
 | LLVM for `winemetal.so` | [`redist.env`](../pins/redist.env): tag and commit |
 | Vulkan loader and headers | [`redist.env`](../pins/redist.env): tag and commit of each, from one SDK release |
 | Python modules of Mesa's build scripts, and the meson that builds Mesa and runs them | [`redist.env`](../pins/redist.env): pip requirements with exact versions |
-| GStreamer, glib and FFmpeg | [`redist.env`](../pins/redist.env): the monorepo's tag and commit, and the commit of the FFmpeg port branch its wrap names; the other wraps pin their tarballs by checksum |
+| GStreamer, glib and FFmpeg | [`redist.env`](../pins/redist.env): the monorepo's tag and commit, and the branch and commit of GStreamer's meson port of FFmpeg, which `build-gstreamer.sh` puts in place of the monorepo's FFmpeg wrap; the other wraps pin their tarballs by checksum |
 | Wine | Not pinned: whatever `WINE_SRC` has checked out. A CI build checks out the branch [`wine-src.ref`](../pins/wine-src.ref) names. The SDK and DXMT record the commit, and the bundle step refuses either when it is not the current one. All uncommitted states count as one (`-dirty`), so the bundle step cannot tell them apart: rebuild after changing uncommitted changes |
 | Homebrew libraries | Not pinned ([Homebrew libraries and the floor](#homebrew-libraries-and-the-floor)); a CI build installs [`brew-formulae`](../pins/brew-formulae) at Homebrew's newest versions ([Homebrew formulae](maintenance.md#homebrew-formulae)) |
 | llvm-mingw | A CI build: [`redist.env`](../pins/redist.env), version and SHA-256. A local build: `MINGW_DIR` |
