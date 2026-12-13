@@ -82,3 +82,15 @@ fn metal_hud_sets_its_three_variables_or_removes_them() {
         assert_eq!(entry.value(), None, "{name}");
     }
 }
+
+#[test]
+fn nvext_sets_dxmts_variable_or_removes_it() {
+    let shown: Vec<String> = nvext_env(true).iter().map(ToString::to_string).collect();
+    assert_eq!(shown, ["DXMT_ENABLE_NVEXT=1"]);
+    let off = nvext_env(false);
+    assert_eq!(off.len(), 1);
+    for entry in off {
+        assert_eq!(entry.name().as_str(), NVEXT_VAR);
+        assert_eq!(entry.value(), None);
+    }
+}

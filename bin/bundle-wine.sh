@@ -118,6 +118,8 @@ SYMBOLS_DIR="$DIST_DIR/wine-symbols"
 APP_DIR="$WINE_DIR/wine.app"
 TREE_DIR="$APP_DIR/$APP_TREE"
 unixdir="$WINE_DIR/lib/wine/$UNIX_DIR"
+# The certificate of the key Step 4e signs PE files with, in share/wine/certs.
+SIGNING_CERT=build-signing.cer
 # make install writes the tree under <dest>/<INSTALL_PREFIX>, whose top
 # directory (/usr of /usr/local) Step 2 removes once it moved the tree away.
 INSTALL_TOP="${INSTALL_PREFIX#/}"
@@ -1407,6 +1409,7 @@ smoke_test() {
     check_d3d12_runs "${wine_env[@]}"
     check_streamout_runs "${wine_env[@]}"
     check_dxmt_runs "${wine_env[@]}"
+    check_nvext_runs "${wine_env[@]}"
     check_wined3d_device "${wine_env[@]}"
     check_d3d8_mtld3d "${wine_env[@]}"
     check_wined3d_cs_runs "${wine_env[@]}"
@@ -2078,6 +2081,55 @@ check_dxmt_runs() {
             fi
             smoke_check "dxmt.exe $name for $arch with Metal shader validation" 10 "$log"
             check_dxmt_log "$arch" "$name" "$log" "Metal GPU Validation Enabled"
+        done
+    done
+}
+
+# check_nvext_runs <env-command>...: build smoke/nvext.c for x86_64 and
+# aarch64 and run it in the booted throwaway prefix twice, and exit unless
+# each run gets the default dxmt tree from compatdb.so and finds what
+# smoke/nvext.c expects: first with a WINE_COMPATDB rule that sets nvext,
+# which must turn DXMT's NVIDIA extensions on (NVIDIA's vendor ID, the
+# NGXCore registry value, nvngx.dll loading from it with its NGX entry
+# points, nvapi64.dll loading and NvAPI_Initialize succeeding), then with no
+# rule, which must leave them off: Apple's vendor ID and both DLLs failing to
+# load, with the registry value the first run wrote left in place for games
+# that have them. That second run is the default every program gets. Both
+# runs also check that WinVerifyTrust accepts the signature Step 4e gave the
+# nvngx.dll placeholder in system32 and rejects a copy without it or with a
+# changed byte, and that the signer's chain passes the Authenticode policy,
+# which needs the prefix to trust the bundle's certificate (Wine's
+# WinVerifyTrust does not show that, #330). The DLLs are 64-bit only, so
+# there is no i686 run. A clean run takes about a second.
+check_nvext_runs() {
+    local arch exe log mode rule want
+    for arch in x86_64 aarch64; do
+        exe="$TMP_DIR/nvext-$arch.exe"
+        "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/nvext.c" \
+            -ldxgi -ladvapi32 -lwintrust -lcrypt32
+        time_mark "smoke: nvext.exe $arch"
+        for mode in on off; do
+            log="$TMP_DIR/nvext-$arch-$mode.log"
+            echo "  Running nvext.exe $mode for $arch..."
+            if [ "$mode" = on ]; then
+                rule=(WINE_COMPATDB="exe=$(basename "$exe");nvext=true")
+                want="compatdb: .*nvext = true, WINE_COMPATDB line 1"
+            else
+                rule=()
+                want="compatdb: .*nvext = unset (upstream"
+            fi
+            run_limited 30 "$log" "$@" "${rule[@]}" "$WINE_DIR/bin/wine" "$exe" "$mode"
+            smoke_check "nvext.exe $mode for $arch" 30 "$log"
+            for want in "wine-build smoke test: $arch nvext $mode ok" \
+                        "compatdb: .*dxgi = ${DXGI_IMPLS%% *} (from" "$want"; do
+                if ! grep -q "$want" "$log"; then
+                    echo "Error: nvext.exe $mode for $arch did not print '$want'"
+                    cat "$log"
+                    smoke_stop
+                    exit 1
+                fi
+            done
+            grep "wine-build smoke test: $arch " "$log" | sed 's/^/    /'
         done
     done
 }
@@ -4536,13 +4588,14 @@ smoke_stop() {
 # (x86_64, i686 or aarch64) and run it in the booted throwaway prefix once per
 # Direct3D tree that has modules for it, with a WINE_COMPATDB rule that gives
 # the program that tree, and exit unless compatdb.so reports the tree and the
-# program loads every module in it, plus the other family's d3d9.dll or
-# dxgi.dll. This is what proves the default-dir placeholders let each tree's
-# modules into a process of that arch, for x86_64 and aarch64 (a native
-# ARM64 program) through the hybrid placeholders of every 64-bit name (Step
-# 4, the markers). While a dxgi tree has d3d12.dll, every dxgi tree gets a
-# second run that must fail to load it (check_no_d3d12): one without D3D12
-# as it is, and one with D3D12 with the rule that hides it from a game.
+# program loads every module in it but nvngx.dll and nvapi64.dll, plus the
+# other family's
+# d3d9.dll or dxgi.dll. This is what proves the default-dir placeholders let
+# each tree's modules into a process of that arch, for x86_64 and aarch64 (a
+# native ARM64 program) through the hybrid placeholders of every 64-bit name
+# (Step 4, the markers). While a dxgi tree has d3d12.dll, every dxgi tree
+# gets a second run that must fail to load it (check_no_d3d12): one without
+# D3D12 as it is, and one with D3D12 with the rule that hides it from a game.
 # <env-command> is the env invocation the runs start with; the rule is
 # appended to it.
 check_tree_loads() {
@@ -4557,6 +4610,9 @@ check_tree_loads() {
             [ -d "$WINE_DIR/lib/wine/$family/$impl/$dir" ] || continue
             names=()
             for f in "$WINE_DIR/lib/wine/$family/$impl/$dir"/*.dll; do
+                # They refuse to start without the nvext the run does not
+                # set; check_nvext_runs loads them with and without.
+                case "${f##*/}" in nvngx.dll|nvapi64.dll) continue ;; esac
                 names+=("$(basename "$f")")
             done
             names+=("$other")
@@ -5024,7 +5080,8 @@ check_dxmt_build() {
         exit 1
     fi
     for f in "$PE64_DIR/dxgi.dll" "$PE64_DIR/d3d10core.dll" "$PE64_DIR/d3d11.dll" \
-             "$PE64_DIR/winemetal.dll" i386-windows/dxgi.dll i386-windows/d3d10core.dll \
+             "$PE64_DIR/winemetal.dll" "$PE64_DIR/nvngx.dll" "$PE64_DIR/nvapi64.dll" \
+             i386-windows/dxgi.dll i386-windows/d3d10core.dll \
              i386-windows/d3d11.dll i386-windows/winemetal.dll "$UNIX_DIR/winemetal.so" DESCRIBE; do
         if [ ! -f "$DXMT_DIST/$f" ]; then
             echo "Error: no $f in $DXMT_DIST (run build-dxmt.sh)"
@@ -6441,6 +6498,9 @@ if in_list dxmt "$DXGI_IMPLS"; then
     # for them. The single winemetal.so stays in the default unix dir, where
     # its @rpath finds winemac.so and ntdll.so, and serves the i386 PE
     # modules too through its wow64 entry points; the tree links to it.
+    # nvngx.dll and nvapi64.dll, 64-bit only, start only in a process the
+    # compatdb key nvext turned DXMT's NVIDIA extensions on for
+    # (check_nvext_runs).
     dx64="$tree/dxmt/$PE64_DIR"
     dxu="$tree/dxmt/$UNIX_DIR"
     dx32="$tree/dxmt/i386-windows"
@@ -6450,6 +6510,8 @@ if in_list dxmt "$DXGI_IMPLS"; then
        "$DXMT_DIST/$PE64_DIR/d3d10core.dll" \
        "$DXMT_DIST/$PE64_DIR/d3d11.dll" \
        "$DXMT_DIST/$PE64_DIR/winemetal.dll" \
+       "$DXMT_DIST/$PE64_DIR/nvngx.dll" \
+       "$DXMT_DIST/$PE64_DIR/nvapi64.dll" \
        "$dx64/"
     cp "$BUILD_DIR/dlls/d3d10/$PE64_DIR/d3d10.dll"     "$dx64/"
     cp "$BUILD_DIR/dlls/d3d10_1/$PE64_DIR/d3d10_1.dll" "$dx64/"
@@ -6674,7 +6736,7 @@ gstreamer/gst-plugins-bad.txt gstreamer/gst-libav.txt gstreamer/ffmpeg.md
 gstreamer/ffmpeg-COPYING.LGPLv2.1 gstreamer/glib.txt gstreamer/glib-LICENSES
 gstreamer/libffi.txt gstreamer/pcre2.md gstreamer/proxy-libintl.txt
 dxmt/LICENSE dxmt/COPYING.LIB dxmt/LICENSE.OLD dxmt/dxvk.LICENSE
-dxmt/dxbcparser.txt dxmt/llvm.txt
+dxmt/dxbcparser.txt dxmt/nvapi.txt dxmt/llvm.txt
 vkd3d-proton/LICENSE vkd3d-proton/COPYING vkd3d-proton/dxil-spirv.txt
 vkd3d-proton/dxbc-spirv.txt vkd3d-proton/glslang-spvbuilder.txt
 vkd3d-proton/bc-decoder.txt vkd3d-proton/spirv-headers.txt
@@ -6803,6 +6865,25 @@ else
     fi
 fi
 
+# DLSS in a game loads nvngx.dll from the NGXCore path DXMT's dxgi.dll
+# registers, C:\windows\system32, and first checks its Authenticode signature
+# with WinVerifyTrust, which rejects an unsigned file. The file there is the
+# placeholder wineboot copies from the marker in the default dir, appended
+# data included, so that marker is signed, and DXMT's nvngx.dll in the tree
+# with it. sign-pe.pl signs them with a key it makes for this run and deletes
+# before it exits, and writes the key's certificate to share/wine/certs.
+# Wine's crypt32 syncs the certificates there into the prefix's trusted roots
+# like the host's (sync_data_dir_certs), so the certificate of the build a
+# prefix runs replaces that of the build before. This runs after the
+# stripping, which would drop the signature, and before Step 4g seals wine.app.
+if in_list dxmt "$DXGI_IMPLS"; then
+    time_mark "Step 4e: Authenticode signatures"
+    mkdir -p "$WINE_DIR/share/wine/certs"
+    TMPDIR="$TMP_DIR" perl "$REPO_DIR/bin/sign-pe.pl" "$WINE_DIR/share/wine/certs/$SIGNING_CERT" \
+        "$WINE_DIR/lib/wine/$PE64_DIR/nvngx.dll" "$WINE_DIR/lib/wine/dxgi/dxmt/$PE64_DIR/nvngx.dll"
+    echo "    nvngx.dll signed, certificate in share/wine/certs/$SIGNING_CERT"
+fi
+
 # ── Step 4f: Remove inherited quarantine ──────────────────────────────
 # Extracting and copying the checksum-verified downloads can preserve
 # download quarantine, which blocks libraries such as winemetal.so at load time.
@@ -6891,6 +6972,9 @@ if in_list dxmt "$DXGI_IMPLS"; then
     WANT+=("lib/wine/$UNIX_DIR/winemetal.so"
            "lib/wine/dxgi/dxmt/$PE64_DIR/dxgi.dll"
            "lib/wine/dxgi/dxmt/$PE64_DIR/winemetal.dll"
+           "lib/wine/dxgi/dxmt/$PE64_DIR/nvngx.dll"
+           "lib/wine/dxgi/dxmt/$PE64_DIR/nvapi64.dll"
+           "share/wine/certs/$SIGNING_CERT"
            "lib/wine/dxgi/dxmt/$UNIX_DIR/winemetal.so"
            "lib/wine/dxgi/dxmt/i386-windows/dxgi.dll"
            "lib/wine/dxgi/dxmt/i386-windows/winemetal.dll"

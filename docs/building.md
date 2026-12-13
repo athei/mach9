@@ -114,6 +114,7 @@ The paths below other than `wine.app/` are those of the links at the root.
 | `share/vulkan/icd.d/` | KosmicKrisp's manifest, naming the driver by a path relative to the manifest |
 | `share/vulkan/explicit_layer.d/` | GFXReconstruct's layer manifest, naming the layer in `lib/external/` the same way; the loader reads it only for a process compatdb.so gives `vulkan_capture` ([Vulkan capture](internals.md#vulkan-capture)) |
 | `share/wine/fonts/` | Wine's fonts and the [icon font](internals.md#icon-font) |
+| `share/wine/certs/` | The certificate of the build's signature on `nvngx.dll`, which every prefix trusts ([DXMT](internals.md#dxmt)) |
 | `share/licenses/` | The licence texts of what the bundle ships, most in a directory per component, and `SOURCES.md`, the source each component under a GNU licence was built from ([licences](internals.md#licences)) |
 
 What the Direct3D trees and the default directories hold, and why, is in

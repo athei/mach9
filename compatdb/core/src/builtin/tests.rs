@@ -1127,8 +1127,8 @@ fn default_hands_a_setting_back_to_upstream_wine() {
     assert_eq!(game.emulate_modeset(), None);
     assert_eq!(game.force_nx(), None);
     // Each says which rule reset it; d3d8, wined3d, large_address_aware,
-    // metal_hud and vulkan_capture, which no built-in `*` rule sets, the line
-    // leaves alone.
+    // metal_hud, the captures and nvext, which no built-in `*` rule sets, the
+    // line leaves alone.
     for &scalar in Scalar::ALL {
         let state = game.scalar(scalar);
         assert_eq!(state.set_by, None, "{scalar}");
@@ -1140,6 +1140,7 @@ fn default_hands_a_setting_back_to_upstream_wine() {
                 | Scalar::MetalHud
                 | Scalar::VulkanCapture
                 | Scalar::MetalCapture
+                | Scalar::Nvext
         );
         assert_eq!(state.reset_by, reset.then_some(Origin::Line(1)), "{scalar}");
     }

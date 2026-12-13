@@ -108,8 +108,8 @@ extern "C" fn run() {
     // entry, applied with the rest below, whose line shows it. Without one,
     // the log names the renderer the WINE_D3D_CONFIG the process ends up
     // with asks for: a rule's env, or else the one it inherited. The Metal
-    // HUD setting travels as env entries the same way, and so does what a
-    // profiler needs.
+    // HUD setting and DXMT's NVIDIA extensions travel as env entries the
+    // same way, and so does what a profiler needs.
     resolution.fold_derived_env();
     prof::fold_env(service.as_deref(), &mut resolution, &process.env);
     let wined3d = resolution.wined3d();
@@ -123,7 +123,8 @@ extern "C" fn run() {
         resolution.scalar(Scalar::Wined3d).reset_by.as_ref(),
         config.as_ref().map(|(value, rule)| (value.as_str(), *rule)),
     ));
-    log::line(&metal_hud_line(&resolution));
+    log::line(&switch_line(&resolution, Scalar::MetalHud));
+    log::line(&switch_line(&resolution, Scalar::Nvext));
     // The capture layer's variables go in with the env entries below.
     capture::apply(&nt, &process, &mut resolution);
 
@@ -404,15 +405,14 @@ fn override_ignored_line(by: &Origin) -> String {
     )
 }
 
-/// The log line of the Metal HUD setting: its value and where it came from,
-/// like the other scalars. Its env lines show the variables it sets or
-/// removes.
-fn metal_hud_line(resolution: &Resolution) -> String {
-    let key = Scalar::MetalHud;
+/// The log line of a setting that stands for env entries, the Metal HUD's or
+/// DXMT's NVIDIA extensions': its value and where it came from, like the
+/// other scalars. Its env lines show the variables it sets or removes.
+fn switch_line(resolution: &Resolution, key: Scalar) -> String {
     let source = scalar_source(resolution, key);
-    resolution.metal_hud().map_or_else(
+    resolution.scalar(key).value.map_or_else(
         || format!("  {key} = {source}"),
-        |on| format!("  {key} = {on}, {source}"),
+        |value| format!("  {key} = {value}, {source}"),
     )
 }
 

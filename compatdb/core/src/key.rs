@@ -9,7 +9,7 @@
 use std::{fmt, str::FromStr};
 
 #[cfg(doc)]
-use crate::{Arch, Exe, Rule, Setting, Table, metal_hud_env};
+use crate::{Arch, Exe, NVEXT_VAR, Rule, Setting, Table, metal_hud_env};
 use crate::{D3d8, D3d9, DEFAULT_VALUE, Dxgi, FieldError, OpenGl, Wined3d};
 
 /// The one-line summary of each key in plain text: the first paragraph of
@@ -71,6 +71,10 @@ macro_rules! summary {
     };
     (MetalCapture) => {
         "Whether Metal frame captures of the process are recorded."
+    };
+    (Nvext) => {
+        "Whether DXMT reports an NVIDIA GPU and gives the process NVAPI and DLSS, which upscales \
+         with MetalFX."
     };
     (DllOverrides) => {
         "DLL load-order overrides, one WINEDLLOVERRIDES element each."
@@ -196,6 +200,12 @@ pub enum Key {
     /// `metal_capture` (see [`Rule::metal_capture`]). Unset: Metal's capture
     /// layer stays off, as in upstream Wine.
     MetalCapture,
+    #[doc = summary!(Nvext)]
+    ///
+    /// `nvext`, through the variable [`NVEXT_VAR`] (see [`Rule::nvext`]).
+    /// Unset: the process keeps the variable it was started with, and
+    /// without it DXMT reports Apple's vendor ID and has no NVAPI or DLSS.
+    Nvext,
     #[doc = summary!(DllOverrides)]
     ///
     /// `dll_overrides`, repeatable (see [`Rule::dll_overrides`]). None:
@@ -271,6 +281,7 @@ impl Key {
         Self::MetalHud,
         Self::VulkanCapture,
         Self::MetalCapture,
+        Self::Nvext,
         Self::DllOverrides,
         Self::ArgumentsOverride,
         Self::Arguments,
@@ -300,6 +311,7 @@ impl Key {
             Self::MetalHud => "metal_hud",
             Self::VulkanCapture => "vulkan_capture",
             Self::MetalCapture => "metal_capture",
+            Self::Nvext => "nvext",
             Self::DllOverrides => "dll_overrides",
             Self::ArgumentsOverride => "arguments_override",
             Self::Arguments => "arguments",
@@ -326,6 +338,7 @@ impl Key {
             Self::MetalHud => Some(Scalar::MetalHud),
             Self::VulkanCapture => Some(Scalar::VulkanCapture),
             Self::MetalCapture => Some(Scalar::MetalCapture),
+            Self::Nvext => Some(Scalar::Nvext),
             Self::Exe
             | Self::Company
             | Self::Product
@@ -378,6 +391,7 @@ impl Key {
             Self::MetalHud => "Metal HUD",
             Self::VulkanCapture => "Vulkan capture",
             Self::MetalCapture => "Metal capture",
+            Self::Nvext => "NVIDIA extensions",
             Self::DllOverrides => "DLL overrides",
             Self::ArgumentsOverride => "Arguments override",
             Self::Arguments => "Arguments",
@@ -425,7 +439,8 @@ impl Key {
             | Self::ForceNx
             | Self::MetalHud
             | Self::VulkanCapture
-            | Self::MetalCapture => &["true", "false", DEFAULT_VALUE],
+            | Self::MetalCapture
+            | Self::Nvext => &["true", "false", DEFAULT_VALUE],
             Self::Exe
             | Self::Company
             | Self::Product
@@ -462,6 +477,7 @@ impl Key {
             Self::MetalHud => summary!(MetalHud),
             Self::VulkanCapture => summary!(VulkanCapture),
             Self::MetalCapture => summary!(MetalCapture),
+            Self::Nvext => summary!(Nvext),
             Self::DllOverrides => summary!(DllOverrides),
             Self::ArgumentsOverride => summary!(ArgumentsOverride),
             Self::Arguments => summary!(Arguments),
@@ -490,9 +506,11 @@ impl Key {
             Self::Wined3d => "vulkan",
             Self::OpenGl => "cgl",
             Self::DpiAware | Self::Gcmouse | Self::EmulateModeset | Self::ForceNx => "false",
-            Self::LargeAddressAware | Self::MetalHud | Self::VulkanCapture | Self::MetalCapture => {
-                "true"
-            }
+            Self::LargeAddressAware
+            | Self::MetalHud
+            | Self::VulkanCapture
+            | Self::MetalCapture
+            | Self::Nvext => "true",
             Self::DllOverrides => "d3dcompiler_47=n",
             Self::ArgumentsOverride | Self::Arguments => "-windowed",
             Self::DebugChannels => "+relay",
@@ -565,6 +583,9 @@ pub enum Scalar {
     /// [`Key::MetalCapture`]: Metal frame captures from the backend. Unset:
     /// no capture.
     MetalCapture,
+    /// [`Key::Nvext`]: DXMT's NVIDIA vendor ID, NVAPI and DLSS. Unset: the
+    /// inherited variable decides.
+    Nvext,
 }
 
 impl Scalar {
@@ -583,6 +604,7 @@ impl Scalar {
         Self::MetalHud,
         Self::VulkanCapture,
         Self::MetalCapture,
+        Self::Nvext,
     ];
 
     /// The key of this setting.
@@ -602,6 +624,7 @@ impl Scalar {
             Self::MetalHud => Key::MetalHud,
             Self::VulkanCapture => Key::VulkanCapture,
             Self::MetalCapture => Key::MetalCapture,
+            Self::Nvext => Key::Nvext,
         }
     }
 
@@ -623,7 +646,8 @@ impl Scalar {
             | Self::ForceNx
             | Self::MetalHud
             | Self::VulkanCapture
-            | Self::MetalCapture => ValueKind::Bool,
+            | Self::MetalCapture
+            | Self::Nvext => ValueKind::Bool,
         }
     }
 
@@ -650,6 +674,10 @@ impl Scalar {
             }
             Self::VulkanCapture => "no capture layer",
             Self::MetalCapture => "no Metal capture layer",
+            Self::Nvext => {
+                "the DXMT_ENABLE_NVEXT of the environment the process was started with, otherwise \
+                 off"
+            }
         }
     }
 
@@ -676,7 +704,8 @@ impl Scalar {
             | Self::ForceNx
             | Self::MetalHud
             | Self::VulkanCapture
-            | Self::MetalCapture => parse_bool(text).map(ScalarValue::Bool),
+            | Self::MetalCapture
+            | Self::Nvext => parse_bool(text).map(ScalarValue::Bool),
         };
         value.ok_or_else(|| FieldError::BadValue {
             key: self.key(),

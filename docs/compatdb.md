@@ -58,6 +58,30 @@
   its `d3d8` line says why.
 - DirectDraw stays on wined3d.
 
+### DLSS and NVAPI
+
+- The 64-bit dxmt tree has DXMT's `nvngx.dll` (DLSS on MetalFX) and
+  `nvapi64.dll`. A rule turns them on with [`Rule::nvext`][nvext], which
+  compatdb.so turns into `DXMT_ENABLE_NVEXT=1` in the process's
+  environment, placed as the Metal HUD's variables. Without it, both fail to
+  load.
+- DLSS is D3D11 only. D3D12 games run on vkd3d-proton, which `nvngx.dll`
+  does not serve.
+- The variable also makes DXMT's `dxgi.dll` report NVIDIA's vendor ID,
+  `0x10DE`, instead of Apple's to every caller in the process, so put the
+  key on the game that uses DLSS, not on `*`.
+- Unset, the process keeps the `DXMT_ENABLE_NVEXT` it was started with;
+  `nvext=false` removes it. No built-in rule sets it.
+- An existing prefix gets the `system32` placeholders of the two DLLs from
+  `wineboot -u`, as for any new name in a tree
+  ([Direct3D trees](maintenance.md#direct3d-trees)).
+- The DLSS SDK accepts only a signed `nvngx.dll`. The certificate the
+  bundle signs it with is a trusted root in every prefix and process, with
+  or without `nvext` ([internals](internals.md#dxmt)).
+- The NVIDIA registry values a game with `nvext` writes stay in the prefix.
+  A program without the key that finds them gets a `nvngx.dll` that fails
+  to load.
+
 ### Native ARM64 programs
 
 - A native ARM64 program gets the same trees as every program and loads
@@ -200,6 +224,7 @@ with `compatdb:`.
 | `d3d8 = <impl>, <source>: no tree, ...` | A 64-bit process, which gets no `d3d8` tree |
 | `wined3d = ...` | The wined3d renderer a rule set, or the one a `WINE_D3D_CONFIG` from a rule's `env` or inherited asks for; unset, wined3d's registry settings or its default decide |
 | `metal_hud = <value>, <source>` | The HUD setting; its variables are in the `env` lines |
+| `nvext = <value>, <source>` | DXMT's NVIDIA extensions ([DLSS and NVAPI](#dlss-and-nvapi)); its `DXMT_ENABLE_NVEXT` is in the `env` lines |
 | `vulkan_capture = true, <source>: Ctrl+Shift+P records into <folder>` | The capture layer is loaded and the chord armed; its variables are in the `env` lines ([Vulkan capture](internals.md#vulkan-capture)) |
 | `vulkan_capture = true, <source>: error: <reason>; no capture` | The folder cannot be made or written to, the layer is missing, or ntdll lacks a hook; the process runs without the layer |
 | `vulkan_capture = unset ...; GFXRECON_CAPTURE_PROCESS_NAME=<name> inherited: ...` | The process inherited the capture variables from the program that started it: the layer loads and records nothing |
@@ -233,6 +258,7 @@ proves it.
 [d3d9]: https://mach9.app/compatdb_core/struct.Rule.html#method.d3d9
 [d3d8]: https://mach9.app/compatdb_core/struct.Rule.html#method.d3d8
 [env]: https://mach9.app/compatdb_core/struct.Rule.html#method.env
+[nvext]: https://mach9.app/compatdb_core/struct.Rule.html#method.nvext
 [emulate-modeset]: https://mach9.app/compatdb_core/struct.Rule.html#method.emulate_modeset
 [arguments-override]: https://mach9.app/compatdb_core/struct.Rule.html#method.arguments_override
 [fold-profiler]: https://mach9.app/compatdb_core/struct.Resolution.html#method.fold_profiler_env

@@ -174,6 +174,18 @@ pub fn metal_hud_env(on: bool) -> Vec<EnvEntry> {
         .collect()
 }
 
+/// The variable that turns on DXMT's NVIDIA extensions, which `nvext` sets
+/// to `1`.
+pub const NVEXT_VAR: &str = "DXMT_ENABLE_NVEXT";
+
+/// The environment entries `nvext` stands for: [`NVEXT_VAR`] set to `1` with
+/// `on`, and removed otherwise, so a process does not get the extensions
+/// that the process which started it asked for.
+#[must_use]
+pub fn nvext_env(on: bool) -> Vec<EnvEntry> {
+    vec![EnvEntry::literal(NVEXT_VAR, if on { "1" } else { "" })]
+}
+
 /// The value of `all` that `name` spells `s`, ASCII-case-insensitively, or
 /// the error for the setting `key`, whose spellings without `default` are
 /// the ones it lists.

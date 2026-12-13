@@ -97,6 +97,7 @@ impl Key {
             Self::MetalHud => variant!(MetalHud),
             Self::VulkanCapture => variant!(VulkanCapture),
             Self::MetalCapture => variant!(MetalCapture),
+            Self::Nvext => variant!(Nvext),
             Self::DllOverrides => variant!(DllOverrides),
             Self::ArgumentsOverride => variant!(ArgumentsOverride),
             Self::Arguments => variant!(Arguments),

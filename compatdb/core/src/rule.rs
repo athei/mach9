@@ -5,7 +5,7 @@ use crate::{
     OpenGl, Scalar, ScalarValue, Specificity, VersionInfo, Wined3d,
 };
 #[cfg(doc)]
-use crate::{Origin, Resolution, Source, Table, builtin, metal_hud_env};
+use crate::{NVEXT_VAR, Origin, Resolution, Source, Table, builtin, metal_hud_env, nvext_env};
 
 /// One rule of the table: what it matches, and the settings it applies to a
 /// process that matches. A rule has no name; `exe` is its only required
@@ -52,6 +52,8 @@ pub struct Rule {
     pub(crate) vulkan_capture: Setting<bool>,
     /// See [`Rule::metal_capture`].
     pub(crate) metal_capture: Setting<bool>,
+    /// See [`Rule::nvext`].
+    pub(crate) nvext: Setting<bool>,
     /// See [`Rule::dll_overrides`].
     pub(crate) dll_overrides: Vec<DllOverride>,
     /// See [`Rule::arguments`].
@@ -150,6 +152,7 @@ impl Rule {
             metal_hud: Setting::Unset,
             vulkan_capture: Setting::Unset,
             metal_capture: Setting::Unset,
+            nvext: Setting::Unset,
             dll_overrides: Vec::new(),
             arguments: Vec::new(),
             arguments_override: None,
@@ -275,6 +278,13 @@ impl Rule {
     #[must_use]
     pub fn with_vulkan_capture(mut self, on: impl Into<Setting<bool>>) -> Self {
         self.vulkan_capture = on.into();
+        self
+    }
+
+    /// The rule with `on` for [`Rule::nvext`].
+    #[must_use]
+    pub fn with_nvext(mut self, on: impl Into<Setting<bool>>) -> Self {
+        self.nvext = on.into();
         self
     }
 
@@ -658,6 +668,52 @@ impl Rule {
         self.metal_capture
     }
 
+    /// Whether DXMT turns on its NVIDIA extensions in the process, which
+    /// give a D3D11 game DLSS Super Resolution on `MetalFX`'s temporal
+    /// upscaler. `compatdb.so` turns the value into the environment entry of
+    /// [`nvext_env`], placed as those of [`Rule::metal_hud`]: `true` sets
+    /// [`NVEXT_VAR`] to `1`, `false` removes it. With the variable, DXMT's
+    /// 64-bit `dxgi.dll`:
+    ///
+    /// - reports NVIDIA's PCI vendor ID, `0x10DE`, for its adapter instead
+    ///   of Apple's `0x106B`, unless a DXMT config sets
+    ///   `dxgi.customVendorId`. Every game in the process that reads the
+    ///   adapter through DXMT's `dxgi.dll` sees it, a D3D12 game on
+    ///   vkd3d-proton included, and may take code paths for NVIDIA GPUs
+    ///   beyond DLSS;
+    /// - writes the values NVIDIA's driver has under
+    ///   `HKLM\SOFTWARE\NVIDIA Corporation\Global` and
+    ///   `HKLM\SYSTEM\ControlSet001\Services\nvlddmkm`, among them
+    ///   `NGXCore\FullPath`, `C:\Windows\System32`, where the DLSS SDK looks
+    ///   for `nvngx.dll`. They stay in the prefix: a process without the
+    ///   variable leaves them alone, and the `nvngx.dll` it finds there fails
+    ///   to load;
+    /// - lets `nvngx.dll` and `nvapi64.dll` of the `dxmt` tree start.
+    ///   `nvngx.dll` has the `NVSDK_NGX_D3D11_` entry points and upscales
+    ///   with `MetalFX` on a GPU that has its temporal scaler; `nvapi64.dll`
+    ///   answers NVAPI for an NVIDIA GPU. Without the variable both fail to
+    ///   load (`ERROR_DLL_INIT_FAILED`), as on Windows without NVIDIA's
+    ///   driver.
+    ///
+    /// The DLSS SDK checks the Authenticode signature of `nvngx.dll` before
+    /// it loads it. The bundle signs the file with a key made for that build
+    /// and deleted after it, and the build's certificate is a trusted root
+    /// in every prefix and process, with or without this key.
+    ///
+    /// Neither DLL has a 32-bit build, and DXMT's 32-bit `dxgi.dll` ignores
+    /// the variable, so it changes nothing in a 32-bit process. DLSS is
+    /// D3D11 only: `nvngx.dll` has no `NVSDK_NGX_D3D12_` entry points, and
+    /// D3D12 games run on vkd3d-proton. Under `dxgi=wined3d` it changes
+    /// nothing either. Like
+    /// [`Rule::metal_hud`] it reaches the programs the process starts, which
+    /// inherit the variable. With no rule setting it, the process keeps the
+    /// variable it was started with, and without that the extensions are
+    /// off; no built-in rule sets it.
+    #[must_use]
+    pub const fn nvext(&self) -> Setting<bool> {
+        self.nvext
+    }
+
     /// `WINEDEBUG` entries for the processes the rule names. Wine reads
     /// `WINEDEBUG` before `compatdb.so` loads, so the library only logs
     /// them; a launcher puts them into the variable it starts Wine with
@@ -780,6 +836,7 @@ impl Rule {
             Scalar::MetalHud => self.metal_hud.map(ScalarValue::Bool),
             Scalar::VulkanCapture => self.vulkan_capture.map(ScalarValue::Bool),
             Scalar::MetalCapture => self.metal_capture.map(ScalarValue::Bool),
+            Scalar::Nvext => self.nvext.map(ScalarValue::Bool),
         }
     }
 
@@ -835,6 +892,7 @@ impl Rule {
             Scalar::MetalHud => put(&mut self.metal_hud, setting, on),
             Scalar::VulkanCapture => put(&mut self.vulkan_capture, setting, on),
             Scalar::MetalCapture => put(&mut self.metal_capture, setting, on),
+            Scalar::Nvext => put(&mut self.nvext, setting, on),
         }
     }
 

@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    Exe, Fingerprint, Key,
+    Exe, Fingerprint, Key, NVEXT_VAR,
     runtime::{append_cmdline_each, merge_env},
 };
 
@@ -1582,6 +1582,60 @@ fn an_env_entry_of_the_rule_that_sets_metal_hud_or_a_later_rule_wins() {
             Origin::Line(3)
         ]
     );
+}
+
+#[test]
+fn nvext_resolves_to_the_most_specific_rule_and_becomes_its_variable() {
+    let table = with_lines(
+        &Table::default(),
+        "exe=*;nvext=false;metal_hud=true;env=A=1\n\
+         exe=game.exe;nvext=true;env=B=1\n\
+         exe=tool.exe;nvext=default\n\
+         exe=both.exe;env=C=1;metal_hud=false;nvext=true;env=DXMT_ENABLE_NVEXT=0",
+    );
+    let none = VersionInfo::default();
+    let on = |on| nvext_env(on).into_iter();
+    // The `*` rule's entries, its HUD before its nvext, then the game's, each
+    // where its rule folded.
+    let mut game = table.resolve("game.exe", &none, None);
+    game.fold_derived_env();
+    assert_eq!(game.nvext(), Some(true));
+    let mut want = metal_hud_env(true);
+    want.push(pair("A", "1"));
+    want.extend(on(true));
+    want.push(pair("B", "1"));
+    assert_eq!(game.env, want);
+    let origins: Vec<Origin> = game.env_from.iter().map(|f| f.origin.clone()).collect();
+    let mut want = vec![Origin::Line(1); metal_hud_env(true).len() + 1];
+    want.extend([Origin::Line(2), Origin::Line(2)]);
+    assert_eq!(origins, want);
+    // Everywhere else the `*` rule removes the variable.
+    let mut other = table.resolve("other.exe", &none, None);
+    other.fold_derived_env();
+    assert_eq!(other.nvext(), Some(false));
+    let mut want = metal_hud_env(true);
+    want.extend(on(false));
+    want.push(pair("A", "1"));
+    assert_eq!(other.env, want);
+    // `default` hands it back to the environment: no entry.
+    let mut tool = table.resolve("tool.exe", &none, None);
+    tool.fold_derived_env();
+    assert_eq!(tool.nvext(), None);
+    assert_eq!(tool.scalar(Scalar::Nvext).reset_by, Some(Origin::Line(3)));
+    assert!(
+        tool.env
+            .iter()
+            .all(|entry| entry.name().as_str() != NVEXT_VAR)
+    );
+    // A rule that sets both: its HUD entries, then nvext's, then its own
+    // entries, whose value for the variable wins.
+    let mut both = table.resolve("both.exe", &none, None);
+    both.fold_derived_env();
+    let mut want = vec![pair("A", "1")];
+    want.extend(metal_hud_env(false));
+    want.extend(on(true));
+    want.extend([pair("C", "1"), pair(NVEXT_VAR, "0")]);
+    assert_eq!(both.env, want);
 }
 
 #[test]

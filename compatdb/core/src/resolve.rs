@@ -6,11 +6,11 @@ use std::collections::BTreeMap;
 use crate::{
     Argument, D3d8, D3d9, DebugChannel, DllOverride, Dxgi, ENV_VAR, EnvEntry, FILE_ENV_VAR, OpenGl,
     PROF_SERVICE_VAR, Rule, Scalar, ScalarValue, Setting, Source, Specificity, Table, VersionInfo,
-    Wined3d, metal_hud_env, runtime,
+    Wined3d, metal_hud_env, nvext_env, runtime,
 };
 #[cfg(doc)]
 use crate::{
-    Key,
+    Key, NVEXT_VAR,
     runtime::{basename_of, steam_app},
 };
 
@@ -68,11 +68,23 @@ pub struct Resolution {
     pub needs_program_ignored: Vec<(Scalar, Origin)>,
     /// Whether [`Resolution::fold_derived_env`] has run.
     derived_env: bool,
-    /// Where in [`Resolution::env`] the rule that set `metal_hud` started
-    /// its entries, which is where [`Resolution::fold_derived_env`] puts
-    /// the entries of the setting.
-    metal_hud_at: Option<usize>,
+    /// Where in [`Resolution::env`] the rule that set each setting of
+    /// [`ENV_SWITCHES`] started its entries, which is where
+    /// [`Resolution::fold_derived_env`] puts the entries of the setting.
+    env_at: BTreeMap<Scalar, usize>,
 }
+
+/// The environment entries a setting of [`ENV_SWITCHES`] stands for with a
+/// value.
+type SwitchEnv = fn(bool) -> Vec<EnvEntry>;
+
+/// The true-or-false settings that stand for environment entries, each with
+/// the entries of a value, which go where the rule that set it folded its
+/// own entries (see [`Resolution::fold_derived_env`]).
+const ENV_SWITCHES: [(Scalar, SwitchEnv); 2] = [
+    (Scalar::MetalHud, metal_hud_env),
+    (Scalar::Nvext, nvext_env),
+];
 
 /// Where a scalar setting of a [`Resolution`] ended up.
 #[non_exhaustive]
@@ -325,6 +337,13 @@ impl Resolution {
         self.switch(Scalar::MetalCapture)
     }
 
+    /// Whether DXMT turns on its NVIDIA extensions (see [`Rule::nvext`]),
+    /// `None` when no rule sets it.
+    #[must_use]
+    pub fn nvext(&self) -> Option<bool> {
+        self.switch(Scalar::Nvext)
+    }
+
     /// The value of the true-or-false setting `scalar`.
     fn switch(&self, scalar: Scalar) -> Option<bool> {
         match self.scalar(scalar).value {
@@ -361,6 +380,9 @@ impl Resolution {
     ///   `env` entries, so an `env` entry for one of the variables from that
     ///   rule or from any rule folded after it wins. Unset, the process keeps
     ///   the ones it was started with.
+    /// - [`Resolution::nvext`], when a rule sets it: the entry of
+    ///   [`nvext_env`], which sets or removes [`NVEXT_VAR`], placed the same
+    ///   way, after the `MTL_HUD_` entries of a rule that sets both.
     ///
     /// Call it after [`Table::resolve`], which records where each setting
     /// came from; a setting without that record adds nothing. A second call
@@ -377,14 +399,23 @@ impl Resolution {
             // The value is the renderer and the options of a checked one.
             self.push_derived(EnvEntry::literal(Wined3d::CONFIG_VAR, &value), origin);
         }
-        if let (Some(on), Some(origin)) = (
-            self.metal_hud(),
-            self.scalar(Scalar::MetalHud).set_by.clone(),
-        ) {
-            let at = self
-                .metal_hud_at
-                .map_or(self.env.len(), |at| at.min(self.env.len()));
-            let entries = metal_hud_env(on);
+        let mut switches: Vec<(usize, usize, Vec<EnvEntry>, Origin)> = Vec::new();
+        for (i, &(scalar, entries)) in ENV_SWITCHES.iter().enumerate() {
+            let state = self.scalar(scalar);
+            if let (Some(ScalarValue::Bool(on)), Some(origin)) = (state.value, state.set_by.clone())
+            {
+                let at = self
+                    .env_at
+                    .get(&scalar)
+                    .map_or(self.env.len(), |&at| at.min(self.env.len()));
+                switches.push((at, i, entries(on), origin));
+            }
+        }
+        // From the last place back, so a splice does not move the places
+        // before it, and of two settings that one rule set, the entries of
+        // the one ENV_SWITCHES names first come first.
+        switches.sort_by_key(|&(at, i, ..)| std::cmp::Reverse((at, i)));
+        for (at, _, entries, origin) in switches {
             let from: Vec<EnvFrom> = entries
                 .iter()
                 .map(|_| EnvFrom {
@@ -717,10 +748,16 @@ impl Table {
             r.debug_channels.extend(rule.debug_channels.iter().cloned());
             r.debug_channels_from
                 .extend(rule.debug_channels.iter().map(|_| origin.clone()));
-            match rule.metal_hud {
-                Setting::Set(_) => r.metal_hud_at = Some(r.env.len()),
-                Setting::Reset => r.metal_hud_at = None,
-                Setting::Unset => {}
+            for (scalar, _) in ENV_SWITCHES {
+                match rule.scalar(scalar) {
+                    Setting::Set(_) => {
+                        r.env_at.insert(scalar, r.env.len());
+                    }
+                    Setting::Reset => {
+                        r.env_at.remove(&scalar);
+                    }
+                    Setting::Unset => {}
+                }
             }
             let default = origin.env_is_default();
             r.env.extend(rule.env.iter().cloned());

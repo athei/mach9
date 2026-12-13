@@ -366,7 +366,7 @@ fn the_metal_hud_and_debug_channels_lines_name_value_and_source() -> TestResult 
     let none = VersionInfo::default();
     let game = table.resolve("game.exe", &none, None);
     assert_eq!(
-        metal_hud_line(&game),
+        switch_line(&game, Scalar::MetalHud),
         "  metal_hud = true, WINE_COMPATDB line 1"
     );
     assert_eq!(
@@ -376,7 +376,7 @@ fn the_metal_hud_and_debug_channels_lines_name_value_and_source() -> TestResult 
     );
     let other = table.resolve("other.exe", &none, None);
     assert_eq!(
-        metal_hud_line(&other),
+        switch_line(&other, Scalar::MetalHud),
         "  metal_hud = unset (upstream: the MTL_HUD_ variables of the environment the process \
          was started with)"
     );
@@ -386,9 +386,35 @@ fn the_metal_hud_and_debug_channels_lines_name_value_and_source() -> TestResult 
     );
     let tool = table.resolve("tool.exe", &none, None);
     assert_eq!(
-        metal_hud_line(&tool),
+        switch_line(&tool, Scalar::MetalHud),
         "  metal_hud = unset (upstream: the MTL_HUD_ variables of the environment the process \
          was started with), reset by WINE_COMPATDB line 2"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_nvext_line_names_value_and_source() -> TestResult {
+    let table = Table::parse_strict(
+        "exe=game.exe;nvext=true\n\
+         exe=*;nvext=false\n\
+         exe=tool.exe;nvext=default",
+    )?
+    .with_builtin();
+    let none = VersionInfo::default();
+    let line = |exe: &str| switch_line(&table.resolve(exe, &none, None), Scalar::Nvext);
+    assert_eq!(line("game.exe"), "  nvext = true, WINE_COMPATDB line 1");
+    assert_eq!(line("other.exe"), "  nvext = false, WINE_COMPATDB line 2");
+    assert_eq!(
+        line("tool.exe"),
+        "  nvext = unset (upstream: the DXMT_ENABLE_NVEXT of the environment the process was \
+         started with, otherwise off), reset by WINE_COMPATDB line 3"
+    );
+    let builtin = Table::new().with_builtin();
+    assert_eq!(
+        switch_line(&builtin.resolve("game.exe", &none, None), Scalar::Nvext),
+        "  nvext = unset (upstream: the DXMT_ENABLE_NVEXT of the environment the process was \
+         started with, otherwise off)"
     );
     Ok(())
 }

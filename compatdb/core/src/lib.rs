@@ -11,7 +11,8 @@
 //! OpenGL the Mac driver gives, DLL load-order overrides, the DPI awareness,
 //! large address awareness, whether the Mac driver reads raw mouse input
 //! from `GameController`, whether no-execute stays on, whether the Metal
-//! performance HUD shows, command-line arguments and environment entries.
+//! performance HUD shows, whether DXMT turns on its NVIDIA extensions,
+//! command-line arguments and environment entries.
 //! It logs every value with the rule it came from: the lines on Wine's
 //! stderr that start with `compatdb:`, which
 //! [docs/compatdb.md](https://github.com/athei/mach9/blob/main/docs/compatdb.md#logging-and-verification)
@@ -369,11 +370,12 @@
 //!   Every other entry, a `*` rule's of [`ENV_VAR`] or the file included,
 //!   replaces the variable, and an entry without a value removes it.
 //!   [`Resolution::env_steps`] says what each entry does in a process.
-//! - `wined3d` and `metal_hud` become env entries too
+//! - `wined3d`, `metal_hud` and `nvext` become env entries too
 //!   ([`Resolution::fold_derived_env`]): `wined3d` the `WINE_D3D_CONFIG`
 //!   after every rule's own entries, `metal_hud` the `MTL_HUD_` variables
-//!   where the rule that set it folds, before its own entries, so an `env`
-//!   entry for one of them from that rule or a later one wins.
+//!   and `nvext` [`NVEXT_VAR`] where the rule that set it folds, before its
+//!   own entries, so an `env` entry for one of them from that rule or a
+//!   later one wins.
 //! - A program inherits the environment of the process that started it,
 //!   the values `compatdb.so` set there included. A value a rule for one
 //!   program sets for a variable with a `*` default therefore carries into
@@ -432,7 +434,7 @@
 //!   [`Key::OpenGl`], [`Key::DpiAware`], [`Key::LargeAddressAware`],
 //!   [`Key::Gcmouse`], [`Key::EmulateModeset`], [`Key::ForceNx`],
 //!   [`Key::MetalHud`],
-//!   [`Key::VulkanCapture`], [`Key::MetalCapture`].
+//!   [`Key::VulkanCapture`], [`Key::MetalCapture`], [`Key::Nvext`].
 //! - Lists: [`Key::DllOverrides`], [`Key::ArgumentsOverride`],
 //!   [`Key::Arguments`], [`Key::DebugChannels`].
 //! - Environment entries: [`Key::Env`].
@@ -488,6 +490,7 @@
 //! | Show the Metal HUD in one game | `exe=Game.exe;metal_hud=true` |
 //! | Record frames of one game's Vulkan calls on Ctrl+Shift+P | `exe=Game.exe;vulkan_capture=true` |
 //! | Record Metal frame captures of one game on Ctrl+Shift+P | `exe=Game.exe;metal_capture=true` |
+//! | Give one D3D11 game DLSS on `MetalFX`, with NVIDIA's vendor ID ([`Rule::nvext`]) | `exe=Game.exe;nvext=true` |
 //! | Leave one game to upstream Wine for a setting | `exe=Game.exe;<key>=default` |
 //! | Replace the arguments the rules give one game | `exe=Game.exe;arguments_override=-windowed` |
 //! | Give one game no arguments from any rule | `exe=Game.exe;arguments_override=` |
@@ -541,9 +544,10 @@
 //!   for the same module, so it cannot undo one, while a rule's
 //!   `<module>=default` can.
 //! - Show or hide the Metal HUD with [`Key::MetalHud`], not with its own
-//!   `MTL_HUD_` entries in `env`.
-//! - Put `env` entries and `metal_hud` on the rule of the program that
-//!   needs them, not on a program that starts games, such as a store
+//!   `MTL_HUD_` entries in `env`, and turn DXMT's NVIDIA extensions on with
+//!   [`Key::Nvext`], not with an entry for [`NVEXT_VAR`].
+//! - Put `env` entries, `metal_hud` and `nvext` on the rule of the program
+//!   that needs them, not on a program that starts games, such as a store
 //!   client: the games it starts inherit them.
 //! - Name a former built-in rule with [`builtin::former`], which says what
 //!   to do instead; such a name reaches nothing any more.
@@ -643,7 +647,9 @@ pub use crate::{
         retired_values,
     },
     table::{RulesText, Source, Table},
-    value::{D3d8, D3d9, Dxgi, METAL_HUD_ENV, OpenGl, Wined3d, metal_hud_env},
+    value::{
+        D3d8, D3d9, Dxgi, METAL_HUD_ENV, NVEXT_VAR, OpenGl, Wined3d, metal_hud_env, nvext_env,
+    },
     version::VersionInfo,
 };
 

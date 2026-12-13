@@ -98,6 +98,7 @@ fn each_key_has_its_kind() {
             (Key::MetalHud, bool),
             (Key::VulkanCapture, bool),
             (Key::MetalCapture, bool),
+            (Key::Nvext, bool),
             (Key::DllOverrides, KeyKind::List),
             (Key::ArgumentsOverride, KeyKind::List),
             (Key::Arguments, KeyKind::List),
@@ -222,6 +223,7 @@ fn the_labels_are_the_ones_a_launcher_shows() {
             "Metal HUD",
             "Vulkan capture",
             "Metal capture",
+            "NVIDIA extensions",
         ]
     );
     for &key in Key::ALL {

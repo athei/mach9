@@ -7,6 +7,7 @@ set -e
 # DXMT_DIST, in the layout of a Wine install's lib/wine:
 #
 #   aarch64-windows/{dxgi,d3d10core,d3d11,winemetal}.dll   ARM64X
+#   aarch64-windows/{nvngx,nvapi64}.dll                    ARM64X
 #   i386-windows/{dxgi,d3d10core,d3d11,winemetal}.dll      i386
 #   aarch64-unix/winemetal.so
 #   share/licenses/dxmt/
@@ -39,6 +40,11 @@ set -e
 # the Wine build tree's winemac.so and ntdll.so. So the 64-bit DLLs and the
 # .so come out of one meson tree, from one commit, as their private call
 # interface needs.
+#
+# nvngx.dll (DLSS through MetalFX) and nvapi64.dll (NVAPI) are 64-bit only.
+# Both start only in a process whose dxgi.dll turned on DXMT's NVIDIA
+# extensions, which the compatdb key nvext asks for and DXMT's 32-bit
+# dxgi.dll never does, and nvapi64.dll has no 32-bit name to be loaded by.
 #
 # The i386 DLLs are x86 code, built with DXMT's build-win32.txt and
 # llvm-mingw against the Wine SDK (-Dwine_install_path): its i386
@@ -95,12 +101,15 @@ path_setting MINGW_DIR /opt/llvm-mingw
 # DXMT's own (LGPL, with the MIT licence of its releases up to v0.80), the
 # zlib licence of the code it took from DXVK, and the header of Microsoft's
 # DXBC parser in libs/DXBCParser, which names the MIT licence whose text
-# LICENSE.OLD holds. LLVM's licence comes from DXMT_LLVM (LLVM 15 below).
+# LICENSE.OLD holds, and the MIT header of NVIDIA's NVAPI headers in
+# external/nvapi, which nvapi64.dll is built with. LLVM's licence comes from
+# DXMT_LLVM (LLVM 15 below).
 LICENSES="LICENSE=LICENSE
 COPYING.LIB=COPYING.LIB
 LICENSE.OLD=LICENSE.OLD
 dxvk.LICENSE=src/util/dxvk.LICENSE
-dxbcparser.txt=notice:libs/DXBCParser/ShaderBinary.cpp"
+dxbcparser.txt=notice:libs/DXBCParser/ShaderBinary.cpp
+nvapi.txt=notice:external/nvapi/nvapi.h"
 
 if [ -z "$DXMT_REF" ]; then
     echo "Error: $PINS_DIR/dxmt-src.ref is empty"
@@ -109,6 +118,7 @@ fi
 
 DXMT_SRC="$DXMT_BUILD_DIR/src"
 PE_DLLS="dxgi d3d10core d3d11 winemetal"
+PE64_ONLY_DLLS="nvngx nvapi64"
 
 # ── Preflight ───────────────────────────────────────────────────────────
 for tool in git meson ninja cmake xxd; do
@@ -329,8 +339,10 @@ PE_TARGETS=(src/dxgi/dxgi.dll.postproc src/d3d10/d3d10core.dll.postproc
 # ARM64X archives, and winemetal.so, whose target pulls in only native
 # libraries (DXBCParserNative and the darwin airconv library).
 echo "==> Building DXMT's ARM64X PE DLLs and arm64 winemetal.so..."
-dxmt_setup "$DXMT_BUILD_DIR/arm64x" build-arm64ec.txt -Dwine_build_path="$BUILD_DIR"
-ninja -C "$DXMT_BUILD_DIR/arm64x" "${PE_TARGETS[@]}" src/winemetal/unix/winemetal.so
+dxmt_setup "$DXMT_BUILD_DIR/arm64x" build-arm64ec.txt -Dwine_build_path="$BUILD_DIR" \
+    -Denable_nvngx=true -Denable_nvapi=true
+ninja -C "$DXMT_BUILD_DIR/arm64x" "${PE_TARGETS[@]}" src/nvngx/nvngx.dll.postproc \
+    src/nvapi/nvapi64.dll.postproc src/winemetal/unix/winemetal.so
 
 echo "==> Building DXMT's i386 PE DLLs..."
 dxmt_setup "$DXMT_BUILD_DIR/win32" build-win32.txt -Dwine_install_path="$WINE_SDK_DIR"
@@ -348,6 +360,8 @@ for dll in $PE_DLLS; do
     cp "$DXMT_BUILD_DIR/arm64x/src/$dir/$dll.dll" "$DXMT_DIST/$PE64_DIR/"
     cp "$DXMT_BUILD_DIR/win32/src/$dir/$dll.dll" "$DXMT_DIST/i386-windows/"
 done
+cp "$DXMT_BUILD_DIR/arm64x/src/nvngx/nvngx.dll" "$DXMT_BUILD_DIR/arm64x/src/nvapi/nvapi64.dll" \
+    "$DXMT_DIST/$PE64_DIR/"
 cp "$DXMT_BUILD_DIR/arm64x/src/winemetal/unix/winemetal.so" "$DXMT_DIST/$UNIX_DIR/"
 
 # A cross file that silently fell back to another compiler would still
@@ -356,19 +370,21 @@ cp "$DXMT_BUILD_DIR/arm64x/src/winemetal/unix/winemetal.so" "$DXMT_DIST/$UNIX_DI
 # DLL must be ARM64X (the ARM64 machine with ARM64EC metadata, pe_is_arm64x)
 # and each i386 one i386. Each DLL must also carry Wine's builtin marker,
 # which the postproc targets put there.
-for dll in $PE_DLLS; do
+for dll in $PE_DLLS $PE64_ONLY_DLLS; do
     f="$DXMT_DIST/$PE64_DIR/$dll.dll"
     if ! pe_is_arm64x "$f"; then
         echo "Error: $PE64_DIR/$dll.dll is not ARM64X (PE machine $(pe_machine "$f"))"
         exit 1
     fi
+    head -c 128 "$f" | grep -qa "Wine builtin DLL" \
+        || { echo "Error: $PE64_DIR/$dll.dll is not marked as a Wine builtin"; exit 1; }
+done
+for dll in $PE_DLLS; do
     f="$DXMT_DIST/i386-windows/$dll.dll"
     [ "$(pe_machine "$f")" = 014c ] \
         || { echo "Error: i386-windows/$dll.dll has the PE machine $(pe_machine "$f"), not 014c"; exit 1; }
-    for f in "$PE64_DIR/$dll.dll" "i386-windows/$dll.dll"; do
-        head -c 128 "$DXMT_DIST/$f" | grep -qa "Wine builtin DLL" \
-            || { echo "Error: $f is not marked as a Wine builtin"; exit 1; }
-    done
+    head -c 128 "$f" | grep -qa "Wine builtin DLL" \
+        || { echo "Error: i386-windows/$dll.dll is not marked as a Wine builtin"; exit 1; }
 done
 if [ "$(lipo -archs "$DXMT_DIST/$UNIX_DIR/winemetal.so")" != arm64 ]; then
     echo "Error: $UNIX_DIR/winemetal.so is not an arm64-only Mach-O"
