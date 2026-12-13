@@ -82,6 +82,19 @@ What the bundle step checks is in
 ## Pinned inputs
 
 What is pinned, and where, is in [internals.md](internals.md#pinned-inputs).
+The forks and the sources built from source move to their upstream as
+follows; the sections of the [upgrade checklist](#upgrade-checklist) say
+how:
+
+| Pin | Moves to |
+|-----|----------|
+| Wine | The newest upstream tag, a release candidate included ([Wine](#wine)) |
+| FEX | The newest release tag, `FEX-YYMM` or a point release `FEX-YYMM.N` ([FEX](#fex)) |
+| vkd3d-proton | The newest release tag ([DXMT and vkd3d-proton](#dxmt-and-vkd3d-proton)) |
+| DXMT | Upstream main ([DXMT and vkd3d-proton](#dxmt-and-vkd3d-proton)) |
+| Mesa | Upstream main ([Mesa](#mesa-and-the-vulkan-loader)) |
+| GStreamer | The newest stable release tag, whose minor version is even ([GStreamer](#gstreamer)) |
+| FFmpeg | The release branch of GStreamer's meson port for the newest FFmpeg release gst-libav builds against ([GStreamer](#gstreamer)) |
 
 - `bundle-wine.sh` downloads each artifact in
   [`redist.env`](../pins/redist.env) into `CACHE_DIR` and reuses it while
@@ -688,8 +701,9 @@ setting; the bundle step checks the `force_nx`, `opengl`,
 
 Our series on
 [`arm64-patched`](https://github.com/athei/wine/tree/arm64-patched) moves
-from one upstream `wine-X.Y` tag to the next. The two test selection
-commits stay at the top of the series. On a rebase:
+from one upstream tag to the newest one, `wine-X.Y` or a release
+candidate `wine-X.Y-rcN`. The two test selection commits stay at the top
+of the series. On a rebase:
 
 1. Rebase onto the new tag without "tests: Make the test functions of the
    graphics tests selectable.": drop it, so no generated file conflicts.
@@ -721,7 +735,8 @@ commits stay at the top of the series. On a rebase:
 ### Mesa and the Vulkan loader
 
 Mesa is our fork at the ref in [`mesa-src.ref`](../pins/mesa-src.ref)
-([Vulkan](internals.md#vulkan)). To move it to a newer Mesa main:
+([Vulkan](internals.md#vulkan)). It stays on upstream main, not on a
+release. To move it to a newer Mesa main:
 
 - Rebase the topic series onto the new upstream main with `git rerere`
   enabled, so a conflict resolved once is resolved again next time.
@@ -843,10 +858,10 @@ Vulkan loader.
 
 FEX is our fork at the ref in [`fex-src.ref`](../pins/fex-src.ref)
 ([FEX](internals.md#fex)). It moves from one upstream release tag
-(`FEX-YYMM`, or a point release `FEX-YYMM.N`) to the next, as our
+(`FEX-YYMM`, or a point release `FEX-YYMM.N`) to the newest one, as our
 Wine series on
 [`arm64-patched`](https://github.com/athei/wine/tree/arm64-patched) moves
-from one upstream `wine-X.Y` tag to the next. To move FEX to a newer tag:
+between upstream Wine tags. To move FEX to a newer tag:
 
 - Rebase our commits onto the new tag with `git rerere` enabled, as for
   Mesa, and drop the ones upstream has merged.
@@ -939,10 +954,15 @@ from one upstream `wine-X.Y` tag to the next. To move FEX to a newer tag:
 
 GStreamer, with glib and FFmpeg, is pinned in
 [`redist.env`](../pins/redist.env) ([GStreamer](internals.md#gstreamer)).
-On a bump of the tag:
+GStreamer moves from one stable release tag to the newest one; a stable
+release has an even minor version. FFmpeg moves on its own, to the newest
+`meson-X.Y` release branch of GStreamer's meson port of FFmpeg, not to
+the branch the tag's `subprojects/FFmpeg.wrap` names. On a bump of
+either:
 
-- Pin the commit of the FFmpeg port branch the new tag's
-  `subprojects/FFmpeg.wrap` names, branch and commit together.
+- Pin branch and commit of the FFmpeg port together. When gst-libav does
+  not build against the newest FFmpeg release, take the newest branch it
+  builds against.
 - Check that every meson option the script sets still exists: the
   monorepo's and each module's `meson.options`, and FFmpeg's
   `meson_options.txt`. The script catches a missing decoder, parser or
@@ -970,9 +990,10 @@ Both are forks at the refs in [`dxmt-src.ref`](../pins/dxmt-src.ref) and
 ([DXMT](internals.md#dxmt), [vkd3d-proton](internals.md#vkd3d-proton)),
 upgraded together when the swapchain interface between them changes.
 
-- To move either to a newer upstream main (DXMT) or master
-  (vkd3d-proton), rebase our commits with `git rerere` enabled, as for
-  Mesa, and drop the ones upstream has merged.
+- DXMT stays on upstream main; vkd3d-proton moves from one release tag
+  to the newest one. To move either, rebase our commits onto the new main
+  or tag with `git rerere` enabled, as for Mesa, and drop the ones
+  upstream has merged.
 - DXMT carries its own copy of vkd3d-proton's
   `include/vkd3d_swapchain_factory.idl`, through which its `dxgi.dll`
   presents vkd3d-proton's swapchains. An upstream change to that file has
