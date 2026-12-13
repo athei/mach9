@@ -627,6 +627,11 @@ setting; the bundle step checks the `force_nx`, `opengl`,
 - winemac exports `macdrv_functions`, the window, Metal and monitor
   helpers DXMT's `winemetal.so` uses. Its `get_win_data(hwnd)` entry only
   finds windows the calling process created.
+- winemac exports `macdrv_create_remote_metal_layer` and
+  `macdrv_release_remote_metal_layer`, which `winemetal.so` looks up with
+  `dlsym`. For a window of another process, or a child in a toplevel of
+  another process, they hand out a `CAMetalLayer` that the toplevel's
+  process shows in the window, as winemac does for OpenGL and Vulkan.
 - ntdll sets `VK_DRIVER_FILES` ([Vulkan](internals.md#vulkan)) and the
   GStreamer variables ([GStreamer](internals.md#gstreamer)) unless the
   caller chose them; the bundle step checks both.
@@ -682,8 +687,6 @@ setting; the bundle step checks the `force_nx`, `opengl`,
   [`dlls/winemac.drv/window.c`](https://github.com/athei/wine/blob/arm64-patched/dlls/winemac.drv/window.c));
   a mismatch with a newer DXMT is a crash inside DXMT, not an error
   message. Check it on every DXMT bump.
-- DXMT cannot present into another process's window, so a CEF GPU process
-  drawing into the browser window still needs `--in-process-gpu`.
 - A builtin only loads if its placeholder exists in the prefix. wineboot
   stamps placeholders for `lib/wine/<arch>-windows`, whose markers cover
   every DLL the trees supply, so a new prefix is complete.
