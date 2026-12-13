@@ -16,11 +16,11 @@
 # headers, sections and the hybrid ARM64X metadata stay as they were. A file
 # that already has a certificate table is an error.
 #
-# openssl from PATH makes the key and certificate and signs; LibreSSL, which
-# macOS ships, and OpenSSL 3 both work.
+# openssl from PATH makes the key and signs; LibreSSL, which macOS ships, and
+# OpenSSL 3 both work.
 use strict;
 use warnings;
-use Digest::SHA qw(sha256);
+use Digest::SHA qw(sha1 sha256);
 use File::Temp qw(tempdir);
 
 @ARGV >= 2 or die "usage: sign-pe.pl <cert.cer> <pe>...\n";
@@ -106,23 +106,52 @@ sub run {
     die "sign-pe.pl: openssl $_[0] failed\n";
 }
 my $key = "$tmp/key.pem";
-my $cfg = "$tmp/req.cnf";
-spew($cfg, <<'EOF');
-[req]
-distinguished_name = dn
-prompt = no
-[dn]
-CN = Mach9 build signing
-[ext]
-basicConstraints = critical,CA:FALSE
-keyUsage = critical,digitalSignature
-extendedKeyUsage = codeSigning
-subjectKeyIdentifier = hash
-EOF
 run('genrsa', '-out', $key, '2048');
-run('req', '-new', '-x509', '-key', $key, '-sha256', '-days', '3650',
-    '-config', $cfg, '-extensions', 'ext', '-outform', 'DER', '-out', "$tmp/cert.der");
-my $cert = slurp("$tmp/cert.der");
+run('pkey', '-in', $key, '-pubout', '-outform', 'DER', '-out', "$tmp/pub.der");
+my $cert = self_signed_cert($key, slurp("$tmp/pub.der"));
+
+# A UTCTime, or a GeneralizedTime from 2050 on, for the Unix time <t>.
+sub cert_time {
+    my ($s, $mi, $h, $d, $mo, $y) = gmtime $_[0];
+    $y += 1900;
+    my $t = sprintf '%02d%02d%02d%02d%02dZ', $mo + 1, $d, $h, $mi, $s;
+    return $y < 2050 ? tlv(0x17, sprintf('%02d', $y % 100) . $t) : tlv(0x18, $y . $t);
+}
+
+# The DER of a self-signed code-signing certificate, CN "Mach9 build signing",
+# for the key in the file <key> with the SubjectPublicKeyInfo <spki>, valid for
+# ten years. It is built here rather than with openssl req, whose certificate
+# is valid from the moment it is made: a computer whose clock is behind the
+# build host's would find the signer not yet valid (CERT_E_EXPIRED) when a
+# bundle is installed right after it is built. notBefore lies two days back,
+# which covers any time zone and a clock that has drifted.
+sub self_signed_cert {
+    my ($key, $spki) = @_;
+    open my $rand, '<:raw', '/dev/urandom' or die "sign-pe.pl: /dev/urandom: $!\n";
+    read($rand, my $serial, 16) == 16 or die "sign-pe.pl: /dev/urandom: $!\n";
+    close $rand;
+    # Positive, and with no leading zero byte to drop.
+    substr($serial, 0, 1) = chr((ord(substr $serial, 0, 1) & 0x7f) | 0x40);
+    my $name = seq(set_of(seq(oid('2.5.4.3'), tlv(0x0c, 'Mach9 build signing'))));
+    my (undef, $spki_at) = der_at($spki, 0);
+    my (undef, undef, $alg_len) = der_at($spki, $spki_at);
+    my (undef, $bits_at, $bits_len) = der_at($spki, $spki_at + 2 + $alg_len);
+    my $key_id = sha1(substr $spki, $bits_at + 1, $bits_len - 1);
+    my $now = time;
+    my @extensions = (
+        seq(oid('2.5.29.19'), "\x01\x01\xff", octets(seq())),
+        seq(oid('2.5.29.15'), "\x01\x01\xff", octets(tlv(0x03, "\x07\x80"))),
+        seq(oid('2.5.29.37'), octets(seq(oid('1.3.6.1.5.5.7.3.3')))),
+        seq(oid('2.5.29.14'), octets(octets($key_id))),
+    );
+    my $sha256_rsa = algid('1.2.840.113549.1.1.11');
+    my $tbs = seq(tlv(0xa0, int1(2)), tlv(0x02, $serial), $sha256_rsa, $name,
+                  seq(cert_time($now - 2 * 86400), cert_time($now + 3650 * 86400)),
+                  $name, $spki, tlv(0xa3, seq(@extensions)));
+    spew("$tmp/tbs", $tbs);
+    run('dgst', '-sha256', '-sign', $key, '-out', "$tmp/tbs.sig", "$tmp/tbs");
+    return seq($tbs, $sha256_rsa, tlv(0x03, "\0" . slurp("$tmp/tbs.sig")));
+}
 
 # IssuerAndSerialNumber from the certificate: tbsCertificate is
 # [0] version, serialNumber, signature, issuer, ...

@@ -737,7 +737,8 @@ included:
 - `check_nvext_runs` checks that `WinVerifyTrust` accepts the placeholder,
   which needs its signer to chain to a trusted root, and rejects a copy
   without the signature or with a changed byte.
-- The certificate's validity starts at the bundle build and lasts as long
+- The certificate's validity starts a little before the bundle build, so a
+  Mac whose clock is behind the build host's accepts it, and lasts as long
   as `sign-pe.pl` makes it. The signature has no timestamp, so after that
   `WinVerifyTrust` rejects the placeholder with `CERT_E_EXPIRED`.
 
