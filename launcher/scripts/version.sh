@@ -1,28 +1,30 @@
 #!/usr/bin/env bash
 #
-# The app's version, whose one source is the workspace version in the root
-# Cargo.toml (lib.sh says how a release version looks).
+# The app's version, whose one source is the release tag (lib.sh says how a
+# release version looks and which one each build carries).
 #
 # Usage:
 #   launcher/scripts/version.sh
-#       Print the workspace version.
+#       Print the CFBundleShortVersionString of a local build: the version
+#       of the newest tag vX.Y.Z or vX.Y.Z-rc.N that HEAD descends from
+#       (git describe), with a dash and HEAD abbreviated to 11 digits unless
+#       HEAD is the tagged commit. Fails when no such tag is reachable, as
+#       in a clone without its tags.
 #   launcher/scripts/version.sh --bundle <version>
 #       Print the CFBundleVersion of a release version.
 #   launcher/scripts/version.sh --test-build <commit> <latest>
-#       Print the CFBundleShortVersionString of a test build of <commit>:
-#       the workspace version, a dash and the commit abbreviated to 11
-#       digits. <latest> is the version of the latest published release,
-#       whose CFBundleVersion the workspace version's has to be. Above it,
-#       the test build would carry the CFBundleVersion of a release that
-#       is not published yet, and Sparkle would never offer that release
-#       to it; below it, Sparkle would offer <latest> at once.
+#       Print the CFBundleShortVersionString of a CI build of <commit> that
+#       is no release: <latest>, the version of the latest published
+#       release, a dash and the commit abbreviated to 11 digits. The build
+#       carries <latest>'s CFBundleVersion, so Sparkle offers it the next
+#       release and not <latest>.
 #   launcher/scripts/version.sh --stamp [--short <short>] <bundle> [<version>]
 #       Write CFBundleShortVersionString and CFBundleVersion into the
-#       Contents/Info.plist of <bundle>, an app or a plug-in. <version>
-#       defaults to the workspace version. CFBundleShortVersionString is
-#       <version>, or <short> when given, which has to be <version>, a dash
-#       and a commit, as --test-build prints it; CFBundleVersion is always
-#       <version>'s.
+#       Contents/Info.plist of <bundle>, an app or a plug-in. Without
+#       <version>, both are a local build's, as above. With it,
+#       CFBundleShortVersionString is <version>, or <short> when given,
+#       which has to be <version>, a dash and a commit, as --test-build
+#       prints it; CFBundleVersion is always <version>'s.
 #
 # The Makefile stamps every bundle it assembles, so launcher/app/Info.plist
 # and launcher/docktile/Info.plist carry no version of their own.
@@ -46,7 +48,8 @@ check_short_version() {
 
 case "${1:-}" in
   "")
-    workspace_version
+    [[ $# -le 1 ]] || usage
+    described_short_version
     echo ;;
   --bundle)
     [[ $# -eq 2 ]] || usage
@@ -57,13 +60,7 @@ case "${1:-}" in
     [[ $# -eq 3 ]] || usage
     [[ "$2" =~ ^[0-9a-f]{11,40}$ ]] || die "'$2' is not a commit hash of 11 digits or more"
     check_version "$3"
-    version="$(workspace_version)"
-    check_version "$version"
-    case "$(compare_bundle_versions "$(bundle_version "$version")" "$(bundle_version "$3")")" in
-      1) die "the workspace version $version is above $3, the latest release; a test build would keep Sparkle from offering $version once it is published" ;;
-      -1) die "the workspace version $version is below $3, the latest release; Sparkle would replace a test build with $3 at once" ;;
-    esac
-    printf '%s-%s\n' "$version" "${2:0:11}" ;;
+    printf '%s-%s\n' "$3" "${2:0:11}" ;;
   --stamp)
     shift
     short=""
@@ -75,12 +72,18 @@ case "${1:-}" in
     [[ $# -eq 1 || $# -eq 2 ]] || usage
     plist="${1%/}/Contents/Info.plist"
     [[ -f "$plist" ]] || die "no Contents/Info.plist in $1"
-    version="${2:-$(workspace_version)}"
-    check_version "$version"
-    if [[ -n "$short" ]]; then
-      check_short_version "$short" "$version"
+    if [[ $# -eq 2 ]]; then
+      version="$2"
+      check_version "$version"
+      if [[ -n "$short" ]]; then
+        check_short_version "$short" "$version"
+      else
+        short="$version"
+      fi
     else
-      short="$version"
+      [[ -z "$short" ]] || die "--short needs a <version>"
+      version="$(described_version)"
+      short="$(described_short_version)"
     fi
     plist_set CFBundleShortVersionString "$short" "$plist"
     plist_set CFBundleVersion "$(bundle_version "$version")" "$plist" ;;

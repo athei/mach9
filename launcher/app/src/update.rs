@@ -21,8 +21,10 @@
 //!
 //! A local build installed into a bundle checks like any installed copy. It
 //! carries the public key committed in `launcher/app/Info.plist` and the
-//! workspace version, which the Makefile stamps into the bundle and the
-//! latest release was cut from, so it is never behind the feed it polls.
+//! version of the newest release tag its commit descends from (`git
+//! describe`), which the Makefile stamps into the bundle. A build of `main`
+//! with the tags fetched carries at least the latest release's version, so
+//! it is never behind the feed it polls.
 
 use std::{
     ffi::CString,

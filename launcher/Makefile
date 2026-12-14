@@ -53,12 +53,13 @@ SPARKLE_STAMP := $(SPARKLE_DIR)/.version
 # category and Game Mode keys, and the Sparkle feed and public key.
 INFO_SRC := $(LAUNCHER)/app/Info.plist
 
-# The version stamped into the app and the plug-in (scripts/version.sh): the
-# workspace version in the root Cargo.toml unless given here. A release run
-# passes the tag's, X.Y.Z or X.Y.Z-rc.N. SHORT_VERSION replaces the
-# CFBundleShortVersionString only, for a test build (version.sh
-# --test-build), and leaves CFBundleVersion, which Sparkle compares, at
-# VERSION's.
+# The version stamped into the app and the plug-in (scripts/version.sh): a
+# local build's, from the newest release tag HEAD descends from, unless
+# given here. A release run passes the tag's, X.Y.Z or X.Y.Z-rc.N, any other
+# CI run the latest published release's. SHORT_VERSION, which needs
+# VERSION, replaces the CFBundleShortVersionString only, for a CI build that
+# is no release (version.sh --test-build), and leaves CFBundleVersion, which
+# Sparkle compares, at VERSION's.
 VERSION :=
 SHORT_VERSION :=
 SHORT_ARGS = $(if $(SHORT_VERSION),--short "$(SHORT_VERSION)")

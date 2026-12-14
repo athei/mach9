@@ -152,6 +152,10 @@ built before, which runs under Rosetta.
   from the branch [`wine-src.ref`](../pins/wine-src.ref) names, with
   `--strict-floor` and `--symbols`. The header and step comments of
   `release.yml` have the details.
+- A tag run stamps the tag's version into the app. Every other run stamps
+  the latest published release's, with its own commit in the
+  `CFBundleShortVersionString`, `X.Y.Z-<commit>`
+  ([`version.sh`](../launcher/scripts/version.sh) `--test-build`).
 - A run builds and bundles the commit each fork branch named at its step
   "Resolve the fork refs" ([pinned inputs](internals.md#pinned-inputs));
   a push to a fork after that step is built by the next run.
@@ -182,24 +186,35 @@ built before, which runs under Rosetta.
 
 ### Cutting a release
 
-1. Commit the version bump to `main`: the workspace `version` in
-   [`Cargo.toml`](../Cargo.toml) and `Cargo.lock` (any cargo command
-   updates it).
-2. Write the [release notes](#release-notes) to a file and tag the commit
-   with them: `git tag -a --cleanup=verbatim -F notes.md vX.Y.Z <commit>`.
+A release is a pushed annotated tag and nothing else: the tag is the
+version, its message the notes, and no file in the repository names
+either.
+
+1. Write the [release notes](#release-notes) to a file outside the
+   checkout.
+2. Tag the commit to release, usually the tip of `main`:
+   `git tag -a --cleanup=verbatim -F notes.md vX.Y.Z <commit>`.
    Optionally tag a [release candidate](#release-candidates) first.
-3. Push the tag: `git push origin vX.Y.Z`.
-4. Once the draft exists, tag the forks with `bin/tag-forks.sh vX.Y.Z`
+3. Check the notes the run will read:
+   `bin/ci/tag-notes.sh --local vX.Y.Z`.
+4. Push the tag: `git push origin vX.Y.Z`.
+5. Once the draft exists, tag the forks with `bin/tag-forks.sh vX.Y.Z`
    ([fork tags](#fork-tags)).
-5. Check the draft, add to its notes, and publish it with "Set as the
+6. Check the draft, add to its notes, and publish it with "Set as the
    latest release" checked. Publishing runs `pages.yml`, and only then
    do the copies in the field and the download link see it
    ([updates in the field](#updates-in-the-field)).
 
+A pushed tag with wrong notes, or one the run refuses for its notes, is
+tagged again and force-pushed, after deleting its draft
+([release notes](#release-notes)).
+
 Only a `v*` release that carries `appcast.xml` and `Mach9.dmg` may be
 marked Latest. With any other one, the download link gets a 404,
-`pages.yml` fails and leaves the previous site deployed, and the next tag
-run's preflight fails.
+`pages.yml` fails and leaves the previous site deployed, the next tag
+run's preflight fails, and every other run of `release.yml` (`main`, pull
+requests, the schedule and test builds) fails at
+`version.sh --test-build`, which takes its version.
 
 A tag run fails before the expensive build when:
 
@@ -207,10 +222,9 @@ A tag run fails before the expensive build when:
 - another `v*` draft exists;
 - the tag is lightweight or its message is empty
   ([`tag-notes.sh`](../bin/ci/tag-notes.sh));
-- `appcast.sh --preflight` refuses: the tag is not the workspace version,
-  the version is not above the latest appcast's,
-  `SPARKLE_ED_KEY` is not the key the app ships with, or the app's
-  `LSMinimumSystemVersion` is missing or not a dotted version.
+- `appcast.sh --preflight` refuses: the version is not above the latest
+  appcast's, `SPARKLE_ED_KEY` is not the key the app ships with, or the
+  app's `LSMinimumSystemVersion` is missing or not a dotted version.
 
 After the build, a tag run:
 
@@ -363,13 +377,12 @@ When it fails:
 
 ### Release candidates
 
-A tag `vX.Y.Z-rc.N` runs the same steps on the commit with the version
-bump to X.Y.Z, with its own message as its notes. Its draft is a
-prerelease, which is never Latest, so `pages.yml` never deploys its
-appcast and copies in the field never see it. Its `CFBundleVersion` sorts
-above every earlier release and below X.Y.Z (`bundle_version` in
-[`lib.sh`](../launcher/scripts/lib.sh)), so a copy updated to it is
-offered X.Y.Z later.
+A tag `vX.Y.Z-rc.N` runs the same steps on the commit it tags, with its
+own message as its notes. Its draft is a prerelease, which is never
+Latest, so `pages.yml` never deploys its appcast and copies in the field
+never see it. Its `CFBundleVersion` sorts above every earlier release and
+below X.Y.Z (`bundle_version` in [`lib.sh`](../launcher/scripts/lib.sh)),
+so a copy updated to it is offered X.Y.Z later.
 
 Its DMG and source notice are published like a release's, so tag its
 forks before publishing its draft too: `bin/tag-forks.sh vX.Y.Z-rc.N`
@@ -416,18 +429,14 @@ gh workflow run release.yml --repo athei/mach9 --ref main
   short time. Its job summary links the DMG and names the sources the
   bundle was built from (`package.sh`). It builds no appcast, deltas or
   release.
-- The app's `CFBundleShortVersionString` is the workspace version and the
-  commit of this repository, `X.Y.Z-<commit>`. Its `CFBundleVersion` is
+- The app's `CFBundleShortVersionString` is the version of the latest
+  published release, X.Y.Z, and the commit of this repository,
+  `X.Y.Z-<commit>` (`version.sh --test-build`). Its `CFBundleVersion` is
   X.Y.Z's, so Sparkle offers it no update until the next release, and
   then that release.
 - Its first update may try the delta from X.Y.Z, whose `CFBundleVersion`
   it shares, fail the delta's check of the installed app, and download
   the whole DMG instead.
-- The run refuses unless the workspace version is the latest published
-  release's (`version.sh --test-build`). Above it, as after a version bump
-  that is not released yet, the test build would carry that release's
-  `CFBundleVersion`, and Sparkle would never offer the release to it.
-  Below it, Sparkle would offer the latest release at once.
 - It is the same app as a release, with the same bundle id and settings:
   installing it replaces the installed Mach9.
 - It saves caches as a push to `main` does. It runs in a concurrency
@@ -553,11 +562,10 @@ branches read `main`'s caches and write none.
   `pins-key.sh` call for the downloads cache in `release.yml`. Sparkle is
   not in that cache; it has its own key.
 - A new commit on a branch a pin names, such as the Wine branch, starts no
-  run. The version bump's push to `main` builds the current tips and
-  saves the caches; a commit pushed to a fork after the bump is built by
-  the tag run, from `main`'s caches, or by the next scheduled run. A
-  manual run is a [test build](#test-builds) only, and is refused while
-  the workspace version differs from the latest release's.
+  run. The next push to `main` that starts a run, the next scheduled run
+  or a [test build](#test-builds) builds it and saves the caches;
+  otherwise the tag run builds it, from `main`'s caches. A test build
+  before the tag gives the tag run current caches.
 - GitHub evicts caches no run used for a week, which the scheduled runs
   prevent, and disables the scheduled workflows of a public repository
   after 60 days without activity. Re-enable `release.yml` and

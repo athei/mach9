@@ -7,7 +7,8 @@ name: Build
 # full Wine bundle, staples the runtime-only one with the app's ticket,
 # builds the app's DMG, appcast and deltas, and attaches them, both Wine
 # bundles, their symbols and the list of their sources to a draft release
-# of that tag (docs/maintenance.md, releases).
+# of that tag (docs/maintenance.md, releases). The tag is the version, and
+# its message the release notes.
 # A push to main that changes a file the build reads, the schedule and a
 # pull request to main build, bundle, assemble and sign the same, pack the
 # app's DMG, check what notarization and packaging need without submitting
@@ -16,11 +17,12 @@ name: Build
 # A manual run is a test build, on main only: it builds as a push to main
 # does and also notarizes the app and the full Wine bundle, staples the
 # runtime-only one, as a release does, uploads the app's DMG as an artifact
-# of the run and names the sources in the job summary. Its app's
-# CFBundleShortVersionString is the workspace version with the commit; its
-# CFBundleVersion, which Sparkle compares, is the workspace version's,
-# which has to be the latest published release's, so the next release is
-# offered to it as an update (version.sh --test-build).
+# of the run and names the sources in the job summary.
+#
+# The app of every run but a release has the CFBundleShortVersionString of
+# the latest published release with the commit, and that release's
+# CFBundleVersion, which Sparkle compares, so the next release is offered
+# to it as an update (version.sh --test-build).
 #
 # The logic lives in bin/, bin/ci/ and launcher/scripts/, which also run on
 # a Mac. Only a run on main saves caches: every later run can read those, so
@@ -210,8 +212,7 @@ jobs:
       # with clippy for the lints and the target compatdb.so and the
       # launcher build for. RUSTUP_TOOLCHAIN makes every later cargo and
       # rustc use it, those of the scripts included. Right after the
-      # checkout, since the release checks below already run cargo
-      # metadata and host.sh reports rustc.
+      # checkout, since host.sh reports rustc.
       - name: Install the Rust toolchain
         run: |
           . scripts/pins/rust.env
@@ -232,10 +233,10 @@ jobs:
           cat "$RUNNER_TEMP/release-notes.md"
 
       # The checks of a release that need nothing built (appcast.sh, header):
-      # the version against the workspace version and the appcast of the
-      # latest release, the release notes, and SPARKLE_ED_KEY against the key
-      # the app ships with. The notarization secrets are only used after the
-      # build, so their presence is checked here, without their values.
+      # the version against the appcast of the latest release, the release
+      # notes, and SPARKLE_ED_KEY against the key the app ships with. The
+      # notarization secrets are only used after the build, so their
+      # presence is checked here, without their values.
       - name: Check the release
         if: startsWith(github.ref, 'refs/tags/')
         env:
@@ -249,25 +250,35 @@ jobs:
           fi
           scripts/launcher/scripts/appcast.sh --preflight --notes "$RUNNER_TEMP/release-notes.md" "$VERSION"
 
-      # Before the build, a test build's workspace version has to be the
-      # latest published release's (version.sh --test-build), and the
-      # notarization secrets are checked for presence, without their values.
+      # Before the build, a test build checks the notarization secrets for
+      # presence, without their values.
       - name: Check the test build
-        id: test
         if: env.MACH9_TEST_BUILD == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
           HAVE_NOTARY: ${{ secrets.NOTARY_API_KEY != '' && secrets.NOTARY_KEY_ID != '' && secrets.NOTARY_ISSUER != '' }}
         run: |
           if [ "$HAVE_NOTARY" != true ]; then
             echo "NOTARY_API_KEY, NOTARY_KEY_ID and NOTARY_ISSUER must all be set in the environment release."
             exit 1
           fi
+
+      # No file in the checkout names a version. Every run but a release
+      # builds the app as the latest published release with this commit
+      # (version.sh --test-build), so Sparkle offers it the next release.
+      - name: Read the latest release
+        id: latest
+        if: "!startsWith(github.ref, 'refs/tags/')"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
           latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
           echo "The latest release is $latest."
-          version=$(scripts/launcher/scripts/version.sh --test-build "$GITHUB_SHA" "${latest#v}")
-          echo "The test build is $version."
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          short=$(scripts/launcher/scripts/version.sh --test-build "$GITHUB_SHA" "${latest#v}")
+          echo "This build is $short."
+          {
+            echo "version=${latest#v}"
+            echo "short=$short"
+          } >> "$GITHUB_OUTPUT"
 
       # An empty ref would make the checkout below take the default branch.
       - name: Read the Wine source ref
@@ -670,24 +681,21 @@ jobs:
 
       # Mach9.app around the runtime-only bundle, in target/launcher/stage of
       # the checkout, unsigned (launcher/Makefile). A run on a tag stamps the
-      # tag's version into it, any other run the workspace version. A test
-      # build replaces the CFBundleShortVersionString with its own version,
-      # which the outputs carry.
+      # tag's version into it. Any other run stamps the latest release's,
+      # with its own CFBundleShortVersionString, which the outputs carry.
       - name: Assemble Mach9.app
         id: app
         env:
           TAG_VERSION: ${{ steps.tag.outputs.version }}
-          TEST_VERSION: ${{ steps.test.outputs.version }}
+          LATEST_VERSION: ${{ steps.latest.outputs.version }}
+          BUILD_SHORT: ${{ steps.latest.outputs.short }}
         run: |
           if [ -n "$TAG_VERSION" ]; then
             version=$TAG_VERSION
             make -C scripts/launcher app WINE_RUNTIME="$RUNNER_TEMP/runtime/wine" VERSION="$version"
-          elif [ -n "$TEST_VERSION" ]; then
-            version=$TEST_VERSION
-            make -C scripts/launcher app WINE_RUNTIME="$RUNNER_TEMP/runtime/wine" SHORT_VERSION="$version"
           else
-            version=$(scripts/launcher/scripts/version.sh)
-            make -C scripts/launcher app WINE_RUNTIME="$RUNNER_TEMP/runtime/wine"
+            version=$BUILD_SHORT
+            make -C scripts/launcher app WINE_RUNTIME="$RUNNER_TEMP/runtime/wine" VERSION="$LATEST_VERSION" SHORT_VERSION="$version"
           fi
           name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' scripts/launcher/app/Info.plist)
           app="$GITHUB_WORKSPACE/scripts/target/launcher/stage/$name.app"

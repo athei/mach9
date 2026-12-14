@@ -57,23 +57,26 @@ require_macos() {
 # --- versions -------------------------------------------------------------------
 #
 # A release version is X.Y.Z, or X.Y.Z-rc.N for a release candidate of X.Y.Z,
-# and is the tag vX.Y.Z or vX.Y.Z-rc.N without the v. Its one source is the
-# workspace version in the root Cargo.toml, which the release commit sets to
-# X.Y.Z; a release candidate of X.Y.Z is cut while it says X.Y.Z.
+# and is the tag vX.Y.Z or vX.Y.Z-rc.N without the v. The tag is its one
+# source; no file in the repository names it. A release run takes it from
+# its tag. Every other build carries the version of a release that exists
+# already, so Sparkle offers it each later one: a CI build the latest
+# published release's, a local build the newest tag its commit descends
+# from (described_version).
 #
 # The bundle carries the release version as CFBundleShortVersionString and
 # bundle_version's form of it as CFBundleVersion, which is what Sparkle
-# compares.
+# compares. A build other than a release adds a dash and its commit to the
+# CFBundleShortVersionString only.
+
+# Whether $1 is a release version.
+is_version() {
+  [[ "$1" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]
+}
 
 # Exit unless $1 is a release version.
 check_version() {
-  [[ "$1" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]] \
-    || die "'$1' is not a release version (X.Y.Z or X.Y.Z-rc.N)"
-}
-
-# The X.Y.Z a release version is, or is a release candidate of.
-base_version() {
-  printf '%s' "${1%-rc.*}"
+  is_version "$1" || die "'$1' is not a release version (X.Y.Z or X.Y.Z-rc.N)"
 }
 
 # The CFBundleVersion of a release version: X.Y.Z as it is, X.Y.Z-rc.N as
@@ -120,13 +123,40 @@ compare_bundle_versions() {
   fi
 }
 
-# The workspace version in the root Cargo.toml, which every crate inherits,
-# read through cargo so that whatever cargo accepts is read correctly.
-workspace_version() {
-  local json version
-  json="$(cargo metadata --no-deps --format-version 1 --manifest-path "$REPO_ROOT/Cargo.toml")" \
-    || die "cargo metadata failed in $REPO_ROOT"
-  version="$(jq -r '.packages[] | select(.name == "gamelauncher") | .version' <<<"$json")"
-  [[ -n "$version" ]] || die "cargo metadata names no gamelauncher package"
-  printf '%s' "$version"
+# The newest tag vX.Y.Z or vX.Y.Z-rc.N that HEAD descends from, as git
+# describe finds it: "<release version> <commits since the tag> <HEAD>".
+# Only first parents are followed, so a tag on a side branch merged later
+# is never taken for a release of this line.
+describe_head() {
+  local described rest tag
+  described="$(git -C "$REPO_ROOT" describe --tags --long --abbrev=40 --first-parent --match 'v[0-9]*' 2>/dev/null)" \
+    || die "no tag vX.Y.Z is reachable from HEAD in $REPO_ROOT; fetch the tags: git -C $REPO_ROOT fetch --tags origin"
+  # <tag>-<count>-g<commit>, and a release candidate's tag has dashes too.
+  rest="${described%-g*}"
+  tag="${rest%-*}"
+  is_version "${tag#v}" \
+    || die "$tag, the newest tag HEAD descends from, is neither vX.Y.Z nor vX.Y.Z-rc.N"
+  printf '%s %s %s' "${tag#v}" "${rest##*-}" "${described##*-g}"
+}
+
+# The release version of a local build: that of the newest release tag its
+# commit descends from (describe_head).
+described_version() {
+  local head
+  head="$(describe_head)" || exit 1
+  printf '%s' "${head%% *}"
+}
+
+# The CFBundleShortVersionString of a local build: described_version on the
+# tagged commit, otherwise with a dash and the commit abbreviated to 11
+# digits, as a CI build has it (version.sh --test-build).
+described_short_version() {
+  local head version count commit
+  head="$(describe_head)" || exit 1
+  read -r version count commit <<<"$head"
+  if [[ "$count" == 0 ]]; then
+    printf '%s' "$version"
+  else
+    printf '%s-%s' "$version" "${commit:0:11}"
+  fi
 }

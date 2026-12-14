@@ -136,8 +136,11 @@ make -C launcher install                       # the launcher's parts into an in
 - `install` is for development. It replaces the launcher's parts in an
   existing bundle (`APP=` names another than the one in `/Applications`)
   and signs it with the Developer ID identity in the keychain.
-- Both stamp the workspace version of [`Cargo.toml`](../Cargo.toml) into
-  the bundle; `VERSION=` overrides it
+- Both stamp a version into the bundle: that of the newest release tag,
+  `vX.Y.Z` or a release candidate's `vX.Y.Z-rc.N`, that HEAD descends
+  from on its first-parent line (`git describe`), with the commit unless
+  HEAD is the tagged one. A clone without its tags fails here;
+  `git fetch --tags origin` fetches them. `VERSION=` overrides it
   ([`version.sh`](../launcher/scripts/version.sh)).
 - Both link the launcher against the pinned Sparkle release that
   [`fetch-sparkle.sh`](../launcher/scripts/fetch-sparkle.sh) downloads. A

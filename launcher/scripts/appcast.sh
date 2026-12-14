@@ -16,7 +16,6 @@
 #
 # --preflight is the quick check before anything is built. It refuses when
 #   - the version is not a release version;
-#   - the workspace version in Cargo.toml is not X.Y.Z;
 #   - <notes> is missing or empty;
 #   - the public half of SPARKLE_ED_KEY is not SUPublicEDKey in
 #     launcher/app/Info.plist, which every copy in the field checks updates
@@ -143,7 +142,6 @@ OUT="${2:-}"
 
 require_macos
 check_version "$VERSION"
-BASE="$(base_version "$VERSION")"
 BUILD="$(bundle_version "$VERSION")"
 [[ -f "$APPCAST_INFO_PLIST" ]] || die "no Info.plist at $APPCAST_INFO_PLIST"
 APP_NAME="$($PLIST -c 'Print :CFBundleName' "$INFO_SRC")"
@@ -169,9 +167,6 @@ trap cleanup EXIT
 
 # --- checks that need nothing built --------------------------------------------
 
-workspace="$(workspace_version)"
-[[ "$workspace" == "$BASE" ]] \
-  || die "Cargo.toml has the workspace version $workspace, this release is $VERSION; commit the version bump to $BASE first"
 [[ -f "$NOTES" ]] || die "no release notes at $NOTES"
 [[ -n "$(tr -d '[:space:]' < "$NOTES")" ]] || die "the release notes at $NOTES are empty"
 [[ -n "${SPARKLE_ED_KEY:-}" ]] || die "SPARKLE_ED_KEY is not set"

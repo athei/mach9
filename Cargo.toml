@@ -14,8 +14,9 @@ members = [
     "launcher/docktile",
 ]
 
+# No version: the crates are not published, and the app's version comes
+# from the release tag (launcher/scripts/version.sh).
 [workspace.package]
-version = "0.7.0"
 edition = "2024"
 publish = false
 license = "Zlib"

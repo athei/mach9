@@ -17,8 +17,10 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<!-- No CFBundleShortVersionString or CFBundleVersion: the Makefile
-	     stamps both into the bundle from the workspace version in the root
-	     Cargo.toml (launcher/scripts/version.sh). -->
+	     stamps both into the bundle, from the release tag in a release
+	     run, the latest published release in any other CI run, and the
+	     newest release tag HEAD descends from in a local build
+	     (launcher/scripts/version.sh). -->
 	<key>CFBundleSupportedPlatforms</key>
 	<array>
 		<string>MacOSX</string>

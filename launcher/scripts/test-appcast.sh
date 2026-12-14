@@ -9,7 +9,7 @@
 #
 # It packs apps named after launcher/app/Info.plist into DMGs: 0.0.1 to
 # 0.0.7 for macOS 26.4, more earlier releases than appcast.sh's cap on the
-# delta sources, and the workspace version for 27.0, 26.4 and 26.0. The
+# delta sources, and the new release 0.1.0 for 27.0, 26.4 and 26.0. The
 # appcast of the latest release lists 0.0.1 to 0.0.7, with the deltas from
 # the others into 0.0.7; the test makes it with generate_appcast and
 # appcast-tool the way appcast.sh does. Then it runs appcast.sh through
@@ -51,9 +51,8 @@
 # appcast.sh run and the lists of what generate_appcast read and made into
 # <dir>.
 #
-# Needs the Xcode command line tools (swiftc, codesign), hdiutil, cargo and
-# jq (the workspace version, lib.sh), and the Sparkle tools from
-# fetch-sparkle.sh.
+# Needs the Xcode command line tools (swiftc, codesign), hdiutil and the
+# Sparkle tools from fetch-sparkle.sh.
 
 set -euo pipefail
 
@@ -83,9 +82,8 @@ VERSIONS=(0.0.1 0.0.2 0.0.3 0.0.4 0.0.5 0.0.6 0.0.7)
 LATEST=0.0.7
 # The releases appcast.sh makes deltas from by default: the newest five.
 SOURCES="0.0.3 0.0.4 0.0.5 0.0.6 0.0.7"
-VERSION="$(workspace_version)"
-[[ "$(compare_bundle_versions "$(bundle_version "$VERSION")" "$LATEST")" == 1 ]] \
-  || die "the workspace version $VERSION is not above $LATEST, the newest release of the test appcast"
+# The release appcast.sh makes, above LATEST.
+VERSION=0.1.0
 
 TMP_DIR="$(mktemp -d -t test-appcast)"
 # generate_appcast's cache and whether this test created it, set once
@@ -300,9 +298,9 @@ expect_preflight 27.x refuse
 
 # --- the release --------------------------------------------------------------------
 
-# Run appcast.sh, named $1 in the logs, on a release of the workspace
-# version whose DMG has the minimum macOS version $2 and whose Info.plist
-# has $3. Sets OUT to its release directory.
+# Run appcast.sh, named $1 in the logs, on a release of $VERSION whose DMG
+# has the minimum macOS version $2 and whose Info.plist has $3. Sets OUT to
+# its release directory.
 run_release() {
   local name="$1"
   OUT="$TMP_DIR/release-$name"

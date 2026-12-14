@@ -24,8 +24,8 @@
 #   - the minimum macOS version (minos) the launcher or the Dock tile plug-in
 #     was built for differs from LSMinimumSystemVersion in its Info.plist,
 #     which means it was built without .cargo/config.toml;
-#   - `appcast.sh --preflight` refuses: the version, the workspace version,
-#     the release notes, SPARKLE_ED_KEY and the current appcast.
+#   - `appcast.sh --preflight` refuses: the version, the release notes,
+#     SPARKLE_ED_KEY and the current appcast.
 #
 # Then it signs the bundle (codesign-bundle.sh sign), notarizes and staples
 # it (codesign-bundle.sh notarize), packs <out>/Mach9.dmg around the stapled
@@ -41,8 +41,8 @@
 #   --check               Run the checks above and stop, before anything is
 #                         signed, so a bundle the workflow signs and
 #                         notarizes itself is checked first.
-#   --version <version>   The release version, X.Y.Z or X.Y.Z-rc.N.
-#                         Default: the workspace version.
+#   --version <version>   The release version, X.Y.Z or X.Y.Z-rc.N, the
+#                         tag without its v. Required.
 #   --notes <file>        The release notes, the message of the release's
 #                         tag (bin/ci/tag-notes.sh), for appcast.sh.
 #                         Required.
@@ -107,7 +107,7 @@ APP="${APP%/}"
 [[ -f "$APP/Contents/Info.plist" ]] || die "missing Contents/Info.plist in: $APP"
 command -v otool >/dev/null && command -v vtool >/dev/null \
   || die "otool and vtool are missing; install the Xcode command line tools"
-VERSION="${VERSION:-$(workspace_version)}"
+[[ -n "$VERSION" ]] || die "--version is required: the release version, the tag without its v"
 check_version "$VERSION"
 [[ -n "$NOTES" ]] || die "--notes is required: the release notes, the message of the release's tag (bin/ci/tag-notes.sh)"
 

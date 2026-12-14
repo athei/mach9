@@ -165,8 +165,12 @@ jobs:
           echo "RUSTUP_TOOLCHAIN=$RUST_STABLE" >> "$GITHUB_ENV"
 
       # compatdb.yml checks the rustdoc with warnings as errors, so a
-      # warning does not keep a new appcast from being deployed here.
+      # warning does not keep a new appcast from being deployed here. The
+      # crates have no version of their own (Cargo.toml), so the docs name
+      # the branch they are built from instead of 0.0.0.
       - name: Build the docs
+        env:
+          RUSTDOCFLAGS: --crate-version main
         run: cargo doc --locked -p compatdb-core --no-deps
 
       - name: Assemble the site
