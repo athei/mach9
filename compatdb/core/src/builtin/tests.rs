@@ -459,7 +459,7 @@ fn the_builtin_table_pins_the_cef_helpers_to_dxmt() -> TestResult {
     for exe in ["steamwebhelper.exe", "SocialClubHelper.exe"] {
         let helper = rule(&table, exe)?;
         assert_eq!(helper.dxgi, Setting::Set(Dxgi::Dxmt), "{exe}");
-        assert_eq!(helper.arguments, ["--in-process-gpu"]);
+        assert_eq!(helper.arguments, [] as [&str; 0], "{exe}");
     }
     Ok(())
 }
@@ -1434,37 +1434,37 @@ fn a_later_rule_changes_the_order_of_one_d3dx_or_d3dcompiler_dll() {
 }
 
 #[test]
-fn an_arguments_override_drops_a_builtin_helpers_switch() -> TestResult {
+fn an_arguments_override_drops_a_builtin_programs_switch() -> TestResult {
     let table = Table::builtin();
-    let steam = rule(&table, "steamwebhelper.exe")?;
-    let version = version_of(steam);
-    let from = Origin::BuiltInFor(steam.matchers());
-    // A rule from WINE_COMPATDB for the helper folds after the helper's,
-    // with or without a fingerprint, and replaces its switch.
+    let bitwarden = rule(&table, "Bitwarden.exe")?;
+    let version = version_of(bitwarden);
+    let from = Origin::BuiltInFor(bitwarden.matchers());
+    // A rule from WINE_COMPATDB for the program folds after the built-in
+    // one, with or without a fingerprint, and replaces its switch.
     for (text, want) in [
         (
-            "exe=steamwebhelper.exe;company=Valve;arguments_override=",
+            "exe=Bitwarden.exe;company=Bitwarden;arguments_override=",
             vec![],
         ),
-        ("exe=steamwebhelper.exe;arguments_override=-x", vec!["-x"]),
+        ("exe=Bitwarden.exe;arguments_override=-x", vec!["-x"]),
     ] {
         let table = with_lines(text);
-        let helper = table.resolve("steamwebhelper.exe", &version, None);
-        assert_eq!(helper.arguments, want, "{text}");
+        let program = table.resolve("Bitwarden.exe", &version, None);
+        assert_eq!(program.arguments, want, "{text}");
         assert_eq!(
-            helper.arguments_dropped,
+            program.arguments_dropped,
             [ArgumentsDropped {
                 by: Origin::Line(1),
-                entries: vec![(Argument::new("--in-process-gpu")?, from.clone())],
+                entries: vec![(Argument::new("--no-sandbox")?, from.clone())],
             }],
             "{text}"
         );
     }
     // A `*` override folds before it: the switch is appended after it.
     let table = with_lines("exe=*;arguments_override=-x");
-    let helper = table.resolve("steamwebhelper.exe", &version, None);
-    assert_eq!(helper.arguments, ["-x", "--in-process-gpu"]);
-    assert_eq!(helper.arguments_dropped, []);
+    let program = table.resolve("Bitwarden.exe", &version, None);
+    assert_eq!(program.arguments, ["-x", "--no-sandbox"]);
+    assert_eq!(program.arguments_dropped, []);
     Ok(())
 }
 
@@ -1472,7 +1472,7 @@ fn an_arguments_override_drops_a_builtin_helpers_switch() -> TestResult {
 fn a_steam_rule_keeps_the_switches_of_the_builtin_rules_for_a_program() -> TestResult {
     for (exe, switch) in [
         ("GTAIV.exe", "-availablevidmem 2048.0"),
-        ("SocialClubHelper.exe", "--in-process-gpu"),
+        ("Bitwarden.exe", "--no-sandbox"),
     ] {
         // The field stays in the rule and its text, and the fold ignores it,
         // with or without entries. The rule's own `arguments` still append.
@@ -1586,14 +1586,13 @@ fn the_rules_for_one_program_match_the_real_binaries_resources() {
     let builtin = |m: &str| Origin::BuiltInFor(m.into());
     let r = table.resolve("steamwebhelper.exe", &steam, None);
     assert_eq!(
-        r.arguments_from,
-        [builtin(
+        r.scalar(Scalar::Dxgi).set_by,
+        Some(builtin(
             "steamwebhelper.exe (Valve Corporation, Steam Client WebHelper)"
-        )]
+        ))
     );
     let r = table.resolve("SocialClubHelper.exe", &social, None);
     let social_rule = "SocialClubHelper.exe (Take-Two Interactive Software, Social Club UI)";
-    assert_eq!(r.arguments_from, [builtin(social_rule)]);
     assert_eq!(r.scalar(Scalar::Dxgi).set_by, Some(builtin(social_rule)));
     let r = table.resolve("GTAIV.exe", &gta, None);
     assert_eq!(
@@ -1678,11 +1677,8 @@ fn only_the_arm64_build_of_bitwarden_runs_without_the_sandbox() {
     let table = Table::builtin();
     let from = Origin::BuiltInFor("Bitwarden.exe [aarch64] (Bitwarden Inc., Bitwarden)".into());
     let mut expected = plain();
-    expected.arguments = vec![
-        Argument::literal("--no-sandbox"),
-        Argument::literal("--in-process-gpu"),
-    ];
-    expected.arguments_from = vec![from.clone(), from];
+    expected.arguments = vec![Argument::literal("--no-sandbox")];
+    expected.arguments_from = vec![from];
     assert_eq!(
         table.resolve("Bitwarden.exe", &bitwarden_version(Arch::Aarch64), None),
         expected
@@ -1716,16 +1712,16 @@ fn the_arguments_of_the_arm64_bitwarden_rule_reach_the_command_line_once() {
     let exe = "\"C:\\Program Files\\Bitwarden\\Bitwarden.exe\"";
     let (cmdline, appended) =
         crate::runtime::append_cmdline_each(&utf16(exe), &resolution.arguments);
-    assert_eq!(appended, [true, true]);
+    assert_eq!(appended, [true]);
     assert_eq!(
         cmdline.map(|c| String::from_utf16_lossy(&c)),
-        Some(format!("{exe} --no-sandbox --in-process-gpu"))
+        Some(format!("{exe} --no-sandbox"))
     );
-    // A Chromium child inherits both switches and gets neither again.
-    let child = "Bitwarden.exe --type=renderer --no-sandbox --in-process-gpu";
+    // A Chromium child inherits the switch and does not get it again.
+    let child = "Bitwarden.exe --type=renderer --no-sandbox";
     let (cmdline, appended) =
         crate::runtime::append_cmdline_each(&utf16(child), &resolution.arguments);
-    assert_eq!(appended, [false, false]);
+    assert_eq!(appended, [false]);
     assert_eq!(cmdline, None);
 }
 

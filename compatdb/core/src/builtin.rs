@@ -365,16 +365,12 @@ fn d3dx_and_d3dcompiler_modules() -> impl Iterator<Item = String> {
     d3dx9.chain(d3dx10).chain(d3dx11).chain(d3dcompiler)
 }
 
-/// An in-process GPU, DXMT and no Metal HUD for the Rockstar Games
-/// Launcher's Social Club helper.
+/// DXMT and no Metal HUD for the Rockstar Games Launcher's Social Club
+/// helper.
 ///
-/// The launcher's embedded browser (CEF): its GPU process could not paint
-/// into a window owned by another process, so the sign-in page stayed blank.
-/// Keeping the drawing in-process fixes it; the child --type= processes
-/// inherit the switches. winemac and DXMT now draw into windows of other
-/// processes; the switch stays until the helper is checked on a build with
-/// that change ([mach9#334]). It is pinned to DXMT to match Steam's CEF
-/// helper ([`steam_web_helper`]), which embeds the browser the same way.
+/// The helper is the launcher's embedded browser (CEF). It is pinned to DXMT
+/// to match Steam's CEF helper ([`steam_web_helper`]), which embeds the
+/// browser the same way.
 ///
 /// The Metal HUD is for games and is noise on the launcher UI. It is turned
 /// off here and not on Launcher.exe because games started from the launcher
@@ -383,8 +379,6 @@ fn d3dx_and_d3dcompiler_modules() -> impl Iterator<Item = String> {
 /// resolution reports the HUD off; the `env` entry `MTL_HUD_ENABLED=0` after
 /// it then turns the HUD off explicitly rather than leaving the variable
 /// unset.
-///
-/// [mach9#334]: https://github.com/athei/mach9/issues/334
 #[must_use]
 pub fn social_club_helper() -> Rule {
     Rule {
@@ -393,29 +387,22 @@ pub fn social_club_helper() -> Rule {
         product: Some(Fingerprint::literal("Social Club UI")),
         dxgi: Setting::Set(Dxgi::Dxmt),
         metal_hud: Setting::Set(false),
-        arguments: vec![Argument::literal("--in-process-gpu")],
         env: vec![EnvEntry::literal("MTL_HUD_ENABLED", "0")],
         ..Rule::default()
     }
 }
 
-/// An in-process GPU, DXMT and no Metal HUD for Steam's web helper.
+/// DXMT and no Metal HUD for Steam's web helper.
 ///
-/// Steam's embedded browser (CEF): its GPU process could not paint into the
-/// browser's window (blank UI), so keep the GPU in-process. The switch stays
-/// until the helper is checked on a build in which winemac and DXMT draw into
-/// windows of other processes ([mach9#334]). GPU rendering
-/// stays on and goes through DXMT, which the Steam client runs well on; the
-/// dxgi pin keeps it there over the `*` rules, built-in or from
-/// `WINE_COMPATDB`, while a `WINE_COMPATDB` rule for the helper that
-/// selects another tree moves it.
+/// The helper is Steam's embedded browser (CEF). Its GPU rendering goes
+/// through DXMT, which the Steam client runs well on; the dxgi pin keeps it
+/// there over the `*` rules, built-in or from `WINE_COMPATDB`, while a
+/// `WINE_COMPATDB` rule for the helper that selects another tree moves it.
 ///
 /// The Metal HUD is off, through `metal_hud=false` and the `env` entry
 /// `MTL_HUD_ENABLED=0`, for the same reason and in the same way as on the
 /// Social Club helper ([`social_club_helper`]); steam.exe, which starts the
 /// games, has no rule.
-///
-/// [mach9#334]: https://github.com/athei/mach9/issues/334
 #[must_use]
 pub fn steam_web_helper() -> Rule {
     Rule {
@@ -424,14 +411,12 @@ pub fn steam_web_helper() -> Rule {
         product: Some(Fingerprint::literal("Steam Client WebHelper")),
         dxgi: Setting::Set(Dxgi::Dxmt),
         metal_hud: Setting::Set(false),
-        arguments: vec![Argument::literal("--in-process-gpu")],
         env: vec![EnvEntry::literal("MTL_HUD_ENABLED", "0")],
         ..Rule::default()
     }
 }
 
-/// No sandbox and an in-process GPU for the ARM64 build of the Bitwarden
-/// desktop app.
+/// No sandbox for the ARM64 build of the Bitwarden desktop app.
 ///
 /// Chromium's sandbox, which Bitwarden has through Electron, patches on ARM64
 /// the ntdll `Nt*` exports it intercepts only when each is a Windows syscall
@@ -441,17 +426,11 @@ pub fn steam_web_helper() -> Rule {
 /// where `svc` is a host syscall. Every sandboxed GPU process then
 /// fails to start with `SBOX_ERROR_CANNOT_SETUP_INTERCEPTION_THUNK`, and the
 /// browser process stops at a fatal-log breakpoint ("GPU process isn't
-/// usable"). `--no-sandbox` turns the sandbox off. A separate GPU process
-/// could not create the swap chain for the window, as with Steam's web
-/// helper ([`steam_web_helper`]), so the GPU stays in-process until the app
-/// is checked on a build in which winemac and DXMT draw into windows of other
-/// processes ([mach9#334]).
+/// usable"). `--no-sandbox` turns the sandbox off.
 ///
 /// The x64 build has the same name and version strings, and its sandbox
 /// works: its ntdll exports have the Windows x64 stub layout. So the rule
 /// pins `arch`, and the x64 build keeps its sandbox.
-///
-/// [mach9#334]: https://github.com/athei/mach9/issues/334
 #[must_use]
 pub fn bitwarden_arm64() -> Rule {
     Rule {
@@ -459,10 +438,7 @@ pub fn bitwarden_arm64() -> Rule {
         company: Some(Fingerprint::literal("Bitwarden Inc.")),
         product: Some(Fingerprint::literal("Bitwarden")),
         arch: Some(Arch::Aarch64),
-        arguments: vec![
-            Argument::literal("--no-sandbox"),
-            Argument::literal("--in-process-gpu"),
-        ],
+        arguments: vec![Argument::literal("--no-sandbox")],
         ..Rule::default()
     }
 }
