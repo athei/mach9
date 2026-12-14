@@ -50,7 +50,6 @@ on:
     # v[0-9]* tag still runs.
     paths:
       - 'launcher/**'
-      - 'release-notes/**'
       - 'bin/**'
       - 'compatdb/**'
       - 'conformance/**'
@@ -164,7 +163,6 @@ jobs:
           version=${GITHUB_REF_NAME#v}
           {
             echo "version=$version"
-            echo "base=${version%-rc.*}"
             if [[ "$version" == *-rc.* ]]; then
               echo "prerelease=true"
             else
@@ -220,6 +218,19 @@ jobs:
           rustup toolchain install "$RUST_STABLE" --profile minimal --component clippy --target aarch64-apple-darwin
           echo "RUSTUP_TOOLCHAIN=$RUST_STABLE" >> "$GITHUB_ENV"
 
+      # A release's notes are the message of its annotated tag, read from
+      # GitHub (bin/ci/tag-notes.sh), since the checkout holds the tagged
+      # commit and not the tag object. A lightweight tag or an empty message
+      # stops the run here, before the build. The appcast and the draft's
+      # body take the notes from this file.
+      - name: Read the release notes
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/bin/ci/tag-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
+          cat "$RUNNER_TEMP/release-notes.md"
+
       # The checks of a release that need nothing built (appcast.sh, header):
       # the version against the workspace version and the appcast of the
       # latest release, the release notes, and SPARKLE_ED_KEY against the key
@@ -236,7 +247,7 @@ jobs:
             echo "NOTARY_API_KEY, NOTARY_KEY_ID and NOTARY_ISSUER must all be set in the environment release."
             exit 1
           fi
-          scripts/launcher/scripts/appcast.sh --preflight "$VERSION"
+          scripts/launcher/scripts/appcast.sh --preflight --notes "$RUNNER_TEMP/release-notes.md" "$VERSION"
 
       # Before the build, a test build's workspace version has to be the
       # latest published release's (version.sh --test-build), and the
@@ -740,7 +751,7 @@ jobs:
           VERSION: ${{ steps.app.outputs.version }}
           SPARKLE_ED_KEY: ${{ secrets.SPARKLE_ED_KEY }}
         run: |
-          scripts/launcher/scripts/make-release.sh --check --version "$VERSION" --out "$RUNNER_TEMP/app-release" "$APP"
+          scripts/launcher/scripts/make-release.sh --check --version "$VERSION" --notes "$RUNNER_TEMP/release-notes.md" --out "$RUNNER_TEMP/app-release" "$APP"
 
       # Sign the app with the Developer ID identity of the keychain above. It
       # leaves the wine.app inside alone, which bundle-wine.sh signed. Any run
@@ -944,26 +955,24 @@ jobs:
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          scripts/launcher/scripts/make-release.sh --version "$VERSION" --out "$RUNNER_TEMP/app-release" "$APP"
+          scripts/launcher/scripts/make-release.sh --version "$VERSION" --notes "$RUNNER_TEMP/release-notes.md" --out "$RUNNER_TEMP/app-release" "$APP"
 
-      # The body is the release notes the app shows, the file of X.Y.Z for a
-      # release candidate of it too, then the sources the bundle was built
-      # from (package.sh). Both are one paragraph per line, which GitHub
-      # renders as they are. sources.txt names the same sources with full
-      # commits, which bin/tag-forks.sh tags the forks at
-      # (docs/maintenance.md, cutting a release).
+      # The body is the release notes the app shows, the tag's message, then
+      # the sources the bundle was built from (package.sh). Both are one
+      # paragraph per line, which GitHub renders as they are. sources.txt
+      # names the same sources with full commits, which bin/tag-forks.sh tags
+      # the forks at (docs/maintenance.md, cutting a release).
       - name: Create draft release
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
           NAME: ${{ steps.app.outputs.name }}
-          BASE: ${{ steps.tag.outputs.base }}
           PRERELEASE: ${{ steps.tag.outputs.prerelease }}
         run: |
           app=$RUNNER_TEMP/app-release
           body=$RUNNER_TEMP/release-body.md
           {
-            cat "scripts/release-notes/$BASE.md"
+            cat "$RUNNER_TEMP/release-notes.md"
             printf '\n\n## Components\n\n'
             cat "$RUNNER_TEMP/release/notes.md"
           } > "$body"

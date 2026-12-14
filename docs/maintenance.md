@@ -157,9 +157,10 @@ built before, which runs under Rosetta.
   a push to a fork after that step is built by the next run.
 - A pull request from a fork gets no secrets and fails at its first step;
   push the branch to this repository instead.
-- A release's notes are its `release-notes/X.Y.Z.md`, then one bullet per
-  source it was built from (`package.sh`). Add what else the release page
-  should say by hand, as short bullets, before publishing the draft.
+- A release's notes on GitHub are its [release notes](#release-notes),
+  then one bullet per source it was built from (`package.sh`). Add what
+  else the release page should say by hand, as short bullets, before
+  publishing the draft.
 - [`pages.yml`](../.github/workflows/pages.yml) deploys the GitHub Pages
   site at `mach9.app` ([updates in the field](#updates-in-the-field)),
   which also serves the [spec](https://mach9.app/compatdb_core/) and the
@@ -182,11 +183,12 @@ built before, which runs under Rosetta.
 ### Cutting a release
 
 1. Commit the version bump to `main`: the workspace `version` in
-   [`Cargo.toml`](../Cargo.toml), `Cargo.lock` (any cargo command updates
-   it), and the notes `release-notes/X.Y.Z.md`
-   ([README](../release-notes/README.md)).
-2. Optionally tag a [release candidate](#release-candidates) first.
-3. Push the tag `vX.Y.Z`.
+   [`Cargo.toml`](../Cargo.toml) and `Cargo.lock` (any cargo command
+   updates it).
+2. Write the [release notes](#release-notes) to a file and tag the commit
+   with them: `git tag -a --cleanup=verbatim -F notes.md vX.Y.Z <commit>`.
+   Optionally tag a [release candidate](#release-candidates) first.
+3. Push the tag: `git push origin vX.Y.Z`.
 4. Once the draft exists, tag the forks with `bin/tag-forks.sh vX.Y.Z`
    ([fork tags](#fork-tags)).
 5. Check the draft, add to its notes, and publish it with "Set as the
@@ -203,8 +205,10 @@ A tag run fails before the expensive build when:
 
 - the tag is neither `vX.Y.Z` nor `vX.Y.Z-rc.N`;
 - another `v*` draft exists;
+- the tag is lightweight or its message is empty
+  ([`tag-notes.sh`](../bin/ci/tag-notes.sh));
 - `appcast.sh --preflight` refuses: the tag is not the workspace version,
-  the notes are missing, the version is not above the latest appcast's,
+  the version is not above the latest appcast's,
   `SPARKLE_ED_KEY` is not the key the app ships with, or the app's
   `LSMinimumSystemVersion` is missing or not a dotted version.
 
@@ -276,6 +280,44 @@ first.
   `launcher.yml` runs it on a change under `launcher/` or to
   `pins/redist.env`.
 
+### Release notes
+
+A release's notes are the message of its annotated tag; no file in the
+repository holds them. The tag run reads them with
+[`tag-notes.sh`](../bin/ci/tag-notes.sh), `appcast.sh` embeds them in the
+appcast, and the app's update window shows them. Sparkle renders the
+Markdown, so headings and lists work. The draft's body starts with the
+same text.
+
+- Keep them short and written for users.
+- Write one paragraph or one bullet per line, with headings and blank
+  lines as usual, and no hard wrap: GitHub renders a single newline in the
+  release body as a line break.
+- Tag with `--cleanup=verbatim`. git's default cleanup drops every line
+  that starts with `#`, the headings among them.
+- A release candidate's notes are its own tag's message; give it the
+  notes of the release it leads to.
+- Anything longer, for people reading the release page, goes into the
+  draft by hand, after the components the release was built from.
+- Check a tag's notes before pushing it:
+  `bin/ci/tag-notes.sh --local vX.Y.Z`.
+- Only the new release's notes are read. The appcast keeps the notes of
+  the earlier releases it lists, and `appcast.sh` carries them over. The
+  GitHub releases have them too.
+
+A pushed tag that is lightweight, has an empty message or has wrong notes
+is replaced, as long as its release is not published:
+
+1. Cancel the tag's run if it is still going, then delete its draft, if
+   it made one.
+2. Tag again over it:
+   `git tag -f -a --cleanup=verbatim -F notes.md vX.Y.Z <commit>`.
+3. Force-push the tag: `git push -f origin vX.Y.Z`. The push starts a new
+   tag run.
+
+Editing the draft's body is not enough for wrong notes: the draft's
+`appcast.xml` embeds them, and the update window shows those.
+
 ### Fork tags
 
 A release is built from the tips of the fork branches, and they are
@@ -322,11 +364,12 @@ When it fails:
 ### Release candidates
 
 A tag `vX.Y.Z-rc.N` runs the same steps on the commit with the version
-bump to X.Y.Z and its notes. Its draft is a prerelease, which is never
-Latest, so `pages.yml` never deploys its appcast and copies in the field
-never see it. Its `CFBundleVersion` sorts above every earlier release and
-below X.Y.Z (`bundle_version` in [`lib.sh`](../launcher/scripts/lib.sh)),
-so a copy updated to it is offered X.Y.Z later.
+bump to X.Y.Z, with its own message as its notes. Its draft is a
+prerelease, which is never Latest, so `pages.yml` never deploys its
+appcast and copies in the field never see it. Its `CFBundleVersion` sorts
+above every earlier release and below X.Y.Z (`bundle_version` in
+[`lib.sh`](../launcher/scripts/lib.sh)), so a copy updated to it is
+offered X.Y.Z later.
 
 Its DMG and source notice are published like a release's, so tag its
 forks before publishing its draft too: `bin/tag-forks.sh vX.Y.Z-rc.N`

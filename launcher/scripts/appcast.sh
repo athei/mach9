@@ -4,18 +4,20 @@
 # appcast of the latest published release.
 #
 # Usage:
-#   launcher/scripts/appcast.sh --preflight <version>
-#   launcher/scripts/appcast.sh <version> <dir>
+#   launcher/scripts/appcast.sh --preflight --notes <notes> <version>
+#   launcher/scripts/appcast.sh --notes <notes> <version> <dir>
 #
-# <version> is the release version, X.Y.Z or X.Y.Z-rc.N (lib.sh). Both forms
-# need SPARKLE_ED_KEY in the environment: Sparkle's private EdDSA key, as
+# <version> is the release version, X.Y.Z or X.Y.Z-rc.N (lib.sh). <notes> is
+# a file with its release notes, the Markdown the update window shows: the
+# message of the release's tag (bin/ci/tag-notes.sh). Both forms need
+# SPARKLE_ED_KEY in the environment: Sparkle's private EdDSA key, as
 # `generate_keys -x` exports it. It only ever reaches the Sparkle tools on
 # their stdin and is never written to a file or printed.
 #
 # --preflight is the quick check before anything is built. It refuses when
 #   - the version is not a release version;
 #   - the workspace version in Cargo.toml is not X.Y.Z;
-#   - release-notes/X.Y.Z.md is missing or empty;
+#   - <notes> is missing or empty;
 #   - the public half of SPARKLE_ED_KEY is not SUPublicEDKey in
 #     launcher/app/Info.plist, which every copy in the field checks updates
 #     against;
@@ -45,8 +47,8 @@
 #   3. writes the release notes of each listed release, its <description>,
 #      to <app>-<short version>.md, next to its DMG, so they survive
 #      (generate_appcast drops the notes of a release it has no file for),
-#      and links the new DMG in as <app>-<version>.dmg, with
-#      release-notes/X.Y.Z.md next to it;
+#      and links the new DMG in as <app>-<version>.dmg, with <notes> next
+#      to it;
 #   4. runs generate_appcast, which signs every archive, keeps
 #      MAXIMUM_VERSIONS releases of each minimum macOS version and makes
 #      deltas from up to MAXIMUM_DELTAS earlier releases into the newest
@@ -124,12 +126,18 @@ if ! [[ "$MAXIMUM_DELTAS" =~ ^[0-9]+$ && "$MAXIMUM_VERSIONS" =~ ^[0-9]+$ ]] \
 fi
 
 PREFLIGHT=0
-case "${1:-}" in
-  --preflight) PREFLIGHT=1; shift; [[ $# -eq 1 ]] || usage ;;
-  -h|--help) usage 0 ;;
-  -*) die "unknown option: $1" ;;
-  *) [[ $# -eq 2 ]] || usage ;;
-esac
+NOTES=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --preflight) PREFLIGHT=1; shift ;;
+    --notes) NOTES="${2:?--notes needs a file}"; shift 2 ;;
+    -h|--help) usage 0 ;;
+    -*) die "unknown option: $1" ;;
+    *) break ;;
+  esac
+done
+[[ $# -eq $((2 - PREFLIGHT)) ]] || usage
+[[ -n "$NOTES" ]] || die "--notes is required: the release notes, the message of the release's tag (bin/ci/tag-notes.sh)"
 VERSION="$1"
 OUT="${2:-}"
 
@@ -139,7 +147,6 @@ BASE="$(base_version "$VERSION")"
 BUILD="$(bundle_version "$VERSION")"
 [[ -f "$APPCAST_INFO_PLIST" ]] || die "no Info.plist at $APPCAST_INFO_PLIST"
 APP_NAME="$($PLIST -c 'Print :CFBundleName' "$INFO_SRC")"
-NOTES="$REPO_ROOT/release-notes/$BASE.md"
 
 TMP_DIR="$(mktemp -d -t appcast)"
 WORK=""
@@ -165,8 +172,8 @@ trap cleanup EXIT
 workspace="$(workspace_version)"
 [[ "$workspace" == "$BASE" ]] \
   || die "Cargo.toml has the workspace version $workspace, this release is $VERSION; commit the version bump to $BASE first"
-[[ -f "$NOTES" ]] || die "no release notes at ${NOTES#"$REPO_ROOT/"}"
-[[ -n "$(tr -d '[:space:]' < "$NOTES")" ]] || die "the release notes at ${NOTES#"$REPO_ROOT/"} are empty"
+[[ -f "$NOTES" ]] || die "no release notes at $NOTES"
+[[ -n "$(tr -d '[:space:]' < "$NOTES")" ]] || die "the release notes at $NOTES are empty"
 [[ -n "${SPARKLE_ED_KEY:-}" ]] || die "SPARKLE_ED_KEY is not set"
 
 echo "==> Building appcast-tool"
@@ -364,7 +371,7 @@ done
 echo "==> Release notes"
 "$TOOL" notes "$WORK/appcast.xml" "$WORK" "$APP_NAME" | sed 's/^/    kept: /'
 cp "$NOTES" "$WORK/$APP_NAME-$VERSION.md"
-echo "    new:  ${NOTES#"$REPO_ROOT/"}"
+echo "    new:  $NOTES"
 
 ln "$OUT/$DMG_NAME" "$WORK/$APP_NAME-$VERSION.dmg" 2>/dev/null \
   || cp "$OUT/$DMG_NAME" "$WORK/$APP_NAME-$VERSION.dmg"

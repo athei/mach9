@@ -9,9 +9,9 @@
 # The bundle comes from `make -C launcher app VERSION=<version>`, which this
 # script never runs. Before anything is signed, it refuses when
 #
-#   - launcher/, compatdb/core, Cargo.toml, Cargo.lock, .cargo/ or
-#     release-notes/ has uncommitted changes or untracked files, since a
-#     release has to match a commit;
+#   - launcher/, compatdb/core, Cargo.toml, Cargo.lock or .cargo/ has
+#     uncommitted changes or untracked files, since a release has to match
+#     a commit;
 #   - the bundle's CFBundleShortVersionString is not the version, its
 #     CFBundleVersion is not that version's (version.sh --bundle), or its
 #     CFBundleIdentifier, CFBundleName, SUFeedURL or SUPublicEDKey differ
@@ -43,6 +43,9 @@
 #                         notarizes itself is checked first.
 #   --version <version>   The release version, X.Y.Z or X.Y.Z-rc.N.
 #                         Default: the workspace version.
+#   --notes <file>        The release notes, the message of the release's
+#                         tag (bin/ci/tag-notes.sh), for appcast.sh.
+#                         Required.
 #   --out <dir>           Where the release files go. It has to be empty or
 #                         not exist yet. Default: target/launcher/release
 #   --profile <name>      notarytool keychain profile, passed to
@@ -70,6 +73,7 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 VERSION=""
+NOTES=""
 OUT="$BUILD_DIR/release"
 PROFILE=""
 NOTARIZE=1
@@ -82,6 +86,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --check) CHECK_ONLY=1; shift ;;
     --version) VERSION="${2:?--version needs a value}"; shift 2 ;;
+    --notes) NOTES="${2:?--notes needs a file}"; shift 2 ;;
     --out) OUT="${2:?--out needs a path}"; shift 2 ;;
     --profile) PROFILE="${2:?--profile needs a keychain profile name}"; shift 2 ;;
     --skip-notarize) NOTARIZE=0; shift ;;
@@ -104,6 +109,7 @@ command -v otool >/dev/null && command -v vtool >/dev/null \
   || die "otool and vtool are missing; install the Xcode command line tools"
 VERSION="${VERSION:-$(workspace_version)}"
 check_version "$VERSION"
+[[ -n "$NOTES" ]] || die "--notes is required: the release notes, the message of the release's tag (bin/ci/tag-notes.sh)"
 
 # Every check below runs before anything is signed: everything after them is a
 # signing pass and a notarization round trip, and finding a mistake afterwards
@@ -111,7 +117,7 @@ check_version "$VERSION"
 
 # --- the commit -----------------------------------------------------------------
 
-SOURCE=(launcher compatdb/core Cargo.toml Cargo.lock .cargo release-notes)
+SOURCE=(launcher compatdb/core Cargo.toml Cargo.lock .cargo)
 changed="$(git -C "$REPO_ROOT" status --porcelain --untracked-files=all -- "${SOURCE[@]}")"
 [[ -z "$changed" ]] \
   || die "the source of the app has changes that are not committed:"$'\n'"$changed"
@@ -189,7 +195,7 @@ if [[ -e "$OUT" ]]; then
     || die "$OUT is not an empty directory; it would mix this release's files with others"
 fi
 
-"$LAUNCHER_DIR/scripts/appcast.sh" --preflight "$VERSION"
+"$LAUNCHER_DIR/scripts/appcast.sh" --preflight --notes "$NOTES" "$VERSION"
 
 if [[ $CHECK_ONLY -eq 1 ]]; then
   echo "==> $APP passes the checks of a $VERSION release"
@@ -239,7 +245,7 @@ echo "==> Building $DMG"
 # signatures made with the release key for a build nobody may publish.
 if [[ $NOTARIZE -eq 1 ]]; then
   echo "==> Building the appcast"
-  "$LAUNCHER_DIR/scripts/appcast.sh" "$VERSION" "$OUT"
+  "$LAUNCHER_DIR/scripts/appcast.sh" --notes "$NOTES" "$VERSION" "$OUT"
 else
   echo "==> Skipping the appcast for a rehearsal"
 fi

@@ -29,8 +29,9 @@
 #     a Mac below a raised minimum keeps 0.0.7, and its deltas, as its
 #     newest update, and the releases older than the delta sources keep
 #     their items;
-#   - the new release's item has its minimum and the deltas from the newest
-#     five earlier releases, or from 0.0.7 alone with a single delta;
+#   - the new release's item has its minimum, the notes passed with
+#     --notes and the deltas from the newest five earlier releases, or
+#     from 0.0.7 alone with a single delta;
 #   - its DMG, its deltas and appcast.xml are all that is in the release
 #     directory;
 #   - the run refuses a DMG built for another minimum than Info.plist's.
@@ -176,16 +177,19 @@ list delta > "$APPCAST_TEST_RECORD.deltas"
 EOF
 chmod +x "$WRAPPED_SPARKLE/bin/generate_appcast"
 
-# Every run of appcast.sh takes the earlier appcast at $PRIOR and the DMGs
-# in $ARCHIVES, and makes MAXIMUM_DELTAS deltas, appcast.sh's default when
+# Every run of appcast.sh takes the earlier appcast at $PRIOR, the DMGs in
+# $ARCHIVES and the notes in $NOTES, as a tag run takes them from the
+# release's tag, and makes MAXIMUM_DELTAS deltas, appcast.sh's default when
 # it is empty. Runs appcast.sh with the arguments given, its output in the
 # log named $1, $LOGS/$1.log, what generate_appcast read and made in
 # $LOGS/$1.dmgs and $LOGS/$1.deltas, and sets STATUS to its exit status.
 PRIOR="$TMP_DIR/prior.xml"
 ARCHIVES="$TMP_DIR/archives"
 LOGS="$TMP_DIR/logs"
+NOTES="$TMP_DIR/notes.md"
 MAXIMUM_DELTAS=""
 mkdir -p "$ARCHIVES" "$LOGS"
+printf '# %s %s\n\nThe notes of %s.\n' "$APP_NAME" "$VERSION" "$VERSION" > "$NOTES"
 run_appcast() {
   local record="$LOGS/$1"
   shift
@@ -200,7 +204,7 @@ run_appcast() {
     APPCAST_INFO_PLIST="$INFO_PLIST" \
     APPCAST_REPO="$REPO" \
     APPCAST_MAXIMUM_DELTAS="$MAXIMUM_DELTAS" \
-    "$APPCAST_SH" "$@" > "$record.log" 2>&1 || STATUS=$?
+    "$APPCAST_SH" --notes "$NOTES" "$@" > "$record.log" 2>&1 || STATUS=$?
 }
 
 # --- the apps ---------------------------------------------------------------------
@@ -365,6 +369,11 @@ check_release() {
     pass "$VERSION has the minimum $minimum"
   else
     fail "$VERSION has no minimum $minimum"
+  fi
+  if grep -qF "The notes of $VERSION." <<<"$have"; then
+    pass "$VERSION has the notes given to appcast.sh"
+  else
+    fail "$VERSION has not the notes given to appcast.sh"
   fi
   want="$(tr ' ' '\n' <<<"$sources" | sort)"
   have="$(sed -n 's/.*sparkle:deltaFrom="\([^"]*\)".*/\1/p' <<<"$have" | sort)"
