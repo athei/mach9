@@ -14,17 +14,18 @@
  * and protections a child changes, other syscalls that write their buffer on a
  * compiled page, x87 code that a fault or a write to its own page interrupts,
  * stores into the code's own page after instructions that must run once, a page
- * its code keeps storing to and whose code then changes, a fault in a mov from
- * a memory offset, window-proc callbacks between fetch faults FEX runs again,
- * stores into the code's own page from a block that spills and suspends of a
- * thread in such a block, IRETs to code selectors past the end of their table,
- * which must raise #GP, x87 operations that must leave the callee-saved
- * registers alone, x87 integer stores of NaN and out of range values, for i686
- * an errno write by 64-bit code before a syscall and a fault, loads of SS, on
- * x86_64 also through IRETQ, with the selectors of Windows' GDT, also on new
- * threads, and the processor count GetSystemInfo reports, which must match its
- * active processor mask. FEX has hung on or got most of these wrong; the
- * others guard behaviour that already worked.
+ * its code keeps storing to and whose code then changes, also one below code
+ * that compiles before it, a fault in a mov from a memory offset, window-proc
+ * callbacks between fetch faults FEX runs again, stores into the code's own
+ * page from a block that spills and suspends of a thread in such a block, IRETs
+ * to code selectors past the end of their table, which must raise #GP, x87
+ * operations that must leave the callee-saved registers alone, x87 integer
+ * stores of NaN and out of range values, for i686 an errno write by 64-bit code
+ * before a syscall and a fault, loads of SS, on x86_64 also through IRETQ, with
+ * the selectors of Windows' GDT, also on new threads, and the processor count
+ * GetSystemInfo reports, which must match its active processor mask. FEX has
+ * hung on or got most of these wrong; the others guard behaviour that already
+ * worked.
  *
  * The cases run in order in one process, or just those named on the command
  * line; trapped_write_other, cross_process_smc, cross_process_rx,
@@ -80,6 +81,10 @@
  * many of its last calls, which start long before the child's first protect */
 #define PROTECT_TIMES 16384
 #define CALL_TIMES 65536
+/* validated_page_below: the pages of code above its writable page, and how far
+ * apart the functions there lie, one for each round */
+#define VALIDATED_BELOW_PAGES 2
+#define VALIDATED_BELOW_STRIDE 16
 
 /* cross_process_write_race: the sleds it compiles first, for how long a
  * compile takes, the size of each, the offset of its mov and its addps count,
@@ -2574,6 +2579,45 @@ static void validated_page(void)
     }
 }
 
+/* A function on the only writable page of a range of code, as a hook leaves
+ * the page of a function it patches in place, that the program writes before
+ * each call until FEX leaves the page writable. Each call goes through code
+ * above it that has not run before, so FEX compiles that code right before it
+ * compiles the function again. The function must still return what was
+ * written: the range FEX looked up for the code above must not cover the
+ * writable page, or the function's code would not check its instructions.
+ * The rounds are several times the write faults FEX needs within a second to
+ * leave a page writable. */
+static void validated_page_below(void)
+{
+    BYTE *base = new_pages((1 + VALIDATED_BELOW_PAGES) * PAGE, PAGE_READWRITE), *fn = base + 0x100, *t;
+    unsigned int i, rounds = VALIDATED_BELOW_PAGES * PAGE / VALIDATED_BELOW_STRIDE;
+    ULONG_PTR ax;
+    LONG rel;
+
+    put_code(fn, 0);
+    /* At each stride of the pages above: call fn; ret */
+    memset(base + PAGE, 0xcc, VALIDATED_BELOW_PAGES * PAGE);
+    for (i = 0; i < rounds; i++)
+    {
+        t = base + PAGE + i * VALIDATED_BELOW_STRIDE;
+        rel = fn - (t + 5);
+        t[0] = 0xe8;
+        memcpy(t + 1, &rel, 4);
+        t[5] = 0xc3;
+    }
+    set_code(base, (1 + VALIDATED_BELOW_PAGES) * PAGE);
+    protect(base, (1 + VALIDATED_BELOW_PAGES) * PAGE, PAGE_EXECUTE_READ);
+    protect(base, PAGE, PAGE_EXECUTE_READWRITE);
+    for (i = 1; i <= rounds; i++)
+    {
+        memcpy(fn + 1, &i, 4);
+        t = base + PAGE + (i - 1) * VALIDATED_BELOW_STRIDE;
+        asm volatile("call *%[fn]" : "=a"(ax) : [fn] "r"(t) : "memory", "cc");
+        if (ax != i) FAIL("call %u: eax %lu", i, (unsigned long)ax);
+    }
+}
+
 /* Window-proc callbacks between stores into the code's own page from a block
  * with spill slots. The block's entry lowers the 64-bit sp by its spill area,
  * and FEX runs the store again from the top of its dispatcher loop, which must
@@ -3329,6 +3373,7 @@ static const struct
     CASE(x87_push_smc),
     CASE(inline_smc_rerun),
     CASE(validated_page),
+    CASE(validated_page_below),
     CASE(inline_smc_depth),
     CASE(suspend_depth),
     CASE(fault_rip_moffs),
