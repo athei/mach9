@@ -16,8 +16,9 @@
 # slower. Both need macOS 10.13+ for APFS, far below what the app itself
 # needs (LSMinimumSystemVersion in the app's Info.plist).
 #
-# Only stock macOS tools are used (hdiutil, osascript, ditto, PlistBuddy),
-# plus swift, which comes with Xcode or the Command Line Tools.
+# Only stock macOS tools are used (hdiutil, osascript, ditto, PlistBuddy,
+# lsof, sudo -n when it needs no password), plus swift, which comes with
+# Xcode or the Command Line Tools.
 
 set -euo pipefail
 
@@ -84,6 +85,9 @@ echo "==> Staging $APP_BASENAME"
 mkdir -p "$STAGING/.background"
 ditto "$APP" "$STAGING/$APP_BASENAME"
 ln -s /Applications "$STAGING/Applications"
+# Keeps Spotlight off the volume, so mds holds no file on it open when it is
+# detached below, nor on a Mac that mounts the DMG.
+touch "$STAGING/.metadata_never_index"
 
 echo "==> Rendering background for version $VERSION"
 swift "$LAUNCHER_DIR/scripts/generate-dmg-background.swift" \
@@ -132,16 +136,60 @@ EOF
 
 sync
 
+# The volume can stay busy for a while after the styling, so the detach is
+# retried with a growing pause, 1 s doubling up to 8 s, for DETACH_SECONDS.
+# The output of each failed attempt goes to the log. When none succeeds, the
+# log gets what lsof sees open on the volume, and a forced detach is the
+# last attempt.
+DETACH_SECONDS=30
+DETACH_ERR="$TMP_DIR/detach.err"
 echo "==> Unmounting"
-for _ in 1 2 3 4 5; do
-  if hdiutil detach "$MOUNT_DIR" -quiet 2>/dev/null; then
+detach_start=$SECONDS
+delay=1
+attempt=0
+while :; do
+  attempt=$((attempt + 1))
+  if hdiutil detach "$MOUNT_DIR" >"$DETACH_ERR" 2>&1; then
     MOUNT_DIR=""
     break
   fi
-  sleep 1
+  echo "    detach attempt $attempt failed after $((SECONDS - detach_start)) s:"
+  sed 's/^/      /' "$DETACH_ERR"
+  if (( SECONDS - detach_start >= DETACH_SECONDS )); then
+    break
+  fi
+  sleep "$delay"
+  if (( delay < 8 )); then
+    delay=$((delay * 2))
+  fi
 done
 if [[ -n "$MOUNT_DIR" ]]; then
-  hdiutil detach "$MOUNT_DIR" -force -quiet
+  # Without root, lsof sees only the processes of the user that runs it, not
+  # those of root such as mds, fseventsd or diskarbitrationd. It runs as
+  # root when sudo needs no password, as on the hosted runners. lsof exits 1
+  # when it finds no open file.
+  OPEN_FILES="$TMP_DIR/open-files"
+  if sudo -n true 2>/dev/null; then
+    LSOF=(sudo -n lsof)
+    LSOF_AS="as root"
+  else
+    LSOF=(lsof)
+    LSOF_AS="as $(id -un), which sees only that user's processes"
+  fi
+  # The output file is the invoking user's, so the redirect stays outside
+  # sudo.
+  "${LSOF[@]}" +D "$MOUNT_DIR" >"$OPEN_FILES" 2>&1 || true
+  echo "    open files on $MOUNT_DIR (lsof +D $LSOF_AS):"
+  if [[ -s "$OPEN_FILES" ]]; then
+    sed 's/^/      /' "$OPEN_FILES"
+  else
+    echo "      none"
+  fi
+  if ! hdiutil detach "$MOUNT_DIR" -force >"$DETACH_ERR" 2>&1; then
+    echo "    forced detach failed:"
+    sed 's/^/      /' "$DETACH_ERR"
+    die "could not detach $MOUNT_DIR"
+  fi
   MOUNT_DIR=""
 fi
 

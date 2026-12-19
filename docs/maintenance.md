@@ -176,8 +176,9 @@ built before, which runs under Rosetta.
   runs.
 - [`launcher.yml`](../.github/workflows/launcher.yml) checks the
   formatting and lints and tests the launcher crates on macOS in minutes,
-  and runs `test-appcast.sh`; its header says when it runs. A change to
-  the launcher on `main` also runs `release.yml`, which assembles the app.
+  and runs `test-appcast.sh` and `test-make-dmg.sh`; its header says when
+  it runs. A change to the launcher on `main` also runs `release.yml`,
+  which assembles the app.
 - [`conformance.yml`](../.github/workflows/conformance.yml) checks the
   formatting and lints, tests and builds the rustdoc of the `conformance`
   crate on macOS; its header says when it runs. The graphics tests

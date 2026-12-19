@@ -1,0 +1,264 @@
+#!/usr/bin/env bash
+#
+# Test how make-dmg.sh detaches its read-write image when hdiutil detach
+# fails, on a small stand-in app.
+#
+# Usage:
+#   launcher/scripts/test-make-dmg.sh [--keep <dir>]
+#
+# It runs make-dmg.sh with a stand-in hdiutil first in PATH, which runs
+# /usr/bin/hdiutil for everything but detach, and checks that
+#   - with every detach failing for its first 10 s, make-dmg.sh retries,
+#     detaches the volume without -force, exits 0, and its DMG holds the app
+#     and the marker that keeps Spotlight off the volume;
+#   - with every detach failing, forced or not, it exits non-zero, and its
+#     log has the error of the forced attempt, which is the last one, and
+#     lsof's line for a file the stand-in holds open on the volume;
+#   - the image of each run is detached in the end.
+#
+# A stand-in osascript reads the Finder styling script and does nothing, so
+# the test needs no Automation permission for Finder and opens no window,
+# and the stand-in hdiutil attaches with -nobrowse, so Finder does not show
+# the volume.
+# The second run leaves its image attached, since its hdiutil refuses every
+# detach; the test stops the process holding the file and detaches the
+# image with /usr/bin/hdiutil, also when it fails or is interrupted.
+#
+# --keep <dir> copies the log of each make-dmg.sh run into <dir>.
+#
+# Needs the Xcode command line tools (swift) and hdiutil.
+
+set -euo pipefail
+
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+KEEP=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --keep) KEEP="${2:?--keep needs a directory}"; shift 2 ;;
+    -h|--help) usage 0 ;;
+    *) usage ;;
+  esac
+done
+
+require_macos
+
+MAKE_DMG="$LAUNCHER_DIR/scripts/make-dmg.sh"
+REAL_HDIUTIL=/usr/bin/hdiutil
+APP_NAME=MakeDmgTest
+SHORT=0.0.1
+
+TMP_DIR="$(mktemp -d -t test-make-dmg)"
+
+# The disk, /dev/diskN, of the image that the run whose stand-in state is in
+# $1 attached, while hdiutil lists that image as attached; otherwise
+# nothing. It goes by the image's path, since a disk number can be reused.
+run_disk() {
+  if [[ -f "$1/image" ]]; then
+    "$REAL_HDIUTIL" info 2>/dev/null | awk -v image="$(cat "$1/image")" '
+      /^=+$/ { ours = 0 }
+      /^image-path / { sub(/^image-path *: /, ""); ours = ($0 == image) }
+      ours && !found && /^\/dev\/disk/ { print $1; found = 1 }
+    '
+  fi
+}
+
+# Stop the file holder of the run whose stand-in state is in $1, and detach
+# its image when it is still attached.
+release_run() {
+  local state="$1" disk
+  if [[ -f "$state/holder" ]]; then
+    kill "$(cat "$state/holder")" 2>/dev/null || true
+    rm -f "$state/holder"
+  fi
+  disk="$(run_disk "$state")"
+  if [[ -n "$disk" ]]; then
+    "$REAL_HDIUTIL" detach "$disk" -force >/dev/null 2>&1 || true
+  fi
+}
+
+cleanup() {
+  local state
+  for state in "$TMP_DIR"/state-*; do
+    if [[ -d "$state" ]]; then release_run "$state"; fi
+  done
+  if [[ -d "$TMP_DIR/mnt" ]]; then
+    "$REAL_HDIUTIL" detach "$TMP_DIR/mnt" -force >/dev/null 2>&1 || true
+  fi
+  rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT
+
+FAILED=0
+pass() { echo "ok:   $*"; }
+fail() { echo "FAIL: $*"; FAILED=1; }
+
+# --- the stand-ins ----------------------------------------------------------------
+
+# hdiutil: attach writes the image's path, its last argument, to
+# $MAKE_DMG_TEST_STATE/image and runs the real one with -nobrowse added, so
+# the volume stays out of Finder, which would show it and could hold it
+# busy. detach appends its
+# mount point to $MAKE_DMG_TEST_STATE/mounts and fails with "stand-in
+# detach failure <n>", n counting the detach calls, while
+# MAKE_DMG_TEST_FAIL is "always" or more seconds than have passed since the
+# first detach call. On its first failure with "always" it starts a process
+# that holds the volume's background picture open, for lsof to find, and
+# writes its pid to $MAKE_DMG_TEST_STATE/holder. Every other call runs the
+# real hdiutil.
+STUBS="$TMP_DIR/bin"
+mkdir -p "$STUBS"
+cat > "$STUBS/hdiutil" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "${1:-}" == attach ]]; then
+  printf '%s\n' "${!#}" > "$MAKE_DMG_TEST_STATE/image"
+  exec /usr/bin/hdiutil attach -nobrowse "${@:2}"
+fi
+if [[ "${1:-}" == detach ]]; then
+  state="$MAKE_DMG_TEST_STATE"
+  now="$(date +%s)"
+  if [[ ! -f "$state/first" ]]; then echo "$now" > "$state/first"; fi
+  printf '%s\n' "$2" >> "$state/mounts"
+  call="$(wc -l < "$state/mounts" | tr -d ' ')"
+  if [[ "$MAKE_DMG_TEST_FAIL" == always ]] \
+      || (( now - $(cat "$state/first") < MAKE_DMG_TEST_FAIL )); then
+    if [[ "$MAKE_DMG_TEST_FAIL" == always && ! -f "$state/holder" ]]; then
+      sleep 600 < "$2/.background/background.png" > /dev/null 2>&1 &
+      echo "$!" > "$state/holder"
+    fi
+    echo "hdiutil: stand-in detach failure $call" >&2
+    exit 16
+  fi
+fi
+exec /usr/bin/hdiutil "$@"
+EOF
+cat > "$STUBS/osascript" <<'EOF'
+#!/bin/sh
+cat > /dev/null
+EOF
+chmod +x "$STUBS/hdiutil" "$STUBS/osascript"
+
+echo "==> Making the stand-in app"
+APP="$TMP_DIR/app/$APP_NAME.app"
+INFO="$APP/Contents/Info.plist"
+mkdir -p "$APP/Contents/MacOS"
+cp /usr/bin/true "$APP/Contents/MacOS/$APP_NAME"
+$PLIST -c "Add :CFBundleExecutable string $APP_NAME" "$INFO" > /dev/null
+$PLIST -c "Add :CFBundleName string $APP_NAME" "$INFO"
+$PLIST -c "Add :CFBundlePackageType string APPL" "$INFO"
+$PLIST -c "Add :CFBundleShortVersionString string $SHORT" "$INFO"
+
+# Run make-dmg.sh, named $1 in the logs, with MAKE_DMG_TEST_FAIL=$2. Sets
+# STATE to the stand-in's state directory, OUT to the DMG, LOG to the log,
+# STATUS to the exit status and MOUNT to the volume's mount point.
+run_make_dmg() {
+  local name="$1" start="$SECONDS"
+  STATE="$TMP_DIR/state-$name"
+  OUT="$TMP_DIR/$name.dmg"
+  LOG="$TMP_DIR/$name.log"
+  echo "==> make-dmg.sh with detach failing: $2 ($name)"
+  mkdir -p "$STATE"
+  STATUS=0
+  PATH="$STUBS:$PATH" MAKE_DMG_TEST_STATE="$STATE" MAKE_DMG_TEST_FAIL="$2" \
+    "$MAKE_DMG" --out "$OUT" "$APP" > "$LOG" 2>&1 || STATUS=$?
+  echo "    exited $STATUS after $((SECONDS - start)) s"
+  MOUNT=""
+  if [[ -f "$STATE/mounts" ]]; then MOUNT="$(head -1 "$STATE/mounts")"; fi
+  if [[ -n "$KEEP" ]]; then
+    mkdir -p "$KEEP"
+    cp "$LOG" "$KEEP/"
+  fi
+}
+
+show_log() {
+  sed 's/^/    /' "$LOG"
+}
+
+# Check that the run's image is no longer attached after release_run, which
+# a forced detach finishes after it returns.
+check_released() {
+  local tries=0 disk
+  release_run "$STATE"
+  disk="$(run_disk "$STATE")"
+  while [[ -n "$disk" && $tries -lt 10 ]]; do
+    sleep 1
+    tries=$((tries + 1))
+    disk="$(run_disk "$STATE")"
+  done
+  if [[ ! -f "$STATE/image" ]]; then
+    fail "make-dmg.sh attached no image"
+  elif [[ -n "$disk" ]]; then
+    fail "the image $(cat "$STATE/image") is still attached as $disk"
+  elif [[ -n "$MOUNT" && -d "$MOUNT" ]]; then
+    fail "$MOUNT is still mounted"
+  else
+    pass "the image is detached and $MOUNT is gone"
+  fi
+}
+
+# --- detach fails for 10 s --------------------------------------------------------
+
+run_make_dmg retry 10
+if [[ $STATUS -eq 0 ]]; then
+  pass "make-dmg.sh exited 0"
+else
+  fail "make-dmg.sh exited $STATUS; log:"
+  show_log
+fi
+if grep -q "stand-in detach failure 1$" "$LOG" && ! grep -q "open files on" "$LOG"; then
+  pass "it retried and detached without -force: $(grep -c 'detach attempt [0-9]* failed' "$LOG") failed attempts"
+else
+  fail "it did not retry and detach without -force; log:"
+  show_log
+fi
+if [[ -f "$OUT" ]]; then
+  mkdir -p "$TMP_DIR/mnt"
+  "$REAL_HDIUTIL" attach -readonly -nobrowse -noverify -noautoopen \
+    -mountpoint "$TMP_DIR/mnt" "$OUT" > /dev/null
+  if [[ -d "$TMP_DIR/mnt/$APP_NAME.app" && -f "$TMP_DIR/mnt/.metadata_never_index" ]]; then
+    pass "the DMG holds $APP_NAME.app and .metadata_never_index"
+  else
+    fail "the DMG holds"$'\n'"$(ls -a "$TMP_DIR/mnt")"
+  fi
+  "$REAL_HDIUTIL" detach "$TMP_DIR/mnt" > /dev/null
+  rmdir "$TMP_DIR/mnt"
+else
+  fail "no DMG at $OUT"
+fi
+check_released
+
+# --- detach always fails ----------------------------------------------------------
+
+run_make_dmg always always
+if [[ $STATUS -ne 0 ]]; then
+  pass "make-dmg.sh exited $STATUS"
+else
+  fail "make-dmg.sh exited 0; log:"
+  show_log
+fi
+# The forced detach follows the failed attempts the log counts.
+ATTEMPTS="$(grep -c 'detach attempt [0-9]* failed' "$LOG" || true)"
+FORCED="$( (grep -A1 'forced detach failed:' "$LOG" || true) | tail -1 | sed 's/^ *//')"
+if [[ "$FORCED" == "hdiutil: stand-in detach failure $((ATTEMPTS + 1))" ]]; then
+  pass "the log has the error of the forced detach after $ATTEMPTS attempts: $FORCED"
+else
+  fail "the log lacks the error of the forced detach after $ATTEMPTS attempts; log:"
+  show_log
+fi
+HOLDER=""
+if [[ -f "$STATE/holder" ]]; then HOLDER="$(cat "$STATE/holder")"; fi
+if [[ -n "$HOLDER" ]] && grep -A100 "open files on $MOUNT (lsof +D as " "$LOG" \
+    | grep -F "$MOUNT/.background/background.png" | grep -qw "$HOLDER"; then
+  pass "the log has lsof's line for the file pid $HOLDER holds open on $MOUNT"
+else
+  fail "the log lacks lsof's line for the file pid ${HOLDER:-(none)} holds open on ${MOUNT:-(none)}; log:"
+  show_log
+fi
+check_released
+
+if [[ $FAILED -ne 0 ]]; then
+  echo "==> FAILED"
+  exit 1
+fi
+echo "==> Passed"
