@@ -2307,17 +2307,38 @@ check_dxmt_log() {
 # on the child window one of them made in the toplevel of the other, as the
 # GPU processes of Chromium-based programs do; smoke/otherwindow.c says
 # how. On a Mac without a Metal 4 GPU (METAL4=0, see metal4_probe) DXMT and
-# KosmicKrisp have no device for it, so the programs are only built there.
+# KosmicKrisp have no device for it, so these runs are left out there.
 # A clean run takes about 3 seconds, three Wine processes; the limit of 30
-# seconds leaves room for a loaded machine.
+# seconds leaves room for a loaded machine. Then each arch runs the program's
+# opengl case (run_otherwindow_opengl) on Zink with the built-in rules when
+# the Mac has Zink (ZINK_GL), and on Apple's OpenGL with an opengl=cgl rule
+# when it has an accelerated renderer (ACCEL_GL); the step says which runs
+# it leaves out.
 check_otherwindow_runs() {
     local arch exe log want
     for arch in x86_64 i686; do
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/otherwindow-$arch.exe" \
-            "$REPO_DIR/smoke/otherwindow.c" -ld3d11 -ldxgi -ldxguid
+            "$REPO_DIR/smoke/otherwindow.c" -ld3d11 -ldxgi -ldxguid -lopengl32 -lgdi32
+    done
+    xcrun clang -O2 -framework CoreFoundation -framework CoreGraphics -framework ImageIO \
+        -o "$TMP_DIR/wincapture" "$REPO_DIR/smoke/wincapture.c"
+    if [ "$ZINK_GL" -eq 0 ]; then
+        echo "  Skipping the otherwindow.exe opengl runs on Zink: they need a Metal 4 GPU."
+    fi
+    if [ "$ACCEL_GL" -eq 0 ]; then
+        echo "  Skipping the otherwindow.exe opengl runs on Apple's OpenGL: this Mac has no"
+        echo "  accelerated renderer."
+    fi
+    for arch in x86_64 i686; do
+        if [ "$ZINK_GL" -eq 1 ]; then
+            run_otherwindow_opengl "$arch" default zink "$@"
+        fi
+        if [ "$ACCEL_GL" -eq 1 ]; then
+            run_otherwindow_opengl "$arch" cgl Apple "$@" WINE_COMPATDB="exe=otherwindow-$arch.exe;opengl=cgl"
+        fi
     done
     if [ "$METAL4" -eq 0 ]; then
-        echo "  Skipping the otherwindow.exe runs: DXMT and KosmicKrisp need a Metal 4 GPU."
+        echo "  Skipping the otherwindow.exe runs of DXMT and Vulkan: they need a Metal 4 GPU."
         return 0
     fi
     for arch in x86_64 i686; do
@@ -2338,6 +2359,76 @@ check_otherwindow_runs() {
         done
         grep "wine-build smoke test: $arch " "$log" | sed 's/^/    /'
     done
+}
+
+# run_otherwindow_opengl <arch> <name> <renderer> <env-command>...: run the
+# opengl case of otherwindow.exe for <arch> under <env-command>, as the run
+# <name>, through smoke/wincapture.c, which captures the program's toplevel
+# while its second process draws green into its own child window there and
+# a third process blue into another child, and exit unless the run ended
+# cleanly, both drawers got a renderer containing <renderer>, compatdb handed
+# over the built-in rule's opengl=egl (default) or the run's own opengl=cgl
+# rule (cgl), and each child shows its own color in the capture, so a frame
+# that lands in the wrong child fails too. Before winemac showed the
+# views of such windows in the toplevel's process, both showed the
+# toplevel's background with opengl=cgl. A capture needs the Screen
+# Recording permission of the app that runs this step; without it, the
+# colors are not checked, and the step says so. A clean run takes about 2
+# seconds, three Wine processes and the capture; the limit of 30 seconds
+# leaves room for a loaded machine, as for the other otherwindow.exe runs.
+run_otherwindow_opengl() {
+    local arch="$1" name="$2" renderer="$3" what log quit line want side color r g b own other1 other2
+    shift 3
+    what="otherwindow.exe opengl for $arch ($name)"
+    log="$TMP_DIR/otherwindow-opengl-$arch-$name.log"
+    quit="$TMP_DIR/otherwindow-opengl-$arch-$name.quit"
+    rm -f "$quit"
+    time_mark "smoke: $what"
+    echo "  Running $what..."
+    run_limited 30 "$log" "$TMP_DIR/wincapture" "$TMP_DIR/otherwindow-opengl-$arch-$name.png" "$quit" \
+        "$@" WINEDEBUG=-all,err+winediag "$WINE_DIR/bin/wine" "$TMP_DIR/otherwindow-$arch.exe" opengl \
+        "Z:${quit//\//\\}"
+    if [ "$name" = default ]; then
+        check_egl_used "$what" "$log"
+        line="compatdb: .*opengl = egl, built-in$"
+    else
+        check_rules_read "$what" "$log"
+        line="compatdb: .*opengl = cgl, WINE_COMPATDB line 1$"
+    fi
+    smoke_check "$what" 30 "$log"
+    for want in "$line" "wine-build smoke test: $arch other window opengl ok" \
+                "wine-build smoke test: $arch opengl renderer for a child of another process's toplevel: .*$renderer" \
+                "wine-build smoke test: $arch opengl renderer for a child of another process in a toplevel of a third: .*$renderer"; do
+        if ! grep -q "$want" "$log"; then
+            echo "Error: $what did not print '$want'"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+    done
+    if grep -qx "wincapture: no screen capture access" "$log"; then
+        echo "    Not checked whether the children show their colors: no Screen Recording"
+        echo "    permission for the app that runs this step."
+        return 0
+    fi
+    for side in left right; do
+        line=$(grep "^wincapture: $side " "$log") || line=""
+        read -r r g b <<<"${line#wincapture: $side }"
+        # green and blue as Apple's OpenGL and Zink show them, which the
+        # toplevel's background is not
+        if [ "$side" = left ]; then
+            color=green own=$g other1=$r other2=$b
+        else
+            color=blue own=$b other1=$r other2=$g
+        fi
+        if [ -z "$line" ] || [ "$own" -lt 200 ] || [ "$other1" -gt 160 ] || [ "$other2" -gt 160 ]; then
+            echo "Error: $what: the $side child is not $color in the capture: ${line:-no color}"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+    done
+    grep -e "wine-build smoke test: $arch " -e "^wincapture: " "$log" | sed 's/^/    /'
 }
 
 # check_egl_host: build smoke/egl.c for the host and run it on the bundle's

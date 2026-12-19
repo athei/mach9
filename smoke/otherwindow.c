@@ -17,6 +17,20 @@
  * when they passed; the first process then prints "other window ok" and
  * exits with 0. A failed step prints why, and the program exits with 1.
  *
+ * Run as "otherwindow.exe opengl <quit file>", it checks OpenGL into a child
+ * window of another process, which win32u presents through the toplevel's
+ * process. The first process shows a toplevel, the second creates two child
+ * windows in it, side by side, and clears the left one to green with OpenGL
+ * itself, and a third process clears the right one to blue. Once both have
+ * swapped ten frames, the first process prints "opengl drawing" and goes on
+ * until the quit file exists, which smoke/wincapture.c creates after it
+ * captured the toplevel; the drawers draw until then. Before winemac showed
+ * the views of such windows in the toplevel's process, Apple's OpenGL
+ * (opengl=cgl) left both children blank. The drawers print the renderer, and
+ * the first process prints "other window opengl ok" and exits with 0 when
+ * all three processes ran through; the colors are wincapture's to check. A
+ * step of the first process that fails stops the drawers before it exits.
+ *
  * The few Vulkan declarations it needs are written out here, since
  * llvm-mingw has no Vulkan headers. Their layout is that of vulkan_core.h
  * and vulkan_win32.h. */
@@ -29,6 +43,7 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi.h>
+#include <GL/gl.h>
 
 #if defined(__x86_64__)
 #define ARCH "x86_64"
@@ -88,9 +103,14 @@ static void report(const char *what, long code)
     fflush(stdout);
 }
 
+/* The event that stops the drawers of the opengl case, once run_opengl
+ * started them: a failure sets it, so they end with the first process. */
+static HANDLE opengl_quit;
+
 static void fail(const char *what, long code)
 {
     report(what, code);
+    if (opengl_quit) SetEvent(opengl_quit);
     ExitProcess(1);
 }
 
@@ -128,11 +148,17 @@ static HANDLE start_self(const char *args)
     return pi.hProcess;
 }
 
+static void pump_messages(void)
+{
+    MSG msg;
+
+    while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) DispatchMessageA(&msg);
+}
+
 /* Wait for the object, handling the messages of this thread meanwhile. */
 static void wait_pumping(HANDLE handle, DWORD timeout)
 {
     DWORD start = GetTickCount();
-    MSG msg;
 
     for (;;)
     {
@@ -142,7 +168,7 @@ static void wait_pumping(HANDLE handle, DWORD timeout)
         ret = MsgWaitForMultipleObjects(1, &handle, FALSE, timeout - elapsed, QS_ALLINPUT);
         if (ret == WAIT_OBJECT_0) return;
         if (ret != WAIT_OBJECT_0 + 1) fail("MsgWaitForMultipleObjects", ret);
-        while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) DispatchMessageA(&msg);
+        pump_messages();
     }
 }
 
@@ -247,13 +273,142 @@ static int render_vulkan(HWND child)
     return 1;
 }
 
+/* Wait for the objects, all of them, handling the messages of this thread
+ * meanwhile. */
+static void wait_all_pumping(HANDLE *handles, DWORD count, DWORD timeout)
+{
+    DWORD i;
+
+    for (i = 0; i < count; i++) wait_pumping(handles[i], timeout);
+}
+
+/* Clear the window to the color with OpenGL and swap until quit is set, and
+ * set drawn after the tenth swap. */
+static void draw_opengl(HWND hwnd, HANDLE quit, HANDLE drawn, const GLfloat color[3], const char *who)
+{
+    PIXELFORMATDESCRIPTOR pfd = {0};
+    unsigned int frames = 0;
+    int format;
+    HGLRC context;
+    HDC hdc;
+
+    pfd.nSize = sizeof(pfd);
+    pfd.nVersion = 1;
+    pfd.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
+    pfd.iPixelType = PFD_TYPE_RGBA;
+    pfd.cColorBits = 24;
+    if (!(hdc = GetDC(hwnd))) fail("GetDC", GetLastError());
+    if (!(format = ChoosePixelFormat(hdc, &pfd))) fail("ChoosePixelFormat", GetLastError());
+    if (!SetPixelFormat(hdc, format, &pfd)) fail("SetPixelFormat", GetLastError());
+    if (!(context = wglCreateContext(hdc))) fail("wglCreateContext", GetLastError());
+    if (!wglMakeCurrent(hdc, context)) fail("wglMakeCurrent", GetLastError());
+    printf(PREFIX "opengl renderer for %s: %s\n", who, (const char *)glGetString(GL_RENDERER));
+    fflush(stdout);
+
+    /* about 60 frames a second, until quit */
+    while (MsgWaitForMultipleObjects(1, &quit, FALSE, 16, QS_ALLINPUT) != WAIT_OBJECT_0)
+    {
+        pump_messages();
+        glClearColor(color[0], color[1], color[2], 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        if (!SwapBuffers(hdc)) fail("SwapBuffers", GetLastError());
+        if (++frames == 10) SetEvent(drawn);
+    }
+    wglMakeCurrent(NULL, NULL);
+    wglDeleteContext(context);
+    ReleaseDC(hwnd, hdc);
+}
+
+/* Milliseconds the opengl case waits for each step, below the 30 s that
+ * bundle-wine.sh gives the run, so a step that stalls names itself. */
+#define OPENGL_WAIT 10000
+
+/* The opengl case of the first process, see the header. */
+static int run_opengl(const char *quit_file)
+{
+    char args[160];
+    HANDLE ready, quit, drawn[2], child_process, render_process, processes[2];
+    HWND toplevel, right;
+    DWORD start, code;
+
+    register_class(toplevel_class);
+    if (!(toplevel = CreateWindowExA(0, toplevel_class, "otherwindow opengl", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                                     100, 100, 400, 300, NULL, NULL, GetModuleHandleA(NULL), NULL)))
+        fail("CreateWindowEx of the toplevel", GetLastError());
+
+    ready = create_inherited_event();
+    quit = opengl_quit = create_inherited_event();
+    drawn[0] = create_inherited_event();
+    drawn[1] = create_inherited_event();
+    snprintf(args, sizeof(args), "glchild %#lx %#lx %#lx %#lx", (unsigned long)(UINT_PTR)toplevel,
+             (unsigned long)(UINT_PTR)ready, (unsigned long)(UINT_PTR)quit, (unsigned long)(UINT_PTR)drawn[0]);
+    child_process = start_self(args);
+    wait_pumping(ready, OPENGL_WAIT);
+    /* the second process draws into the left child itself */
+    if (!(right = GetDlgItem(toplevel, 2))) fail("GetDlgItem of the right child", GetLastError());
+
+    snprintf(args, sizeof(args), "glrender %#lx %#lx %#lx", (unsigned long)(UINT_PTR)right,
+             (unsigned long)(UINT_PTR)quit, (unsigned long)(UINT_PTR)drawn[1]);
+    render_process = start_self(args);
+    wait_all_pumping(drawn, 2, OPENGL_WAIT);
+    printf(PREFIX "opengl drawing\n");
+    fflush(stdout);
+
+    start = GetTickCount();
+    while (GetFileAttributesA(quit_file) == INVALID_FILE_ATTRIBUTES)
+    {
+        if (GetTickCount() - start >= OPENGL_WAIT) fail("timed out waiting for the quit file", WAIT_TIMEOUT);
+        MsgWaitForMultipleObjects(0, NULL, FALSE, 50, QS_ALLINPUT);
+        pump_messages();
+    }
+    SetEvent(quit);
+    processes[0] = render_process;
+    processes[1] = child_process;
+    wait_all_pumping(processes, 2, OPENGL_WAIT);
+    GetExitCodeProcess(render_process, &code);
+    if (code) fail("the renderer", code);
+    GetExitCodeProcess(child_process, &code);
+    if (code) fail("the child's process", code);
+    printf(PREFIX "other window opengl ok\n");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    static const GLfloat green[3] = {0.0f, 1.0f, 0.0f}, blue[3] = {0.0f, 0.0f, 1.0f};
     char args[128];
     HANDLE ready, quit, child_process, render_process;
     HWND toplevel, child;
     DWORD code;
     int ok;
+
+    if (argc == 3 && !strcmp(argv[1], "opengl")) return run_opengl(argv[2]);
+    if (argc == 6 && !strcmp(argv[1], "glchild"))
+    {
+        HWND left;
+        RECT rect;
+
+        toplevel = (HWND)(UINT_PTR)strtoull(argv[2], NULL, 0);
+        register_class(child_class);
+        if (!GetClientRect(toplevel, &rect)) fail("GetClientRect of the toplevel", GetLastError());
+        if (!(left = CreateWindowExA(WS_EX_NOPARENTNOTIFY, child_class, NULL, WS_CHILD | WS_VISIBLE, 0, 0,
+                                     rect.right / 2, rect.bottom, toplevel, (HMENU)1, GetModuleHandleA(NULL), NULL)))
+            fail("CreateWindowEx of the left child", GetLastError());
+        if (!CreateWindowExA(WS_EX_NOPARENTNOTIFY, child_class, NULL, WS_CHILD | WS_VISIBLE, rect.right / 2, 0,
+                             rect.right - rect.right / 2, rect.bottom, toplevel, (HMENU)2, GetModuleHandleA(NULL), NULL))
+            fail("CreateWindowEx of the right child", GetLastError());
+        SetEvent((HANDLE)(UINT_PTR)strtoull(argv[3], NULL, 0));
+        draw_opengl(left, (HANDLE)(UINT_PTR)strtoull(argv[4], NULL, 0), (HANDLE)(UINT_PTR)strtoull(argv[5], NULL, 0),
+                    green, "a child of another process's toplevel");
+        return 0;
+    }
+    if (argc == 5 && !strcmp(argv[1], "glrender"))
+    {
+        draw_opengl((HWND)(UINT_PTR)strtoull(argv[2], NULL, 0), (HANDLE)(UINT_PTR)strtoull(argv[3], NULL, 0),
+                    (HANDLE)(UINT_PTR)strtoull(argv[4], NULL, 0), blue,
+                    "a child of another process in a toplevel of a third");
+        return 0;
+    }
 
     if (argc == 5 && !strcmp(argv[1], "child"))
     {
