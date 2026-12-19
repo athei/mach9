@@ -162,6 +162,9 @@ impl Vkd3dProtonTests {
 /// A bundle with its graphics tests.
 pub struct Bundle {
     pub dir: PathBuf,
+    /// `wine.app`, the signed application `bin`, `lib` and `share` link
+    /// into ([`crate::seal`]).
+    pub app: PathBuf,
     /// `bin/wine`.
     pub wine: PathBuf,
     /// `bin/wineserver`.
@@ -181,6 +184,7 @@ impl Bundle {
     pub fn open(dir: &Path) -> Result<Self, String> {
         let dir = std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let bundle = Self {
+            app: dir.join("wine.app"),
             wine: dir.join("bin").join("wine"),
             wineserver: dir.join("bin").join("wineserver"),
             tests: dir.join("lib").join("wine").join("tests"),
@@ -211,6 +215,28 @@ impl Bundle {
             .join(leg.as_str())
             .join(format!("{exe}_test.exe"))
     }
+}
+
+/// Copy the test executable `from` to `to`, unless `to` is a file already.
+///
+/// A test process runs from such a copy in the working directory
+/// ([`State::test_copy`]), never from the tree it comes from, the bundle or
+/// vkd3d-proton's dist: mtld3d writes its shader cache and its logs beside
+/// the executable, which inside `wine.app` breaks the bundle's signature.
+/// On APFS `fs::copy` clones the file, so the copy takes no space and next
+/// to no time.
+///
+/// # Errors
+///
+/// Returns the I/O error of making `to`'s directory or of the copy.
+pub fn place_test_copy(from: &Path, to: &Path) -> io::Result<()> {
+    if to.is_file() {
+        return Ok(());
+    }
+    if let Some(dir) = to.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    fs::copy(from, to).map(|_| ())
 }
 
 /// The claimed state directory, locked for the invocation.
@@ -278,6 +304,23 @@ impl State {
     #[must_use]
     pub fn work(&self) -> PathBuf {
         self.dir.join("work")
+    }
+
+    /// The copy of the test executable `source` of the suite `exe` on `leg`
+    /// that the test processes run, `work/tests/<exe>/<leg>/` with the file
+    /// name of `source` ([`place_test_copy`]).
+    ///
+    /// The name stays, since compatdb's log names the process by it. Each
+    /// suite's copy has a directory of its own, as each program has in the
+    /// tree it comes from: Wine loads a DLL beside the executable as a
+    /// native one, and mtld3d's shader cache and logs go there.
+    #[must_use]
+    pub fn test_copy(&self, exe: &str, leg: PeDir, source: &Path) -> PathBuf {
+        let dir = self.work().join("tests").join(exe).join(leg.as_str());
+        source.file_name().map_or_else(
+            || dir.join(format!("{exe}_test.exe")),
+            |name| dir.join(name),
+        )
     }
 
     /// The raw logs of every run, `runs/<run id>`.

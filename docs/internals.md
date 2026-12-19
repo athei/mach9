@@ -282,13 +282,16 @@ and the i386 `d3d8_test.exe`.
   On the `wined3d` tree the loader stops it with `c0000135` (a missing
   DLL) and it exits with 53.
 
-To run one in a prefix of its own, give its path to the bundle's `wine`,
-with the names of the parts to run (all without a name; the names are the
-`START_TEST` entries in the test's sources):
+To run one in a prefix of its own, copy it out of the bundle and give the
+copy's path to the bundle's `wine`, with the names of the parts to run
+(all without a name; the names are the `START_TEST` entries in the test's
+sources). mtld3d writes its shader cache and logs beside the executable,
+and a file added inside `wine.app` breaks the bundle's signature:
 
 ```bash
-WINEPREFIX=/tmp/gfx-prefix dist/wine/bin/wine \
-    dist/wine/lib/wine/tests/x86_64-windows/d3d9_test.exe device
+mkdir -p /tmp/gfx-tests
+cp -c dist/wine/lib/wine/tests/x86_64-windows/d3d9_test.exe /tmp/gfx-tests/
+WINEPREFIX=/tmp/gfx-prefix dist/wine/bin/wine /tmp/gfx-tests/d3d9_test.exe device
 ```
 
 The test picks its Direct3D tree through compatdb as a game does, so a
@@ -375,6 +378,27 @@ cargo run -p conformance -- record d3d11     # write the baselines again
   stops a run before it starts and only prints a warning later. The run
   prints the count when it starts, and after the totals the count at the
   end and how much it changed.
+- A test process runs a copy of its executable in the runner's working
+  directory, `work/tests/<suite>/<leg>/` of the state directory, not the
+  one in the bundle or in vkd3d-proton's dist: a run writes nothing beside
+  an executable in a tree it did not make. mtld3d writes its shader cache
+  (`mtld3d_shaders.bin` and its `.lock`) and its logs
+  (`mtld3d-logs/<exe>-<pid>.log`) beside the executable, which inside
+  `wine.app` breaks the bundle's signature. The copy keeps its file name
+  and each suite's copy has a directory of its own, so vkd3d-proton's
+  program still has nothing beside it. On APFS the copy is a clone. Like
+  vkd3d-proton's and DXMT's caches, they last until the working directory
+  is made fresh, at the next invocation or fresh prefix.
+- `run` and `record` read `codesign --verify --strict -vv` of the
+  bundle's `wine.app` before and after the run
+  ([`seal.rs`](../conformance/src/seal.rs)) and fail with exit code 2 when
+  a file codesign names as added, modified or missing came or went during
+  the run, or when a bundle that verified before no longer does; the error
+  names the files. The check comes after the session ends and before
+  `record` writes anything, so such a `record` writes no baseline; once
+  the files are gone, the same command continues from its resume files.
+  A bundle that does not verify before the run, such as one with a binary
+  swapped in by hand, is no error, and a line says so.
 - Every process gets the caller's environment without the variables that
   change Wine, the libraries it loads, its graphics stack or the test
   framework (`SCRUBBED` in
@@ -534,7 +558,7 @@ cargo run -p conformance -- record d3d11     # write the baselines again
 | Stale baseline | `run`: a key got better or is new: record the suite | 1 |
 | New validation messages | `run --validation`: a message of the [validation layers](#validation-layers) no known message names; the last line also gives the result of the comparison | 1 |
 | Unstable | `run`: a changed key gave its baseline's result the second time. `record`: a key gave two results and is written with the higher status and the larger of each count | 1 |
-| Error | Bad arguments, no baseline, a game controller during a dinput run, or a bundle, state directory or implementation the runner cannot use; under `--validation` also layers that are missing or not at the pin, a test process that ran without them, and a resumed test whose log is missing | 2 |
+| Error | Bad arguments, no baseline, a game controller during a dinput run, a run that changed the bundle's `wine.app`, or a bundle, state directory or implementation the runner cannot use; under `--validation` also layers that are missing or not at the pin, a test process that ran without them, and a resumed test whose log is missing | 2 |
 | Interrupted | Stopped by a signal, or for `run` and `record` by a quit request or a stop key | 130 |
 
 - The last line of the output names the result. What counts as worse or
@@ -604,9 +628,10 @@ cargo run -p conformance -- compare --dxgi dxmt mullion vkd3d-proton
   `build/vkd3d-proton-tests/dist`; `--vkd3d-proton-tests` names another
   dist.
 - The program loads `d3d12.dll` and `dxgi.dll` by name, and nothing else
-  sits beside it, so Wine resolves them through compatdb's DXGI tree as it
-  does for a game. The `compatdb:` check expects that tree, as for the
-  Wine suites.
+  sits beside it, in the dist or in the copy the runner runs
+  ([conformance runner](#conformance-runner)), so Wine resolves them
+  through compatdb's DXGI tree as it does for a game. The `compatdb:`
+  check expects that tree, as for the Wine suites.
 - It runs on x86_64 only, on every tree with D3D12, as D3D12 is 64-bit
   only in the bundle ([vkd3d-proton](#vkd3d-proton)). `--dxgi wined3d`
   refuses the suite (the table under `--dxgi` in the

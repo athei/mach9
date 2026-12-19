@@ -20,8 +20,9 @@
 //! under a watchdog ([`exec`]) with the scrubbed environment of
 //! [`environment`] in one Wine session of a fresh prefix ([`session`],
 //! [`procs`]), stops cleanly on a signal ([`interrupt`]), stops before
-//! WindowServer runs out of Mach ports ([`window_server`]), and keeps game
-//! controllers out of dinput's tests ([`controllers`]). The command
+//! WindowServer runs out of Mach ports ([`window_server`]), keeps game
+//! controllers out of dinput's tests ([`controllers`]), and fails a run
+//! that changes the bundle's signed `wine.app` ([`seal`]). The command
 //! line runs it beside [`activation`], which hands the activation to each
 //! test process.
 //!
@@ -56,6 +57,7 @@ pub mod resume;
 pub mod runner;
 #[cfg(test)]
 mod scratch;
+pub mod seal;
 pub mod session;
 pub mod triage;
 pub mod validation;

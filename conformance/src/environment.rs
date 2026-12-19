@@ -14,12 +14,14 @@ use compatdb_core::{Dxgi, ENV_VAR, Exe, Rule, Table};
 /// `WINE` covers every `WINETEST_*`, so `WINETEST_DEBUG`,
 /// `WINETEST_REPORT_FLAKY`, `WINETEST_PLATFORM` and `WINETEST_COLOR`, which
 /// change what [`crate::output`] reads, never reach a test; `WT_` covers
-/// the selection. `GALLIUM_`, `LIBGL_`, `EGL_`, `NIR_` and `MVK_` change
-/// Mesa and `MoltenVK`; `DYLD_` changes which libraries load, and cargo
-/// sets `DYLD_FALLBACK_LIBRARY_PATH` for the processes it runs.
-pub const SCRUBBED: [&str; 18] = [
-    "WINE", "FEX_", "VK_", "VKD3D_", "MESA_", "MTL_", "METAL_", "DXMT_", "MULLION_", "GST_",
-    "ZINK_", "WT_", "GALLIUM_", "LIBGL_", "EGL_", "MVK_", "NIR_", "DYLD_",
+/// the selection. `MTLD3D_` covers `MTLD3D_CONFIG`, which overrides
+/// mtld3d's options, its log directory among them. `GALLIUM_`, `LIBGL_`,
+/// `EGL_`, `NIR_` and `MVK_` change Mesa and `MoltenVK`; `DYLD_` changes
+/// which libraries load, and cargo sets `DYLD_FALLBACK_LIBRARY_PATH` for
+/// the processes it runs.
+pub const SCRUBBED: [&str; 19] = [
+    "WINE", "FEX_", "VK_", "VKD3D_", "MESA_", "MTL_", "MTLD3D_", "METAL_", "DXMT_", "MULLION_",
+    "GST_", "ZINK_", "WT_", "GALLIUM_", "LIBGL_", "EGL_", "MVK_", "NIR_", "DYLD_",
 ];
 
 /// The `WINEDEBUG` of every Wine process, in `run` and `record` alike.

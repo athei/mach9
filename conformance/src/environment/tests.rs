@@ -34,6 +34,7 @@ fn the_caller_s_wine_and_graphics_variables_are_removed() {
         "VKD3D_CONFIG",
         "MESA_DEBUG",
         "MTL_HUD_ENABLED",
+        "MTLD3D_CONFIG",
         "METAL_DEVICE_WRAPPER_TYPE",
         "DXMT_LOG_LEVEL",
         "DXMT_SHADER_CACHE_PATH",

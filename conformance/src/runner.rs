@@ -64,6 +64,7 @@ use crate::{
     output::{self, Ending},
     record::{self, RecordError},
     resume::{Identity, Mode, Pass, Record, Resume},
+    seal,
     session::{self, Failure, Session},
     triage::Triage,
     validation::{self, Known, Layers, Occurrence},
@@ -753,6 +754,8 @@ pub struct Prepared<'c> {
     pub state: State,
     /// WindowServer's Mach port count before the run.
     ports: u64,
+    /// The signature state of the bundle's `wine.app` before the run.
+    seal: seal::Reading,
 }
 
 /// Check the baseline `old` at `path` of the executable of `plan` before a
@@ -859,6 +862,7 @@ pub fn prepare<'c>(config: &'c Config, options: &Options) -> Result<Prepared<'c>
     let state = State::claim(&options.state).map_err(Failure::Setup)?;
     session::check_servers(&bundle, &state.prefix())?;
     let ports = window_server::check().map_err(Failure::Setup)?;
+    let seal = seal::read(&bundle.app);
     Ok(Prepared {
         plans,
         bundle,
@@ -869,12 +873,14 @@ pub fn prepare<'c>(config: &'c Config, options: &Options) -> Result<Prepared<'c>
         known,
         state,
         ports,
+        seal,
     })
 }
 
 impl Prepared<'_> {
     /// Run what [`prepare`] checked: start the session, run or record each
-    /// executable, end the session.
+    /// executable, end the session; then check that the run left the
+    /// bundle's `wine.app` as it found it ([`seal::compare`]).
     ///
     /// # Errors
     ///
@@ -888,12 +894,40 @@ impl Prepared<'_> {
     /// a second pass of an executable whose tests need no controller
     /// attached ([`controllers::refusal`]), and [`Failure::Interrupted`]
     /// once `stop` is set.
+    ///
+    /// Returns [`Failure::Setup`] with the files the run changed in
+    /// `wine.app`, whatever the run gave otherwise ([`sealed`]). The check
+    /// comes after the session ended and before the baselines are written
+    /// and the resume files removed, so such a `record` writes no baseline,
+    /// and the same command, once the files are gone, continues from the
+    /// resume files.
     pub fn run(
         &self,
         options: &Options,
         caller_env: Vec<(OsString, OsString)>,
         stop: &AtomicBool,
     ) -> Result<Conclusion, Failure> {
+        if let Some(note) = self.seal.note(&self.bundle.app) {
+            println!("{note}");
+        }
+        let ended = self.run_tests(options, caller_env, stop);
+        let changed = seal::compare(&self.bundle.app, &self.seal, &seal::read(&self.bundle.app));
+        let ended = sealed(ended, changed, stop.load(Ordering::SeqCst))?;
+        self.conclude(ended)
+    }
+
+    /// Start the session, run or record each executable, end the session.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::run`], but for the files the run changed in `wine.app`
+    /// and the errors of [`Self::conclude`].
+    fn run_tests(
+        &self,
+        options: &Options,
+        caller_env: Vec<(OsString, OsString)>,
+        stop: &AtomicBool,
+    ) -> Result<Ended, Failure> {
         let state = &self.state;
         let run_id = layout::run_id(SystemTime::now());
         let run_dir = state.runs().join(&run_id);
@@ -964,26 +998,64 @@ impl Prepared<'_> {
             };
         }
         runner.session.end().map_err(Failure::Setup)?;
-        let finished = std::mem::take(&mut runner.finished);
-        finalize(state, &runner.run_dir, &runner.pending, finished)?;
-        print!("{}", runner.totals());
+        Ok(Ended {
+            totals: runner.totals(),
+            run_dir: std::mem::take(&mut runner.run_dir),
+            pending: std::mem::take(&mut runner.pending),
+            finished: std::mem::take(&mut runner.finished),
+            occurrences: std::mem::take(&mut runner.occurrences),
+            validated: std::mem::take(&mut runner.validated),
+            conclusion,
+        })
+    }
+
+    /// End a run whose session has ended and which left `wine.app` as it
+    /// found it: write what `record` recorded and remove the resume files
+    /// ([`finalize`]), print the totals, and report the validation messages
+    /// under `--validation`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`Failure::Setup`] of [`finalize`] and of
+    /// [`report_validation`].
+    fn conclude(&self, ended: Ended) -> Result<Conclusion, Failure> {
+        finalize(&self.state, &ended.run_dir, &ended.pending, ended.finished)?;
+        print!("{}", ended.totals);
         println!(
             "{}",
             window_server::summary(self.ports, window_server::ports())
         );
-        match (&self.known, conclusion) {
+        match (&self.known, ended.conclusion) {
             (Some(known), Conclusion::Run(verdict)) => {
-                let new = report_validation(
-                    &runner.occurrences,
-                    known,
-                    &runner.validated,
-                    &runner.run_dir,
-                )?;
+                let new =
+                    report_validation(&ended.occurrences, known, &ended.validated, &ended.run_dir)?;
                 Ok(Conclusion::Validated { verdict, new })
             }
             (_, conclusion) => Ok(conclusion),
         }
     }
+}
+
+/// The executable a test process of the suite `exe` on `leg` runs.
+///
+/// That is the copy of `source`, its program in the bundle or in
+/// vkd3d-proton's dist, in the working directory ([`State::test_copy`]),
+/// made when it is missing. A run writes nothing beside an executable in a
+/// tree it did not make.
+///
+/// # Errors
+///
+/// Returns [`Failure::Setup`] when the copy cannot be made.
+pub fn place_test(state: &State, exe: &str, leg: PeDir, source: &Path) -> Result<PathBuf, Failure> {
+    let copy = state.test_copy(exe, leg, source);
+    layout::place_test_copy(source, &copy).map_err(|e| {
+        Failure::Setup(format!(
+            "cannot copy {} to {}: {e}",
+            source.display(),
+            copy.display()
+        ))
+    })?;
+    Ok(copy)
 }
 
 /// The environment of every Wine process of the invocation
@@ -1013,6 +1085,60 @@ fn run_env(
         env.push(rule);
     }
     env
+}
+
+/// What [`Prepared::run`] keeps of a run whose session has ended, for
+/// [`Prepared::conclude`].
+struct Ended {
+    /// The totals line and the slowest tests.
+    totals: String,
+    run_dir: PathBuf,
+    /// What `record` writes.
+    pending: Vec<Pending>,
+    /// The resume files to remove.
+    finished: Vec<Resume>,
+    occurrences: Vec<Occurrence>,
+    /// The tests whose validation messages were read.
+    validated: Vec<String>,
+    conclusion: Conclusion,
+}
+
+/// The ending of a run that ended with `result`, after the check of
+/// `wine.app` gave `changed` ([`seal::compare`]).
+///
+/// That is `result` when nothing changed, else [`Failure::Setup`] with the
+/// message of the change, which `finish` in `main.rs` turns into an
+/// interrupt when a stop was requested. An interrupted run keeps
+/// [`Failure::Interrupted`] and its message is printed here, as is a
+/// [`Failure::Setup`] it replaces. When `stopping`, that failure is not
+/// printed, as `finish` would not, but the message is, since `finish`
+/// prints only the interrupt.
+///
+/// # Errors
+///
+/// Returns the failure of `result` or the one for `changed`.
+pub fn sealed<T>(
+    result: Result<T, Failure>,
+    changed: Result<(), String>,
+    stopping: bool,
+) -> Result<T, Failure> {
+    let Err(changed) = changed else {
+        return result;
+    };
+    match result {
+        Err(Failure::Interrupted) => {
+            eprintln!("conformance: {changed}");
+            Err(Failure::Interrupted)
+        }
+        other => {
+            if stopping {
+                eprintln!("conformance: {changed}");
+            } else if let Err(Failure::Setup(failure)) = &other {
+                eprintln!("conformance: {failure}");
+            }
+            Err(Failure::Setup(changed))
+        }
+    }
 }
 
 /// Print the report of the validation messages of a run, write its detail
@@ -1570,7 +1696,7 @@ impl Runner<'_> {
         self.prefix = PrefixUse::after(plan.exe.fresh_prefix);
         let dir = log.parent().unwrap_or(&self.run_dir).to_path_buf();
         fs::create_dir_all(&dir).map_err(|e| setup_io(&dir, &e))?;
-        let exe_path = self.test_exe(plan, leg);
+        let exe_path = place_test(self.state, &plan.exe.name, leg, &self.test_exe(plan, leg))?;
         let (extra_args, extra_env) = invocation(plan.exe.program, unit, selection);
         let mut args = vec![exe_path.clone().into_os_string()];
         args.extend(extra_args.iter().map(OsString::from));

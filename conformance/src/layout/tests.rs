@@ -34,6 +34,7 @@ fn a_bundle_needs_its_tests() {
     assert!(error.contains("COMPONENTS is missing"), "{error}");
     fs::write(dir.join("lib/wine/tests/COMPONENTS"), "").unwrap();
     let bundle = Bundle::open(&dir).unwrap();
+    assert_eq!(bundle.app, dir.join("wine.app"));
     assert_eq!(
         bundle.test_exe(PeDir::I386, "d3d8"),
         dir.join("lib/wine/tests/i386-windows/d3d8_test.exe")
@@ -334,4 +335,31 @@ fn a_digest_names_the_content() {
     fs::write(&file, "").unwrap();
     assert_eq!(file_digest(&file).unwrap(), "fnv1a64:cbf29ce484222325:0");
     assert!(file_digest(&dir.join("missing")).is_err());
+}
+
+/// The tests run from copies in the working directory, so what a test
+/// process writes beside its executable stays out of the bundle.
+#[test]
+fn tests_run_from_copies_in_the_working_directory() {
+    let dir = Scratch::new("layout", "copy");
+    let state = State::claim(&dir.join("state")).unwrap();
+    let source = dir.join("d3d11_test.exe");
+    let copy = state.test_copy("d3d11", PeDir::I386, &source);
+    assert_eq!(
+        copy,
+        dir.join("state/work/tests/d3d11/i386-windows/d3d11_test.exe")
+    );
+    fs::write(&source, "one").unwrap();
+    fresh_dir(&state.work(), WORK_TREE).unwrap();
+    place_test_copy(&source, &copy).unwrap();
+    assert_eq!(fs::read_to_string(&copy).unwrap(), "one");
+    // A copy in place stays: the bundle does not change during a run.
+    fs::write(&source, "two").unwrap();
+    place_test_copy(&source, &copy).unwrap();
+    assert_eq!(fs::read_to_string(&copy).unwrap(), "one");
+    // A fresh working directory gets a new copy.
+    fresh_dir(&state.work(), WORK_TREE).unwrap();
+    place_test_copy(&source, &copy).unwrap();
+    assert_eq!(fs::read_to_string(&copy).unwrap(), "two");
+    assert!(place_test_copy(&dir.join("missing.exe"), &dir.join("out/x.exe")).is_err());
 }

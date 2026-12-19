@@ -1497,3 +1497,93 @@ fn a_run_refuses_the_baseline_of_another_tree() {
     let error = check(Mode::Record, partial, None, Some(&other_build)).unwrap_err();
     assert!(error.starts_with("d3d12: "), "{error}");
 }
+
+/// vkd3d-proton's program runs from a copy too, alone in its directory as
+/// in its dist, under its own name, and apart from the Wine tests' copies;
+/// the dist stays as it was.
+#[test]
+fn vkd3d_proton_s_program_runs_from_a_copy_alone_in_its_directory() {
+    let dir = Scratch::new("runner", "vkd3d-proton-copy");
+    let dist = dir.join("dist");
+    fs::create_dir_all(dist.join("x86_64-windows")).unwrap();
+    fs::write(dist.join("COMMIT"), "1c2521d9\n").unwrap();
+    let tests = Vkd3dProtonTests::open(&dist).unwrap();
+    let program = tests.test_exe(PeDir::X86_64);
+    fs::write(&program, "d3d12 tests").unwrap();
+    let wine_test = dir.join("d3d12_test.exe");
+    fs::write(&wine_test, "wine tests").unwrap();
+    let state = State::claim(&dir.join("state")).unwrap();
+    layout::fresh_dir(&state.work(), layout::WORK_TREE).unwrap();
+
+    let copy = place_test(&state, "vkd3d-proton", PeDir::X86_64, &program).unwrap();
+    let wine_copy = place_test(&state, "d3d12", PeDir::X86_64, &wine_test).unwrap();
+    assert_eq!(
+        copy,
+        state
+            .work()
+            .join("tests/vkd3d-proton/x86_64-windows/vkd3d-proton_test.exe")
+    );
+    assert_eq!(fs::read_to_string(&copy).unwrap(), "d3d12 tests");
+    assert_eq!(fs::read_to_string(&wine_copy).unwrap(), "wine tests");
+    let beside: Vec<_> = fs::read_dir(copy.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(beside, ["vkd3d-proton_test.exe"]);
+    let in_dist: Vec<_> = fs::read_dir(dist.join("x86_64-windows"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(in_dist, ["vkd3d-proton_test.exe"]);
+
+    let error = place_test(
+        &state,
+        "vkd3d-proton",
+        PeDir::I386,
+        &dir.join("missing.exe"),
+    );
+    assert!(matches!(error, Err(Failure::Setup(message)) if message.starts_with("cannot copy ")));
+}
+
+/// The failure a run of each ending gets from a change to `wine.app`.
+fn sealed_failure(result: Result<u8, Failure>, stopping: bool) -> Result<u8, String> {
+    match sealed(result, Err(String::from("changed")), stopping) {
+        Ok(value) => Ok(value),
+        Err(Failure::Setup(message)) => Err(message),
+        Err(Failure::Interrupted) => Err(String::from("interrupted")),
+    }
+}
+
+#[test]
+fn a_run_that_changed_wine_app_fails_whatever_it_gave() {
+    for stopping in [false, true] {
+        assert_eq!(
+            sealed_failure(Ok(0), stopping),
+            Err(String::from("changed")),
+            "stopping {stopping}"
+        );
+        assert_eq!(
+            sealed_failure(Err(Failure::Setup(String::from("a step failed"))), stopping),
+            Err(String::from("changed")),
+            "stopping {stopping}"
+        );
+        assert_eq!(
+            sealed_failure(Err(Failure::Interrupted), stopping),
+            Err(String::from("interrupted")),
+            "stopping {stopping}"
+        );
+    }
+}
+
+#[test]
+fn a_run_that_left_wine_app_alone_keeps_its_ending() {
+    assert!(matches!(sealed(Ok(7), Ok(()), true), Ok(7)));
+    assert!(matches!(
+        sealed::<u8>(Err(Failure::Interrupted), Ok(()), true),
+        Err(Failure::Interrupted)
+    ));
+    assert!(matches!(
+        sealed::<u8>(Err(Failure::Setup(String::from("a step"))), Ok(()), false),
+        Err(Failure::Setup(message)) if message == "a step"
+    ));
+}
