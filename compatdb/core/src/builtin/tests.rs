@@ -852,6 +852,25 @@ fn a_star_rule_gives_every_process_wined3d() {
     assert_eq!(other.dxgi(), Some(Dxgi::Dxmt));
 }
 
+/// The rule the conformance runner's `--dxgi mullion` sets beats the
+/// built-in `*` rule that gives every process dxmt, for each test program,
+/// and leaves the other families to the built-in rules.
+#[test]
+fn a_star_rule_gives_every_process_mullion() {
+    assert_eq!(plain().dxgi(), Some(Dxgi::Dxmt));
+    let table = with_lines("exe=*;dxgi=mullion");
+    for exe in ["d3d11_test.exe", "d3d12_test.exe", "vkd3d-proton_test.exe"] {
+        let test = table.resolve(exe, &VersionInfo::default(), None);
+        assert_eq!(test.dxgi(), Some(Dxgi::Mullion), "{exe}");
+        assert_eq!(
+            test.scalar(Scalar::Dxgi).set_by.as_ref(),
+            Some(&Origin::Line(1)),
+            "{exe}"
+        );
+        assert_eq!(test.d3d9(), Some(D3d9::Mtld3d), "{exe}");
+    }
+}
+
 #[test]
 fn a_game_rule_gives_one_game_wines_d3d8() {
     let table = with_lines("exe=Game.exe;d3d8=wined3d");

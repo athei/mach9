@@ -91,6 +91,10 @@ fn the_metal_env_loads_metals_capture_layer_and_arms_kosmickrisp() -> Result<(),
             "MESA_KK_GPU_CAPTURE_DIRECTORY=/g/captures",
             "DXMT_CAPTURE_EXECUTABLE=Game",
             "DXMT_CAPTURE_FILE=/g/captures/Game-9-dxmt",
+            "MULLION_CAPTURE_EXECUTABLE=Game",
+            "MULLION_CAPTURE_KEY=ctrl+shift+p",
+            "MULLION_CAPTURE_FRAMES=3",
+            "MULLION_CAPTURE_PATH=Z:/g/captures",
         ]
     );
     assert_eq!(metal_capture_env("/g\0", "G.exe", 1), Err(FieldError::Nul));

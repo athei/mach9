@@ -10,7 +10,7 @@ fn without_a_rule_every_arch_gets_wined3d_and_otherwise_what_it_asks_for() {
     for arch in ARCHES {
         assert_eq!(default_dxgi(arch), Dxgi::Wined3d, "{arch:?}");
         assert_eq!(effective_dxgi(None, arch), Dxgi::Wined3d, "{arch:?}");
-        for dxgi in [Dxgi::Dxmt, Dxgi::Wined3d] {
+        for &dxgi in Dxgi::ALL {
             assert_eq!(effective_dxgi(Some(dxgi), arch), dxgi);
         }
         assert_eq!(default_d3d9(arch), D3d9::Wined3d, "{arch:?}");

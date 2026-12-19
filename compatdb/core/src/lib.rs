@@ -373,7 +373,7 @@
 //! - `wined3d`, `metal_hud` and `nvext` become env entries too
 //!   ([`Resolution::fold_derived_env`]): `wined3d` the `WINE_D3D_CONFIG`
 //!   after every rule's own entries, `metal_hud` the `MTL_HUD_` variables
-//!   and `nvext` [`NVEXT_VAR`] where the rule that set it folds, before its
+//!   and `nvext` [`NVEXT_VARS`] where the rule that set it folds, before its
 //!   own entries, so an `env` entry for one of them from that rule or a
 //!   later one wins.
 //! - A program inherits the environment of the process that started it,
@@ -544,8 +544,8 @@
 //!   for the same module, so it cannot undo one, while a rule's
 //!   `<module>=default` can.
 //! - Show or hide the Metal HUD with [`Key::MetalHud`], not with its own
-//!   `MTL_HUD_` entries in `env`, and turn DXMT's NVIDIA extensions on with
-//!   [`Key::Nvext`], not with an entry for [`NVEXT_VAR`].
+//!   `MTL_HUD_` entries in `env`, and turn the NVIDIA extensions of DXMT and
+//!   Mullion on with [`Key::Nvext`], not with entries for [`NVEXT_VARS`].
 //! - Put `env` entries, `metal_hud` and `nvext` on the rule of the program
 //!   that needs them, not on a program that starts games, such as a store
 //!   client: the games it starts inherit them.
@@ -648,7 +648,7 @@ pub use crate::{
     },
     table::{RulesText, Source, Table},
     value::{
-        D3d8, D3d9, Dxgi, METAL_HUD_ENV, NVEXT_VAR, OpenGl, Wined3d, metal_hud_env, nvext_env,
+        D3d8, D3d9, Dxgi, METAL_HUD_ENV, NVEXT_VARS, OpenGl, Wined3d, metal_hud_env, nvext_env,
     },
     version::VersionInfo,
 };

@@ -10,7 +10,7 @@ use crate::{
 };
 #[cfg(doc)]
 use crate::{
-    Key, NVEXT_VAR,
+    Key, NVEXT_VARS,
     runtime::{basename_of, steam_app},
 };
 
@@ -381,7 +381,7 @@ impl Resolution {
     ///   rule or from any rule folded after it wins. Unset, the process keeps
     ///   the ones it was started with.
     /// - [`Resolution::nvext`], when a rule sets it: the entry of
-    ///   [`nvext_env`], which sets or removes [`NVEXT_VAR`], placed the same
+    ///   [`nvext_env`], which sets or removes [`NVEXT_VARS`], placed the same
     ///   way, after the `MTL_HUD_` entries of a rule that sets both.
     ///
     /// Call it after [`Table::resolve`], which records where each setting

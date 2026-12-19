@@ -5,7 +5,7 @@ use crate::{
     OpenGl, Scalar, ScalarValue, Specificity, VersionInfo, Wined3d,
 };
 #[cfg(doc)]
-use crate::{NVEXT_VAR, Origin, Resolution, Source, Table, builtin, metal_hud_env, nvext_env};
+use crate::{NVEXT_VARS, Origin, Resolution, Source, Table, builtin, metal_hud_env, nvext_env};
 
 /// One rule of the table: what it matches, and the settings it applies to a
 /// process that matches. A rule has no name; `exe` is its only required
@@ -374,9 +374,10 @@ impl Rule {
     /// The DXGI-family implementation to load, for D3D10, D3D10.1, D3D11
     /// and D3D12 (see [`Dxgi`]): `compatdb.so` prepends its tree,
     /// `lib/wine/dxgi/<name>`, to ntdll's builtin DLL search path when the
-    /// process loads. Only [`Dxgi::Dxmt`] has D3D12 (vkd3d-proton): under
-    /// [`Dxgi::Wined3d`] `d3d12.dll` does not load, so a game that only has
-    /// D3D12 does not start.
+    /// process loads. [`Dxgi::Dxmt`] has D3D12 through vkd3d-proton, for
+    /// 64-bit and 32-bit processes; [`Dxgi::Mullion`] has its own, for 64-bit
+    /// processes only. Under [`Dxgi::Wined3d`] `d3d12.dll` does not load, so
+    /// a game that only has D3D12 does not start.
     ///
     /// With no rule setting it, the process gets wined3d, as in upstream
     /// Wine. [`builtin::dxgi_dxmt`] sets it for every process.
@@ -641,6 +642,8 @@ impl Rule {
     ///   `captures/<exe without .exe>-<pid>-dxmt-<n>.gputrace`. It starts on
     ///   every press while no capture records, without the pause of two
     ///   seconds, which its numbered files do not need.
+    /// - Mullion, under D3D10, D3D11 and D3D12: on the same chord, three of
+    ///   its frames, into `captures/<exe without .exe>_F.<frame>_<time>.gputrace`.
     /// - mtld3d records on the same chord with the capture of its own,
     ///   beside its log file.
     /// - OpenGL on Zink does not record: its presents do not go through
@@ -669,19 +672,20 @@ impl Rule {
         self.metal_capture
     }
 
-    /// Whether DXMT turns on its NVIDIA extensions in the process, which
-    /// give a D3D11 game DLSS Super Resolution on `MetalFX`'s temporal
-    /// upscaler. `compatdb.so` turns the value into the environment entry of
-    /// [`nvext_env`], placed as those of [`Rule::metal_hud`]: `true` sets
-    /// [`NVEXT_VAR`] to `1`, `false` removes it. With the variable, DXMT's
-    /// 64-bit `dxgi.dll`:
+    /// Whether DXMT and Mullion turn on their NVIDIA extensions in the
+    /// process, which give a game DLSS Super Resolution on `MetalFX`'s
+    /// temporal upscaler. `compatdb.so` turns the value into the environment
+    /// entries of [`nvext_env`], placed as those of [`Rule::metal_hud`]:
+    /// `true` sets each of [`NVEXT_VARS`] to `1`, `false` turns each off;
+    /// each tree reads its own. With the variable, the 64-bit `dxgi.dll` of the
+    /// tree the process loads ([`Rule::dxgi`]):
     ///
     /// - reports NVIDIA's PCI vendor ID, `0x10DE`, for its adapter instead
-    ///   of Apple's `0x106B`, unless a DXMT config sets
+    ///   of the tree's own, Apple's `0x106B` for DXMT and AMD's `0x1002` for
+    ///   Mullion, unless a DXMT or Mullion config sets
     ///   `dxgi.customVendorId`. Every game in the process that reads the
-    ///   adapter through DXMT's `dxgi.dll` sees it, a D3D12 game on
-    ///   vkd3d-proton included, and may take code paths for NVIDIA GPUs
-    ///   beyond DLSS;
+    ///   adapter through that `dxgi.dll` sees it, a D3D12 game included, and
+    ///   may take code paths for NVIDIA GPUs beyond DLSS;
     /// - writes the values NVIDIA's driver has under
     ///   `HKLM\SOFTWARE\NVIDIA Corporation\Global` and
     ///   `HKLM\SYSTEM\ControlSet001\Services\nvlddmkm`, among them
@@ -689,12 +693,11 @@ impl Rule {
     ///   for `nvngx.dll`. They stay in the prefix: a process without the
     ///   variable leaves them alone, and the `nvngx.dll` it finds there fails
     ///   to load;
-    /// - lets `nvngx.dll` and `nvapi64.dll` of the `dxmt` tree start.
-    ///   `nvngx.dll` has the `NVSDK_NGX_D3D11_` entry points and upscales
-    ///   with `MetalFX` on a GPU that has its temporal scaler; `nvapi64.dll`
-    ///   answers NVAPI for an NVIDIA GPU. Without the variable both fail to
-    ///   load (`ERROR_DLL_INIT_FAILED`), as on Windows without NVIDIA's
-    ///   driver;
+    /// - lets `nvngx.dll` and `nvapi64.dll` of its tree start. `nvngx.dll`
+    ///   upscales with `MetalFX` on a GPU that has its temporal scaler;
+    ///   `nvapi64.dll` answers NVAPI for an NVIDIA GPU. Without the variable
+    ///   both fail to load (`ERROR_DLL_INIT_FAILED`), as on Windows without
+    ///   NVIDIA's driver;
     /// - writes the driver values of an NVIDIA GPU into the display
     ///   adapters' keys under
     ///   `HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}`
@@ -713,15 +716,17 @@ impl Rule {
     /// starts and when the Mac's display changes.
     ///
     /// The DLSS SDK checks the Authenticode signature of `nvngx.dll` before
-    /// it loads it. The bundle signs the file with a key made for that build
-    /// and deleted after it, and the build's certificate is a trusted root
-    /// in every prefix and process, with or without this key.
+    /// it loads it. The bundle signs the file of each tree with a key made
+    /// for that build and deleted after it, and the build's certificate is
+    /// a trusted root in every prefix and process, with or without this key.
     ///
-    /// Neither DLL has a 32-bit build, and DXMT's 32-bit `dxgi.dll` ignores
-    /// the variable, so in a 32-bit process only win32u's driver values
-    /// follow the key. DLSS is D3D11 only: `nvngx.dll` has no
-    /// `NVSDK_NGX_D3D12_` entry points, and D3D12 games run on vkd3d-proton.
-    /// Under `dxgi=wined3d` too only the driver values follow the key. Like
+    /// DXMT's `nvngx.dll` has only the `NVSDK_NGX_D3D11_` entry points, so
+    /// under [`Dxgi::Dxmt`] DLSS is D3D11 only: D3D12 games run on
+    /// vkd3d-proton. Mullion's has the `NVSDK_NGX_D3D12_` ones too, for its
+    /// own D3D12. Neither tree has a 32-bit build of the two DLLs, and their
+    /// 32-bit `dxgi.dll` ignores the variable, so in a 32-bit process only
+    /// win32u's driver values follow the key. Under `dxgi=wined3d` too only
+    /// the driver values follow the key. Like
     /// [`Rule::metal_hud`] it reaches the programs the process starts, which
     /// inherit the variable; the driver values win32u writes do not, as each
     /// process gets them from its own rules. With no rule setting it, the

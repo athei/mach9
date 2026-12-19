@@ -9,7 +9,7 @@
 use std::{fmt, str::FromStr};
 
 #[cfg(doc)]
-use crate::{Arch, Exe, NVEXT_VAR, Rule, Setting, Table, metal_hud_env};
+use crate::{Arch, Exe, NVEXT_VARS, Rule, Setting, Table, metal_hud_env};
 use crate::{D3d8, D3d9, DEFAULT_VALUE, Dxgi, FieldError, OpenGl, Wined3d};
 
 /// The one-line summary of each key in plain text: the first paragraph of
@@ -73,8 +73,8 @@ macro_rules! summary {
         "Whether Metal frame captures of the process are recorded."
     };
     (Nvext) => {
-        "Whether DXMT reports an NVIDIA GPU and gives the process NVAPI and DLSS, which upscales \
-         with MetalFX."
+        "Whether DXMT or Mullion reports an NVIDIA GPU and gives the process NVAPI and DLSS, \
+         which upscales with MetalFX."
     };
     (DllOverrides) => {
         "DLL load-order overrides, one WINEDLLOVERRIDES element each."
@@ -202,12 +202,12 @@ pub enum Key {
     MetalCapture,
     #[doc = summary!(Nvext)]
     ///
-    /// `nvext`, through the variable [`NVEXT_VAR`] and ntdll's
+    /// `nvext`, through the variables [`NVEXT_VARS`] and ntdll's
     /// `set_compat_nvext`, with which win32u writes the driver values of an
     /// NVIDIA GPU for the display adapters (see [`Rule::nvext`]). Unset: the
-    /// process keeps the variable it was started with, and without it DXMT
-    /// reports Apple's vendor ID and has no NVAPI or DLSS; win32u writes
-    /// Wine's driver values.
+    /// process keeps the variables it was started with, and without them
+    /// DXMT reports Apple's vendor ID, Mullion AMD's, and neither has NVAPI
+    /// or DLSS; win32u writes Wine's driver values.
     Nvext,
     #[doc = summary!(DllOverrides)]
     ///
@@ -431,7 +431,7 @@ impl Key {
     pub const fn values(self) -> &'static [&'static str] {
         match self {
             Self::Arch => &["aarch64", "x86_64", "i386"],
-            Self::Dxgi => &["dxmt", "wined3d", DEFAULT_VALUE],
+            Self::Dxgi => &["dxmt", "wined3d", "mullion", DEFAULT_VALUE],
             Self::D3d9 | Self::D3d8 => &["mtld3d", "wined3d", DEFAULT_VALUE],
             Self::Wined3d => &["gl", "vulkan", DEFAULT_VALUE],
             Self::OpenGl => &["egl", "cgl", DEFAULT_VALUE],
@@ -585,9 +585,10 @@ pub enum Scalar {
     /// [`Key::MetalCapture`]: Metal frame captures from the backend. Unset:
     /// no capture.
     MetalCapture,
-    /// [`Key::Nvext`]: DXMT's NVIDIA vendor ID, NVAPI and DLSS, and the
-    /// driver values of an NVIDIA GPU for the display adapters. Unset: the
-    /// inherited variable decides, and the adapters get Wine's driver values.
+    /// [`Key::Nvext`]: the NVIDIA vendor ID, NVAPI and DLSS of DXMT and
+    /// Mullion, and the driver values of an NVIDIA GPU for the display
+    /// adapters. Unset: the inherited variables decide, and the adapters get
+    /// Wine's driver values.
     Nvext,
 }
 
@@ -678,8 +679,8 @@ impl Scalar {
             Self::VulkanCapture => "no capture layer",
             Self::MetalCapture => "no Metal capture layer",
             Self::Nvext => {
-                "the DXMT_ENABLE_NVEXT of the environment the process was started with, otherwise \
-                 off"
+                "the DXMT_ENABLE_NVEXT and MULLION_ENABLE_NVEXT of the environment the process \
+                 was started with, otherwise off"
             }
         }
     }

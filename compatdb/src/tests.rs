@@ -18,8 +18,8 @@ fn a_native_arm64_program_gets_dxmt_and_mtld3d_and_either_tree_a_rule_asks_for()
     // Without a rule, wined3d, as in upstream Wine.
     assert_eq!(effective_dxgi(None, native), Dxgi::Wined3d);
     assert_eq!(effective_d3d9(None, native), D3d9::Wined3d);
-    // Either tree of each family is what it gets when a rule asks for it.
-    for requested in [Dxgi::Dxmt, Dxgi::Wined3d] {
+    // Every tree of each family is what it gets when a rule asks for it.
+    for &requested in Dxgi::ALL {
         assert_eq!(effective_dxgi(Some(requested), native), requested);
     }
     for requested in [D3d9::Mtld3d, D3d9::Wined3d] {
@@ -434,14 +434,14 @@ fn the_nvext_line_names_value_and_source() -> TestResult {
     assert_eq!(line("other.exe"), "  nvext = false, WINE_COMPATDB line 2");
     assert_eq!(
         line("tool.exe"),
-        "  nvext = unset (upstream: the DXMT_ENABLE_NVEXT of the environment the process was \
-         started with, otherwise off), reset by WINE_COMPATDB line 3"
+        "  nvext = unset (upstream: the DXMT_ENABLE_NVEXT and MULLION_ENABLE_NVEXT of the \
+         environment the process was started with, otherwise off), reset by WINE_COMPATDB line 3"
     );
     let builtin = Table::new().with_builtin();
     assert_eq!(
         switch_line(&builtin.resolve("game.exe", &none, None), Scalar::Nvext),
-        "  nvext = unset (upstream: the DXMT_ENABLE_NVEXT of the environment the process was \
-         started with, otherwise off)"
+        "  nvext = unset (upstream: the DXMT_ENABLE_NVEXT and MULLION_ENABLE_NVEXT of the \
+         environment the process was started with, otherwise off)"
     );
     Ok(())
 }
@@ -468,8 +468,8 @@ fn the_nvext_line_says_when_ntdll_cannot_take_the_driver_values() -> TestResult 
     // Without a rule nothing goes to ntdll, so the hook does not matter.
     assert_eq!(
         line("tool.exe", false),
-        "  nvext = unset (upstream: the DXMT_ENABLE_NVEXT of the environment the process was \
-         started with, otherwise off)"
+        "  nvext = unset (upstream: the DXMT_ENABLE_NVEXT and MULLION_ENABLE_NVEXT of the \
+         environment the process was started with, otherwise off)"
     );
     Ok(())
 }

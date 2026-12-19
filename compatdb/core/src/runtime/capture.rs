@@ -147,6 +147,12 @@ fn list_with(list: Option<&str>, item: &str, front: bool) -> String {
 ///   path without the number DXMT adds, `<dir>/<exe without .exe>-<pid>-dxmt`,
 ///   so DXMT writes `<dir>/<exe without .exe>-<pid>-dxmt-<n>.gputrace` and
 ///   no name of KosmicKrisp's.
+/// - `MULLION_CAPTURE_EXECUTABLE` does the same for Mullion, and
+///   `MULLION_CAPTURE_KEY`, `MULLION_CAPTURE_FRAMES` and
+///   `MULLION_CAPTURE_PATH` give it DXMT's chord, Ctrl+Shift+P, DXMT's
+///   three frames and the folder. Mullion takes the folder as a Windows
+///   path, so it gets `dir` on drive `Z:`, the root of the Unix file system,
+///   and names the files `<exe without .exe>_F.<frame>_<time>.gputrace`.
 ///
 /// # Errors
 ///
@@ -154,12 +160,17 @@ fn list_with(list: Option<&str>, item: &str, front: bool) -> String {
 pub fn metal_capture_env(dir: &str, exe: &str, pid: u32) -> Result<Vec<EnvEntry>, FieldError> {
     let stem = exe_stem(exe);
     let file = format!("{dir}/{stem}-{pid}-dxmt");
+    let windows_dir = format!("Z:{dir}");
     [
         ("MTL_CAPTURE_ENABLED", "1"),
         ("MESA_KK_GPU_CAPTURE", "1"),
         ("MESA_KK_GPU_CAPTURE_DIRECTORY", dir),
         ("DXMT_CAPTURE_EXECUTABLE", stem),
         ("DXMT_CAPTURE_FILE", &file),
+        ("MULLION_CAPTURE_EXECUTABLE", stem),
+        ("MULLION_CAPTURE_KEY", "ctrl+shift+p"),
+        ("MULLION_CAPTURE_FRAMES", "3"),
+        ("MULLION_CAPTURE_PATH", &windows_dir),
     ]
     .into_iter()
     .map(|(name, value)| EnvEntry::new(EnvName::new(name)?, value))

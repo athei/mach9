@@ -17,11 +17,14 @@ pub enum Dxgi {
     /// Wine's own wined3d, what upstream Wine loads, and so what a process
     /// gets when no rule names an implementation.
     Wined3d,
+    /// Mullion, a fork of DXMT with a D3D12 of its own. No built-in rule
+    /// selects it.
+    Mullion,
 }
 
 impl Dxgi {
     /// Every implementation.
-    pub const ALL: &'static [Self] = &[Self::Dxmt, Self::Wined3d];
+    pub const ALL: &'static [Self] = &[Self::Dxmt, Self::Wined3d, Self::Mullion];
 
     /// The wire spelling, which is also the `lib/wine/dxgi/<name>` tree.
     #[must_use]
@@ -29,6 +32,7 @@ impl Dxgi {
         match self {
             Self::Dxmt => "dxmt",
             Self::Wined3d => "wined3d",
+            Self::Mullion => "mullion",
         }
     }
 }
@@ -175,16 +179,30 @@ pub fn metal_hud_env(on: bool) -> Vec<EnvEntry> {
         .collect()
 }
 
-/// The variable that turns on DXMT's NVIDIA extensions, which `nvext` sets
-/// to `1`.
-pub const NVEXT_VAR: &str = "DXMT_ENABLE_NVEXT";
+/// The variables that turn on the NVIDIA extensions of the trees that have
+/// them, DXMT's and Mullion's, which `nvext` sets to `1`.
+pub const NVEXT_VARS: &[&str] = &["DXMT_ENABLE_NVEXT", "MULLION_ENABLE_NVEXT"];
 
-/// The environment entries `nvext` stands for: [`NVEXT_VAR`] set to `1` with
-/// `on`, and removed otherwise, so a process does not get the extensions
-/// that the process which started it asked for.
+/// The environment entries `nvext` stands for: each of [`NVEXT_VARS`] set to
+/// `1` with `on`, and turned off otherwise.
+///
+/// Off, `DXMT_ENABLE_NVEXT` is removed and `MULLION_ENABLE_NVEXT` set to
+/// `0`, so a process does not get the extensions that the process which
+/// started it asked for. Mullion also turns them on for a `mullion.conf`
+/// that sets `dxgi.customVendorId` to NVIDIA's, unless its variable is `0`.
 #[must_use]
 pub fn nvext_env(on: bool) -> Vec<EnvEntry> {
-    vec![EnvEntry::literal(NVEXT_VAR, if on { "1" } else { "" })]
+    NVEXT_VARS
+        .iter()
+        .map(|&name| {
+            let value = match (on, name) {
+                (true, _) => "1",
+                (false, "MULLION_ENABLE_NVEXT") => "0",
+                (false, _) => "",
+            };
+            EnvEntry::literal(name, value)
+        })
+        .collect()
 }
 
 /// The value of `all` that `name` spells `s`, ASCII-case-insensitively, or

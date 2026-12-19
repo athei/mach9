@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    Exe, Fingerprint, Key, NVEXT_VAR,
+    Exe, Fingerprint, Key, NVEXT_VARS,
     runtime::{append_cmdline_each, merge_env},
 };
 
@@ -1607,9 +1607,9 @@ fn nvext_resolves_to_the_most_specific_rule_and_becomes_its_variable() {
     assert_eq!(game.env, want);
     let origins: Vec<Origin> = game.env_from.iter().map(|f| f.origin.clone()).collect();
     let mut want = vec![Origin::Line(1); metal_hud_env(true).len() + 1];
-    want.extend([Origin::Line(2), Origin::Line(2)]);
+    want.extend(vec![Origin::Line(2); nvext_env(true).len() + 1]);
     assert_eq!(origins, want);
-    // Everywhere else the `*` rule removes the variable.
+    // Everywhere else the `*` rule turns the variables off.
     let mut other = table.resolve("other.exe", &none, None);
     other.fold_derived_env();
     assert_eq!(other.nvext(), Some(false));
@@ -1625,7 +1625,7 @@ fn nvext_resolves_to_the_most_specific_rule_and_becomes_its_variable() {
     assert!(
         tool.env
             .iter()
-            .all(|entry| entry.name().as_str() != NVEXT_VAR)
+            .all(|entry| !NVEXT_VARS.contains(&entry.name().as_str()))
     );
     // A rule that sets both: its HUD entries, then nvext's, then its own
     // entries, whose value for the variable wins.
@@ -1634,7 +1634,7 @@ fn nvext_resolves_to_the_most_specific_rule_and_becomes_its_variable() {
     let mut want = vec![pair("A", "1")];
     want.extend(metal_hud_env(false));
     want.extend(on(true));
-    want.extend([pair("C", "1"), pair(NVEXT_VAR, "0")]);
+    want.extend([pair("C", "1"), pair("DXMT_ENABLE_NVEXT", "0")]);
     assert_eq!(both.env, want);
 }
 
