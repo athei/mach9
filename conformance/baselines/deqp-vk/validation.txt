@@ -22,3 +22,12 @@ dEQP-VK.conditional_rendering.draw_clear.draw.update_with_rendering_* Undefined-
 dEQP-VK.draw.renderpass.basic_draw.misc.maintenance5 WARNING-VkPipelineCreateFlags2-flags-appending  # both pipeline flag fields set
 dEQP-VK.draw.renderpass.shader_layer.*_shader_1 Undefined-Value-Layer-Written  # writes gl_Layer into a framebuffer of one layer
 dEQP-VK.tessellation.unused_builtin_outputs.point_size_* VUID-RuntimeSpirv-OpVariable-08746  # writes gl_PointSize into a gl_PerVertex block the next stage declares without it
+dEQP-VK.renderpasses.dynamic_rendering.primary_cmd_buff.local_read.remap_single_attachment_monolithic Undefined-Value-ShaderOutputNotConsumed-DynamicRendering  # the fragment shader writes a location the attachment location mapping leaves without an attachment
+dEQP-VK.renderpasses.dynamic_rendering.primary_cmd_buff.local_read.unused_writen_discarded Undefined-Value-ShaderOutputNotConsumed-DynamicRendering  # the fragment shader writes a location the attachment location mapping leaves without an attachment
+# The compute queue (_cq) cases chain
+# VkPhysicalDevicePortabilitySubsetFeaturesKHR into the device they share
+# (initDeviceCapabilities in vktQueryPoolStatisticsTests.cpp), which a
+# deqp-vk process creates once, so the first _cq case of a batch reports
+# it. Vulkan-Headers 1.4.370 disable VK_KHR_portability_subset and drop its
+# structures, so the layers of that SDK do not know the structure.
+dEQP-VK.query_pool.statistics_query.*_cq VUID-VkDeviceCreateInfo-pNext-pNext

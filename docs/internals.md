@@ -60,7 +60,9 @@ script's header says what it builds and stages.
   - When they build: `build-vkd3d-proton.sh` for the submodules,
     `build-mesa.sh` for a new Vulkan loader or Python environment,
     `build-gstreamer.sh` unless its clone and wraps are already there, and
-    `build-gfxreconstruct.sh` unless its clone is.
+    `build-gfxreconstruct.sh` unless its clone is, and for a configure
+    without the build tree's `_deps` (a first build or `--clean`), which
+    fetches LZ4, Zstandard and zlib.
 - For the [deqp-vk suite](#deqp-vk-suite) only, which no CI build runs:
   `build-vk-gl-cts.sh` needs git, CMake, Ninja and Python 3, all of them
   build tools of `brew-formulae` or macOS, and the network for its clone
@@ -1423,8 +1425,9 @@ Static linking:
   ships.
 - Wine's unix modules load Homebrew's libraries by soname.
 - The libraries that are linked (GStreamer's, DXMT's LLVM, DXMT's and
-  Mesa's own archives) are built here for the floor, with Homebrew off
-  `PATH` for Mesa and GStreamer.
+  Mesa's own archives, and GFXReconstruct's LZ4, Zstandard and zlib) are
+  built here for the floor, with Homebrew off `PATH` for Mesa and
+  GStreamer and out of CMake's search for GFXReconstruct.
 - `minos` does not show a static object that needs a newer macOS; only
   the linker's warning that an object `was built for newer` macOS does.
   After adding a static dependency, search a clean build's log for it.
@@ -1481,4 +1484,4 @@ release notes still name the branch, with that commit.
 | Sparkle, Mach9.app's updater | [`redist.env`](../pins/redist.env): version and SHA-256 of the release tarball |
 | VK-GL-CTS, for the [deqp-vk suite](#deqp-vk-suite) | [`redist.env`](../pins/redist.env): tag and commit; the sources it builds on at the commits and checksums its `external/fetch_sources.py` pins |
 | Vulkan validation layers, for the [bundle step](#what-the-bundle-step-checks) and the runner's [`--validation`](#validation-layers) | [`redist.env`](../pins/redist.env): tag and commit; the sources they build on at what the tag's `scripts/known_good.json` names |
-| GFXReconstruct, for the [Vulkan capture](#vulkan-capture) | [`redist.env`](../pins/redist.env): tag and commit; its submodules at the commits the tag records; [`gfxreconstruct-macos-exports.patch`](../pins/gfxreconstruct-macos-exports.patch) on top |
+| GFXReconstruct, for the [Vulkan capture](#vulkan-capture) | [`redist.env`](../pins/redist.env): tag and commit; its submodules at the commits the tag records; LZ4 1.10.0, Zstandard 1.5.7 and zlib 1.3.2 at the commits the tag's `cmake/FindLZ4.cmake`, `FindZSTD.cmake` and `FindZLIB.cmake` pin; [`gfxreconstruct-macos-exports.patch`](../pins/gfxreconstruct-macos-exports.patch) on top |

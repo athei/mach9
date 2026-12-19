@@ -17,8 +17,7 @@ set -e
 #                   summary of a capture, its calls as text and its shaders
 #                   as SPIR-V files; not in the bundle, so the licences
 #                   below cover the layer only
-#   share/licenses/gfxreconstruct.txt, gfxreconstruct-third-party.txt,
-#   spirv-reflect.txt
+#   share/licenses/gfxreconstruct.txt, gfxreconstruct-third-party.txt
 #                   the licences of what the layer is built from, out of
 #                   the pinned tree, which the bundle step installs
 #   KEY             what the dist was built from (dist_key in profile.sh)
@@ -26,15 +25,16 @@ set -e
 #
 # GFXReconstruct comes from the tag redist.env pins, the SDK release of the
 # pinned Vulkan loader. The sources it builds on are the tag's submodules,
-# so the tag fixes them too; only the three the build uses are fetched, and
+# so the tag fixes them too; only the two the build uses are fetched, and
 # the script checks that their Vulkan-Headers are the ones redist.env pins.
 # pins/gfxreconstruct-macos-exports.patch adds the functions win32u starts
 # and stops a capture with to what the macOS layer exports, and the stage
 # step checks that it exports them. Its compression libraries (LZ4,
-# Zstandard, zlib) are the static archives the tag carries for macOS in
-# external/precompiled/macos; the Homebrew prefix is kept out of CMake's
-# search, and the stage step checks what the layer and the tools link.
-# OpenXR is left out.
+# Zstandard, zlib) are built statically from source by the tag's CMake find
+# modules (cmake/Find*.cmake), which fetch each from its upstream repository
+# at a commit they pin, so the tag fixes them too; the Homebrew prefix is
+# kept out of CMake's search, and the stage step checks what the layer and
+# the tools link. OpenXR is left out.
 #
 # The layer goes into the bundle, so it is built for the floor
 # (MACOSX_DEPLOYMENT_TARGET, profile.sh) like every Mach-O there; the bundle
@@ -75,18 +75,17 @@ LAYER=libVkLayer_gfxreconstruct.dylib
 MANIFEST=VkLayer_gfxreconstruct.json
 TOOLS="gfxrecon-replay gfxrecon-info gfxrecon-convert gfxrecon-extract"
 # The submodules the build uses; OpenXR's are left out with OpenXR.
-SUBMODULES="external/Vulkan-Headers external/SPIRV-Headers external/SPIRV-Reflect"
+SUBMODULES="external/Vulkan-Headers external/SPIRV-Headers"
 # The change to the pinned source, and the functions it exports.
 PATCH="$PINS_DIR/gfxreconstruct-macos-exports.patch"
 EXPORTS="GFXRSetTrimmingState GFXRGetCaptureMode"
 # The licence texts of what the layer links, as <staged name>=<source in
-# the tree>: GFXReconstruct's own, the third-party file that covers the
-# static LZ4, Zstandard and zlib archives and the Vulkan-Headers it
-# compiles in, and SPIRV-Reflect, which it links statically too.
+# the tree>: GFXReconstruct's own, and the third-party file that covers the
+# LZ4, Zstandard and zlib it links statically and the Vulkan-Headers it
+# compiles in.
 LICENSES="gfxreconstruct.txt=LICENSES/LICENSE.txt
-gfxreconstruct-third-party.txt=LICENSES/LICENSE_ThirdParty.txt
-spirv-reflect.txt=external/SPIRV-Reflect/LICENSE"
-# The sections the third-party file must have for the archives linked.
+gfxreconstruct-third-party.txt=LICENSES/LICENSE_ThirdParty.txt"
+# The sections the third-party file must have for the libraries linked.
 THIRD_PARTY_SECTIONS="LZ4 Library|Zstandard|zlib|Vulkan-Headers"
 
 if [ -z "$GFXRECONSTRUCT_GIT_COMMIT" ]; then
@@ -102,7 +101,7 @@ done
 
 # ── Dist ────────────────────────────────────────────────────────────────
 # gfxr_key <commit>: the KEY of a dist built from <commit>. Besides the
-# commit, which fixes the submodules and the precompiled archives, what
+# commit, which fixes the submodules and the compression libraries, what
 # builds it: Apple's clang and the macOS SDK, CMake, and the floor, which a
 # MACOSX_DEPLOYMENT_TARGET can raise.
 gfxr_key() {
@@ -152,8 +151,8 @@ git -C "$GFXR_SRC" apply "$PATCH"
 # Apple's compilers named explicitly, through WINE_CCACHE when
 # WINE_BUILD_CCACHE is set (profile.sh); the empty launcher clears one an
 # earlier run set. The Homebrew prefix is ignored in every find_* call, so
-# CMake takes the archives of external/precompiled/macos, which
-# GFXReconstruct's CMakeLists.txt puts on its prefix path for Apple. The
+# nothing of it reaches the layer. The configure clones LZ4, Zstandard and
+# zlib (FetchContent), so it needs the network like the source step. The
 # floor comes from MACOSX_DEPLOYMENT_TARGET, which profile.sh exports.
 echo "==> Building GFXReconstruct..."
 (

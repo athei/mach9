@@ -6498,7 +6498,7 @@ GFXR_LAYER=libVkLayer_gfxreconstruct.dylib
 GFXR_MANIFEST=VkLayer_gfxreconstruct.json
 # The licences of what the layer is built from, which build-gfxreconstruct.sh
 # stages in share/licenses and Step 3c installs there.
-GFXR_LICENSES="gfxreconstruct.txt gfxreconstruct-third-party.txt spirv-reflect.txt"
+GFXR_LICENSES="gfxreconstruct.txt gfxreconstruct-third-party.txt"
 
 # check_gfxreconstruct_build: exit unless build-gfxreconstruct.sh staged the
 # capture layer, its manifest and its licences completely from the commit
@@ -7574,7 +7574,6 @@ WANT=("lib/wine/$UNIX_DIR/compatdb.so"
       "share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json"
       "lib/external/$GFXR_LAYER" "share/vulkan/explicit_layer.d/$GFXR_MANIFEST"
       "share/licenses/gfxreconstruct.txt" "share/licenses/gfxreconstruct-third-party.txt"
-      "share/licenses/spirv-reflect.txt"
       "lib/wine/$UNIX_DIR/winevulkan.so"
       "lib/wine/$PE64_DIR/vulkan-1.dll" "lib/wine/$PE64_DIR/winevulkan.dll"
       "lib/wine/i386-windows/vulkan-1.dll" "lib/wine/i386-windows/winevulkan.dll"
