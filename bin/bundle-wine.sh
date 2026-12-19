@@ -1423,6 +1423,7 @@ smoke_test() {
     check_overlapped_runs "${wine_env[@]}"
     check_tls_runs "${wine_env[@]}"
     check_vcruntime_runs "${wine_env[@]}"
+    check_d3dkmtprio_runs "${wine_env[@]}"
     check_d3dversion_runs "${wine_env[@]}"
     check_reloc_runs "${wine_env[@]}"
     check_menurect_runs "${wine_env[@]}"
@@ -3379,6 +3380,32 @@ check_vcruntime_runs() {
             exit 1
         fi
         grep "wine-build smoke test: $arch vcruntime version:" "$log" | sed 's/^/    /'
+    done
+}
+
+# check_d3dkmtprio_runs <env-command>...: build smoke/d3dkmtprio.c for each
+# arch of SMOKE_PE_ARCHS and run it in the booted throwaway prefix, and exit
+# with the log unless gdi32.dll exports D3DKMTSetProcessSchedulingPriorityClass
+# and a call of it returns (smoke/d3dkmtprio.c says why). It has no waits, so
+# the limit is that of check_vcruntime_runs.
+check_d3dkmtprio_runs() {
+    local arch exe log want
+    for arch in $SMOKE_PE_ARCHS; do
+        exe="$TMP_DIR/d3dkmtprio-$arch.exe"
+        log="$TMP_DIR/d3dkmtprio-$arch.log"
+        "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/d3dkmtprio.c"
+        time_mark "smoke: d3dkmtprio.exe $arch"
+        echo "  Running d3dkmtprio.exe for $arch..."
+        run_limited 2 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
+        smoke_check "d3dkmtprio.exe for $arch" 2 "$log"
+        want="wine-build smoke test: $arch d3dkmt priority ok"
+        if ! grep -q "$want" "$log"; then
+            echo "Error: d3dkmtprio.exe for $arch did not print '$want'"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+        grep "wine-build smoke test: $arch d3dkmt priority:" "$log" | sed 's/^/    /'
     done
 }
 
