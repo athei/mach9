@@ -88,12 +88,23 @@ fn each_mistake_is_an_error_with_its_line() {
     }
 }
 
-/// Every test the committed triage file names is in a committed baseline,
-/// in some leg.
+/// Every test a committed triage file names is in a committed baseline of
+/// its directory, in some leg, for each tree with a triage file. The
+/// default tree's must exist ([`crate::runner::load_triage`]).
 #[test]
 fn every_triage_entry_names_a_test_of_a_committed_baseline() {
-    let triage = Triage::load(&Triage::path()).unwrap();
-    let baselines = baseline::load_dir(&baseline::dir()).unwrap();
+    assert!(baseline::dir().join(baseline::TRIAGE_FILE).is_file());
+    for &dxgi in compatdb_core::Dxgi::ALL {
+        let dir = baseline::dxgi_dir(&baseline::dir(), Some(dxgi));
+        if dir.join(baseline::TRIAGE_FILE).is_file() {
+            triage_entries_are_baselined(&dir);
+        }
+    }
+}
+
+fn triage_entries_are_baselined(dir: &std::path::Path) {
+    let triage = Triage::load(&dir.join(baseline::TRIAGE_FILE)).unwrap();
+    let baselines = baseline::load_dir(dir).unwrap();
     let missing: Vec<String> = triage
         .notes
         .iter()

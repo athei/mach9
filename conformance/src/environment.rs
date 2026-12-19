@@ -7,6 +7,8 @@ use std::{
     path::Path,
 };
 
+use compatdb_core::{Dxgi, ENV_VAR, Exe, Rule, Table};
+
 /// The name prefixes of the caller's variables that are removed.
 ///
 /// `WINE` covers every `WINETEST_*`, so `WINETEST_DEBUG`,
@@ -15,9 +17,9 @@ use std::{
 /// the selection. `GALLIUM_`, `LIBGL_`, `EGL_`, `NIR_` and `MVK_` change
 /// Mesa and `MoltenVK`; `DYLD_` changes which libraries load, and cargo
 /// sets `DYLD_FALLBACK_LIBRARY_PATH` for the processes it runs.
-pub const SCRUBBED: [&str; 17] = [
-    "WINE", "FEX_", "VK_", "VKD3D_", "MESA_", "MTL_", "METAL_", "DXMT_", "GST_", "ZINK_", "WT_",
-    "GALLIUM_", "LIBGL_", "EGL_", "MVK_", "NIR_", "DYLD_",
+pub const SCRUBBED: [&str; 18] = [
+    "WINE", "FEX_", "VK_", "VKD3D_", "MESA_", "MTL_", "METAL_", "DXMT_", "MULLION_", "GST_",
+    "ZINK_", "WT_", "GALLIUM_", "LIBGL_", "EGL_", "MVK_", "NIR_", "DYLD_",
 ];
 
 /// The `WINEDEBUG` of every Wine process, in `run` and `record` alike.
@@ -64,9 +66,10 @@ pub fn check_winedebug(channels: &str) -> Result<(), String> {
 /// - `VKD3D_SHADER_CACHE_PATH` the runner's `work` directory, since
 ///   vkd3d-proton writes `vkd3d-proton.cache` into the working directory
 ///   otherwise;
-/// - `DXMT_SHADER_CACHE_PATH` the runner's `work` directory too, so the
-///   tests neither read the shader libraries an earlier run cached in the
-///   user's cache directory nor add theirs to it.
+/// - `DXMT_SHADER_CACHE_PATH` and `MULLION_SHADER_CACHE_PATH` the runner's
+///   `work` directory too, so the tests neither read the shader libraries
+///   an earlier run of DXMT or Mullion cached in the user's cache directory
+///   nor add theirs to it.
 ///
 /// There is no `WINEDLLOVERRIDES`, so the DLL overrides are those of
 /// compatdb's built-in rules, as in a prefix the launcher runs: mshtml is
@@ -97,10 +100,27 @@ pub fn wine_env(
         ("WINETEST_TIME", OsStr::new("1")),
         ("VKD3D_SHADER_CACHE_PATH", work.as_os_str()),
         ("DXMT_SHADER_CACHE_PATH", work.as_os_str()),
+        ("MULLION_SHADER_CACHE_PATH", work.as_os_str()),
     ] {
         env.push((OsString::from(name), value.to_owned()));
     }
     env
+}
+
+/// The `WINE_COMPATDB` variable of `run --dxgi <impl>` and `record --dxgi
+/// <impl>`, which every Wine process gets after [`wine_env`] removed the
+/// caller's: one `*` rule that sets `dxgi`.
+///
+/// compatdb folds the `*` rules of the variable after its built-in `*`
+/// rules, so the rule replaces the built-in `dxgi = dxmt`. A rule for each
+/// test executable would beat a built-in rule for a program too, but none
+/// names a test, and the `*` rule also reaches the child processes a test
+/// starts under another image name.
+#[must_use]
+pub fn dxgi_rule(dxgi: Dxgi) -> (OsString, OsString) {
+    let mut table = Table::new();
+    table.push(Rule::new(Exe::Any).with_dxgi(dxgi));
+    (OsString::from(ENV_VAR), OsString::from(table.to_string()))
 }
 
 /// The environment of every `deqp-vk` process of the deqp-vk suite: the

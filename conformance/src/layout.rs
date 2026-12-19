@@ -28,6 +28,8 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use compatdb_core::Dxgi;
+
 use crate::{model::PeDir, outcome::Key};
 
 /// The file that marks a tree, as `TREE_MARKER` in `profile.sh`.
@@ -244,7 +246,16 @@ impl State {
     /// The raw logs of the run `exe`'s baseline was recorded from.
     #[must_use]
     pub fn baseline_raw(&self, exe: &str) -> PathBuf {
-        self.dir.join("baseline-raw").join(exe)
+        self.baseline_raw_on(exe, None)
+    }
+
+    /// [`Self::baseline_raw`] of the baseline on the DXGI-family tree
+    /// `dxgi`: `baseline-raw/<impl>/<exe>` for a tree whose baselines have a
+    /// directory of their own ([`crate::baseline::dxgi_dir`]), so its record
+    /// keeps the default's raw logs.
+    #[must_use]
+    pub fn baseline_raw_on(&self, exe: &str, dxgi: Option<Dxgi>) -> PathBuf {
+        crate::baseline::dxgi_dir(&self.dir.join("baseline-raw"), dxgi).join(exe)
     }
 }
 

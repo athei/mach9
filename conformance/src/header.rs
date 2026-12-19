@@ -172,6 +172,21 @@ pub fn changes(baseline: &Header, run: &Header) -> Vec<HeaderChange> {
     changes
 }
 
+/// The [`changes`] that make the run's build another one than the
+/// baseline's, so that a record of part of a suite cannot merge into it:
+/// all but a component the baseline does not name at all.
+///
+/// Such a component is a new one of the bundle, such as a DXGI-family tree
+/// added after the baseline was recorded; it changes nothing the baseline's
+/// tests ran on. `run` still reports it with the other changes.
+#[must_use]
+pub fn conflicts(baseline: &Header, run: &Header) -> Vec<HeaderChange> {
+    changes(baseline, run)
+        .into_iter()
+        .filter(|change| !matches!(change, HeaderChange::Component { from: None, .. }))
+        .collect()
+}
+
 /// Whether two `wine --version` strings name one build.
 ///
 /// A `git describe` version ends in `-g` and an abbreviated hash whose

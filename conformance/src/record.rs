@@ -163,12 +163,15 @@ pub fn worse(a: Outcome, b: Outcome) -> Outcome {
 /// keys outside it are ignored; an entry in scope without a result or an
 /// unstable outcome is dropped. Every unstable key in scope is listed in
 /// [`Merge::unstable`], whether `results` has it or not. A record of
-/// [`Scope::All`] takes `header`; a smaller one keeps the old header.
+/// [`Scope::All`] takes `header`; a smaller one keeps the old header. The
+/// new baseline's [`Baseline::dxgi`] is `None`, which the runner replaces
+/// with the tree of `--dxgi`.
 ///
 /// # Errors
 ///
 /// Returns [`RecordError::HeaderDiffers`] for a scope smaller than
-/// [`Scope::All`] when the old baseline's header differs from `header`.
+/// [`Scope::All`] when the old baseline's header differs from `header` in
+/// more than a component it does not name ([`header::conflicts`]).
 pub fn merge(
     exe: &str,
     old: Option<&Baseline>,
@@ -182,7 +185,7 @@ pub fn merge(
     let header = match (scope, old) {
         (Scope::All, _) | (_, None) => header.clone(),
         (_, Some(old)) => {
-            let changes = header::changes(&old.header, header);
+            let changes = header::conflicts(&old.header, header);
             if !changes.is_empty() {
                 return Err(RecordError::HeaderDiffers(changes));
             }
@@ -205,6 +208,7 @@ pub fn merge(
     let mut merge = Merge {
         baseline: Baseline {
             exe: exe.to_owned(),
+            dxgi: None,
             header,
             entries: BTreeMap::new(),
         },

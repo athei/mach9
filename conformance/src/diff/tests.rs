@@ -38,6 +38,7 @@ fn header(wine: &str) -> Header {
 fn baseline(entries: &[(TestId, Outcome)]) -> Baseline {
     Baseline {
         exe: String::from("d3d11"),
+        dxgi: None,
         header: header("wine-11.21"),
         entries: entries.iter().cloned().collect(),
     }

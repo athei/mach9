@@ -2,6 +2,13 @@
 //! `conformance/baselines/<exe>.txt`: the [`Outcome`] of every test of
 //! every leg, and the [`Header`] of the build it was recorded on.
 //!
+//! The baselines of the DXGI-family suites on another tree than the
+//! default, which `--dxgi` selects, are in a directory per tree
+//! ([`dxgi_dir`]), such as `conformance/baselines/mullion/<exe>.txt`. Their
+//! header names the tree in a `# dxgi: <impl>` line, which the default
+//! tree's baselines do not have, so `run` can refuse to compare a run on
+//! one tree with the baselines of another ([`Baseline::check_dxgi`]).
+//!
 //! The file is written by [`Baseline::to_text`] and read back by
 //! [`Baseline::parse`]; `record` writes it and nothing else should. It holds
 //! one line per key, passing keys included, so a key that disappears is
@@ -35,6 +42,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use compatdb_core::Dxgi;
+
 use crate::{
     header::{Header, parse_component},
     model::{PeDir, is_ident},
@@ -51,24 +60,62 @@ pub fn dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("baselines")
 }
 
+/// The DXGI-family tree compatdb's built-in rule gives every process: the
+/// tree of the baselines in [`dir`] itself.
+pub const DEFAULT_DXGI: Dxgi = Dxgi::Dxmt;
+
+/// The directory of the baselines of the tree `dxgi` under `base`.
+///
+/// That is `base` itself for no tree and for [`DEFAULT_DXGI`], so `--dxgi
+/// dxmt` compares with the baselines a run without the option records, and
+/// `<base>/<impl>` for another tree, such as `baselines/mullion`.
+#[must_use]
+pub fn dxgi_dir(base: &Path, dxgi: Option<Dxgi>) -> PathBuf {
+    other_tree(dxgi).map_or_else(|| base.to_path_buf(), |dxgi| base.join(dxgi.as_str()))
+}
+
+/// The tree `--dxgi` selects when it is not the default one, which is what
+/// [`Baseline::dxgi`] holds: `None` for no tree and for [`DEFAULT_DXGI`].
+#[must_use]
+pub fn other_tree(dxgi: Option<Dxgi>) -> Option<Dxgi> {
+    dxgi.filter(|&dxgi| dxgi != DEFAULT_DXGI)
+}
+
+/// The name a baseline's error and a run's message give the tree `dxgi`
+/// ([`other_tree`]).
+fn tree_name(dxgi: Option<Dxgi>) -> String {
+    dxgi.map_or_else(
+        || format!("the default tree, dxgi={DEFAULT_DXGI}"),
+        |dxgi| format!("dxgi={dxgi}"),
+    )
+}
+
 /// The baseline of one test executable.
 #[derive(PartialEq, Eq, Debug)]
 pub struct Baseline {
     /// The executable's name without `_test.exe`, as `wine-tests.toml`
     /// names it.
     pub exe: String,
+    /// The tree it was recorded on, `None` for the default one
+    /// ([`other_tree`]), from `record --dxgi`.
+    pub dxgi: Option<Dxgi>,
     pub header: Header,
     pub entries: BTreeMap<TestId, Outcome>,
 }
 
 impl Baseline {
-    /// The text of the file.
+    /// The text of the file, whose header names the `record` command that
+    /// writes it and the tree, when it is not the default one.
     #[must_use]
     pub fn to_text(&self) -> String {
         let exe = &self.exe;
+        let (option, tree) = self.dxgi.map_or_else(
+            || (String::new(), String::new()),
+            |dxgi| (format!("--dxgi {dxgi} "), format!("# dxgi: {dxgi}\n")),
+        );
         let mut text = format!(
             "# Conformance baseline of {exe}_test.exe, one line per test.\n# Written by `cargo \
-             run -p conformance -- record {exe}`: do not edit.\n# wine: {}\n",
+             run -p conformance -- record {option}{exe}`: do not edit.\n{tree}# wine: {}\n",
             self.header.wine_version
         );
         for (name, commit) in &self.header.components {
@@ -88,16 +135,18 @@ impl Baseline {
     /// Read the text of the baseline of `exe`; `file` names it in errors.
     ///
     /// The comment lines before the first section are the header: `# wine:
-    /// <version>` once, `# component: <name>=<commit>` per component, and
-    /// prose. A comment that starts with `wine:` or `component:` in another
-    /// spelling is an error, not prose, so a mistyped field is not lost.
-    /// After the header come blank lines, `[<leg> <unit>]` section lines and
-    /// `<key> <outcome>` lines.
+    /// <version>` once, `# component: <name>=<commit>` per component, at
+    /// most one `# dxgi: <impl>` naming a tree other than the default one,
+    /// and prose. A comment that starts with `wine:`, `component:` or
+    /// `dxgi:` in another spelling is an error, not prose, so a mistyped
+    /// field is not lost. After the header come blank lines, `[<leg> <unit>]`
+    /// section lines and `<key> <outcome>` lines.
     ///
     /// # Errors
     ///
     /// Returns `<file>:<line>: <message>` for a header without `# wine:` or
-    /// with it twice, a bad or repeated component, a comment after the
+    /// with it twice, a bad or repeated component, a `# dxgi:` line given
+    /// twice or naming no tree or the default one, a comment after the
     /// first section, an unknown leg, a unit that is not a C name, a section
     /// given twice or without keys, a key line before any section, a bad
     /// key, a key given twice in a section, a `*` key next to others, and a
@@ -106,6 +155,7 @@ impl Baseline {
         let mut parser = Parser {
             line: 0,
             wine_version: None,
+            dxgi: None,
             header: Header {
                 wine_version: String::new(),
                 components: BTreeMap::new(),
@@ -129,9 +179,32 @@ impl Baseline {
             .ok_or_else(|| format!("{file}: no `# wine: <version>` line"))?;
         Ok(Self {
             exe: exe.to_owned(),
+            dxgi: parser.dxgi,
             header,
             entries: parser.entries,
         })
+    }
+
+    /// Check that the baseline was recorded on the tree `dxgi` of `--dxgi`
+    /// ([`other_tree`]); `path` names it in the error.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message naming both trees when its `# dxgi:` line names
+    /// another one, or it has none and `dxgi` is not the default one, so a
+    /// baseline moved into another tree's directory is not compared with a
+    /// run on that tree.
+    pub fn check_dxgi(&self, dxgi: Option<Dxgi>, path: &Path) -> Result<(), String> {
+        let want = other_tree(dxgi);
+        if self.dxgi == want {
+            return Ok(());
+        }
+        Err(format!(
+            "{}: a baseline of {}, not of {}, which its directory and this command expect",
+            path.display(),
+            tree_name(self.dxgi),
+            tree_name(want)
+        ))
     }
 
     /// Read the baseline of `exe` from `path`, or `None` when the file does
@@ -187,6 +260,8 @@ struct Parser {
     /// The 1-based number of the line being read.
     line: usize,
     wine_version: Option<String>,
+    /// The tree of the `# dxgi:` line.
+    dxgi: Option<Dxgi>,
     /// The components; the version goes in at the end.
     header: Header,
     /// The section being read.
@@ -238,15 +313,36 @@ impl Parser {
         } else if let Some(component) = comment.strip_prefix(" component: ") {
             let (name, commit) = parse_component(component)?;
             self.header.add_component(name, commit)?;
-        } else if ["wine:", "component:"]
+        } else if let Some(tree) = comment.strip_prefix(" dxgi: ") {
+            self.tree(tree)?;
+        } else if ["wine:", "component:", "dxgi:"]
             .iter()
             .any(|field| comment.trim_start().starts_with(field))
         {
             return Err(String::from(
-                "a header field is `# wine: <version>` or `# component: <name>=<commit>`, \
-                 with one space after `#` and after the colon",
+                "a header field is `# wine: <version>`, `# component: <name>=<commit>` or \
+                 `# dxgi: <impl>`, with one space after `#` and after the colon",
             ));
         }
+        Ok(())
+    }
+
+    /// Read the tree of a `# dxgi: <tree>` line.
+    fn tree(&mut self, tree: &str) -> Result<(), String> {
+        if self.dxgi.is_some() {
+            return Err(String::from("a second `# dxgi:` line"));
+        }
+        let dxgi = Dxgi::ALL
+            .iter()
+            .copied()
+            .find(|dxgi| dxgi.as_str() == tree)
+            .ok_or_else(|| format!("{tree:?} is not a dxgi tree"))?;
+        if dxgi == DEFAULT_DXGI {
+            return Err(format!(
+                "`# dxgi: {dxgi}` names the default tree, whose baselines have no `# dxgi:` line"
+            ));
+        }
+        self.dxgi = Some(dxgi);
         Ok(())
     }
 

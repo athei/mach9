@@ -48,10 +48,10 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use compatdb_core::Wined3d;
+use compatdb_core::{Dxgi, Wined3d};
 
 use crate::{
-    baseline::{Baseline, TRIAGE_FILE},
+    baseline::{self, Baseline, DEFAULT_DXGI, TRIAGE_FILE},
     compatdb_log::Processes,
     controllers,
     diff::{self, Scope, Verdict},
@@ -96,6 +96,18 @@ pub struct Options {
     pub winedebug: Option<String>,
     /// `--validation`: the layers the test processes run under.
     pub validation: Option<Layers>,
+    /// The list of known validation messages, [`validation::KNOWN_FILE`] of
+    /// the default tree's baselines directory: one list for every tree,
+    /// since the messages are those of the Vulkan stack under the tree, and
+    /// only the default and wined3d trees reach it
+    /// ([`validation::reaches_vulkan`]).
+    pub known: PathBuf,
+    /// `--dxgi`: the DXGI-family tree every test process gets through a
+    /// `WINE_COMPATDB` rule ([`environment::dxgi_rule`]), which the suites'
+    /// `expect.dxgi` gives way to. `None` leaves the tree to compatdb's
+    /// built-in rules. [`Self::baselines`] is the directory of this tree's
+    /// baselines ([`crate::baseline::dxgi_dir`]).
+    pub dxgi: Option<Dxgi>,
 }
 
 /// Check `--validation` for `mode`.
@@ -112,6 +124,43 @@ pub fn check_validation(mode: Mode, validation: bool) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// The end of `--validation` on a `--dxgi` tree that never reaches Vulkan
+/// ([`validation::reaches_vulkan`]).
+///
+/// After the same checks of `mode` and of the selection (`suites`, `leg`,
+/// `only`) as a run, that is the line that says validation was skipped,
+/// with which the command exits with 0, since no test process could log a
+/// message. `None` for every other invocation, which runs.
+///
+/// # Errors
+///
+/// Returns [`Failure::Setup`], an exit with 2, for a `record` under the
+/// layers ([`check_validation`]) and a selection [`plan_on`] refuses.
+#[must_use]
+pub fn skip_validation(
+    config: &Config,
+    mode: Mode,
+    validation: bool,
+    suites: &[String],
+    leg: Option<PeDir>,
+    only: Option<&str>,
+    dxgi: Option<Dxgi>,
+) -> Option<Result<String, Failure>> {
+    let dxgi = dxgi?;
+    if !validation || validation::reaches_vulkan(dxgi) {
+        return None;
+    }
+    let checked = check_validation(mode, true)
+        .and_then(|()| plan_on(config, suites, leg, only, Some(dxgi)).map(drop));
+    Some(match checked {
+        Ok(()) => Ok(format!(
+            "conformance: validation skipped: dxgi={dxgi} draws through Metal only, so no test \
+             process reaches the Vulkan validation layers"
+        )),
+        Err(e) => Err(Failure::Setup(e)),
+    })
 }
 
 /// The resume scope of a plan whose scope text is `scope`, with
@@ -155,6 +204,21 @@ pub fn traced_scope(scope: String, winedebug: Option<&str>) -> String {
     match winedebug {
         None => scope,
         Some(channels) => format!("{scope} winedebug={channels}"),
+    }
+}
+
+/// The resume scope of a plan whose scope text is `scope`, with the tree of
+/// `--dxgi` marked, so invocations on two trees never continue each other's
+/// state.
+///
+/// `--dxgi dxmt` is unmarked: the rule sets the tree the built-in
+/// rules give, and both write the same baselines, so an invocation with it
+/// continues one without it, and the other way round.
+#[must_use]
+pub fn dxgi_scope(scope: String, dxgi: Option<Dxgi>) -> String {
+    match dxgi {
+        None | Some(DEFAULT_DXGI) => scope,
+        Some(dxgi) => format!("{scope} dxgi={dxgi}"),
     }
 }
 
@@ -226,6 +290,9 @@ pub struct Plan<'c> {
     /// The selected `(unit, key)` pairs, or `None` for every key.
     pub only: Option<BTreeSet<(String, Key)>>,
     pub scope: Scope,
+    /// What the `compatdb:` block of its test processes must say: the
+    /// executable's `expect`, with the tree of `--dxgi` for `dxgi`.
+    pub expect: Expect,
 }
 
 impl Plan<'_> {
@@ -254,6 +321,23 @@ impl Plan<'_> {
     }
 }
 
+/// The legs `exe` runs on, on the tree `dxgi`.
+///
+/// They are its `pe_dirs`, but for a suite that needs D3D12
+/// ([`Exe::needs_d3d12`]) only the 64-bit ones, on every tree
+/// ([`NO_32BIT_D3D12`]; Mullion's D3D12 is 64-bit only anyway), and none
+/// on wined3d, which has no D3D12: a run there would load another tree's
+/// `d3d12.dll` or none, so its results would not be the tree's.
+#[must_use]
+pub fn tree_legs(exe: &Exe, dxgi: Option<Dxgi>) -> Vec<PeDir> {
+    let has_d3d12 = |leg: PeDir| leg != PeDir::I386 && dxgi != Some(Dxgi::Wined3d);
+    exe.pe_dirs
+        .iter()
+        .copied()
+        .filter(|&leg| !exe.needs_d3d12() || has_d3d12(leg))
+        .collect()
+}
+
 /// Whether the key `key` of `exe`'s `unit` runs on `leg`: on i386, not one
 /// of a dispatch helper that runs its test function on D3D12
 /// ([`crate::model::Unit::runs_on_d3d12`], [`NO_32BIT_D3D12`]).
@@ -279,54 +363,106 @@ pub fn leg_keys(exe: &Exe, leg: PeDir, unit: &str, listed: Vec<String>) -> Vec<S
         .collect()
 }
 
+/// The executable named `suite`, which has to run on `leg` and the tree
+/// `dxgi` when they are given.
+fn named_suite<'c>(
+    config: &'c Config,
+    suite: &str,
+    leg: Option<PeDir>,
+    dxgi: Option<Dxgi>,
+) -> Result<&'c Exe, String> {
+    let exe = config
+        .exes
+        .iter()
+        .find(|exe| exe.name == *suite)
+        .ok_or_else(|| {
+            let names: Vec<&str> = config.exes.iter().map(|exe| exe.name.as_str()).collect();
+            format!(
+                "unknown suite {suite:?}; the suites are {} and all",
+                names.join(", ")
+            )
+        })?;
+    if leg == Some(PeDir::I386) && exe.needs_d3d12() {
+        return Err(format!("{suite} has no i386 leg: {NO_32BIT_D3D12}"));
+    }
+    if let Some(leg) = leg
+        && !exe.pe_dirs.contains(&leg)
+    {
+        return Err(format!("{suite} is not built for {}", leg.as_str()));
+    }
+    let Some(dxgi) = dxgi else {
+        return Ok(exe);
+    };
+    if exe.expect.dxgi.is_none() {
+        return Err(format!(
+            "{suite} does not run on a DXGI-family tree, so --dxgi {dxgi} does not apply to it; \
+             --dxgi takes the suites whose expect in wine-tests.toml names a dxgi"
+        ));
+    }
+    if tree_legs(exe, Some(dxgi)).is_empty() {
+        return Err(format!(
+            "{suite} needs D3D12, which the {dxgi} tree does not have"
+        ));
+    }
+    Ok(exe)
+}
+
 /// The executables `suites` name, each with its legs and scope.
 ///
 /// # Errors
 ///
 /// Returns a message for no suite, an unknown suite, a leg a named
-/// executable is not built for, a D3D12 suite with `--leg i386`, `--only`
-/// with other than one executable, a bad `--only` ([`parse_only`]), and an
-/// `--only` none of whose keys runs on the plan's legs ([`runs_on_leg`]).
-/// A plan with `--only` keeps only the legs it selects keys on.
+/// executable is not built for, `--only` with other than one executable,
+/// and a bad `--only` ([`parse_only`]).
 pub fn plan<'c>(
     config: &'c Config,
     suites: &[String],
     leg: Option<PeDir>,
     only: Option<&str>,
 ) -> Result<Vec<Plan<'c>>, String> {
+    plan_on(config, suites, leg, only, None)
+}
+
+/// [`plan`] on the DXGI-family tree `dxgi` of `--dxgi`.
+///
+/// With a tree, `all` names the executables whose `expect` names a `dxgi`,
+/// the ones that run on a DXGI-family tree, and naming another one is an
+/// error: a baseline directory of a tree holds only theirs. Each plan then
+/// expects that tree, and runs on the legs where the tree has what the
+/// suite needs ([`tree_legs`]); `all` leaves out a suite with none of them.
+///
+/// # Errors
+///
+/// As [`plan`], and for a suite without `expect.dxgi` under a tree, for
+/// one that needs D3D12 on a tree without it or with `--leg i386`, and for
+/// an `--only` none of whose keys runs on the plan's legs
+/// ([`runs_on_leg`]). A plan with `--only` keeps only the legs it selects
+/// keys on.
+pub fn plan_on<'c>(
+    config: &'c Config,
+    suites: &[String],
+    leg: Option<PeDir>,
+    only: Option<&str>,
+    dxgi: Option<Dxgi>,
+) -> Result<Vec<Plan<'c>>, String> {
     if suites.is_empty() {
         return Err(String::from("no suite given"));
     }
+    let on_tree = |exe: &Exe| dxgi.is_none() || exe.expect.dxgi.is_some();
     let mut exes: Vec<&Exe> = Vec::new();
     for suite in suites {
         let named: Vec<&Exe> = if suite == "all" {
             config
                 .exes
                 .iter()
-                .filter(|exe| leg.is_none_or(|leg| exe.pe_dirs.contains(&leg)))
+                .filter(|exe| on_tree(exe))
+                .filter(|exe| {
+                    let legs = tree_legs(exe, dxgi);
+                    !legs.is_empty() && leg.is_none_or(|leg| legs.contains(&leg))
+                })
                 .collect()
         } else {
-            let exe = config
-                .exes
-                .iter()
-                .find(|exe| exe.name == *suite)
-                .ok_or_else(|| {
-                    let names: Vec<&str> =
-                        config.exes.iter().map(|exe| exe.name.as_str()).collect();
-                    format!(
-                        "unknown suite {suite:?}; the suites are {} and all",
-                        names.join(", ")
-                    )
-                })?;
-            if leg == Some(PeDir::I386) && exe.needs_d3d12() {
-                return Err(format!("{suite} has no i386 leg: {NO_32BIT_D3D12}"));
-            }
-            if let Some(leg) = leg
-                && !exe.pe_dirs.contains(&leg)
-            {
-                return Err(format!("{suite} is not built for {}", leg.as_str()));
-            }
-            vec![exe]
+            vec![named_suite(config, suite, leg, dxgi)?]
         };
         for exe in named {
             if !exes.iter().any(|known| known.name == exe.name) {
@@ -339,7 +475,8 @@ pub fn plan<'c>(
     }
     exes.into_iter()
         .map(|exe| {
-            let legs = leg.map_or_else(|| exe.pe_dirs.clone(), |leg| vec![leg]);
+            let tree = tree_legs(exe, dxgi);
+            let legs = leg.map_or_else(|| tree.clone(), |leg| vec![leg]);
             let only = only.map(|text| parse_only(text, exe)).transpose()?;
             let scope = match (&only, legs.as_slice()) {
                 (Some(keys), _) => {
@@ -363,7 +500,7 @@ pub fn plan<'c>(
                     }
                     Scope::Tests(tests)
                 }
-                (None, _) if legs == exe.pe_dirs => Scope::All,
+                (None, _) if legs == tree => Scope::All,
                 (None, [leg]) => Scope::Leg(*leg),
                 (None, _) => Scope::All,
             };
@@ -374,11 +511,16 @@ pub fn plan<'c>(
                     .collect(),
                 _ => legs,
             };
+            let expect = Expect {
+                dxgi: dxgi.or(exe.expect.dxgi),
+                ..exe.expect
+            };
             Ok(Plan {
                 exe,
                 legs,
                 only,
                 scope,
+                expect,
             })
         })
         .collect()
@@ -529,6 +671,44 @@ pub struct Prepared<'c> {
     ports: u64,
 }
 
+/// Check the baseline `old` at `path` of the executable of `plan` before a
+/// `mode` command on the build `header` and the tree `dxgi` of `--dxgi`.
+///
+/// # Errors
+///
+/// Returns a message for a `run` without a baseline, a `run` or a partial
+/// `record` whose baseline was recorded on another tree
+/// ([`Baseline::check_dxgi`]), and a partial `record` on another build
+/// ([`header::conflicts`]). A `record` of every test replaces the baseline,
+/// so it takes one of any tree and build.
+pub fn check_old(
+    mode: Mode,
+    plan: &Plan<'_>,
+    header: &Header,
+    dxgi: Option<Dxgi>,
+    path: &Path,
+    old: Option<&Baseline>,
+) -> Result<(), String> {
+    match (mode, old) {
+        (Mode::Run, None) => Err(format!("no baseline {}: record one first", path.display())),
+        (Mode::Run, Some(old)) => old.check_dxgi(dxgi, path),
+        (Mode::Record, Some(old)) if !matches!(plan.scope, Scope::All) => {
+            old.check_dxgi(dxgi, path)?;
+            let changes = header::conflicts(&old.header, header);
+            if changes.is_empty() {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{}: {}",
+                    plan.exe.name,
+                    RecordError::HeaderDiffers(changes)
+                ))
+            }
+        }
+        (Mode::Record, _) => Ok(()),
+    }
+}
+
 /// Check the inputs of `options` over `config` and claim the state
 /// directory, all of which needs no Wine session.
 ///
@@ -538,20 +718,21 @@ pub struct Prepared<'c> {
 /// ([`check_winedebug`]) or `--validation` ([`check_validation`]), a game
 /// controller macOS lists, or a list it cannot read, while the selection
 /// has an executable whose tests need no controller attached
-/// ([`controllers::refusal`]), a bundle without tests, a missing baseline
-/// of `run`, a list of known validation messages that does not parse, a
-/// partial `record` on another build, a state directory that is not the
-/// runner's or is in use, a wineserver of the bundle that serves another
-/// prefix, and a WindowServer whose Mach ports cannot be read or are above
-/// [`PORT_THRESHOLD`] ([`window_server::check`]).
+/// ([`controllers::refusal`]), a bundle without tests, a list of known
+/// validation messages that does not parse, an old baseline [`check_old`]
+/// refuses, a state directory that is not the runner's or is in use, a
+/// wineserver of the bundle that serves another prefix, and a WindowServer
+/// whose Mach ports cannot be read or are above [`PORT_THRESHOLD`]
+/// ([`window_server::check`]).
 pub fn prepare<'c>(config: &'c Config, options: &Options) -> Result<Prepared<'c>, Failure> {
     check_winedebug(options.mode, options.winedebug.as_deref()).map_err(Failure::Setup)?;
     check_validation(options.mode, options.validation.is_some()).map_err(Failure::Setup)?;
-    let plans = plan(
+    let plans = plan_on(
         config,
         &options.suites,
         options.leg,
         options.only.as_deref(),
+        options.dxgi,
     )
     .map_err(Failure::Setup)?;
     if let Some(exe) = needs_no_controller(&plans) {
@@ -559,36 +740,26 @@ pub fn prepare<'c>(config: &'c Config, options: &Options) -> Result<Prepared<'c>
     }
     let bundle = Bundle::open(&options.bundle).map_err(Failure::Setup)?;
     let header = Header::read(&bundle.tests).map_err(Failure::Setup)?;
-    let triage = Triage::load(&options.baselines.join(TRIAGE_FILE)).map_err(Failure::Setup)?;
+    let triage = load_triage(&options.baselines, options.dxgi).map_err(Failure::Setup)?;
     let known = options
         .validation
         .as_ref()
-        .map(|_| Known::load(&options.baselines.join(validation::KNOWN_FILE)))
+        .map(|_| Known::load(&options.known))
         .transpose()
         .map_err(Failure::Setup)?;
     let mut olds = Vec::new();
     for plan in &plans {
         let path = baseline_path(&options.baselines, &plan.exe.name);
         let old = Baseline::load(&path, &plan.exe.name).map_err(Failure::Setup)?;
-        match (&options.mode, &old) {
-            (Mode::Run, None) => {
-                return Err(Failure::Setup(format!(
-                    "no baseline {}: record one first",
-                    path.display()
-                )));
-            }
-            (Mode::Record, Some(old)) if !matches!(plan.scope, Scope::All) => {
-                let changes = header::changes(&old.header, &header);
-                if !changes.is_empty() {
-                    return Err(Failure::Setup(format!(
-                        "{}: {}",
-                        plan.exe.name,
-                        RecordError::HeaderDiffers(changes)
-                    )));
-                }
-            }
-            _ => {}
-        }
+        check_old(
+            options.mode,
+            plan,
+            &header,
+            options.dxgi,
+            &path,
+            old.as_ref(),
+        )
+        .map_err(Failure::Setup)?;
         olds.push(old);
     }
     let state = State::claim(&options.state).map_err(Failure::Setup)?;
@@ -639,13 +810,7 @@ impl Prepared<'_> {
             self.ports
         );
         let winedebug = options.winedebug.as_deref();
-        if let Some(channels) = winedebug {
-            println!(
-                "conformance: WINEDEBUG={},{channels}: the traces are in the raw logs",
-                environment::DEFAULT_WINEDEBUG
-            );
-        }
-        let env = environment::wine_env(caller_env, &state.prefix(), &state.work(), winedebug);
+        let env = run_env(options, state, caller_env);
         // The session's own processes run without the layers: they are no
         // test.
         let layer_env = options
@@ -668,6 +833,7 @@ impl Prepared<'_> {
             run_dir,
             env: &env,
             winedebug,
+            dxgi: options.dxgi,
             layer_env: layer_env.as_deref(),
             limits: options.limits,
             session,
@@ -729,6 +895,35 @@ impl Prepared<'_> {
     }
 }
 
+/// The environment of every Wine process of the invocation
+/// ([`environment::wine_env`], with the rule of `--dxgi`), after a line for
+/// each option that changes it.
+fn run_env(
+    options: &Options,
+    state: &State,
+    caller_env: Vec<(OsString, OsString)>,
+) -> Vec<(OsString, OsString)> {
+    let winedebug = options.winedebug.as_deref();
+    if let Some(channels) = winedebug {
+        println!(
+            "conformance: WINEDEBUG={},{channels}: the traces are in the raw logs",
+            environment::DEFAULT_WINEDEBUG
+        );
+    }
+    let mut env = environment::wine_env(caller_env, &state.prefix(), &state.work(), winedebug);
+    if let Some(dxgi) = options.dxgi {
+        let rule = environment::dxgi_rule(dxgi);
+        println!(
+            "conformance: {}={} in every Wine process; baselines in {}",
+            rule.0.display(),
+            rule.1.display(),
+            options.baselines.display()
+        );
+        env.push(rule);
+    }
+    env
+}
+
 /// Print the report of the validation messages of a run, write its detail
 /// to [`validation::MESSAGES_FILE`] in `run_dir`, and return the number of
 /// new pairs of a test and a message ID.
@@ -751,6 +946,28 @@ pub fn report_validation(
         path.display()
     );
     Ok(report.new)
+}
+
+/// The triage file of the baselines in `baselines`, the directory of the
+/// tree `dxgi`.
+///
+/// The directory of a tree other than the default may lack it, so its first
+/// `record` needs no file made by hand: it then reads as one without notes.
+/// The default directory must have one, so a mistyped `--baselines` stops
+/// the run.
+///
+/// # Errors
+///
+/// Returns a message for a file that is missing where it must be, cannot
+/// be read or does not parse.
+pub fn load_triage(baselines: &Path, dxgi: Option<Dxgi>) -> Result<Triage, String> {
+    let path = baselines.join(TRIAGE_FILE);
+    if dxgi.is_some_and(|dxgi| dxgi != DEFAULT_DXGI) && !path.exists() {
+        return Ok(Triage {
+            notes: BTreeMap::new(),
+        });
+    }
+    Triage::load(&path)
 }
 
 /// `<baselines>/<exe>.txt`.
@@ -843,6 +1060,9 @@ struct Runner<'a> {
     env: &'a [(OsString, OsString)],
     /// The channels of `--winedebug`, part of the resume scope.
     winedebug: Option<&'a str>,
+    /// The tree of `--dxgi`, part of the resume scope and of where `record`
+    /// keeps the raw logs.
+    dxgi: Option<Dxgi>,
     /// `--validation`: the variables of [`validation::env`], which every
     /// test process gets on top of `env`; part of the resume scope.
     layer_env: Option<&'a [(OsString, OsString)]>,
@@ -942,14 +1162,9 @@ impl Runner<'_> {
             .map_err(|e| Failure::Setup(format!("{exe}: {e}")))?;
         let unstable = merge.unstable.len();
         self.finished.extend(legs.into_iter().map(|leg| leg.resume));
-        self.pending.push(Pending {
-            exe: exe.clone(),
-            legs: plan.legs.clone(),
-            all: matches!(plan.scope, Scope::All),
-            path: baseline_path(baselines, exe),
-            merge,
-            runs,
-        });
+        self.pending.push(Pending::new(
+            self.state, baselines, self.dxgi, plan, merge, runs,
+        ));
         Ok(unstable)
     }
 
@@ -972,7 +1187,7 @@ impl Runner<'_> {
                     leg,
                     digest,
                     scope: validated_scope(
-                        traced_scope(plan.scope_text(), self.winedebug),
+                        dxgi_scope(traced_scope(plan.scope_text(), self.winedebug), self.dxgi),
                         self.layer_env.is_some(),
                     ),
                     header: header.clone(),
@@ -1126,7 +1341,7 @@ impl Runner<'_> {
             )));
         }
         let text = String::from_utf8_lossy(&finished.output);
-        check_expect(&plan.exe.expect, &text, &format!("{exe}_test.exe"))
+        check_expect(&plan.expect, &text, &format!("{exe}_test.exe"))
             .map_err(|e| Failure::Setup(format!("{label}: {e}; {see}")))?;
         let stdout = String::from_utf8_lossy(&finished.stdout);
         let listing = output::parse_listing(&stdout, unit).map_err(|e| {
@@ -1182,7 +1397,7 @@ impl Runner<'_> {
             let finished = self.spawn(plan, leg, unit, selection, &log, &what)?;
             let text = String::from_utf8_lossy(&finished.output);
             if *key == Key::Whole && finished.ending != Ending::Stalled {
-                check_expect(&plan.exe.expect, &text, &format!("{exe}_test.exe")).map_err(|e| {
+                check_expect(&plan.expect, &text, &format!("{exe}_test.exe")).map_err(|e| {
                     Failure::Setup(format!(
                         "{exe} {} {unit}: {e}; its output is in {}",
                         leg.as_str(),
@@ -1608,12 +1823,14 @@ fn finalize(
     finished: Vec<Resume>,
 ) -> Result<(), Failure> {
     for record in pending {
-        layout::claim_inner(&state.baseline_raw(&record.exe), BASELINE_RAW_TREE)
-            .map_err(Failure::Setup)?;
+        layout::claim_inner(&record.raw, BASELINE_RAW_TREE).map_err(Failure::Setup)?;
     }
     let mut written = Vec::new();
     for record in pending {
         let new = record.path.with_extension("txt.new");
+        if let Some(dir) = new.parent() {
+            fs::create_dir_all(dir).map_err(|e| setup_io(dir, &e))?;
+        }
         fs::write(&new, record.merge.baseline.to_text()).map_err(|e| setup_io(&new, &e))?;
         written.push((new, &record.path));
     }
@@ -1641,11 +1858,11 @@ fn finalize(
 /// files.
 fn copy_raw(state: &State, run_dir: &Path, pending: &Pending) -> Result<(), Failure> {
     let exe = &pending.exe;
-    let dest = state.baseline_raw(exe);
+    let dest = &pending.raw;
     if pending.all {
-        layout::fresh_dir(&dest, BASELINE_RAW_TREE)
+        layout::fresh_dir(dest, BASELINE_RAW_TREE)
     } else {
-        layout::claim_inner(&dest, BASELINE_RAW_TREE)
+        layout::claim_inner(dest, BASELINE_RAW_TREE)
     }
     .map_err(Failure::Setup)?;
     // Each target with its sources: a test's log from each invocation that
@@ -1770,9 +1987,38 @@ struct Pending {
     /// as a whole.
     all: bool,
     path: PathBuf,
+    /// Where its raw logs go ([`State::baseline_raw_on`]).
+    raw: PathBuf,
     merge: record::Merge,
     /// The invocations that ran each recorded test.
     runs: Runs,
+}
+
+impl Pending {
+    /// The record of `merge` over `plan` on the tree `dxgi` of `--dxgi`,
+    /// whose baseline goes into `baselines`, that tree's directory
+    /// ([`baseline::dxgi_dir`]), and names the tree ([`Baseline::dxgi`]), and
+    /// whose raw logs go into the tree's `baseline-raw` of `state`.
+    fn new(
+        state: &State,
+        baselines: &Path,
+        dxgi: Option<Dxgi>,
+        plan: &Plan<'_>,
+        mut merge: record::Merge,
+        runs: Runs,
+    ) -> Self {
+        let exe = &plan.exe.name;
+        merge.baseline.dxgi = baseline::other_tree(dxgi);
+        Self {
+            exe: exe.clone(),
+            legs: plan.legs.clone(),
+            all: matches!(plan.scope, Scope::All),
+            path: baseline_path(baselines, exe),
+            raw: state.baseline_raw_on(exe, dxgi),
+            merge,
+            runs,
+        }
+    }
 }
 
 /// Append `text` to the raw log `path`.

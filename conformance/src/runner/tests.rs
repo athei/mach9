@@ -494,6 +494,7 @@ fn header() -> Header {
 fn baseline(entries: &[(&TestId, Outcome)]) -> Baseline {
     Baseline {
         exe: String::from("d3d12"),
+        dxgi: None,
         header: header(),
         entries: map(entries),
     }
@@ -668,6 +669,7 @@ impl Finish {
             legs: vec![PeDir::I386],
             all: true,
             path: baselines.join("d3d12.txt"),
+            raw: state.baseline_raw("d3d12"),
             merge,
             runs: BTreeMap::from([(a, vec![String::from(RUN_A)])]),
         };
@@ -994,6 +996,7 @@ fn a_key_whose_passes_ran_in_two_invocations_keeps_both_logs() {
         legs: vec![PeDir::X86_64],
         all: true,
         path: dir.join("d3d11.txt"),
+        raw: state.baseline_raw("d3d11"),
         merge,
         runs,
     };
@@ -1051,6 +1054,7 @@ fn a_log_in_a_deleted_run_directory_is_missing() {
         legs: vec![PeDir::X86_64],
         all: true,
         path: dir.join("d3d11.txt"),
+        raw: state.baseline_raw("d3d11"),
         merge,
         runs,
     };
@@ -1065,16 +1069,16 @@ fn a_log_in_a_deleted_run_directory_is_missing() {
 }
 
 #[test]
-fn no_d3d12_suite_has_an_i386_leg() {
+fn no_d3d12_suite_has_an_i386_leg_on_any_tree() {
     let config = config();
-    let plans = plan(&config, &suites(&["d3d12"]), None, None).unwrap();
-    assert_eq!(plans[0].legs, [PeDir::X86_64]);
-    let error = plan(&config, &suites(&["d3d12"]), Some(PeDir::I386), None)
-        .err()
-        .unwrap_or_default();
-    assert!(error.contains(NO_32BIT_D3D12), "{error}");
-    let i386 = plan(&config, &suites(&["all"]), Some(PeDir::I386), None).unwrap();
-    assert!(i386.iter().all(|plan| plan.exe.name != "d3d12"));
+    for dxgi in [None, Some(Dxgi::Dxmt), Some(Dxgi::Mullion)] {
+        let plans = plan_on(&config, &suites(&["d3d12"]), None, None, dxgi).unwrap();
+        assert_eq!(plans[0].legs, [PeDir::X86_64], "{dxgi:?}");
+        let error = plan_on(&config, &suites(&["d3d12"]), Some(PeDir::I386), None, dxgi)
+            .err()
+            .unwrap_or_default();
+        assert!(error.contains(NO_32BIT_D3D12), "{dxgi:?}: {error}");
+    }
     let dxgi = plan(&config, &suites(&["dxgi"]), None, None).unwrap();
     assert_eq!(dxgi[0].legs, [PeDir::I386, PeDir::X86_64]);
 }
@@ -1134,4 +1138,296 @@ fn the_d3d12_keys_of_dxgi_do_not_run_on_i386() {
     )
     .unwrap();
     assert_eq!(d3d12_only[0].legs, [PeDir::X86_64]);
+}
+
+#[test]
+fn a_tree_takes_the_suites_on_dxgi_and_expects_itself() {
+    let config = config();
+    let plans = plan_on(&config, &suites(&["all"]), None, None, Some(Dxgi::Mullion)).unwrap();
+    let names: Vec<&str> = plans.iter().map(|plan| plan.exe.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "d3d10",
+            "d3d10_1",
+            "d3d10core",
+            "d3d11",
+            "d3d12",
+            "dxgi",
+            "d2d1"
+        ]
+    );
+    assert!(
+        plans
+            .iter()
+            .all(|plan| plan.expect.dxgi == Some(Dxgi::Mullion))
+    );
+    let error = plan_on(
+        &config,
+        &suites(&["ddraw"]),
+        None,
+        None,
+        Some(Dxgi::Mullion),
+    )
+    .err()
+    .unwrap();
+    assert!(
+        error.contains("ddraw does not run on a DXGI-family tree"),
+        "{error}"
+    );
+    let default = plan(&config, &suites(&["d3d11", "ddraw"]), None, None).unwrap();
+    assert_eq!(default[0].expect.dxgi, Some(Dxgi::Dxmt));
+    assert_eq!(default[1].expect, default[1].exe.expect);
+}
+
+#[test]
+fn the_tree_is_part_of_the_resume_scope() {
+    assert_eq!(
+        dxgi_scope(String::from("legs=x only=all"), None),
+        "legs=x only=all"
+    );
+    assert_eq!(
+        dxgi_scope(String::from("legs=x only=all"), Some(Dxgi::Mullion)),
+        "legs=x only=all dxgi=mullion"
+    );
+    assert_eq!(
+        dxgi_scope(String::from("legs=x only=all"), Some(Dxgi::Dxmt)),
+        "legs=x only=all"
+    );
+}
+
+#[test]
+fn a_d3d12_suite_runs_where_the_tree_has_d3d12() {
+    let config = config();
+    let d3d12 = |dxgi, leg| plan_on(&config, &suites(&["d3d12"]), leg, None, Some(dxgi));
+    let mullion = d3d12(Dxgi::Mullion, None).unwrap();
+    assert_eq!(mullion[0].legs, [PeDir::X86_64]);
+    assert!(matches!(mullion[0].scope, Scope::All));
+    let dxmt = d3d12(Dxgi::Dxmt, None).unwrap();
+    assert_eq!(dxmt[0].legs, [PeDir::X86_64]);
+    let error = d3d12(Dxgi::Wined3d, None).err().unwrap();
+    assert!(error.contains("needs D3D12"), "{error}");
+    let names = |dxgi, leg| -> Vec<String> {
+        plan_on(&config, &suites(&["all"]), leg, None, Some(dxgi))
+            .unwrap()
+            .iter()
+            .map(|plan| plan.exe.name.clone())
+            .collect()
+    };
+    assert!(!names(Dxgi::Wined3d, None).contains(&String::from("d3d12")));
+    assert!(names(Dxgi::Mullion, None).contains(&String::from("d3d12")));
+    for dxgi in [Dxgi::Dxmt, Dxgi::Mullion] {
+        assert!(!names(dxgi, Some(PeDir::I386)).contains(&String::from("d3d12")));
+        assert!(names(dxgi, Some(PeDir::I386)).contains(&String::from("d3d11")));
+    }
+}
+
+#[test]
+fn a_tree_s_raw_logs_and_triage_have_a_directory_of_their_own() {
+    let dir = Scratch::new("runner", "tree-dirs");
+    let state = State::claim(&dir.join("state")).unwrap();
+    assert_eq!(
+        state.baseline_raw_on("d3d11", Some(Dxgi::Mullion)),
+        state.dir.join("baseline-raw/mullion/d3d11")
+    );
+    assert_eq!(
+        state.baseline_raw_on("d3d11", Some(Dxgi::Dxmt)),
+        state.baseline_raw("d3d11")
+    );
+    let empty = dir.join("baselines");
+    assert!(
+        load_triage(&empty, Some(Dxgi::Wined3d))
+            .unwrap()
+            .notes
+            .is_empty()
+    );
+    assert!(load_triage(&empty, Some(Dxgi::Dxmt)).is_err());
+    assert!(load_triage(&empty, None).is_err());
+}
+
+/// The options of a `run` of d3d12 on the tree `dxgi` in `dir`.
+fn tree_options(dir: &Path, dxgi: Option<Dxgi>) -> Options {
+    Options {
+        mode: Mode::Run,
+        suites: suites(&["d3d12"]),
+        leg: None,
+        only: None,
+        bundle: dir.join("bundle"),
+        state: dir.join("state"),
+        baselines: baseline::dxgi_dir(&dir.join("baselines"), dxgi),
+        limits: Limits {
+            idle: std::time::Duration::from_secs(1),
+            total: std::time::Duration::from_secs(1),
+        },
+        winedebug: None,
+        validation: None,
+        known: dir.join("baselines").join(validation::KNOWN_FILE),
+        dxgi,
+    }
+}
+
+/// `--dxgi` gives every Wine process one `WINE_COMPATDB`, the `*` rule of
+/// its tree, in place of the caller's; without it there is none.
+#[test]
+fn run_env_gives_every_process_the_rule_of_the_tree() {
+    let dir = Scratch::new("runner", "run-env");
+    let state = State::claim(&dir.join("state")).unwrap();
+    let caller = || {
+        vec![
+            (
+                OsString::from("WINE_COMPATDB"),
+                OsString::from("exe=game.exe;dxgi=wined3d"),
+            ),
+            (OsString::from("HOME"), OsString::from("/h")),
+        ]
+    };
+    let rules = |env: &[(OsString, OsString)]| -> Vec<OsString> {
+        env.iter()
+            .filter(|(name, _)| name == "WINE_COMPATDB")
+            .map(|(_, value)| value.clone())
+            .collect()
+    };
+    for (dxgi, want) in [
+        (Dxgi::Mullion, "exe=*;dxgi=mullion"),
+        (Dxgi::Dxmt, "exe=*;dxgi=dxmt"),
+    ] {
+        let env = run_env(&tree_options(&dir, Some(dxgi)), &state, caller());
+        assert_eq!(rules(&env), [OsString::from(want)], "{dxgi}");
+        assert!(env.contains(&(OsString::from("HOME"), OsString::from("/h"))));
+    }
+    let env = run_env(&tree_options(&dir, None), &state, caller());
+    assert_eq!(rules(&env), Vec::<OsString>::new());
+}
+
+/// `--validation` on a tree that draws through Metal only ends with its
+/// line and 0 after the checks of a run, a bad mode or selection still
+/// fails with 2, and every other invocation runs.
+#[test]
+fn validation_on_a_tree_without_vulkan_is_skipped() {
+    let config = config();
+    let skip = |mode, validation, names: &[&str], dxgi| {
+        skip_validation(&config, mode, validation, &suites(names), None, None, dxgi)
+    };
+    let Some(Ok(line)) = skip(Mode::Run, true, &["d3d11"], Some(Dxgi::Mullion)) else {
+        panic!("validation on mullion was not skipped");
+    };
+    assert!(
+        line.starts_with("conformance: validation skipped: dxgi=mullion "),
+        "{line}"
+    );
+    for (mode, names) in [(Mode::Record, &["d3d11"][..]), (Mode::Run, &["nosuch"][..])] {
+        let Some(Err(failure)) = skip(mode, true, names, Some(Dxgi::Mullion)) else {
+            panic!("a bad invocation was skipped: {names:?}");
+        };
+        assert_eq!(failure.exit_code(), 2, "{failure}");
+    }
+    assert!(skip(Mode::Run, false, &["d3d11"], Some(Dxgi::Mullion)).is_none());
+    assert!(skip(Mode::Run, true, &["d3d11"], None).is_none());
+    assert!(skip(Mode::Run, true, &["d3d11"], Some(Dxgi::Dxmt)).is_none());
+    assert!(skip(Mode::Run, true, &["d3d11"], Some(Dxgi::Wined3d)).is_none());
+}
+
+/// A record on mullion writes its baseline, which names the tree and its
+/// `record` command, and its raw logs under the tree's `baseline-raw`,
+/// leaving the default tree's alone; `--dxgi dxmt` records the default
+/// tree's.
+#[test]
+fn a_record_on_a_tree_writes_the_tree_s_baseline_and_raw_logs() {
+    let dir = Scratch::new("runner", "tree-record");
+    let state = State::claim(&dir.join("state")).unwrap();
+    let base = dir.join("baselines");
+    let config = config();
+    let a = id(PeDir::X86_64, "test_a");
+    let log = state
+        .runs()
+        .join(RUN_A)
+        .join("x86_64-windows/d3d12/d3d12/test_a.log");
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    fs::write(&log, "a log\n").unwrap();
+    let pending = |dxgi, baselines: &Path| {
+        let plans = plan_on(&config, &suites(&["d3d12"]), None, None, dxgi).unwrap();
+        let merge = decide_record(
+            "d3d12",
+            None,
+            &header(),
+            &map(&[(&a, FAIL)]),
+            &BTreeMap::new(),
+            &Scope::All,
+        )
+        .unwrap();
+        let runs = BTreeMap::from([(a.clone(), vec![String::from(RUN_A)])]);
+        Pending::new(&state, baselines, dxgi, &plans[0], merge, runs)
+    };
+    let default = pending(Some(Dxgi::Dxmt), &base);
+    assert_eq!(default.raw, state.baseline_raw("d3d12"));
+    assert_eq!(default.merge.baseline.dxgi, None);
+
+    let mullion = pending(Some(Dxgi::Mullion), &base.join("mullion"));
+    assert_eq!(mullion.raw, state.dir.join("baseline-raw/mullion/d3d12"));
+    finalize(
+        &state,
+        &state.runs().join(RUN_A),
+        std::slice::from_ref(&mullion),
+        Vec::new(),
+    )
+    .unwrap();
+    let text = fs::read_to_string(&mullion.path).unwrap();
+    assert!(
+        text.contains("record --dxgi mullion d3d12`: do not edit.\n# dxgi: mullion\n"),
+        "{text}"
+    );
+    let written = Baseline::load(&mullion.path, "d3d12").unwrap().unwrap();
+    assert_eq!(written.dxgi, Some(Dxgi::Mullion));
+    assert_eq!(written.entries, map(&[(&a, FAIL)]));
+    let copied = mullion.raw.join("x86_64-windows/d3d12/test_a.log");
+    assert_eq!(fs::read_to_string(copied).unwrap(), "a log\n");
+    assert!(!base.join("d3d12.txt").exists());
+    assert!(!state.baseline_raw("d3d12").exists());
+}
+
+/// `run` and a partial `record` take only a baseline of the tree of
+/// `--dxgi`; a full `record` replaces whatever baseline is there.
+#[test]
+fn a_run_refuses_the_baseline_of_another_tree() {
+    let config = config();
+    let path = Path::new("/b/d3d12.txt");
+    let default = baseline(&[]);
+    let mut mullion = baseline(&[]);
+    mullion.dxgi = Some(Dxgi::Mullion);
+    let check = |mode, only: Option<&str>, dxgi, old: Option<&Baseline>| {
+        let plans = plan_on(&config, &suites(&["d3d12"]), None, only, dxgi).unwrap();
+        check_old(mode, &plans[0], &header(), dxgi, path, old)
+    };
+    let partial = Some("d3d12/test_create_device");
+    for mode in [Mode::Run, Mode::Record] {
+        let only = if matches!(mode, Mode::Run) {
+            None
+        } else {
+            partial
+        };
+        assert_eq!(check(mode, only, None, Some(&default)), Ok(()));
+        assert_eq!(check(mode, only, Some(Dxgi::Dxmt), Some(&default)), Ok(()));
+        assert_eq!(
+            check(mode, only, Some(Dxgi::Mullion), Some(&mullion)),
+            Ok(())
+        );
+        let error = check(mode, only, Some(Dxgi::Mullion), Some(&default)).unwrap_err();
+        assert!(
+            error.contains("a baseline of the default tree, dxgi=dxmt, not of dxgi=mullion"),
+            "{error}"
+        );
+        let error = check(mode, only, None, Some(&mullion)).unwrap_err();
+        assert!(error.contains("a baseline of dxgi=mullion"), "{error}");
+    }
+    assert_eq!(
+        check(Mode::Record, None, Some(Dxgi::Mullion), Some(&default)),
+        Ok(())
+    );
+    assert_eq!(check(Mode::Record, partial, None, None), Ok(()));
+    let error = check(Mode::Run, None, None, None).unwrap_err();
+    assert!(error.contains("no baseline /b/d3d12.txt"), "{error}");
+    let mut other_build = baseline(&[]);
+    other_build.header = Header::parse("wine-11.22", "dxmt=8c0b5f1\n").unwrap();
+    let error = check(Mode::Record, partial, None, Some(&other_build)).unwrap_err();
+    assert!(error.starts_with("d3d12: "), "{error}");
 }

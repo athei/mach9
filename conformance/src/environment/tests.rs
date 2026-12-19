@@ -37,6 +37,8 @@ fn the_caller_s_wine_and_graphics_variables_are_removed() {
         "METAL_DEVICE_WRAPPER_TYPE",
         "DXMT_LOG_LEVEL",
         "DXMT_SHADER_CACHE_PATH",
+        "MULLION_SHADER_CACHE",
+        "MULLION_SHADER_CACHE_PATH",
         "GST_DEBUG",
         "ZINK_DEBUG",
         "WT_ONLY",
@@ -89,6 +91,7 @@ fn the_runner_s_settings_are_set_once() {
         ("WINETEST_TIME", "1"),
         ("VKD3D_SHADER_CACHE_PATH", "/s/work"),
         ("DXMT_SHADER_CACHE_PATH", "/s/work"),
+        ("MULLION_SHADER_CACHE_PATH", "/s/work"),
     ] {
         assert_eq!(value(&env, name), Some(OsStr::new(expected)), "{name}");
     }
@@ -96,7 +99,7 @@ fn the_runner_s_settings_are_set_once() {
     // compatdb's built-in rules decide the DLL overrides, as they do for a
     // game.
     assert_eq!(value(&env, "WINEDLLOVERRIDES"), None);
-    assert_eq!(env.len(), 7);
+    assert_eq!(env.len(), 8);
 }
 
 #[test]
@@ -116,6 +119,7 @@ fn without_channels_the_environment_is_the_default_one() {
         ("WINETEST_TIME", "1"),
         ("VKD3D_SHADER_CACHE_PATH", "/s/work"),
         ("DXMT_SHADER_CACHE_PATH", "/s/work"),
+        ("MULLION_SHADER_CACHE_PATH", "/s/work"),
     ]
     .iter()
     .map(|(name, value)| (OsString::from(name), OsString::from(value)))
@@ -231,4 +235,14 @@ fn a_group_s_kk_debug_replaces_the_caller_s() {
     assert_eq!(value(&env, "MESA_KK_EXPERIMENTAL"), None);
     assert_eq!(value(&env, "PATH"), Some(OsStr::new("caller")));
     assert_eq!(env.len(), 5);
+}
+
+#[test]
+fn the_dxgi_rule_gives_every_process_the_tree() {
+    let (name, value) = dxgi_rule(Dxgi::Mullion);
+    assert_eq!(name, "WINE_COMPATDB");
+    assert_eq!(value, "exe=*;dxgi=mullion");
+    let table: Table = value.to_str().unwrap().parse().unwrap();
+    let got = table.preview("d3d11_test.exe", &compatdb_core::VersionInfo::default());
+    assert_eq!(got.dxgi(), Some(Dxgi::Mullion));
 }

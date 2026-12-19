@@ -271,7 +271,8 @@ and the i386 `d3d8_test.exe`.
   [`bundle-wine.sh`](../bin/bundle-wine.sh)), so results from two bundles
   show what each ran on. The SDK has no such file.
 - `d3d12_test.exe` is built for x86_64 only, as D3D12 is 64-bit only in
-  the bundle. It needs the `dxmt` tree ([vkd3d-proton](#vkd3d-proton)).
+  the bundle. It needs a tree with D3D12, `dxmt`
+  ([vkd3d-proton](#vkd3d-proton)) or `mullion`.
   On the `wined3d` tree the loader stops it with `c0000135` (a missing
   DLL) and it exits with 53.
 
@@ -394,6 +395,10 @@ cargo run -p conformance -- record d3d11     # write the baselines again
   by hand; `run` needs one. Its header has the bundle's `VERSION` and
   `COMPONENTS`, whose differences a run reports without failing. The
   format is in [`baseline.rs`](../conformance/src/baseline.rs).
+- A `record` of part of a suite (`--leg`, `--only`) refuses a bundle whose
+  header differs from the baseline's, except in a component the baseline
+  does not name, which is new, such as `mullion` (`conflicts` in
+  [`header.rs`](../conformance/src/header.rs)).
 - A key's line holds its status and the counts of its failure, todo
   success and skip lines, read from the test's stdout alone; Wine's debug
   channels and `compatdb:` write to stderr, and the raw log holds both
@@ -405,6 +410,51 @@ cargo run -p conformance -- record d3d11     # write the baselines again
   are.
 - People keep [`triage.txt`](../conformance/baselines/triage.txt) in the
   same directory: per test an issue and whether it is flaky.
+- `--dxgi <impl>` (`dxmt`, `wined3d` or `mullion`) runs the suites on
+  another DXGI-family tree. Every Wine process gets `WINE_COMPATDB` with
+  the rule `exe=*;dxgi=<impl>` (`dxgi_rule` in
+  [`environment.rs`](../conformance/src/environment.rs)), and the
+  `compatdb:` check expects that tree instead of the `expect.dxgi` of
+  `wine-tests.toml`. Without the option the runner sets no rule and the
+  built-in rules give `dxmt`.
+  - The option takes the suites whose `expect` names a `dxgi` (`d3d10`,
+    `d3d10_1`, `d3d10core`, `d3d11`, `d3d12`, `dxgi`, `d2d1`); `all` names
+    those, and another suite is an error.
+  - A suite that needs D3D12 runs only on the legs where the tree has a
+    `d3d12.dll` (`tree_legs` in
+    [`runner.rs`](../conformance/src/runner.rs)). D3D12 is 64-bit only, so
+    that is x86_64 at most, and the `d3d12:` keys of `dxgi` run on x86_64
+    only too:
+
+    | Tree | Legs of `d3d12` |
+    |------|-----------------|
+    | `dxmt` (vkd3d-proton) | x86_64 |
+    | `mullion` | x86_64 |
+    | `wined3d` | none: `all` leaves the suite out, and naming it is an error |
+
+  - The baselines of a tree are in `conformance/baselines/<impl>/`, with a
+    triage file of their own
+    ([`mullion/triage.txt`](../conformance/baselines/mullion/triage.txt));
+    a tree without one reads as no notes. `--dxgi dxmt` is the default
+    tree and uses `conformance/baselines/` itself, the baselines a run
+    without the option records.
+  - `record --dxgi <impl>` writes them, and its raw logs go to
+    `baseline-raw/<impl>/<suite>/`. A resume file holds the tree, so a run
+    on one tree does not continue the state of another; `--dxgi dxmt` and
+    no option count as one tree.
+  - The header of such a baseline names its tree, `# dxgi: <impl>`; the
+    default tree's have no such line. `run` and a `record` of part of a
+    suite refuse a baseline of another tree than that of `--dxgi`, so a
+    file copied into the wrong directory is not compared with the run
+    (`check_old` in [`runner.rs`](../conformance/src/runner.rs)).
+  - Every tree shares the list of known validation messages,
+    `conformance/baselines/validation.txt`.
+
+  ```bash
+  cargo run -p conformance -- record --dxgi mullion d3d10 d3d10_1 d3d10core d3d11 d3d12 dxgi d2d1
+  cargo run -p conformance -- run --dxgi mullion d3d11
+  ```
+
 - The state directory, `build/conformance` in the
   [layout](building.md#layout) by default, serves one invocation at a
   time:
@@ -686,6 +736,13 @@ cargo run -p conformance -- deqp-vk run --group occlusion --validation
   always, and continues only a run under the layers. `record` refuses
   `--validation`: the layers slow the tests down, and a baseline is the
   result without them.
+- `run --validation --dxgi mullion` checks its suites as a run does, then
+  runs nothing and exits with 0: Mullion
+  draws D3D10, D3D11 and D3D12 through Metal, so no test process creates a
+  Vulkan instance (`reaches_vulkan` in
+  [`validation.rs`](../conformance/src/validation.rs)). `dxmt` reaches
+  Vulkan through vkd3d-proton, `wined3d` through Zink or its Vulkan
+  renderer.
 - The routine set under the layers is `d3d12`, `dxgi`, `vulkan-1`,
   `opengl32` and the deqp-vk groups; `ddraw`, the largest suite, is run
   under them only now and then. In coarse wall-clock times of runs beside

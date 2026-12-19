@@ -52,9 +52,9 @@ pub const NO_32BIT_D3D12: &str = "D3D12 is 64-bit only in the bundle: no tree ha
 pub const D3D12: &str = "d3d12";
 
 impl Exe {
-    /// Whether its tests need a D3D12, which no tree has on i386
-    /// ([`NO_32BIT_D3D12`]): those of `d3d12`. The other suites of the
-    /// DXGI family need a DXGI and D3D11 only.
+    /// Whether its tests need a D3D12, which not every DXGI-family tree
+    /// has on every leg ([`crate::runner::tree_legs`]): those of `d3d12`.
+    /// The other suites of the family need a DXGI and D3D11 only.
     #[must_use]
     pub fn needs_d3d12(&self) -> bool {
         self.name == D3D12
@@ -64,6 +64,7 @@ impl Exe {
 /// The implementations an executable's tests must run on, as the
 /// `compatdb:` block of the test process reports them; `None` checks
 /// nothing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Expect {
     /// The DXGI-family tree.
     pub dxgi: Option<Dxgi>,

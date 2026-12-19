@@ -1,8 +1,9 @@
 use super::*;
 use crate::scratch::Scratch;
 
+/// The names of `TEST_COMPONENTS` in `bin/bundle-wine.sh`, in its order.
 const COMPONENTS: &str = "mesa=1a2b3c4d5e6f\nvulkan-loader=0f1e2d3c4b5a\ndxmt=8c0b5f1aa\n\
-                          vkd3d-proton=77aa88bb99cc\nfex=0123456789ab\n";
+                          vkd3d-proton=77aa88bb99cc\nmullion=5d6e7f8a9b\nfex=0123456789ab\n";
 
 fn header() -> Header {
     Header::parse("wine-11.21-37-g53def89293a\n", COMPONENTS).unwrap()
@@ -15,9 +16,17 @@ fn a_header_reads_the_version_and_the_components() {
     let names: Vec<&str> = header.components.keys().map(String::as_str).collect();
     assert_eq!(
         names,
-        ["dxmt", "fex", "mesa", "vkd3d-proton", "vulkan-loader"]
+        [
+            "dxmt",
+            "fex",
+            "mesa",
+            "mullion",
+            "vkd3d-proton",
+            "vulkan-loader"
+        ]
     );
     assert_eq!(header.components["dxmt"], "8c0b5f1aa");
+    assert_eq!(header.components["mullion"], "5d6e7f8a9b");
     let windows = Header::parse(
         "wine-11.21-37-g53def89293a\r\n",
         &COMPONENTS.replace('\n', "\r\n"),
@@ -64,6 +73,26 @@ fn a_bundle_without_components_cannot_be_read() {
     assert!(error.contains("COMPONENTS"), "{error}");
     fs::write(dir.join("COMPONENTS"), COMPONENTS).unwrap();
     assert_eq!(Header::read(&dir).unwrap(), header());
+}
+
+#[test]
+fn only_a_component_the_baseline_does_not_name_is_no_conflict() {
+    let mut baseline = header();
+    baseline.components.remove("mullion");
+    assert_eq!(changes(&baseline, &header()).len(), 1);
+    assert_eq!(conflicts(&baseline, &header()), []);
+    let mut run = header();
+    run.components
+        .insert(String::from("dxmt"), String::from("99887766"));
+    run.components.remove("fex");
+    let got: Vec<String> = conflicts(&baseline, &run)
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        got,
+        ["dxmt 8c0b5f1aa -> 99887766", "fex 0123456789ab -> none"]
+    );
 }
 
 #[test]

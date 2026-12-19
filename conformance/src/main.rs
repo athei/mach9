@@ -8,6 +8,7 @@ use std::{
 };
 
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
+use compatdb_core::{Dxgi, FieldError};
 use conformance::{
     activation::Host,
     baseline,
@@ -158,8 +159,9 @@ struct RunArgs {
     /// `<root>/build/conformance`.
     #[arg(long, value_name = "DIR")]
     state_dir: Option<PathBuf>,
-    /// The baselines and the triage file; by default the committed
-    /// `conformance/baselines`.
+    /// The baselines and the triage file of the default tree, whose
+    /// `<impl>/` holds those of another `--dxgi` tree; by default the
+    /// committed `conformance/baselines`.
     #[arg(long, value_name = "DIR")]
     baselines: Option<PathBuf>,
     /// A test that prints nothing for this long is a stall.
@@ -176,8 +178,20 @@ struct RunArgs {
     /// traces go into the raw logs.
     #[arg(long, value_name = "CHANNELS")]
     winedebug: Option<String>,
+    /// Run every test process on this DXGI-family tree (dxmt, wined3d or
+    /// mullion) through a `WINE_COMPATDB` rule, and compare with or record
+    /// that tree's baselines: `baselines/<impl>/`, or `baselines/` itself
+    /// for dxmt, the default. `all` then names the suites on a DXGI-family
+    /// tree.
+    #[arg(long, value_name = "IMPL", value_parser = parse_dxgi)]
+    dxgi: Option<Dxgi>,
     #[command(flatten)]
     validation: ValidationArgs,
+}
+
+/// A `--dxgi` value, in compatdb's spelling.
+fn parse_dxgi(text: &str) -> Result<Dxgi, String> {
+    text.parse().map_err(|e: FieldError| e.to_string())
 }
 
 #[derive(Args)]
@@ -326,10 +340,28 @@ fn finish(result: Result<runner::Conclusion, Failure>) -> ExitCode {
 fn run(config: &Config, mode: Mode, args: RunArgs) -> ExitCode {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let root = layout::root(std::env::var_os("WINE_BUILD_ROOT").as_deref(), manifest);
+    let skipped = runner::skip_validation(
+        config,
+        mode,
+        args.validation.validation,
+        &args.suites,
+        args.leg.map(PeDir::from),
+        args.only.as_deref(),
+        args.dxgi,
+    );
+    match skipped {
+        Some(Ok(line)) => {
+            println!("{line}");
+            return ExitCode::SUCCESS;
+        }
+        Some(Err(failure)) => return finish(Err(failure)),
+        None => {}
+    }
     let validation = match open_validation(mode, args.validation, &root) {
         Ok(validation) => validation,
         Err(e) => return finish(Err(Failure::Setup(e))),
     };
+    let base = args.baselines.unwrap_or_else(baseline::dir);
     let options = Options {
         mode,
         suites: args.suites,
@@ -339,13 +371,15 @@ fn run(config: &Config, mode: Mode, args: RunArgs) -> ExitCode {
         state: args
             .state_dir
             .unwrap_or_else(|| layout::default_state(&root)),
-        baselines: args.baselines.unwrap_or_else(baseline::dir),
+        baselines: baseline::dxgi_dir(&base, args.dxgi),
         limits: Limits {
             idle: Duration::from_secs(args.idle_limit),
             total: Duration::from_secs(args.time_limit),
         },
         winedebug: args.winedebug,
         validation,
+        known: base.join(validation::KNOWN_FILE),
+        dxgi: args.dxgi,
     };
     // Read before the runner becomes an application, which may set
     // variables of its own.

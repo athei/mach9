@@ -202,3 +202,13 @@ fn a_report_counts_the_pairs_no_entry_matches_and_lists_entries_not_seen() {
     assert!(!report.summary.contains("VUID-other"), "{}", report.summary);
     assert_eq!(report.detail.lines().count(), 3, "{}", report.detail);
 }
+
+#[test]
+fn only_mullion_never_reaches_vulkan() {
+    let metal_only: Vec<Dxgi> = Dxgi::ALL
+        .iter()
+        .copied()
+        .filter(|&dxgi| !reaches_vulkan(dxgi))
+        .collect();
+    assert_eq!(metal_only, [Dxgi::Mullion]);
+}

@@ -1095,6 +1095,10 @@ upgraded together when the swapchain interface between them changes.
   tree with the [conformance runner](internals.md#conformance-runner).
   Explain every regression before the bundle takes the new build, and
   record the suites again once the differences are understood.
+- A change to another DXGI-family tree, such as Mullion, is checked the
+  same way with `--dxgi <impl>`, against `conformance/baselines/<impl>/`:
+  `cargo run -p conformance -- run --dxgi mullion all`, and
+  `record --dxgi mullion all` once the differences are understood.
 
 ### Mullion
 

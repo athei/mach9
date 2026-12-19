@@ -306,6 +306,7 @@ fn a_new_failure_glued_to_a_message_without_newline_does_not_match() {
     let header = Header::parse("wine-11.21\n", "").unwrap();
     let baseline = Baseline {
         exe: String::from("d3d11"),
+        dxgi: None,
         header: header.clone(),
         entries: BTreeMap::from([(id.clone(), before.outcome)]),
     };

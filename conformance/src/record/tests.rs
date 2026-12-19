@@ -45,6 +45,7 @@ fn old() -> Baseline {
         .collect();
     Baseline {
         exe: String::from("d3d11"),
+        dxgi: None,
         header: header("wine-11.21"),
         entries,
     }
@@ -158,6 +159,39 @@ fn a_partial_record_on_another_build_is_refused() {
     )
     .unwrap();
     assert_eq!(merge.baseline.header, header("wine-11.22"));
+}
+
+/// A component the old header does not name, such as the `mullion` of a
+/// bundle with the Mullion tree, is a new one: a partial record merges and
+/// keeps the old header. A component both name with other commits is
+/// another build and is refused.
+#[test]
+fn a_partial_record_takes_a_new_component_but_not_a_changed_one() {
+    let partial = |run: &Header| {
+        merge(
+            "d3d11",
+            Some(&old()),
+            run,
+            &BTreeMap::new(),
+            &Scope::Leg(PeDir::I386),
+            &BTreeMap::new(),
+        )
+    };
+    let added = Header::parse("wine-11.21", "dxmt=8c0b5f1\nmullion=5d6e7f8\n").unwrap();
+    let merge = partial(&added).unwrap();
+    assert_eq!(merge.baseline.header, header("wine-11.21"));
+    let other_dxmt = Header::parse("wine-11.21", "dxmt=99aa88b\nmullion=5d6e7f8\n").unwrap();
+    let Err(RecordError::HeaderDiffers(changes)) = partial(&other_dxmt) else {
+        panic!("a partial record with another dxmt was merged");
+    };
+    assert_eq!(
+        changes,
+        [HeaderChange::Component {
+            name: String::from("dxmt"),
+            from: Some(String::from("8c0b5f1")),
+            to: Some(String::from("99aa88b")),
+        }]
+    );
 }
 
 /// A scoped record keeps the old header text when the new one names the
