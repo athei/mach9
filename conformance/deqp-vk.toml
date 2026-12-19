@@ -265,3 +265,12 @@ cases = [
 name = "compile-required"
 issues = [368]
 cases = ["dEQP-VK.pipeline.monolithic.creation_cache_control.*"]
+
+# Private arrays indexed dynamically, which KosmicKrisp puts into an MSL
+# scratch array that it zero-initializes on every system (#370). The
+# tmp_array cases read and write such arrays in every stage; one of them
+# crashed the MSL compiler of macOS 15.4 without the initialization.
+[[group]]
+name = "scratch"
+issues = [370]
+cases = ["dEQP-VK.glsl.indexing.tmp_array.*"]

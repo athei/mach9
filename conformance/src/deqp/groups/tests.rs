@@ -49,7 +49,8 @@ fn the_committed_groups_parse_and_name_their_issues() {
             "msaa-resolve",
             "msl-text",
             "unroll",
-            "compile-required"
+            "compile-required",
+            "scratch"
         ]
     );
     for group in &groups.groups {

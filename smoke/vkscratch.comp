@@ -1,0 +1,68 @@
+#version 450
+// The dispatch case of smoke/vkscratch.c, the fragment shader of mesa#16923
+// as a compute shader. Every loop is bounded, so it ends and writes red for
+// any value of the private array numbers, which nothing writes; tree is
+// written only in a branch that does not run (data.params.w is 0). Both
+// arrays are indexed dynamically, so KosmicKrisp puts them into its scratch
+// array.
+// vkscratch.comp.h is its SPIR-V:
+// glslangValidator -V --target-env vulkan1.3 --vn vkscratch_comp -o vkscratch.comp.h vkscratch.comp
+layout(local_size_x = 1) in;
+
+layout(std430, set = 0, binding = 0) buffer Data
+{
+    vec4 params;
+    vec4 color;
+} data;
+
+int tree[10];
+int numbers[10];
+
+void main()
+{
+    float a = data.params.x;
+    float b = data.params.y;
+    vec4 color = vec4(0.0);
+    while (a != b)
+    {
+        int count = int(data.params.z);
+        int limiter = 0;
+        do
+        {
+            if (limiter >= 4)
+                break;
+            limiter++;
+            count++;
+        } while (count != numbers[clamp(int(data.params.z), 0, 9)]);
+        if (data.params.w < 0.0)
+        {
+            if (tree[0] == -1)
+            {
+                tree[clamp(count, 0, 9)] = -1;
+                data.color = color;
+                return;
+            }
+            else
+            {
+                continue;
+            }
+        }
+        vec4 backup;
+        int count2 = int(data.params.z);
+        int limiter2 = 0;
+        do
+        {
+            if (limiter2 >= 4)
+            {
+                for (int rows = 2; rows <= 4; rows++)
+                    color = backup;
+                break;
+            }
+            limiter2++;
+            count2++;
+        } while (count2 != numbers[1]);
+        backup = color;
+        b = a;
+    }
+    data.color = vec4(1.0, 0.0, 0.0, 1.0);
+}

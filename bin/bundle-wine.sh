@@ -1320,6 +1320,7 @@ smoke_test() {
     check_vkmsltext_host
     check_vkhidden_host
     check_vkhang_host
+    check_vkscratch_host
     check_gst_host
 
     # wineboot creates the prefix here, so the limit is generous. Only the
@@ -3409,6 +3410,66 @@ check_vkhang_host() {
     fi
     cat "$log"
     exit 1
+}
+
+# check_vkscratch_host: build smoke/vkscratch.c for the host and run its draw
+# and dispatch cases on the bundle's lib/external/libvulkan.1.dylib as
+# check_vkalias_host runs smoke/vkalias.c, each in a process of its own.
+# Exit unless a fragment and a compute shader whose bounded loops compare
+# against a never-written element of a private array end within 5 s with
+# the color they write last, and unless the MSL KosmicKrisp prints for them
+# under MESA_KK_DEBUG=msl declares its scratch array with an initializer.
+# KosmicKrisp left that array uninitialized on macOS 27, and the Metal
+# compiler of macOS 27.0.1 dropped the exits of such loops (#370); macOS 27.3
+# on an M5 Max keeps them, so only the declaration tells there. A case
+# without a scratch array in its MSL fails too: the check would no longer
+# test the declaration. A clean case takes well under a second; work that
+# does not end runs until the program's exit, which its watchdog forces 7 s
+# after the start. Each limit is 2 s above that. Skipped like
+# check_vkalias_host on a Mac without a Metal 4 GPU.
+check_vkscratch_host() {
+    local log msl case what
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host uninitialized private array check: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vkscratch.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkscratch" "$REPO_DIR/smoke/vkscratch.c"
+    echo "  Running the host uninitialized private array check on lib/external/libvulkan.1.dylib..."
+    for case in draw dispatch; do
+        log="$TMP_DIR/vkscratch-$case.log"
+        msl="$TMP_DIR/vkscratch-$case-msl.log"
+        what="fragment"
+        [ "$case" = dispatch ] && what="compute"
+        rm -f "$msl"
+        run_limited 9 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+            MESA_KK_DEBUG=msl MESA_LOG_FILE="$msl" \
+            "$TMP_DIR/vkscratch" "$EXT_DIR/libvulkan.1.dylib" "$case"
+        if [ "$RUN_STATUS" -eq 0 ]; then
+            if grep -Eq 'uchar scratch\[[0-9]+\];' "$msl"; then
+                echo "Error: the bundle's KosmicKrisp declares the MSL scratch array of a $what shader without an initializer: $(grep -Eo 'uchar scratch\[[0-9]+\];' "$msl" | head -n 1)"
+            elif ! grep -q 'uchar scratch\[' "$msl"; then
+                echo "Error: the MSL the bundle's KosmicKrisp printed for smoke/vkscratch.c $case declares no scratch array, so the check cannot see its initializer"
+            else
+                continue
+            fi
+        elif [ "$RUN_STATUS" -eq 142 ]; then
+            echo "Error: smoke/vkscratch.c $case did not exit within 9 seconds"
+        elif [ "$RUN_STATUS" -eq 1 ]; then
+            echo "Error: on the bundle's KosmicKrisp a $what shader that reads a never-written element of a private array did not end within 5 s"
+        elif [ "$RUN_STATUS" -eq 3 ]; then
+            echo "Error: on the bundle's KosmicKrisp a $what shader that reads a never-written element of a private array ended with a wrong color"
+        else
+            echo "Error: smoke/vkscratch.c could not run its $case case on the bundle's KosmicKrisp, a failed setup or submit or its watchdog included (status $RUN_STATUS)"
+        fi
+        cat "$log"
+        exit 1
+    done
+    echo "    KosmicKrisp: a fragment and a compute shader that read a never-written element of a private array end, their scratch arrays initialized"
 }
 
 # check_gl_host <program> <what> [validation]: build smoke/<program>.c for the
