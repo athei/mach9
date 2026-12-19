@@ -22,7 +22,8 @@
 # the volume.
 # The second run leaves its image attached, since its hdiutil refuses every
 # detach; the test stops the process holding the file and detaches the
-# image with /usr/bin/hdiutil, also when it fails or is interrupted.
+# image with /usr/bin/hdiutil, also when it fails or is interrupted, trying
+# the forced detach up to 10 times.
 #
 # --keep <dir> copies the log of each make-dmg.sh run into <dir>.
 #
@@ -63,24 +64,54 @@ run_disk() {
   fi
 }
 
+RELEASE_ATTEMPTS=10
+
 # Stop the file holder of the run whose stand-in state is in $1, and detach
-# its image when it is still attached.
+# its image with -force while it is still attached, up to RELEASE_ATTEMPTS
+# times, 1 s apart. A forced detach can fail with "Resource busy" and succeed
+# when tried again, and under load one attempt can take 15 s, so the attempts
+# are counted rather than timed. Prints hdiutil's error of each failed
+# attempt; the output of the last attempt stays in $1/detach.out.
 release_run() {
-  local state="$1" disk
+  local state="$1" pid waited=0 disk attempt=0
   if [[ -f "$state/holder" ]]; then
-    kill "$(cat "$state/holder")" 2>/dev/null || true
+    pid="$(cat "$state/holder")"
+    kill "$pid" 2>/dev/null || true
+    # The first forced detach waits until the holder has exited, up to 5 s,
+    # so it does not race the holder's exit. The holder is no child of this
+    # shell, so wait cannot reap it.
+    while kill -0 "$pid" 2>/dev/null && (( waited < 50 )); do
+      sleep 0.1
+      waited=$((waited + 1))
+    done
     rm -f "$state/holder"
   fi
   disk="$(run_disk "$state")"
-  if [[ -n "$disk" ]]; then
-    "$REAL_HDIUTIL" detach "$disk" -force >/dev/null 2>&1 || true
-  fi
+  while [[ -n "$disk" ]] && (( attempt < RELEASE_ATTEMPTS )); do
+    attempt=$((attempt + 1))
+    if ! "$REAL_HDIUTIL" detach "$disk" -force >"$state/detach.out" 2>&1; then
+      echo "    forced detach $attempt of $disk failed:"
+      sed 's/^/      /' "$state/detach.out"
+    fi
+    disk="$(run_disk "$state")"
+    # hdiutil info can list the image for a moment after a detach.
+    if [[ -n "$disk" ]]; then
+      sleep 1
+      disk="$(run_disk "$state")"
+    fi
+  done
 }
 
 cleanup() {
-  local state
+  local state disk
   for state in "$TMP_DIR"/state-*; do
-    if [[ -d "$state" ]]; then release_run "$state"; fi
+    if [[ -d "$state" ]]; then
+      release_run "$state"
+      disk="$(run_disk "$state")"
+      if [[ -n "$disk" ]]; then
+        echo "error: could not detach $disk, the image $(cat "$state/image")" >&2
+      fi
+    fi
   done
   if [[ -d "$TMP_DIR/mnt" ]]; then
     "$REAL_HDIUTIL" detach "$TMP_DIR/mnt" -force >/dev/null 2>&1 || true
@@ -175,21 +206,19 @@ show_log() {
   sed 's/^/    /' "$LOG"
 }
 
-# Check that the run's image is no longer attached after release_run, which
-# a forced detach finishes after it returns.
+# Check that the run's image is no longer attached after release_run.
 check_released() {
-  local tries=0 disk
+  local disk
   release_run "$STATE"
   disk="$(run_disk "$STATE")"
-  while [[ -n "$disk" && $tries -lt 10 ]]; do
-    sleep 1
-    tries=$((tries + 1))
-    disk="$(run_disk "$STATE")"
-  done
   if [[ ! -f "$STATE/image" ]]; then
     fail "make-dmg.sh attached no image"
   elif [[ -n "$disk" ]]; then
-    fail "the image $(cat "$STATE/image") is still attached as $disk"
+    fail "the image $(cat "$STATE/image") is still attached as $disk after $RELEASE_ATTEMPTS forced detaches"
+    if [[ -f "$STATE/detach.out" ]]; then
+      echo "    the last one printed:"
+      sed 's/^/      /' "$STATE/detach.out"
+    fi
   elif [[ -n "$MOUNT" && -d "$MOUNT" ]]; then
     fail "$MOUNT is still mounted"
   else
