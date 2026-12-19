@@ -80,6 +80,7 @@ pub fn programs() -> Vec<Rule> {
         steam_web_helper(),
         bitwarden_arm64(),
         webview2_arm64(),
+        webview2_no_software_dcomp(),
         gta_iv(),
         nostale(),
         age_of_empires_ii_hd(),
@@ -493,6 +494,40 @@ pub fn webview2_arm64() -> Rule {
         product: Some(Fingerprint::literal("Microsoft Edge WebView2")),
         arch: Some(Arch::Aarch64),
         arguments: vec![Argument::literal("--no-sandbox")],
+        ..Rule::default()
+    }
+}
+
+/// No software DirectComposition output in the WebView2 runtime.
+///
+/// When the GPU process composites in software, Edge's
+/// `ForceSWDCompWhenDCompFallbackRequired` feature presents the frames
+/// through a DirectComposition swap chain
+/// (`viz::SoftwareOutputDeviceWinSwapChain`). Wine's `dcomp.dll` creates no
+/// device, and the GPU process stops at a `CHECK` that accepts only
+/// `E_ACCESSDENIED`; after six GPU processes the browser stops, and the
+/// program's WebView2 control fails. With the feature off the GPU process
+/// draws through GDI. Chromium's own switch `--disable-direct-composition`
+/// does not reach this check.
+///
+/// The entry adds the feature to the `--disable-features` list the program
+/// passes, rather than replacing it ([`Rule::arguments`]). Every process of
+/// the runtime is `msedgewebview2.exe`, so in a child the entry adds the
+/// feature to the list the browser passed on, or finds it there; the
+/// crashpad handler gets nothing ([`runtime::is_crashpad_handler`]). The
+/// check is in Chromium's shared compositor code, so the rule pins no
+/// `arch`, and it stays apart from [`webview2_arm64`], which does.
+///
+/// [`runtime::is_crashpad_handler`]: crate::runtime::is_crashpad_handler
+#[must_use]
+pub fn webview2_no_software_dcomp() -> Rule {
+    Rule {
+        exe: Exe::literal("msedgewebview2.exe"),
+        company: Some(Fingerprint::literal("Microsoft Corporation")),
+        product: Some(Fingerprint::literal("Microsoft Edge WebView2")),
+        arguments: vec![Argument::literal(
+            "--disable-features=ForceSWDCompWhenDCompFallbackRequired",
+        )],
         ..Rule::default()
     }
 }

@@ -1758,15 +1758,31 @@ fn webview2_version(arch: Arch) -> VersionInfo {
     }
 }
 
+const WEBVIEW2_SWITCH: &str = "--disable-features=ForceSWDCompWhenDCompFallbackRequired";
+
+/// What the WebView2 rule for every arch resolves to on its own.
+fn webview2_without_software_dcomp() -> Resolution {
+    let mut expected = plain();
+    expected.arguments = vec![Argument::literal(WEBVIEW2_SWITCH)];
+    expected.arguments_from = vec![Origin::BuiltInFor(
+        "msedgewebview2.exe (Microsoft Corporation, Microsoft Edge WebView2)".into(),
+    )];
+    expected
+}
+
 #[test]
 fn only_the_arm64_webview2_runtime_runs_without_the_sandbox() {
     let table = Table::builtin();
-    let from = Origin::BuiltInFor(
-        "msedgewebview2.exe [aarch64] (Microsoft Corporation, Microsoft Edge WebView2)".into(),
+    let mut expected = webview2_without_software_dcomp();
+    expected
+        .arguments
+        .insert(0, Argument::literal("--no-sandbox"));
+    expected.arguments_from.insert(
+        0,
+        Origin::BuiltInFor(
+            "msedgewebview2.exe [aarch64] (Microsoft Corporation, Microsoft Edge WebView2)".into(),
+        ),
     );
-    let mut expected = plain();
-    expected.arguments = vec![Argument::literal("--no-sandbox")];
-    expected.arguments_from = vec![from];
     assert_eq!(
         table.resolve("msedgewebview2.exe", &webview2_version(Arch::Aarch64), None),
         expected
@@ -1776,7 +1792,7 @@ fn only_the_arm64_webview2_runtime_runs_without_the_sandbox() {
     for arch in [Arch::X86_64, Arch::I386] {
         assert_eq!(
             table.resolve("msedgewebview2.exe", &webview2_version(arch), None),
-            plain(),
+            webview2_without_software_dcomp(),
             "{arch}"
         );
     }
@@ -1784,7 +1800,10 @@ fn only_the_arm64_webview2_runtime_runs_without_the_sandbox() {
         arch: None,
         ..webview2_version(Arch::Aarch64)
     };
-    assert_eq!(table.resolve("msedgewebview2.exe", &unknown, None), plain());
+    assert_eq!(
+        table.resolve("msedgewebview2.exe", &unknown, None),
+        webview2_without_software_dcomp()
+    );
     // Another ARM64 program of the same name gets only the `*` rules.
     let other = VersionInfo {
         arch: Some(Arch::Aarch64),
@@ -1800,33 +1819,84 @@ fn only_the_arm64_webview2_runtime_runs_without_the_sandbox() {
 }
 
 #[test]
-fn the_arguments_of_the_arm64_webview2_rule_reach_the_command_line_once() {
+fn the_arguments_of_the_arm64_webview2_rules_reach_the_command_line_once() {
     let table = Table::builtin();
     let resolution = table.resolve("msedgewebview2.exe", &webview2_version(Arch::Aarch64), None);
     let exe = "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\159.0.4402.72\\\
                msedgewebview2.exe\" --embedded-browser-webview=1";
     let (cmdline, appended) =
         crate::runtime::append_cmdline_each(&utf16(exe), &resolution.arguments);
-    assert_eq!(appended, [true]);
+    assert_eq!(appended, [true, true]);
     assert_eq!(
         cmdline.map(|c| String::from_utf16_lossy(&c)),
-        Some(format!("{exe} --no-sandbox"))
+        Some(format!("{exe} --no-sandbox {WEBVIEW2_SWITCH}"))
     );
-    // A child the browser starts with the switch does not get it again.
-    let child = "msedgewebview2.exe --type=gpu-process --no-sandbox";
+    // A child the browser starts with the switches does not get them again.
+    let child = format!("msedgewebview2.exe --type=gpu-process --no-sandbox {WEBVIEW2_SWITCH}");
     let (cmdline, appended) =
-        crate::runtime::append_cmdline_each(&utf16(child), &resolution.arguments);
-    assert_eq!(appended, [false]);
+        crate::runtime::append_cmdline_each(&utf16(&child), &resolution.arguments);
+    assert_eq!(appended, [false, false]);
     assert_eq!(cmdline, None);
 }
 
 #[test]
-fn the_webview2_crashpad_handler_keeps_its_command_line() {
-    // The handler the browser starts, as the runtime starts it: the rule
-    // matches it, and its switch does not reach it, so it stays up.
+fn every_build_of_the_webview2_runtime_runs_without_software_dcomp() {
+    let table = Table::builtin();
+    let expected = webview2_without_software_dcomp();
+    for arch in [Arch::Aarch64, Arch::X86_64] {
+        let resolution = table.resolve("msedgewebview2.exe", &webview2_version(arch), None);
+        assert_eq!(
+            resolution.arguments.last(),
+            expected.arguments.last(),
+            "{arch}"
+        );
+        assert_eq!(
+            resolution.arguments_from.last(),
+            expected.arguments_from.last(),
+            "{arch}"
+        );
+    }
+    // Another program of that name gets only the `*` rules.
+    assert_eq!(
+        table.resolve("msedgewebview2.exe", &VersionInfo::default(), None),
+        plain()
+    );
+}
+
+#[test]
+fn the_webview2_switch_joins_the_list_the_host_app_passes() {
     let table = Table::builtin();
     let resolution = table.resolve("msedgewebview2.exe", &webview2_version(Arch::Aarch64), None);
-    assert_eq!(resolution.arguments, ["--no-sandbox"]);
+    // The browser process of a Tauri app, which disables features of its own.
+    let browser = "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\159.0.4402.72\\\
+                   msedgewebview2.exe\" --embedded-browser-webview=1 \
+                   --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection";
+    let (cmdline, appended) =
+        crate::runtime::append_cmdline_each(&utf16(browser), &resolution.arguments);
+    assert_eq!(appended, [true, true]);
+    assert_eq!(
+        cmdline.map(|c| String::from_utf16_lossy(&c)),
+        Some(format!(
+            "{browser} --no-sandbox \
+             --disable-features=ForceSWDCompWhenDCompFallbackRequired,\
+             msWebOOUI,msPdfOOUI,msSmartScreenProtection"
+        ))
+    );
+    // A child whose list already names the feature is left alone.
+    let child = "msedgewebview2.exe --type=gpu-process --no-sandbox \
+                 --disable-features=ForceSWDCompWhenDCompFallbackRequired,msWebOOUI";
+    let (cmdline, appended) =
+        crate::runtime::append_cmdline_each(&utf16(child), &resolution.arguments);
+    assert_eq!((cmdline, appended), (None, vec![false, false]));
+}
+
+#[test]
+fn the_webview2_crashpad_handler_keeps_its_command_line() {
+    // The handler the browser starts, as the runtime starts it: both rules
+    // match it, and neither switch reaches it, so it stays up.
+    let table = Table::builtin();
+    let resolution = table.resolve("msedgewebview2.exe", &webview2_version(Arch::Aarch64), None);
+    assert_eq!(resolution.arguments, ["--no-sandbox", WEBVIEW2_SWITCH]);
     let handler = "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\159.0.4402.72\\\
                    msedgewebview2.exe\" --type=crashpad-handler \
                    --user-data-dir=C:\\users\\user\\AppData\\Local\\app\\EBWebView /prefetch:4 \
@@ -1834,7 +1904,24 @@ fn the_webview2_crashpad_handler_keeps_its_command_line() {
                    --user-stream-region=96,655";
     let (cmdline, appended) =
         crate::runtime::append_cmdline_each(&utf16(handler), &resolution.arguments);
-    assert_eq!((cmdline, appended), (None, vec![false]));
+    assert_eq!((cmdline, appended), (None, vec![false, false]));
+}
+
+#[test]
+fn two_rules_for_the_webview2_runtime_both_append() {
+    // A launcher's rule for the program folds after the built-in one, and
+    // both lists of arguments apply.
+    let table = with_lines("exe=msedgewebview2.exe;arguments=--no-sandbox");
+    let resolution = table.resolve("msedgewebview2.exe", &webview2_version(Arch::X86_64), None);
+    assert_eq!(resolution.arguments, [WEBVIEW2_SWITCH, "--no-sandbox"]);
+    // So do two built-in rules with the same matchers, in table order.
+    let sandbox = Rule {
+        arguments: vec![Argument::literal("--no-sandbox")],
+        ..webview2_no_software_dcomp()
+    };
+    let table = Table::of_builtin(vec![sandbox, webview2_no_software_dcomp()]);
+    let resolution = table.resolve("msedgewebview2.exe", &webview2_version(Arch::X86_64), None);
+    assert_eq!(resolution.arguments, ["--no-sandbox", WEBVIEW2_SWITCH]);
 }
 
 /// The version resource of Age of Empires II HD's `AoK HD.exe`, as

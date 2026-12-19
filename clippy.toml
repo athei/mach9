@@ -1,2 +1,2 @@
 # Product names the docs use as plain words, on top of clippy's defaults.
-doc-valid-idents = ["AutoFill", "D3DCompiler", "DirectInput", "GameController", "KosmicKrisp", "NosTale", "ProStreet", "WebView2", "WindowServer", "WoW", "WoW64", ".."]
+doc-valid-idents = ["AutoFill", "D3DCompiler", "DirectComposition", "DirectInput", "GameController", "KosmicKrisp", "NosTale", "ProStreet", "WebView2", "WindowServer", "WoW", "WoW64", ".."]
