@@ -41,6 +41,23 @@ fn a_bundle_needs_its_tests() {
 }
 
 #[test]
+fn vkd3d_proton_s_tests_need_their_commit() {
+    let dir = Scratch::new("layout", "vkd3d-proton-tests");
+    let error = Vkd3dProtonTests::open(&dir).err().unwrap_or_default();
+    assert!(error.contains("build-vkd3d-proton-tests.sh"), "{error}");
+    fs::write(dir.join("COMMIT"), "\n").unwrap();
+    let error = Vkd3dProtonTests::open(&dir).err().unwrap_or_default();
+    assert!(error.contains("is empty"), "{error}");
+    fs::write(dir.join("COMMIT"), "1c2521d9\n").unwrap();
+    let tests = Vkd3dProtonTests::open(&dir).unwrap();
+    assert_eq!(tests.commit, "1c2521d9");
+    assert_eq!(
+        tests.test_exe(PeDir::X86_64),
+        dir.join("x86_64-windows/vkd3d-proton_test.exe")
+    );
+}
+
+#[test]
 fn a_directory_is_claimed_only_when_missing_empty_or_marked_so() {
     let dir = Scratch::new("layout", "claim");
     let tree = dir.join("state");

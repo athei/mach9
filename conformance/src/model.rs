@@ -40,24 +40,74 @@ pub struct Exe {
     /// game controllers, so that they do not run while macOS lists one
     /// ([`crate::controllers`]).
     pub no_game_controller: bool,
+    /// Which test program it is.
+    pub program: Program,
 }
 
+/// Which test program an executable is, and so where the runner finds it
+/// and how it lists, selects and reads its test functions.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Program {
+    /// A Wine test of the bundle, `lib/wine/tests/<leg>/<name>_test.exe`,
+    /// built with `include/wine/test.h` ([`crate::output`]); every exe of
+    /// `wine-tests.toml`.
+    Wine,
+    /// vkd3d-proton's d3d12 test program, `<leg>/vkd3d-proton_test.exe` of
+    /// the dist `bin/build-vkd3d-proton-tests.sh` stages
+    /// ([`crate::vkd3d_output`]). Opt-in: `all` leaves it out.
+    Vkd3dProton,
+}
+
+/// The name of the vkd3d-proton suite, [`Program::Vkd3dProton`].
+pub const VKD3D_PROTON: &str = "vkd3d-proton";
+
 /// Why no suite runs D3D12 on i386, as the error for `--leg i386` gives it:
-/// `d3d12` has no i386 leg, and the keys of a dispatch with
-/// [`Dispatch::d3d12`] none either.
+/// the vkd3d-proton suite has no i386 program, `d3d12` no i386 leg, and
+/// the keys of a dispatch with [`Dispatch::d3d12`] none either.
 pub const NO_32BIT_D3D12: &str = "D3D12 is 64-bit only in the bundle: no tree has an i386 \
      d3d12.dll, and the bundle's smoke test checks that a 32-bit process cannot load one";
+
+/// The vkd3d-proton suite: the one unit `d3d12`, the `START_TEST` name of
+/// vkd3d-proton's `tests/d3d12.c`, whose test functions its `--list-tests`
+/// names. It runs on the default tree, whose D3D12 is vkd3d-proton, unless
+/// `--dxgi` names another, and on the `x86_64` leg only ([`NO_32BIT_D3D12`]).
+fn vkd3d_proton() -> Exe {
+    Exe {
+        name: String::from(VKD3D_PROTON),
+        dir: String::from("tests"),
+        pe_dirs: vec![PeDir::X86_64],
+        expect: Expect {
+            dxgi: Some(Dxgi::Dxmt),
+            opengl: None,
+            wined3d: None,
+        },
+        units: vec![Unit {
+            name: String::from("d3d12"),
+            file: String::from("tests/d3d12.c"),
+            selection: Selection::Wrapped(Wrapping {
+                dispatch: Vec::new(),
+                setup: Vec::new(),
+                tests: Vec::new(),
+            }),
+        }],
+        unlisted: Vec::new(),
+        fresh_prefix: false,
+        no_game_controller: false,
+        program: Program::Vkd3dProton,
+    }
+}
 
 /// The name of Wine's D3D12 tests, `d3d12_test.exe`.
 pub const D3D12: &str = "d3d12";
 
 impl Exe {
     /// Whether its tests need a D3D12, which not every DXGI-family tree
-    /// has on every leg ([`crate::runner::tree_legs`]): those of `d3d12`.
-    /// The other suites of the family need a DXGI and D3D11 only.
+    /// has on every leg ([`crate::runner::tree_legs`]): those of `d3d12`
+    /// and of the vkd3d-proton suite. The other suites of the family need
+    /// a DXGI and D3D11 only.
     #[must_use]
     pub fn needs_d3d12(&self) -> bool {
-        self.name == D3D12
+        self.name == D3D12 || self.program == Program::Vkd3dProton
     }
 }
 
@@ -179,14 +229,17 @@ impl Unit {
 }
 
 impl Config {
-    /// The configuration compiled into the binary.
+    /// The configuration compiled into the binary: the exes of
+    /// `wine-tests.toml`, then the vkd3d-proton suite.
     ///
     /// # Errors
     ///
     /// Returns a message when the compiled-in file does not parse; a unit
     /// test keeps that from shipping.
     pub fn builtin() -> Result<Self, String> {
-        Self::parse(WINE_TESTS)
+        let mut config = Self::parse(WINE_TESTS)?;
+        config.exes.push(vkd3d_proton());
+        Ok(config)
     }
 
     /// Parse a `wine-tests.toml` text.
@@ -312,6 +365,7 @@ fn parse_exe(table: &Table) -> Result<Exe, String> {
         unlisted,
         fresh_prefix,
         no_game_controller,
+        program: Program::Wine,
     })
 }
 

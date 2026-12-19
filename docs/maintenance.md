@@ -1079,8 +1079,8 @@ upgraded together when the swapchain interface between them changes.
   that `enable_d3d12` still exists in its `meson.options`, and that the
   LLVM version in [`redist.env`](../pins/redist.env) is still the one
   DXMT's airconv wants.
-- vkd3d-proton: check that `build-arm64x.txt` and the `enable_tests`
-  option still exist, that the submodules still build with
+- vkd3d-proton: check that `build-arm64x.txt`, `build-win64.txt` and the
+  `enable_tests` option still exist, that the submodules still build with
   llvm-mingw, and that the DLLs still export what `build-vkd3d-proton.sh`
   checks. A new tool its build runs belongs in
   [`brew-formulae`](../pins/brew-formulae).
@@ -1099,6 +1099,15 @@ upgraded together when the swapchain interface between them changes.
   same way with `--dxgi <impl>`, against `conformance/baselines/<impl>/`:
   `cargo run -p conformance -- run --dxgi mullion all`, and
   `record --dxgi mullion all` once the differences are understood.
+  `compare --dxgi dxmt mullion` then lists the tests that pass on one tree
+  and not on the other.
+- A vkd3d-proton upgrade also moves the
+  [vkd3d-proton suite](internals.md#vkd3d-proton-suite): rebuild its
+  x86_64 program with `build-vkd3d-proton-tests.sh`, run
+  `cargo run -p conformance -- run vkd3d-proton`, and record it again on
+  each tree (`record vkd3d-proton`, `record --dxgi mullion vkd3d-proton`):
+  the baselines name the commit of the program, so the new tests need a
+  new record.
 
 ### Mullion
 

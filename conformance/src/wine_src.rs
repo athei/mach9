@@ -23,7 +23,7 @@ use std::{
 use lex::Lexed;
 use scan::{Call, Source, StartTest};
 
-use crate::model::{Config, Dispatch, Exe, Selection, Unit, Wrapping};
+use crate::model::{Config, Dispatch, Exe, Program, Selection, Unit, Wrapping};
 
 /// The first line of a generated block.
 const BEGIN: &str =
@@ -106,7 +106,11 @@ struct Plan {
 fn plan(config: &Config, root: &Path) -> Result<Vec<Plan>, Vec<String>> {
     let mut errors = Vec::new();
     let mut plans = Vec::new();
-    for exe in &config.exes {
+    for exe in config
+        .exes
+        .iter()
+        .filter(|exe| exe.program == Program::Wine)
+    {
         check_units_listed(exe, root, &mut errors);
         for unit in &exe.units {
             if let Some(plan) = plan_unit(exe, unit, root, &mut errors) {

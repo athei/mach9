@@ -110,6 +110,55 @@ pub fn default_validation_layers(root: &Path) -> PathBuf {
         .join("dist")
 }
 
+/// The default dist of vkd3d-proton's test program under `root`, where
+/// `bin/build-vkd3d-proton-tests.sh` stages it.
+#[must_use]
+pub fn default_vkd3d_proton_tests(root: &Path) -> PathBuf {
+    root.join("build").join("vkd3d-proton-tests").join("dist")
+}
+
+/// The header component that names the commit of vkd3d-proton's test
+/// program, in the baselines of the vkd3d-proton suite.
+pub const VKD3D_PROTON_TESTS_COMPONENT: &str = "vkd3d-proton-tests";
+
+/// A dist of vkd3d-proton's test program, as
+/// `bin/build-vkd3d-proton-tests.sh` stages it.
+pub struct Vkd3dProtonTests {
+    pub dir: PathBuf,
+    /// The vkd3d-proton commit the program was built from, of `COMMIT`.
+    pub commit: String,
+}
+
+impl Vkd3dProtonTests {
+    /// The dist in `dir`, made absolute.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when `COMMIT`, which the build script writes last,
+    /// is missing or empty.
+    pub fn open(dir: &Path) -> Result<Self, String> {
+        let dir = std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let path = dir.join("COMMIT");
+        let commit = fs::read_to_string(&path).map_err(|e| {
+            format!(
+                "{}: {e}; bin/build-vkd3d-proton-tests.sh stages vkd3d-proton's tests",
+                path.display()
+            )
+        })?;
+        let commit = commit.trim().to_owned();
+        if commit.is_empty() {
+            return Err(format!("{} is empty", path.display()));
+        }
+        Ok(Self { dir, commit })
+    }
+
+    /// `<leg>/vkd3d-proton_test.exe`.
+    #[must_use]
+    pub fn test_exe(&self, leg: PeDir) -> PathBuf {
+        self.dir.join(leg.as_str()).join("vkd3d-proton_test.exe")
+    }
+}
+
 /// A bundle with its graphics tests.
 pub struct Bundle {
     pub dir: PathBuf,

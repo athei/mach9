@@ -1069,15 +1069,45 @@ fn a_log_in_a_deleted_run_directory_is_missing() {
 }
 
 #[test]
+fn the_vkd3d_proton_suite_runs_when_named_where_the_tree_has_d3d12() {
+    let config = config();
+    let all = plan(&config, &suites(&["all"]), None, None).unwrap();
+    assert!(
+        all.iter()
+            .all(|plan| plan.exe.name != crate::model::VKD3D_PROTON)
+    );
+    let named = |dxgi| plan_on(&config, &suites(&["vkd3d-proton"]), None, None, dxgi);
+    let default = named(None).unwrap();
+    assert_eq!(default[0].exe.program, Program::Vkd3dProton);
+    assert_eq!(default[0].legs, [PeDir::X86_64]);
+    let mullion = named(Some(Dxgi::Mullion)).unwrap();
+    assert_eq!(mullion[0].legs, [PeDir::X86_64]);
+    assert!(matches!(mullion[0].scope, Scope::All));
+    assert_eq!(mullion[0].expect.dxgi, Some(Dxgi::Mullion));
+    let error = named(Some(Dxgi::Wined3d)).err().unwrap();
+    assert!(error.contains("needs D3D12"), "{error}");
+    let only = plan(
+        &config,
+        &suites(&["vkd3d-proton"]),
+        None,
+        Some("d3d12/test_clear_render_target_view"),
+    )
+    .unwrap();
+    assert!(matches!(&only[0].scope, Scope::Tests(tests) if tests.len() == 1));
+}
+
+#[test]
 fn no_d3d12_suite_has_an_i386_leg_on_any_tree() {
     let config = config();
-    for dxgi in [None, Some(Dxgi::Dxmt), Some(Dxgi::Mullion)] {
-        let plans = plan_on(&config, &suites(&["d3d12"]), None, None, dxgi).unwrap();
-        assert_eq!(plans[0].legs, [PeDir::X86_64], "{dxgi:?}");
-        let error = plan_on(&config, &suites(&["d3d12"]), Some(PeDir::I386), None, dxgi)
-            .err()
-            .unwrap_or_default();
-        assert!(error.contains(NO_32BIT_D3D12), "{dxgi:?}: {error}");
+    for suite in ["d3d12", "vkd3d-proton"] {
+        for dxgi in [None, Some(Dxgi::Dxmt), Some(Dxgi::Mullion)] {
+            let plans = plan_on(&config, &suites(&[suite]), None, None, dxgi).unwrap();
+            assert_eq!(plans[0].legs, [PeDir::X86_64], "{suite} {dxgi:?}");
+            let error = plan_on(&config, &suites(&[suite]), Some(PeDir::I386), None, dxgi)
+                .err()
+                .unwrap_or_default();
+            assert!(error.contains(NO_32BIT_D3D12), "{suite} {dxgi:?}: {error}");
+        }
     }
     let dxgi = plan(&config, &suites(&["dxgi"]), None, None).unwrap();
     assert_eq!(dxgi[0].legs, [PeDir::I386, PeDir::X86_64]);
@@ -1138,6 +1168,41 @@ fn the_d3d12_keys_of_dxgi_do_not_run_on_i386() {
     )
     .unwrap();
     assert_eq!(d3d12_only[0].legs, [PeDir::X86_64]);
+}
+
+#[test]
+fn vkd3d_proton_s_program_lists_and_selects_its_own_way() {
+    let (args, env) = invocation(Program::Wine, "d3d11", Select::Key("test_clear"));
+    assert_eq!(args, ["d3d11"]);
+    assert_eq!(env, [("WT_ONLY", String::from("test_clear"))]);
+    let (args, env) = invocation(Program::Wine, "d3d11", Select::List);
+    assert_eq!(args, ["d3d11"]);
+    assert_eq!(env, [("WT_LIST", String::from("1"))]);
+    let (args, env) = invocation(Program::Vkd3dProton, "d3d12", Select::List);
+    assert_eq!(args, ["--list-tests"]);
+    assert!(env.iter().all(|(name, _)| *name != "VKD3D_TEST_MATCH"));
+    let (args, env) = invocation(Program::Vkd3dProton, "d3d12", Select::Key("test_clear"));
+    assert_eq!(args, Vec::<String>::new());
+    assert!(env.contains(&("VKD3D_TEST_MATCH", String::from("test_clear"))));
+    assert!(env.contains(&("VKD3D_SHADER_CACHE_PATH", String::from("0"))));
+    assert!(env.contains(&("VKD3D_TEST_DEBUG", String::from("1"))));
+}
+
+#[test]
+fn the_vkd3d_proton_suite_s_header_names_its_programs() {
+    let dir = Scratch::new("runner", "vkd3d-proton-header");
+    fs::write(dir.join("COMMIT"), "1c2521d9\n").unwrap();
+    let tests = Vkd3dProtonTests::open(&dir).unwrap();
+    let config = config();
+    let plans = plan(&config, &suites(&["d3d12", "vkd3d-proton"]), None, None).unwrap();
+    let bundle = Header::parse("wine-11.22\n", "fex=abc\n").unwrap();
+    let wine = plan_header(&plans[0], &bundle, Some(&tests));
+    assert_eq!(wine, bundle);
+    let vkd3d = plan_header(&plans[1], &bundle, Some(&tests));
+    assert_eq!(
+        vkd3d.components.get(layout::VKD3D_PROTON_TESTS_COMPONENT),
+        Some(&String::from("1c2521d9"))
+    );
 }
 
 #[test]
@@ -1263,6 +1328,7 @@ fn tree_options(dir: &Path, dxgi: Option<Dxgi>) -> Options {
         validation: None,
         known: dir.join("baselines").join(validation::KNOWN_FILE),
         dxgi,
+        vkd3d_proton_tests: dir.join("vkd3d-proton-tests"),
     }
 }
 

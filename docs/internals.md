@@ -70,6 +70,10 @@ script's header says what it builds and stages.
   `build-vk-gl-cts.sh` needs git, CMake, Ninja and Python 3, all of them
   build tools of `brew-formulae` or macOS, and the network for its clone
   and the sources VK-GL-CTS's `external/fetch_sources.py` fetches.
+- For the [vkd3d-proton suite](#vkd3d-proton-suite) only, which no CI
+  build runs: `build-vkd3d-proton-tests.sh` needs what
+  `build-vkd3d-proton.sh` needs (git, Meson, Ninja, glslang, llvm-mingw)
+  and the network for its clone.
 - For the bundle step on a Mac with a Metal 4 GPU, and for the
   conformance runner's `--validation`: Khronos' validation layers, which
   `build-vulkan-validation-layers.sh` builds with the same tools, and the
@@ -92,6 +96,7 @@ script's header says what it builds and stages.
 | [`build-mullion.sh`](../bin/build-mullion.sh) | Mullion, after a Wine build ([Mullion](#mullion)) |
 | [`bundle-wine.sh`](../bin/bundle-wine.sh) | Assembles the bundle, signs the loader and checks the result ([what the bundle step checks](#what-the-bundle-step-checks)) |
 | [`build-vk-gl-cts.sh`](../bin/build-vk-gl-cts.sh) | `deqp-vk` for the [deqp-vk suite](#deqp-vk-suite); not run by `build-wine.sh` |
+| [`build-vkd3d-proton-tests.sh`](../bin/build-vkd3d-proton-tests.sh) | vkd3d-proton's d3d12 test program for the [vkd3d-proton suite](#vkd3d-proton-suite); not run by `build-wine.sh`, and not in the bundle |
 | [`build-vulkan-validation-layers.sh`](../bin/build-vulkan-validation-layers.sh) | Khronos' Vulkan validation layers, for the bundle step's checks that run under them ([what the bundle step checks](#what-the-bundle-step-checks)) and the runner's `--validation` ([validation layers](#validation-layers)); not run by `build-wine.sh`, and not in the bundle |
 
 The flags are in [building.md](building.md#commands). The component
@@ -120,7 +125,7 @@ scripts also run alone.
 Every tree lives under `build/` and the bundle in `dist/wine`, in the
 [layout](building.md#layout). Each variable below overrides the default of
 the same name, set in [`profile.sh`](../bin/lib/profile.sh) or, for
-`MINGW_DIR`, `CACHE_DIR` and the `VK_GL_CTS_*`,
+`MINGW_DIR`, `CACHE_DIR` and the `VK_GL_CTS_*`, `VKD3D_PROTON_TESTS_*`,
 `VULKAN_VALIDATION_LAYERS_*` and `GFXRECONSTRUCT_*` ones, at the top of the
 scripts that use them. Each override is read through `path_setting` in
 `profile.sh`, which makes a relative one absolute, from the directory the
@@ -142,6 +147,7 @@ directory relative to it is made absolute the same way. A
 | `FEX_DIST`, `MESA_DIST`, `DXMT_DIST`, `VKD3D_PROTON_DIST`, `MULLION_DIST`, `GSTREAMER_DIST` | What the bundle installs from each component, with the commits it was built from; by default inside the component's build directory |
 | `LOADER_PROFILE` | The provisioning profile the loader is signed for |
 | `VK_GL_CTS_BUILD_DIR`, `VK_GL_CTS_DIST` | The tree of [`build-vk-gl-cts.sh`](../bin/build-vk-gl-cts.sh), with its VK-GL-CTS clone, and the `deqp-vk` it stages |
+| `VKD3D_PROTON_TESTS_BUILD_DIR`, `VKD3D_PROTON_TESTS_DIST` | The tree of [`build-vkd3d-proton-tests.sh`](../bin/build-vkd3d-proton-tests.sh), with its vkd3d-proton clone, and the test program it stages; the conformance runner takes another directory with `--vkd3d-proton-tests` |
 | `VULKAN_VALIDATION_LAYERS_BUILD_DIR`, `VULKAN_VALIDATION_LAYERS_DIST` | The tree of [`build-vulkan-validation-layers.sh`](../bin/build-vulkan-validation-layers.sh), with its clone and the sources it builds on, and the layers it stages, which the bundle step reads; the conformance runner takes another directory with `--validation-layers` |
 | `GFXRECONSTRUCT_BUILD_DIR`, `GFXRECONSTRUCT_DIST` | The tree of [`build-gfxreconstruct.sh`](../bin/build-gfxreconstruct.sh), with its clone, and the layer and tools it stages, which the bundle step and [`bench/gfxr-replay.sh`](../bench/gfxr-replay.sh) read |
 | `MINGW_DIR` | llvm-mingw |
@@ -418,19 +424,20 @@ cargo run -p conformance -- record d3d11     # write the baselines again
   `wine-tests.toml`. Without the option the runner sets no rule and the
   built-in rules give `dxmt`.
   - The option takes the suites whose `expect` names a `dxgi` (`d3d10`,
-    `d3d10_1`, `d3d10core`, `d3d11`, `d3d12`, `dxgi`, `d2d1`); `all` names
-    those, and another suite is an error.
-  - A suite that needs D3D12 runs only on the legs where the tree has a
-    `d3d12.dll` (`tree_legs` in
+    `d3d10_1`, `d3d10core`, `d3d11`, `d3d12`, `dxgi`, `d2d1`, and the
+    [vkd3d-proton suite](#vkd3d-proton-suite) when named); `all` names the
+    Wine suites among them, and another suite is an error.
+  - A suite that needs D3D12, `d3d12` or `vkd3d-proton`, runs only on the
+    legs where the tree has a `d3d12.dll` (`tree_legs` in
     [`runner.rs`](../conformance/src/runner.rs)). D3D12 is 64-bit only, so
     that is x86_64 at most, and the `d3d12:` keys of `dxgi` run on x86_64
     only too:
 
-    | Tree | Legs of `d3d12` |
-    |------|-----------------|
+    | Tree | Legs of `d3d12` and `vkd3d-proton` |
+    |------|------------------------------------|
     | `dxmt` (vkd3d-proton) | x86_64 |
     | `mullion` | x86_64 |
-    | `wined3d` | none: `all` leaves the suite out, and naming it is an error |
+    | `wined3d` | none: `all` leaves `d3d12` out, and naming either is an error |
 
   - The baselines of a tree are in `conformance/baselines/<impl>/`, with a
     triage file of their own
@@ -451,7 +458,7 @@ cargo run -p conformance -- record d3d11     # write the baselines again
     `conformance/baselines/validation.txt`.
 
   ```bash
-  cargo run -p conformance -- record --dxgi mullion d3d10 d3d10_1 d3d10core d3d11 d3d12 dxgi d2d1
+  cargo run -p conformance -- record --dxgi mullion all vkd3d-proton
   cargo run -p conformance -- run --dxgi mullion d3d11
   ```
 
@@ -573,6 +580,55 @@ After a regression:
 
 - Record the suite again only once every regression is fixed or
   explained.
+
+#### vkd3d-proton suite
+
+The suite `vkd3d-proton` runs vkd3d-proton's own D3D12 tests
+(`tests/d3d12.c` and the files it includes) through the conformance
+runner, on whichever D3D12 the tree gives: vkd3d-proton on the default
+tree, Mullion under `--dxgi mullion`. It is opt-in: `all` leaves it out,
+since it needs a build of its own, and no CI build runs it.
+
+```bash
+bin/build-vkd3d-proton-tests.sh                                   # build the test program once
+cargo run -p conformance -- record vkd3d-proton                   # the default tree
+cargo run -p conformance -- record --dxgi mullion vkd3d-proton    # Mullion
+cargo run -p conformance -- compare --dxgi dxmt mullion vkd3d-proton
+```
+
+- [`build-vkd3d-proton-tests.sh`](../bin/build-vkd3d-proton-tests.sh)
+  builds the program from the vkd3d-proton fork and ref the bundle's
+  vkd3d-proton comes from (`VKD3D_PROTON_REPO`, `VKD3D_PROTON_REF`), with
+  `-Denable_tests=true`, as an x86_64 Windows executable, and stages it
+  as `x86_64-windows/vkd3d-proton_test.exe` in
+  `build/vkd3d-proton-tests/dist`; `--vkd3d-proton-tests` names another
+  dist.
+- The program loads `d3d12.dll` and `dxgi.dll` by name, and nothing else
+  sits beside it, so Wine resolves them through compatdb's DXGI tree as it
+  does for a game. The `compatdb:` check expects that tree, as for the
+  Wine suites.
+- It runs on x86_64 only, on every tree with D3D12, as D3D12 is 64-bit
+  only in the bundle ([vkd3d-proton](#vkd3d-proton)). `--dxgi wined3d`
+  refuses the suite (the table under `--dxgi` in the
+  [conformance runner](#conformance-runner)).
+- It has one unit, `d3d12`, whose keys are its test functions:
+  `--list-tests` lists them, without those whose name holds `stress`, as
+  vkd3d-proton's `tests/test-runner.sh` leaves them out, and
+  `VKD3D_TEST_MATCH=<function>` runs one, without vkd3d-proton's shader
+  cache (`invocation` in [`runner.rs`](../conformance/src/runner.rs)).
+- [`vkd3d_output.rs`](../conformance/src/vkd3d_output.rs) reads its
+  output into the same outcomes: `Test failed:` and `Todo succeeded:`
+  lines, the summary's failures and skips, and its exit code, 1 with a
+  failure and 0 without.
+- The baselines are `vkd3d-proton.txt` beside those of the Wine suites,
+  per tree. Their header adds `vkd3d-proton-tests=<commit>`, the commit
+  of the program, so `record` of some keys refuses a program of another
+  commit. A run without a recorded baseline stops with "record one
+  first".
+- A test that passes prints only its `begin` and `end` lines, so one
+  that runs longer than `--idle-limit` (45 s) without a failure counts as
+  a stall. Its run times are not measured yet; raise `--idle-limit` for a
+  test that needs it.
 
 #### deqp-vk suite
 

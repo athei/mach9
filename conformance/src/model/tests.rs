@@ -50,6 +50,7 @@ fn the_builtin_config_matches_the_wine_tests_of_wine_tests_sh() {
     let configured: Vec<(&str, Vec<&str>)> = config
         .exes
         .iter()
+        .filter(|exe| exe.program == Program::Wine)
         .map(|exe| {
             (
                 exe.name.as_str(),
@@ -194,9 +195,8 @@ fn the_builtin_config_expects_the_default_implementations() {
         let expect = &exe.expect;
         let got = (expect.dxgi, expect.opengl, expect.wined3d);
         let wanted = match exe.name.as_str() {
-            "d3d10" | "d3d10_1" | "d3d10core" | "d3d11" | "d3d12" | "dxgi" | "d2d1" => {
-                (Some(Dxgi::Dxmt), None, None)
-            }
+            "d3d10" | "d3d10_1" | "d3d10core" | "d3d11" | "d3d12" | "dxgi" | "d2d1"
+            | VKD3D_PROTON => (Some(Dxgi::Dxmt), None, None),
             "ddraw" => (None, Some(OpenGl::Egl), Some(Wined3d::Gl)),
             "opengl32" => (None, Some(OpenGl::Egl), None),
             "vulkan-1" | "dinput" | "user32" => (None, None, None),
@@ -204,6 +204,19 @@ fn the_builtin_config_expects_the_default_implementations() {
         };
         assert_eq!(got, wanted, "{}", exe.name);
     }
+}
+
+#[test]
+fn the_vkd3d_proton_suite_follows_the_wine_tests() {
+    let config = Config::builtin().unwrap();
+    let last = config.exes.last().unwrap();
+    assert_eq!(last.name, VKD3D_PROTON);
+    assert_eq!(last.program, Program::Vkd3dProton);
+    assert_eq!(last.pe_dirs, [PeDir::X86_64]);
+    let units: Vec<&str> = last.units.iter().map(|unit| unit.name.as_str()).collect();
+    assert_eq!(units, ["d3d12"]);
+    let others = &config.exes[..config.exes.len() - 1];
+    assert!(others.iter().all(|exe| exe.program == Program::Wine));
 }
 
 #[test]

@@ -12,6 +12,8 @@
 //! the build they come from ([`header`]) and the notes of [`triage`];
 //! [`resume`] keeps the finished outcomes of an interrupted run.
 //! [`compare`] sets the baselines of two DXGI-family trees side by side.
+//! The vkd3d-proton suite runs vkd3d-proton's d3d12 test program the same
+//! way, with a reader of its own ([`vkd3d_output`]).
 //!
 //! [`runner`] is the `run` and `record` commands on top of that: it finds
 //! the bundle and its state directory ([`layout`]), runs each process tree
@@ -57,5 +59,6 @@ mod scratch;
 pub mod session;
 pub mod triage;
 pub mod validation;
+pub mod vkd3d_output;
 pub mod window_server;
 pub mod wine_src;

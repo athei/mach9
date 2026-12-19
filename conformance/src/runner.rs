@@ -58,8 +58,8 @@ use crate::{
     environment,
     exec::{self, Finished, Limits, Sampler, Spec},
     header::{self, Header},
-    layout::{self, BASELINE_RAW_TREE, Bundle, State},
-    model::{Config, Exe, Expect, NO_32BIT_D3D12, PeDir, Selection},
+    layout::{self, BASELINE_RAW_TREE, Bundle, State, Vkd3dProtonTests},
+    model::{Config, Exe, Expect, NO_32BIT_D3D12, PeDir, Program, Selection},
     outcome::{Key, Outcome, Status, TestId},
     output::{self, Ending},
     record::{self, RecordError},
@@ -67,6 +67,7 @@ use crate::{
     session::{self, Failure, Session},
     triage::Triage,
     validation::{self, Known, Layers, Occurrence},
+    vkd3d_output,
     window_server::{self, PORT_THRESHOLD},
 };
 
@@ -108,6 +109,9 @@ pub struct Options {
     /// built-in rules. [`Self::baselines`] is the directory of this tree's
     /// baselines ([`crate::baseline::dxgi_dir`]).
     pub dxgi: Option<Dxgi>,
+    /// The dist of vkd3d-proton's test programs, which the vkd3d-proton
+    /// suite runs.
+    pub vkd3d_proton_tests: PathBuf,
 }
 
 /// Check `--validation` for `mode`.
@@ -220,6 +224,77 @@ pub fn dxgi_scope(scope: String, dxgi: Option<Dxgi>) -> String {
         None | Some(DEFAULT_DXGI) => scope,
         Some(dxgi) => format!("{scope} dxgi={dxgi}"),
     }
+}
+
+/// What a test process runs.
+#[derive(Clone, Copy)]
+pub enum Select<'a> {
+    /// The listing of the unit's keys.
+    List,
+    /// The unit as a whole.
+    Whole,
+    /// The one test function `name`.
+    Key(&'a str),
+}
+
+/// The arguments after the executable and the variables of the test
+/// process of `unit` of a `program` that runs `selection`.
+///
+/// A Wine test takes the unit as its argument and the runner's `WT_LIST`
+/// and `WT_ONLY` ([`crate::wine_src`]). vkd3d-proton's program has one
+/// unit, lists its functions with `--list-tests` and runs one with
+/// `VKD3D_TEST_MATCH`, which matches the whole name. It runs with
+/// `VKD3D_TEST_DEBUG=1`, the level that prints the `begin` line
+/// [`crate::vkd3d_output::parse_run`] needs, and without vkd3d-proton's
+/// shader cache, as vkd3d-proton's `tests/test-runner.sh` runs it: the
+/// cache is shared by every process of the prefix, and a test that creates
+/// devices on several threads races on it.
+#[must_use]
+pub fn invocation(
+    program: Program,
+    unit: &str,
+    selection: Select<'_>,
+) -> (Vec<String>, Vec<(&'static str, String)>) {
+    match program {
+        Program::Wine => {
+            let env = match selection {
+                Select::List => vec![("WT_LIST", String::from("1"))],
+                Select::Whole => Vec::new(),
+                Select::Key(name) => vec![("WT_ONLY", name.to_owned())],
+            };
+            (vec![unit.to_owned()], env)
+        }
+        Program::Vkd3dProton => {
+            let mut env = vec![
+                ("VKD3D_TEST_DEBUG", String::from("1")),
+                ("VKD3D_SHADER_CACHE_PATH", String::from("0")),
+            ];
+            let args = match selection {
+                Select::List => vec![String::from("--list-tests")],
+                Select::Whole => Vec::new(),
+                Select::Key(name) => {
+                    env.push(("VKD3D_TEST_MATCH", name.to_owned()));
+                    Vec::new()
+                }
+            };
+            (args, env)
+        }
+    }
+}
+
+/// The header of the results of `plan`: the bundle's `header`, and for the
+/// vkd3d-proton suite also the commit of its programs, so that a baseline
+/// names the build of the tests it holds and `record` of some keys refuses
+/// another one.
+fn plan_header(plan: &Plan<'_>, header: &Header, tests: Option<&Vkd3dProtonTests>) -> Header {
+    let mut header = header.clone();
+    if let (Program::Vkd3dProton, Some(tests)) = (plan.exe.program, tests) {
+        header.components.insert(
+            String::from(layout::VKD3D_PROTON_TESTS_COMPONENT),
+            tests.commit.clone(),
+        );
+    }
+    header
 }
 
 /// How a command ended when it got that far.
@@ -425,6 +500,10 @@ pub fn plan<'c>(
 
 /// [`plan`] on the DXGI-family tree `dxgi` of `--dxgi`.
 ///
+/// `all` names the Wine tests only: the vkd3d-proton suite
+/// ([`Program::Vkd3dProton`]) needs a dist of its own and runs when it is
+/// named.
+///
 /// With a tree, `all` names the executables whose `expect` names a `dxgi`,
 /// the ones that run on a DXGI-family tree, and naming another one is an
 /// error: a baseline directory of a tree holds only theirs. Each plan then
@@ -455,6 +534,7 @@ pub fn plan_on<'c>(
             config
                 .exes
                 .iter()
+                .filter(|exe| exe.program == Program::Wine)
                 .filter(|exe| on_tree(exe))
                 .filter(|exe| {
                     let legs = tree_legs(exe, dxgi);
@@ -660,7 +740,11 @@ pub fn check_expect(expect: &Expect, output: &str, exe_file: &str) -> Result<(),
 pub struct Prepared<'c> {
     plans: Vec<Plan<'c>>,
     pub bundle: Bundle,
-    header: Header,
+    /// The dist of vkd3d-proton's test programs, when a plan runs them.
+    vkd3d_proton: Option<Vkd3dProtonTests>,
+    /// The header of each plan's results: the bundle's, and for the
+    /// vkd3d-proton suite also the commit of its programs.
+    headers: Vec<Header>,
     triage: Triage,
     olds: Vec<Option<Baseline>>,
     /// `--validation`: the known messages of the validation layers.
@@ -740,6 +824,16 @@ pub fn prepare<'c>(config: &'c Config, options: &Options) -> Result<Prepared<'c>
     }
     let bundle = Bundle::open(&options.bundle).map_err(Failure::Setup)?;
     let header = Header::read(&bundle.tests).map_err(Failure::Setup)?;
+    let vkd3d_proton = plans
+        .iter()
+        .any(|plan| plan.exe.program == Program::Vkd3dProton)
+        .then(|| Vkd3dProtonTests::open(&options.vkd3d_proton_tests))
+        .transpose()
+        .map_err(Failure::Setup)?;
+    let headers: Vec<Header> = plans
+        .iter()
+        .map(|plan| plan_header(plan, &header, vkd3d_proton.as_ref()))
+        .collect();
     let triage = load_triage(&options.baselines, options.dxgi).map_err(Failure::Setup)?;
     let known = options
         .validation
@@ -748,13 +842,13 @@ pub fn prepare<'c>(config: &'c Config, options: &Options) -> Result<Prepared<'c>
         .transpose()
         .map_err(Failure::Setup)?;
     let mut olds = Vec::new();
-    for plan in &plans {
+    for (plan, header) in plans.iter().zip(&headers) {
         let path = baseline_path(&options.baselines, &plan.exe.name);
         let old = Baseline::load(&path, &plan.exe.name).map_err(Failure::Setup)?;
         check_old(
             options.mode,
             plan,
-            &header,
+            header,
             options.dxgi,
             &path,
             old.as_ref(),
@@ -768,7 +862,8 @@ pub fn prepare<'c>(config: &'c Config, options: &Options) -> Result<Prepared<'c>
     Ok(Prepared {
         plans,
         bundle,
-        header,
+        vkd3d_proton,
+        headers,
         triage,
         olds,
         known,
@@ -828,6 +923,7 @@ impl Prepared<'_> {
         )?;
         let mut runner = Runner {
             bundle: &self.bundle,
+            vkd3d_proton: self.vkd3d_proton.as_ref(),
             state,
             run_id,
             run_dir,
@@ -851,19 +947,14 @@ impl Prepared<'_> {
             Mode::Run => Conclusion::Run(Verdict::Match),
             Mode::Record => Conclusion::Record { unstable: 0 },
         };
-        for (plan, old) in self.plans.iter().zip(&self.olds) {
+        for ((plan, old), header) in self.plans.iter().zip(&self.olds).zip(&self.headers) {
             conclusion = match (conclusion, old) {
                 (Conclusion::Run(verdict), Some(baseline)) => Conclusion::Run(
-                    verdict.max(runner.run_exe(plan, &self.header, baseline, &self.triage)?),
+                    verdict.max(runner.run_exe(plan, header, baseline, &self.triage)?),
                 ),
                 (Conclusion::Record { unstable }, old) => Conclusion::Record {
                     unstable: unstable
-                        + runner.record_exe(
-                            plan,
-                            &self.header,
-                            old.as_ref(),
-                            &options.baselines,
-                        )?,
+                        + runner.record_exe(plan, header, old.as_ref(), &options.baselines)?,
                 },
                 (Conclusion::Run(_), None) => {
                     return Err(Failure::Setup(format!("no baseline of {}", plan.exe.name)));
@@ -1053,6 +1144,8 @@ impl PrefixUse {
 /// What every test of an invocation shares.
 struct Runner<'a> {
     bundle: &'a Bundle,
+    /// The dist of vkd3d-proton's test programs, when a plan runs them.
+    vkd3d_proton: Option<&'a Vkd3dProtonTests>,
     state: &'a State,
     /// The id of this invocation, whose directory `run_dir` is.
     run_id: String,
@@ -1089,6 +1182,16 @@ struct Runner<'a> {
 }
 
 impl Runner<'_> {
+    /// The executable of `plan` on `leg`: a Wine test of the bundle, or
+    /// vkd3d-proton's program of its dist, which [`prepare`] opened for
+    /// every plan of [`Program::Vkd3dProton`].
+    fn test_exe(&self, plan: &Plan<'_>, leg: PeDir) -> PathBuf {
+        match (plan.exe.program, self.vkd3d_proton) {
+            (Program::Vkd3dProton, Some(tests)) => tests.test_exe(leg),
+            _ => self.bundle.test_exe(leg, &plan.exe.name),
+        }
+    }
+
     /// `run` of one executable: the verdict of its diff, with the keys
     /// whose second run gave the baseline's result as unstable.
     fn run_exe(
@@ -1179,7 +1282,7 @@ impl Runner<'_> {
         plan.legs
             .iter()
             .map(|&leg| {
-                let path = self.bundle.test_exe(leg, exe);
+                let path = self.test_exe(plan, leg);
                 let digest = layout::file_digest(&path).map_err(|e| setup_io(&path, &e))?;
                 let identity = Identity {
                     mode,
@@ -1332,7 +1435,7 @@ impl Runner<'_> {
             .join(leg.as_str())
             .join(exe)
             .join(format!("{unit}.list.log"));
-        let finished = self.spawn(plan, leg, unit, Some(("WT_LIST", "1")), &log, "listing")?;
+        let finished = self.spawn(plan, leg, unit, Select::List, &log, "listing")?;
         let label = format!("{exe} {} {unit}", leg.as_str());
         let see = format!("its output is in {}", log.display());
         if finished.ending == Ending::Stalled {
@@ -1344,6 +1447,10 @@ impl Runner<'_> {
         check_expect(&plan.expect, &text, &format!("{exe}_test.exe"))
             .map_err(|e| Failure::Setup(format!("{label}: {e}; {see}")))?;
         let stdout = String::from_utf8_lossy(&finished.stdout);
+        if plan.exe.program == Program::Vkd3dProton {
+            return vkd3d_output::parse_listing(&stdout, finished.ending)
+                .map_err(|e| Failure::Setup(format!("{label}: {e}; {see}")));
+        }
         let listing = output::parse_listing(&stdout, unit).map_err(|e| {
             let mut message = format!("{label}: the listing has no keys ({:?})", e.problem);
             for line in e.skips.iter().chain(&e.failures) {
@@ -1383,8 +1490,8 @@ impl Runner<'_> {
             .join(unit)
             .join(layout::log_file(key));
         let selection = match key {
-            Key::Whole => None,
-            Key::Function(name) => Some(("WT_ONLY", name.as_str())),
+            Key::Whole => Select::Whole,
+            Key::Function(name) => Select::Key(name),
         };
         let pass_name = match pass {
             Pass::First => "first",
@@ -1406,7 +1513,12 @@ impl Runner<'_> {
                 })?;
             }
             let stdout = String::from_utf8_lossy(&finished.stdout);
-            let run = output::parse_run(&stdout, unit, key, finished.ending);
+            let run = match plan.exe.program {
+                Program::Wine => output::parse_run(&stdout, unit, key, finished.ending),
+                Program::Vkd3dProton => {
+                    vkd3d_output::parse_run(&stdout, unit, key, finished.ending)
+                }
+            };
             append_log(
                 &log,
                 &format!(
@@ -1436,16 +1548,16 @@ impl Runner<'_> {
         Ok(outcome)
     }
 
-    /// Run the test process of `unit` on `leg` with the selection variable
-    /// `selection`, in a fresh prefix first when [`PrefixUse::needs_fresh`]
-    /// says so, append its output and ending to `log`, and restart the
-    /// session after a stall.
+    /// Run the test process of `unit` on `leg` for `selection`
+    /// ([`invocation`]), in a fresh prefix first when
+    /// [`PrefixUse::needs_fresh`] says so, append its output and ending to
+    /// `log`, and restart the session after a stall.
     fn spawn(
         &mut self,
         plan: &Plan<'_>,
         leg: PeDir,
         unit: &str,
-        selection: Option<(&str, &str)>,
+        selection: Select<'_>,
         log: &Path,
         what: &str,
     ) -> Result<Finished, Failure> {
@@ -1458,12 +1570,16 @@ impl Runner<'_> {
         self.prefix = PrefixUse::after(plan.exe.fresh_prefix);
         let dir = log.parent().unwrap_or(&self.run_dir).to_path_buf();
         fs::create_dir_all(&dir).map_err(|e| setup_io(&dir, &e))?;
-        let exe_path = self.bundle.test_exe(leg, &plan.exe.name);
-        let args = [exe_path.clone().into_os_string(), OsString::from(unit)];
+        let exe_path = self.test_exe(plan, leg);
+        let (extra_args, extra_env) = invocation(plan.exe.program, unit, selection);
+        let mut args = vec![exe_path.clone().into_os_string()];
+        args.extend(extra_args.iter().map(OsString::from));
         let mut env = self.env.to_vec();
-        if let Some((name, value)) = selection {
-            env.push((OsString::from(name), OsString::from(value)));
-        }
+        env.extend(
+            extra_env
+                .iter()
+                .map(|(name, value)| (OsString::from(name), OsString::from(value))),
+        );
         if let Some(layer_env) = self.layer_env {
             env.extend(layer_env.iter().cloned());
         }
@@ -1487,12 +1603,15 @@ impl Runner<'_> {
                 e => Failure::Setup(format!("{} {e}", self.bundle.wine.display())),
             },
         )?;
-        let selected =
-            selection.map_or_else(String::new, |(name, value)| format!(" {name}={value}"));
+        let mut selected = String::new();
+        for (name, value) in &extra_env {
+            let _ = write!(selected, " {name}={value}");
+        }
         let mut text = format!(
-            "[conformance] {what}:{selected} {} {} {unit}\n",
+            "[conformance] {what}:{selected} {} {} {}\n",
             self.bundle.wine.display(),
-            exe_path.display()
+            exe_path.display(),
+            extra_args.join(" ")
         );
         text.push_str(&String::from_utf8_lossy(&finished.output));
         if !text.ends_with('\n') {

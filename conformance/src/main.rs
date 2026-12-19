@@ -162,7 +162,8 @@ struct WineMacros {
 #[derive(Args)]
 struct RunArgs {
     /// Test executables as wine-tests.toml names them (d3d11, dxgi, ddraw,
-    /// vulkan-1, ...), or `all`.
+    /// vulkan-1, ...), `vkd3d-proton` for vkd3d-proton's d3d12 tests, or
+    /// `all`, the Wine tests.
     #[arg(required = true, value_name = "SUITE")]
     suites: Vec<String>,
     /// Run this leg only; by default every leg the executable is built for.
@@ -206,6 +207,11 @@ struct RunArgs {
     /// tree.
     #[arg(long, value_name = "IMPL", value_parser = parse_dxgi)]
     dxgi: Option<Dxgi>,
+    /// The test program of the vkd3d-proton suite, which
+    /// bin/build-vkd3d-proton-tests.sh staged; by default
+    /// `<root>/build/vkd3d-proton-tests/dist`.
+    #[arg(long, value_name = "DIR")]
+    vkd3d_proton_tests: Option<PathBuf>,
     #[command(flatten)]
     validation: ValidationArgs,
 }
@@ -421,6 +427,9 @@ fn run(config: &Config, mode: Mode, args: RunArgs) -> ExitCode {
         validation,
         known: base.join(validation::KNOWN_FILE),
         dxgi: args.dxgi,
+        vkd3d_proton_tests: args
+            .vkd3d_proton_tests
+            .unwrap_or_else(|| layout::default_vkd3d_proton_tests(&root)),
     };
     // Read before the runner becomes an application, which may set
     // variables of its own.
