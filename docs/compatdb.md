@@ -29,7 +29,7 @@
 |--------|------|------------|------|
 | `dxgi` | D3D10, D3D11, and D3D12 in 64-bit processes | `dxmt` ([DXMT](internals.md#dxmt), D3D12 from [vkd3d-proton](internals.md#vkd3d-proton)) | `lib/wine/dxgi/dxmt/` |
 | `dxgi` | D3D10, D3D10.1, D3D11 | `wined3d` | `lib/wine/dxgi/wined3d/` |
-| `dxgi` | D3D10, D3D11, D3D12 (64-bit only) | `mullion` ([Mullion](internals.md#mullion)) | `lib/wine/dxgi/mullion/` |
+| `dxgi` | D3D10, D3D11, and D3D12 in 64-bit processes | `mullion` ([Mullion](internals.md#mullion)) | `lib/wine/dxgi/mullion/` |
 | `d3d9` | D3D9 | `mtld3d` ([mtld3d](internals.md#mtld3d)) | `lib/wine/d3d9/mtld3d/` |
 | `d3d9` | D3D9 | `wined3d` | `lib/wine/d3d9/wined3d/` |
 | `d3d8` | D3D8, 32-bit only | `mtld3d` ([mtld3d](internals.md#mtld3d)) | `lib/wine/d3d8/mtld3d/` |

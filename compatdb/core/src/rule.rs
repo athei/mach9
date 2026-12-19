@@ -374,10 +374,11 @@ impl Rule {
     /// The DXGI-family implementation to load, for D3D10, D3D10.1, D3D11
     /// and D3D12 (see [`Dxgi`]): `compatdb.so` prepends its tree,
     /// `lib/wine/dxgi/<name>`, to ntdll's builtin DLL search path when the
-    /// process loads. [`Dxgi::Dxmt`] has D3D12 through vkd3d-proton, for
-    /// 64-bit and 32-bit processes; [`Dxgi::Mullion`] has its own, for 64-bit
-    /// processes only. Under [`Dxgi::Wined3d`] `d3d12.dll` does not load, so
-    /// a game that only has D3D12 does not start.
+    /// process loads. [`Dxgi::Dxmt`] has D3D12 through vkd3d-proton and
+    /// [`Dxgi::Mullion`] its own, both for 64-bit processes only: a 32-bit
+    /// process gets no `d3d12.dll` on any tree. Under [`Dxgi::Wined3d`]
+    /// `d3d12.dll` does not load, so a game that only has D3D12 does not
+    /// start.
     ///
     /// With no rule setting it, the process gets wined3d, as in upstream
     /// Wine. [`builtin::dxgi_dxmt`] sets it for every process.

@@ -140,8 +140,8 @@ if [ -n "$WINE_CCACHE" ]; then
 fi
 
 # build-fex.sh, build-mesa.sh, build-gstreamer.sh, build-gfxreconstruct.sh,
-# build-dxmt.sh and build-vkd3d-proton.sh read the same profile.sh and take
-# --clean the same way.
+# build-dxmt.sh, build-vkd3d-proton.sh and build-mullion.sh read the same
+# profile.sh and take --clean the same way.
 SUB_FLAGS=()
 if [ "$CLEAN" -eq 1 ]; then
     SUB_FLAGS=(--clean)
@@ -502,7 +502,10 @@ echo "==> Wine SDK staged for $(cat "$WINE_SDK_DIR/WINE_COMMIT")."
 # against this Wine's build tree and whose i386 DLLs link against the SDK,
 # so both are built after them. vkd3d-proton, the D3D12 that goes into
 # DXMT's tree, links nothing of Wine but is marked as a builtin with the
-# build tree's winebuild.
+# build tree's winebuild. Mullion, the D3D10, D3D11 and D3D12
+# of the mullion tree, links like DXMT and shares its LLVM, which whichever
+# of the two runs first builds when it is missing.
 "$SCRIPT_DIR/build-fex.sh" "${SUB_FLAGS[@]}"
 "$SCRIPT_DIR/build-dxmt.sh" "${SUB_FLAGS[@]}"
 "$SCRIPT_DIR/build-vkd3d-proton.sh" "${SUB_FLAGS[@]}"
+"$SCRIPT_DIR/build-mullion.sh" "${SUB_FLAGS[@]}"

@@ -36,7 +36,7 @@ use crate::{D3d8, D3d9, Dxgi, OpenGl, Wined3d};
 /// D3D12. Every tree serves every arch: the 64-bit modules of each are
 /// ARM64X, so a native ARM64 program loads their ARM64 half and an x64
 /// program, which runs as ARM64EC, their ARM64EC half; an i386 program gets
-/// their i386 builds under emulation. Mullion's D3D12 is 64-bit only.
+/// their i386 builds under emulation. D3D12 is 64-bit only on every tree.
 #[must_use]
 pub const fn default_dxgi(_arch: Arch) -> Dxgi {
     Dxgi::Wined3d

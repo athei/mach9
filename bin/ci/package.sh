@@ -36,8 +36,9 @@ set -e
 # The notes are one bullet per source the bundle was built from: the Wine
 # source, as the ref in pins/wine-src.ref with the commit and `git describe`
 # of WINE_SRC, this repository's commit, and the ref and commit of each of
-# GIT_SOURCES (bin/lib/sources.sh): FEX, Mesa, DXMT and vkd3d-proton, whose
-# refs are branches, and GStreamer and its FFmpeg, which redist.env pins. The
+# GIT_SOURCES (bin/lib/sources.sh): FEX, Mesa, DXMT, vkd3d-proton and
+# Mullion, whose refs are branches, and GStreamer and its FFmpeg, which
+# redist.env pins. The
 # rest is pinned by this repository's commit, except the Homebrew libraries
 # in lib/external, which the notes do not name (the bundle's source notice
 # names those under a GNU licence). The Wine source and this
@@ -63,7 +64,8 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 # BUNDLE_DEST, WINE_SRC, WINE_SDK_DIR, FEX_DIST, MESA_DIST, GSTREAMER_DIST,
-# DXMT_DIST, VKD3D_PROTON_DIST, the repositories with their refs, and
+# DXMT_DIST, VKD3D_PROTON_DIST, MULLION_DIST, the repositories with their
+# refs, and
 # wine_src_commit.
 # shellcheck source=../lib/profile.sh
 . "$SCRIPT_DIR/lib/profile.sh"

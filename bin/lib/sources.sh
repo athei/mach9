@@ -17,6 +17,7 @@ GIT_SOURCES="FEX:FEX_REPO:FEX_REF:FEX_DIST/COMMIT:
 Mesa:MESA_REPO:MESA_REF:MESA_DIST/COMMIT:
 DXMT:DXMT_REPO:DXMT_REF:DXMT_DIST/COMMIT:dxmt/LICENSE,dxmt/COPYING.LIB
 vkd3d-proton:VKD3D_PROTON_REPO:VKD3D_PROTON_REF:VKD3D_PROTON_DIST/COMMIT:vkd3d-proton/LICENSE,vkd3d-proton/COPYING
+Mullion:MULLION_REPO:MULLION_REF:MULLION_DIST/COMMIT:mullion/LICENSE
 GStreamer:GSTREAMER_GIT_URL:GSTREAMER_GIT_TAG:GSTREAMER_DIST/COMMIT:gstreamer/gstreamer.txt,gstreamer/gst-plugins-base.txt,gstreamer/gst-plugins-good.txt,gstreamer/gst-plugins-ugly.txt,gstreamer/gst-plugins-bad.txt,gstreamer/gst-libav.txt
 FFmpeg:GSTREAMER_FFMPEG_GIT_URL:GSTREAMER_FFMPEG_GIT_BRANCH:GSTREAMER_DIST/FFMPEG_COMMIT:gstreamer/ffmpeg.md,gstreamer/ffmpeg-COPYING.LGPLv2.1"
 

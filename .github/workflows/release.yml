@@ -325,7 +325,7 @@ jobs:
         id: forks
         run: |
           SCRIPT_DIR=scripts/bin . scripts/bin/lib/profile.sh
-          for f in fex:FEX mesa:MESA dxmt:DXMT vkd3d:VKD3D_PROTON; do
+          for f in fex:FEX mesa:MESA dxmt:DXMT vkd3d:VKD3D_PROTON mullion:MULLION; do
             ref=${f#*:}_REF
             repo=${f#*:}_REPO
             commit=$(src_ref_commit "${!ref}" "${!repo}") || commit=""
@@ -370,6 +370,12 @@ jobs:
       # every pull request and on a push to main that changes bin/.
       - name: Test brew.sh
         run: scripts/bin/ci/test-brew.sh
+
+      # The smoke test's checks of its logs (bin/lib/smoke-logs.sh) on sample
+      # logs, so a check that passes or fails every log stops here and not
+      # after the build.
+      - name: Test the smoke test's log checks
+        run: scripts/bin/ci/test-smoke-logs.sh
 
       # The formulae at the newest versions Homebrew has, from and into the
       # cache brew-cache.yml keeps current on main. Only a run on main saves
@@ -468,8 +474,8 @@ jobs:
           cargo clippy --locked --workspace --all-targets -- -D warnings
 
       # One cache per staged dist (docs/internals.md, commands): Mesa with the
-      # Vulkan loader, GStreamer, GFXReconstruct, FEX, DXMT and vkd3d-proton.
-      # Its key is the hash of the KEY line the dist's build script would
+      # Vulkan loader, GStreamer, GFXReconstruct, FEX, DXMT, vkd3d-proton and
+      # Mullion. Its key is the hash of the KEY line the dist's build script would
       # write into it now (--print-key): the fork commit "Resolve the fork
       # refs" found, or the pinned commit of GStreamer and GFXReconstruct,
       # the hash of the script and profile.sh, and the versions of the
@@ -487,8 +493,9 @@ jobs:
           MESA_REF: ${{ steps.forks.outputs.mesa }}
           DXMT_REF: ${{ steps.forks.outputs.dxmt }}
           VKD3D_PROTON_REF: ${{ steps.forks.outputs.vkd3d }}
+          MULLION_REF: ${{ steps.forks.outputs.mullion }}
         run: |
-          for c in mesa gstreamer gfxreconstruct fex dxmt vkd3d-proton; do
+          for c in mesa gstreamer gfxreconstruct fex dxmt vkd3d-proton mullion; do
             key=$(scripts/bin/build-$c.sh --print-key)
             echo "$c: $key"
             echo "${c%%-*}=dist-$c-$ImageOS-$(printf '%s\n' "$key" | shasum -a 256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
@@ -536,8 +543,16 @@ jobs:
           path: build/vkd3d-proton/dist
           key: ${{ steps.dists.outputs.vkd3d }}
 
-      # The LLVM 15 libraries DXMT's winemetal.so links, which build-dxmt.sh
-      # builds only when this directory holds no build of the pinned commit.
+      - name: Restore Mullion's dist
+        id: mullion-dist
+        uses: actions/cache/restore@v6
+        with:
+          path: build/mullion/dist
+          key: ${{ steps.dists.outputs.mullion }}
+
+      # The LLVM 15 libraries the winemetal.so of DXMT and of Mullion link,
+      # which build-dxmt.sh or build-mullion.sh builds (bin/lib/llvm15.sh)
+      # only when this directory holds no build of the pinned commit.
       # Saved right after the build step, even when that fails later, when
       # the run is on main.
       - name: Restore DXMT's LLVM
@@ -568,6 +583,7 @@ jobs:
           MESA_REF: ${{ steps.forks.outputs.mesa }}
           DXMT_REF: ${{ steps.forks.outputs.dxmt }}
           VKD3D_PROTON_REF: ${{ steps.forks.outputs.vkd3d }}
+          MULLION_REF: ${{ steps.forks.outputs.mullion }}
         run: scripts/bin/build-wine.sh
 
       - name: Report the ccache statistics
@@ -590,7 +606,7 @@ jobs:
         id: saves
         if: always() && steps.build.conclusion != 'skipped'
         run: |
-          for c in mesa gstreamer gfxreconstruct fex dxmt vkd3d-proton; do
+          for c in mesa gstreamer gfxreconstruct fex dxmt vkd3d-proton mullion; do
             dist=build/$c/dist
             if [ -f "$dist/COMMIT" ] && [ -f "$dist/KEY" ]; then
               echo "${c%%-*}=dist-$c-$ImageOS-$(shasum -a 256 < "$dist/KEY" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
@@ -640,6 +656,13 @@ jobs:
           path: build/vkd3d-proton/dist
           key: ${{ steps.saves.outputs.vkd3d }}
 
+      - name: Save Mullion's dist
+        if: always() && github.ref == 'refs/heads/main' && steps.saves.outputs.mullion != '' && (steps.mullion-dist.outputs.cache-hit != 'true' || steps.saves.outputs.mullion != steps.dists.outputs.mullion)
+        uses: actions/cache/save@v6
+        with:
+          path: build/mullion/dist
+          key: ${{ steps.saves.outputs.mullion }}
+
       - name: Save DXMT's LLVM
         if: always() && github.ref == 'refs/heads/main' && steps.llvm15-cache.outputs.cache-hit != 'true' && hashFiles('build/dxmt/llvm15/COMMIT') != ''
         uses: actions/cache/save@v6
@@ -665,6 +688,7 @@ jobs:
           MESA_REF: ${{ steps.forks.outputs.mesa }}
           DXMT_REF: ${{ steps.forks.outputs.dxmt }}
           VKD3D_PROTON_REF: ${{ steps.forks.outputs.vkd3d }}
+          MULLION_REF: ${{ steps.forks.outputs.mullion }}
         run: scripts/bin/bundle-wine.sh --strict-floor --symbols --yes --runtime-dest "$RUNNER_TEMP/runtime"
 
       # The pinned Sparkle release the launcher links and the app ships, and

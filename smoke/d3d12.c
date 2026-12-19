@@ -1,7 +1,8 @@
 /* The Direct3D 12 program bundle-wine.sh builds for each PE architecture it
- * tests and runs under the bundled wine. D3D12 is vkd3d-proton on
- * KosmicKrisp, and its swapchains are presented by DXMT's dxgi.dll, both from
- * the dxmt tree compatdb.so gives every process by default. The program goes
+ * tests and runs under the bundled wine. On the dxmt tree compatdb.so gives
+ * every process by default, D3D12 is vkd3d-proton on KosmicKrisp, and its
+ * swapchains are presented by DXMT's dxgi.dll. On the mullion tree, under a
+ * dxgi=mullion rule, D3D12 and DXGI are Mullion's own. The program goes
  * through what a game does: it prints the first DXGI adapter and its LUID,
  * creates a device on that adapter and one without an adapter, checks that
  * both report the adapter's LUID, creates a direct queue and a flip-model
@@ -15,11 +16,14 @@
  * heaps a process gets, as Unreal Engine 5 does, writes every query and
  * resolves the heaps into a readback buffer, first after all the writes and
  * then heap by heap, and checks both times that the values are timestamps in
- * the order they were written. Last it
- * creates a committed texture with D3D12_HEAP_FLAG_SHARED, as games with an
- * embedded browser do, and asks for a shared handle to it, which may succeed
- * or fail with an error code: the winemac driver offers no Win32 external
- * memory, so vkd3d-proton cannot export the texture.
+ * the order they were written. With the argument "mullion" it runs on
+ * Mullion's own D3D12, which may give queries written with no work between
+ * them one value, so a heap whose timestamps are all the same passes there.
+ * Last it creates a committed texture with D3D12_HEAP_FLAG_SHARED, as games
+ * with an embedded browser do, and asks for a shared handle to it, which may
+ * succeed or fail with an error code: the winemac driver offers no Win32
+ * external memory, so vkd3d-proton cannot export the texture, and Mullion
+ * returns E_NOTIMPL.
  *
  * It prints a few lines on the way and, for the step that fails, one line
  * and a distinct exit status:
@@ -327,8 +331,11 @@ static void shared_texture(void)
  *   than round 1.
  *
  * KosmicKrisp samples each timestamp after a dispatch of its own, so in both
- * rounds the last of a query heap has to be later than its first. Every
- * failure exits with 29. */
+ * rounds the last of a query heap has to be later than its first, unless
+ * ticks_may_repeat says the D3D12 is Mullion's, which samples writes with no
+ * work between them at one time. Every failure exits with 29. */
+static BOOL ticks_may_repeat;
+
 static void timestamp_heaps(void)
 {
     D3D12_HEAP_PROPERTIES heap_props = { D3D12_HEAP_TYPE_READBACK, D3D12_CPU_PAGE_PROPERTY_UNKNOWN,
@@ -401,7 +408,8 @@ static void timestamp_heaps(void)
                      "one written before it, %llu", round, q % TS_QUERIES, q / TS_QUERIES + 1,
                      (unsigned long long)ticks[q], (unsigned long long)last);
             last = ticks[q];
-            if (q % TS_QUERIES == TS_QUERIES - 1 && ticks[q] == ticks[q - (TS_QUERIES - 1)])
+            if (!ticks_may_repeat && q % TS_QUERIES == TS_QUERIES - 1
+                && ticks[q] == ticks[q - (TS_QUERIES - 1)])
                 fail(29, "round %d: the %d timestamps of query heap %d are all %llu", round,
                      TS_QUERIES, q / TS_QUERIES + 1, (unsigned long long)ticks[q]);
         }
@@ -430,7 +438,7 @@ static void check_luid(const char *which, LUID luid, LUID want)
              luid.HighPart, luid.LowPart, want.HighPart, want.LowPart);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     D3D12_COMMAND_QUEUE_DESC queue_desc = { D3D12_COMMAND_LIST_TYPE_DIRECT, 0,
                                             D3D12_COMMAND_QUEUE_FLAG_NONE, 0 };
@@ -638,6 +646,7 @@ int main(void)
     DestroyWindow(window);
     say("swapchains on a compute queue and for the desktop window are refused");
 
+    ticks_may_repeat = argc > 1 && !strcmp(argv[1], "mullion");
     timestamp_heaps();
     shared_texture();
 

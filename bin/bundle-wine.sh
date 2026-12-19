@@ -18,6 +18,9 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # loader_bundle_id, the loader's identifier from LOADER_PROFILE.
 # shellcheck source=lib/loader.sh
 . "$SCRIPT_DIR/lib/loader.sh"
+# mullion_d3d12_log_problems, for the smoke test's d3d12.exe runs on mullion.
+# shellcheck source=lib/smoke-logs.sh
+. "$SCRIPT_DIR/lib/smoke-logs.sh"
 path_setting CACHE_DIR "$ROOT/cache"
 path_setting MINGW_DIR /opt/llvm-mingw
 
@@ -974,10 +977,11 @@ check_minos() {
 # that, or one whose configure ran without the override, still calls them,
 # weak-imported, and minos does not show it. The unix modules of the
 # default dir (DXMT's winemetal.so among them, which the dxmt tree links to)
-# and of the d3d9 trees are checked. A path that resolves to a file already
-# checked (the loader's symlinks) is skipped. A module that checks
-# availability before it calls the function would be flagged as well,
-# although it is safe; none in the bundle does that today.
+# and of the dxgi and d3d9 trees (Mullion's winemetal.so) are checked. A
+# path that resolves to a file already checked (the loader's symlinks) is
+# skipped. A module that checks availability before it calls the function
+# would be flagged as well, although it is safe; none in the bundle does
+# that today.
 check_floor_newer_imports() {
     local func name f real rel syms seen checked=0 bad=0 files=()
     if ! command -v nm >/dev/null; then
@@ -986,7 +990,8 @@ check_floor_newer_imports() {
     fi
     files=("$WINE_DIR/bin/wine" "$WINE_DIR/bin/wineserver" "$unixdir/wine"
            "$APP_DIR/Contents/MacOS/wine" "$APP_DIR"/Contents/Frameworks/*.dylib
-           "$unixdir"/*.so "$WINE_DIR"/lib/wine/d3d9/*/"$UNIX_DIR"/*.so)
+           "$unixdir"/*.so "$WINE_DIR"/lib/wine/dxgi/*/"$UNIX_DIR"/*.so
+           "$WINE_DIR"/lib/wine/d3d9/*/"$UNIX_DIR"/*.so)
     for func in $FLOOR_NEWER_FUNCS; do
         macos_newer "${func#*:}" "$MACOS_FLOOR" || continue
         checked=$((checked + 1))
@@ -1030,6 +1035,8 @@ floor_import_hint() {
             echo "It comes from the mtld3d release pinned in redist.env, which needs the fix." ;;
         */compatdb.so)
             echo "It is compatdb.so, which this script builds from compatdb/; fix the crate." ;;
+        lib/wine/dxgi/mullion/*)
+            echo "It is Mullion's, built by build-mullion.sh; fix Mullion or how it is built." ;;
         */winemetal.so)
             echo "It is DXMT's, built by build-dxmt.sh; fix DXMT or how it is built." ;;
         */libwow64fex.so|*/libarm64ecfex.so)
@@ -1227,16 +1234,17 @@ check_default_trees() {
 # Every run has a time limit, since an emulator problem tends to show as a
 # hang rather than an error. The caller's WINE_COMPATDB, WINE_COMPATDB_FILE,
 # WINE_COMPATDB_APP_PID, WINE_D3D_CONFIG and WINEDLLOVERRIDES and every
-# WINEMSYNC*, FEX_*, VK_*, VKD3D_*, DXMT_*, MESA_*, MTL_*, METAL_* and GST_*
-# variable are dropped so that the built-in rules and the defaults of Wine,
-# FEX, the Vulkan loader, vkd3d-proton, DXMT, KosmicKrisp, Metal and
-# GStreamer decide; only vkd3d-proton's pipeline cache is moved into the
-# prefix, check_fex_runs sets FEX_SMCCHECKS=full on one run per arch,
-# FEX_DISKCACHE=1 on two others and both on a third, check_streamout_runs and
-# check_dxmt_runs turn off DXMT's shader cache for their runs and turn on
-# Metal shader validation, check_dxmt_runs for a second run of each case,
-# check_child_env_runs exports FEX_X87REDUCEDPRECISION=0 on one run per arch,
-# and check_linger_runs sets WINE_COMPATDB_APP_PID on one run.
+# WINEMSYNC*, FEX_*, VK_*, VKD3D_*, DXMT_*, MULLION_*, MESA_*, MTL_*, METAL_*
+# and GST_* variable are dropped so that the built-in rules and the defaults
+# of Wine, FEX, the Vulkan loader, vkd3d-proton, DXMT, Mullion, KosmicKrisp,
+# Metal and GStreamer decide; only vkd3d-proton's pipeline cache is moved
+# into the prefix, check_fex_runs sets FEX_SMCCHECKS=full on one run per
+# arch, FEX_DISKCACHE=1 on two others and both on a third,
+# check_streamout_runs and check_dxmt_runs turn off the shader cache of DXMT
+# or Mullion for their runs and turn on Metal shader validation,
+# check_dxmt_runs for a second run of each case, check_child_env_runs
+# exports FEX_X87REDUCEDPRECISION=0 on one run per arch, and
+# check_linger_runs sets WINE_COMPATDB_APP_PID on one run.
 # check_modeset_runs and one leg of check_registrymode_runs set a
 # WINE_COMPATDB rule that turns emulate_modeset off for every process.
 # The checks that need a Vulkan device change on a Mac without a Metal 4 GPU
@@ -1244,10 +1252,10 @@ check_default_trees() {
 # an accelerated OpenGL renderer (gl_probe). Each probe decides only its own
 # checks.
 smoke_test() {
-    local version log arch cc exe marker markers var dlls
+    local version log arch cc exe marker markers var dlls impl
     local wine_env=(env -u WINE_COMPATDB -u WINE_COMPATDB_FILE -u WINE_COMPATDB_APP_PID
                     -u WINE_D3D_CONFIG -u WINEDLLOVERRIDES)
-    for var in $(compgen -e | grep -E '^(WINEMSYNC|FEX_|VK_|VKD3D_|DXMT_|MESA_|MTL_|METAL_|GST_)'); do
+    for var in $(compgen -e | grep -E '^(WINEMSYNC|FEX_|VK_|VKD3D_|DXMT_|MULLION_|MESA_|MTL_|METAL_|GST_)'); do
         wine_env+=(-u "$var")
     done
     wine_env+=(WINEPREFIX="$TMP_DIR/prefix" WINEDEBUG=-all)
@@ -1372,8 +1380,8 @@ smoke_test() {
     # rules give every arch and the d3d8 tree the built-in d3d8 rule gives
     # i686 alone (compatdb/core/src/builtin.rs). An x86
     # program loads dxgi.dll and d3d9.dll. A native ARM64 program also loads
-    # winemetal.dll and mtld3d.dll, which only the dxmt and mtld3d trees
-    # have, so the loads show that the ARM64 halves of DXMT's and mtld3d's
+    # winemetal.dll and mtld3d.dll, which only the dxmt, mullion and mtld3d
+    # trees have, so the loads show that the ARM64 halves of DXMT's and mtld3d's
     # ARM64X DLLs came in through the hybrid placeholders of their names
     # (Step 4, the markers), whose machines Step 5 has checked.
     for arch in $SMOKE_PE_ARCHS; do
@@ -1414,12 +1422,16 @@ smoke_test() {
     check_wgl_runs "${wine_env[@]}"
     check_glclientptr_runs "${wine_env[@]}"
     check_vulkan_runs "${wine_env[@]}"
-    check_d3d12_runs "${wine_env[@]}"
-    check_streamout_runs "${wine_env[@]}"
-    check_dxmt_runs "${wine_env[@]}"
-    check_nvext_runs "${wine_env[@]}"
-    check_nvdriver_runs "${wine_env[@]}"
-    check_otherwindow_runs "${wine_env[@]}"
+    for impl in $(metal_dxgi_impls); do
+        echo "  Direct3D 10 to 12 on the $impl tree..."
+        check_d3d12_runs "$impl" "${wine_env[@]}"
+        check_streamout_runs "$impl" "${wine_env[@]}"
+        check_dxmt_runs "$impl" "${wine_env[@]}"
+        check_nvext_runs "$impl" "${wine_env[@]}"
+        check_nvdriver_runs "$impl" "${wine_env[@]}"
+        check_otherwindow_runs "$impl" "${wine_env[@]}"
+        check_sharedres_runs "$impl" "${wine_env[@]}"
+    done
     check_d3d_devices "${wine_env[@]}"
     check_wined3d_cs_runs "${wine_env[@]}"
     check_wmadec_runs "${wine_env[@]}"
@@ -1564,11 +1576,12 @@ check_child_env_runs() {
 #   WINE_D3D_CONFIG=renderer=vulkan exported, which the rule must override.
 # - D3D11 on wined3d (dxgi=wined3d) on the three renderers, at feature level
 #   11_1 on Zink and 9_3 on Apple's OpenGL, and for aarch64 on DXMT, the
-#   default (check_dxmt_runs covers x86_64 and i686 there).
-# - D3D10 and D3D10.1 on DXMT and on wined3d on Zink and on Vulkan, and
-#   D3D10.1 at 9_3 on wined3d on Apple's OpenGL: wined3d's OpenGL adapter
-#   needs ARB_polygon_offset_clamp, core only in OpenGL 4.6, for 10_0, and
-#   Apple's stops at 4.1.
+#   default, and on Mullion (dxgi=mullion); check_dxmt_runs covers the other
+#   arches on both.
+# - D3D10 and D3D10.1 on DXMT, on Mullion and on wined3d on Zink and on
+#   Vulkan, and D3D10.1 at 9_3 on wined3d on Apple's OpenGL: wined3d's
+#   OpenGL adapter needs ARB_polygon_offset_clamp, core only in OpenGL 4.6,
+#   for 10_0, and Apple's stops at 4.1.
 # - DirectDraw's HAL device, always on wined3d, on the three renderers.
 # - D3D8, i686 only: on mtld3d with no rule and with d3d8=mtld3d, and on
 #   wined3d under each rule that gives the process Wine's d3d8.dll instead:
@@ -1581,28 +1594,30 @@ check_child_env_runs() {
 # A +loaddll line names a builtin by its placeholder in system32 or
 # syswow64, not by the tree it came from, so the DLLs a tree's modules
 # import tell the trees apart: only mtld3d's d3d9.dll and d3d8.dll import
-# mtld3d.dll, Wine's import wined3d.dll alone, and only DXMT's load
-# winemetal.dll. A run on mtld3d must not load wined3d.dll, and a D3D8 run
-# on wined3d no mtld3d.dll. wined3d's Vulkan renderer is opt-in, and
+# mtld3d.dll, Wine's import wined3d.dll alone, and only DXMT's and
+# Mullion's load winemetal.dll, each from its own tree, which the dxgi line
+# names. A run on mtld3d must not load wined3d.dll, and a D3D8 run on
+# wined3d no mtld3d.dll. wined3d's Vulkan renderer is opt-in, and
 # <env-command> drops the caller's WINE_D3D_CONFIG, so the runs on its
 # OpenGL renderer must not report it.
 #
-# What a Mac lacks changes the runs (smoke_test's probes). DXMT and wined3d's
-# Vulkan renderer need a Metal 4 GPU (metal4_probe); without one their runs
-# are skipped. wined3d on the built-in opengl=egl needs Zink, which also
-# runs only on a Metal 4 GPU (ZINK_GL), and on opengl=cgl an accelerated
-# Apple renderer (gl_probe); without them each such run must fail the way
-# the missing renderer makes it fail (d3d_device_no_gl). mtld3d needs only a
-# GPU of the Apple2 family, which the CI runner's virtual one is, so its runs
-# happen everywhere.
+# What a Mac lacks changes the runs (smoke_test's probes). DXMT, Mullion and
+# wined3d's Vulkan renderer need a Metal 4 GPU (metal4_probe); without one
+# their runs are skipped. wined3d on the built-in opengl=egl needs Zink,
+# which also runs only on a Metal 4 GPU (ZINK_GL), and on opengl=cgl an
+# accelerated Apple renderer (gl_probe); without them each such run must
+# fail the way the missing renderer makes it fail (d3d_device_no_gl). mtld3d
+# needs only a GPU of the Apple2 family, which the CI runner's virtual one
+# is, so its runs happen everywhere.
 check_d3d_devices() {
-    local arch from note d3d9 dxgi dxmt vulkan
+    local arch from note d3d9 dxgi dxmt mullion vulkan
     for arch in i686 x86_64 aarch64; do
         build_d3ddevice "$arch"
     done
     d3d9="compatdb: .*d3d9 = wined3d (from [^)]*), WINE_COMPATDB line 1\$"
     dxgi="compatdb: .*dxgi = wined3d (from [^)]*), WINE_COMPATDB line 1\$"
     dxmt="compatdb: .*dxgi = dxmt (from [^)]*), built-in\$"
+    mullion="compatdb: .*dxgi = mullion (from [^)]*/mullion), WINE_COMPATDB line 1\$"
     vulkan="compatdb: .*wined3d = vulkan, WINE_COMPATDB line 1\$"
     for arch in x86_64 i686 aarch64; do
         d3d_device_run "$arch" d3d9 mtld3d "" "" "mtld3d.dll !wined3d.dll" \
@@ -1617,6 +1632,8 @@ check_d3d_devices() {
             "$dxgi" "$vulkan" -- "$@"
         d3d_device_run "$arch" d3d10 dxmt "" "" "d3d10.dll d3d10_1.dll winemetal.dll" "$dxmt" \
             -- "$@"
+        d3d_device_run "$arch" d3d10 mullion dxgi=mullion "" "d3d10.dll d3d10_1.dll winemetal.dll" \
+            "$mullion" -- "$@"
         d3d_device_run "$arch" d3d10 zink dxgi=wined3d "" "d3d10.dll d3d10_1.dll wined3d.dll" \
             "$dxgi" -- "$@"
         d3d_device_run "$arch" d3d10 vulkan "dxgi=wined3d;wined3d=vulkan" "" \
@@ -1632,6 +1649,7 @@ check_d3d_devices() {
         "compatdb: .*env WINE_D3D_CONFIG=renderer=gl, WINE_COMPATDB line 1: set\$" \
         "err:winediag:.*Using the OpenGL renderer\." -- "$@"
     d3d_device_run aarch64 d3d11 dxmt "" "" winemetal.dll "$dxmt" -- "$@"
+    d3d_device_run aarch64 d3d11 mullion dxgi=mullion "" winemetal.dll "$mullion" -- "$@"
 
     d3d_device_run i686 d3d8 mtld3d "" "" "d3d8.dll mtld3d.dll !wined3d.dll" \
         "compatdb: .*d3d8 = mtld3d (from [^)]*), built-in\$" "compatdb: .*d3d9 = mtld3d (from" \
@@ -1686,12 +1704,12 @@ build_d3ddevice() {
 # as d3d_device_no_gl expects, and in both cases logged a line that matches
 # each <line>, loaded each DLL of <loads> and none of those it names with a
 # leading "!". The <line>s are compatdb's, the loader's and wined3d's, which
-# a run without a renderer logs too. <stack> is what it must run on
-# and what that needs on this Mac: mtld3d, which every Mac has; dxmt and
-# vulkan (wined3d's Vulkan renderer), skipped without a Metal 4 GPU; zink
-# (wined3d through the built-in opengl=egl) and cgl (wined3d on Apple's
-# OpenGL), where a Mac without Zink or an accelerated Apple renderer must
-# fail as d3d_device_no_gl expects. The wined3d stacks also check what
+# a run without a renderer logs too. <stack> is what it must run on and
+# what that needs on this Mac: mtld3d, which every Mac has; dxmt, mullion
+# and vulkan (wined3d's Vulkan renderer), skipped without a Metal 4 GPU;
+# zink (wined3d through the built-in opengl=egl) and cgl (wined3d on
+# Apple's OpenGL), where a Mac without Zink or an accelerated Apple renderer
+# must fail as d3d_device_no_gl expects. The wined3d stacks also check what
 # compatdb handed to winemac.drv and the renderer wined3d reports.
 # The run has wgl's trace on for macdrv_OpenGLInit's line, which names the
 # OpenGL it took; wgl's other trace lines are left out of the log. A clean
@@ -1718,7 +1736,7 @@ d3d_device_run() {
     name="${mode// /-}-${settings:-none}"
     log="$TMP_DIR/d3ddevice-$arch-${name//[;=]/-}.log"
     case "$stack" in
-        dxmt|vulkan)
+        dxmt|mullion|vulkan)
             if [ "$METAL4" -eq 0 ]; then
                 echo "  Skipping $label: no Metal 4 GPU."
                 return 0
@@ -2033,90 +2051,197 @@ vulkan_no_gpu() {
     done
 }
 
-# check_d3d12_runs <env-command>...: build smoke/d3d12.c for x86_64, i686
-# and aarch64 and run it in the booted throwaway prefix, and exit unless each
-# gets the default dxmt tree from compatdb.so and goes through every step:
-# vkd3d-proton's devices on DXMT's adapter, a swapchain DXMT presents for a
-# visible window, a clear read back, resizes, a frame latency handle, the
-# swapchains Windows refuses, and a committed texture with
-# D3D12_HEAP_FLAG_SHARED and a request for its shared handle, which may fail
-# but must not crash, and more timestamp query heaps than Metal has counter
-# heaps for a process, written once before the first resolve and once with
-# a resolve after each heap, with values that do not decrease in the order
-# written. The log must also show
-# vkd3d-proton's report that it releases the frame latency handle of the
-# waitable swapchain once the GPU has completed a present, which says the
-# thread that does it started, and the step that waits on that handle each
-# frame has to pass for the run to finish. vkd3d-proton reaches KosmicKrisp
-# through winevulkan and the bundled loader, as vulkan.exe does. On a Mac
-# without a Metal 4 GPU (METAL4=0, see metal4_probe) KosmicKrisp has no
-# device, so each run must fail creating its first device instead
-# (check_d3d12_no_gpu).
+# metal_dxgi_impls: print the dxgi trees of DXGI_IMPLS that translate to
+# Metal, dxmt and mullion, in their order there, the default first: the
+# trees the checks of D3D10, D3D11 and D3D12 content run on.
+metal_dxgi_impls() {
+    local impl
+    for impl in $DXGI_IMPLS; do
+        case "$impl" in
+            dxmt|mullion) printf '%s ' "$impl" ;;
+        esac
+    done
+}
+
+# dxgi_rule <impl> <exe> [<settings>]: set DXGI_RULE to the environment
+# assignment a run of <exe> (a file name) on the dxgi tree <impl> needs, and
+# DXGI_WANT to the compatdb.so line that shows it got that tree. On the
+# default tree, which the built-in rule gives every program, that is no
+# rule, or a rule with only <settings> (";key=value..."), and the line names
+# whatever source; on another tree it is a WINE_COMPATDB rule that names
+# <impl> for <exe>, and the line has to name that rule.
+dxgi_rule() {
+    local impl="$1" exe="$2" settings="${3:-}"
+    DXGI_RULE=()
+    DXGI_WANT="compatdb: .*dxgi = $impl (from"
+    if [ "$impl" != "${DXGI_IMPLS%% *}" ]; then
+        settings=";dxgi=$impl$settings"
+        DXGI_WANT="$DXGI_WANT .*), WINE_COMPATDB line 1"
+    fi
+    if [ -n "$settings" ]; then
+        DXGI_RULE=(WINE_COMPATDB="exe=$exe$settings")
+    fi
+}
+
+# check_d3d12_runs <impl> <env-command>...: build smoke/d3d12.c for x86_64,
+# i686 and aarch64 and run it in the booted throwaway prefix on the dxgi tree
+# <impl> (dxgi_rule), and exit unless each goes through every step. On the
+# dxmt tree D3D12 is vkd3d-proton: vkd3d-proton's devices on DXMT's
+# adapter, a swapchain DXMT presents for a visible window, a clear read
+# back, resizes, a frame latency handle, the swapchains Windows refuses, and
+# a committed texture with D3D12_HEAP_FLAG_SHARED and a request for its
+# shared handle, which may fail but must not crash, and more timestamp query
+# heaps than Metal has counter heaps for a process, written once before the
+# first resolve and once with a resolve after each heap, with values that do
+# not decrease in the order written. The log must also show vkd3d-proton's
+# report that it releases the frame latency handle of the waitable swapchain
+# once the GPU has completed a present, which says the thread that does it
+# started, and the step that waits on that handle each frame has to pass for
+# the run to finish. vkd3d-proton reaches KosmicKrisp through winevulkan and
+# the bundled loader, as vulkan.exe does. On a Mac without a Metal 4 GPU
+# (METAL4=0, see metal4_probe) KosmicKrisp has no device, so each run must
+# fail creating its first device instead (check_d3d12_no_gpu).
 #
-# D3D12 is 64-bit only (Step 5 checks that no i386 d3d12.dll is installed),
-# so the i686 run must stop at d3d12.dll, which fails to load with 126
-# (ERROR_MOD_NOT_FOUND, check_d3d12_absent).
+# On the mullion tree D3D12 is Mullion's own on Metal, the same steps
+# without vkd3d-proton. The runs there add +loaddll to WINEDEBUG, and the log
+# must show that the D3D12 the program ran on is Mullion's
+# (mullion_d3d12_log_problems) and have no line of vkd3d-proton's. Each run
+# passes the tree's name to d3d12.exe: Mullion gives timestamps written with
+# no work between them the end of the same pass, so on mullion a query heap
+# may hold one value. Without a Metal 4 GPU Mullion still has a Metal device
+# (check_d3d12_mullion_no_metal4).
+#
+# D3D12 is 64-bit only on every tree (Step 5 checks that no i386 d3d12.dll
+# is installed), so the i686 run must stop at d3d12.dll, which fails to
+# load with 126 (ERROR_MOD_NOT_FOUND, check_d3d12_absent).
 check_d3d12_runs() {
-    local arch exe log want
+    local impl="$1" arch exe log want loaddll=()
+    shift
+    [ "$impl" = dxmt ] || loaddll=(WINEDEBUG=-all,+loaddll)
     for arch in x86_64 i686 aarch64; do
         exe="$TMP_DIR/d3d12-$arch.exe"
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/d3d12.c"
-        time_mark "smoke: d3d12.exe $arch"
+        time_mark "smoke: d3d12.exe $arch on $impl"
+        dxgi_rule "$impl" "$(basename "$exe")"
         if [ "$arch" = i686 ]; then
-            check_d3d12_absent "$arch" "$exe" "$@"
+            check_d3d12_absent "$impl" "$arch" "$exe" "$@" "${DXGI_RULE[@]}"
             continue
         fi
         if [ "$METAL4" -eq 0 ]; then
-            check_d3d12_no_gpu "$arch" "$exe" "$@"
+            case "$impl" in
+                dxmt) check_d3d12_no_gpu "$arch" "$exe" "$@" ;;
+                *) check_d3d12_mullion_no_metal4 "$arch" "$exe" "$@" "${DXGI_RULE[@]}" "${loaddll[@]}" ;;
+            esac
             continue
         fi
-        echo "  Running d3d12.exe for $arch..."
-        log="$TMP_DIR/d3d12-$arch.log"
-        run_limited 120 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
-        smoke_check "d3d12.exe for $arch" 120 "$log"
-        for want in "wine-build smoke test: $arch d3d12 works on " \
-                    "compatdb: .*dxgi = ${DXGI_IMPLS%% *} (from" \
+        echo "  Running d3d12.exe for $arch on $impl..."
+        log="$TMP_DIR/d3d12-$arch-$impl.log"
+        run_limited 120 "$log" "$@" "${DXGI_RULE[@]}" "${loaddll[@]}" "$WINE_DIR/bin/wine" "$exe" "$impl"
+        smoke_check "d3d12.exe for $arch on $impl" 120 "$log"
+        if [ "$impl" = mullion ] && ! mullion_d3d12_log_problems "$log" > "$log.problems"; then
+            echo "Error: the log of d3d12.exe for $arch on mullion does not show Mullion's D3D12:"
+            sed 's/^/  /' "$log.problems"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+        check_rules_read "d3d12.exe for $arch on $impl" "$log"
+        for want in "wine-build smoke test: $arch d3d12 works on " "$DXGI_WANT" \
                     "vkd3d-proton:.*Releasing the frame latency handle when the GPU has completed a present"; do
+            [ "$impl" = dxmt ] || [ "${want#vkd3d-proton:}" = "$want" ] || continue
             if ! grep -q "$want" "$log"; then
-                echo "Error: d3d12.exe for $arch did not print '$want'"
+                echo "Error: d3d12.exe for $arch on $impl did not print '$want'"
                 cat "$log"
                 smoke_stop
                 exit 1
             fi
         done
+        if [ "$impl" != dxmt ] && grep -q "vkd3d-proton:" "$log"; then
+            echo "Error: d3d12.exe for $arch on $impl ran on vkd3d-proton"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
         grep "wine-build smoke test: $arch " "$log" | sed 's/^/    /'
-        echo "    vkd3d-proton: $(grep -m 1 -o "Releasing the frame latency handle when the GPU has completed a present" "$log")"
+        if [ "$impl" = dxmt ]; then
+            echo "    vkd3d-proton: $(grep -m 1 -o "Releasing the frame latency handle when the GPU has completed a present" "$log")"
+        fi
     done
 }
 
-# check_d3d12_absent <arch> <exe> <env-command>...: run the d3d12.exe <exe>
-# for <arch>, for which the default dxmt tree has no d3d12.dll, and exit
-# unless it got that tree from compatdb.so, found the tree's adapter and then
-# failed to load d3d12.dll with 126 (ERROR_MOD_NOT_FOUND), exiting with 5:
-# the default dir has no d3d12.dll for that arch either.
+# check_d3d12_absent <impl> <arch> <exe> <env-command>...: run the d3d12.exe
+# <exe> for <arch> on the dxgi tree <impl>, which has no d3d12.dll for that
+# arch, and exit unless it found the tree's adapter and then failed to load
+# d3d12.dll with 126 (ERROR_MOD_NOT_FOUND), exiting with 5: the default
+# dir has no d3d12.dll for that arch, and no other tree's D3D12 may load.
 check_d3d12_absent() {
-    local arch="$1" exe="$2" log
-    shift 2
-    echo "  Running d3d12.exe for $arch, which has no D3D12..."
-    log="$TMP_DIR/d3d12-$arch.log"
+    local impl="$1" arch="$2" exe="$3" log
+    shift 3
+    echo "  Running d3d12.exe for $arch on $impl, which has no D3D12 for it..."
+    log="$TMP_DIR/d3d12-$arch-$impl.log"
     run_limited 30 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
     if [ "$RUN_STATUS" -eq 142 ]; then
-        echo "Error: d3d12.exe for $arch did not exit within 30 seconds"
+        echo "Error: d3d12.exe for $arch on $impl did not exit within 30 seconds"
     elif [ "$RUN_STATUS" -ne 5 ] ||
          ! grep -q "wine-build smoke test: $arch cannot load d3d12.dll, error 126[^0-9]*\$" "$log" ||
-         ! grep -q "compatdb: .*dxgi = ${DXGI_IMPLS%% *} (from" "$log"; then
-        echo "Error: d3d12.exe for $arch did not fail to load d3d12.dll with 126 (status $RUN_STATUS)"
+         ! grep -q "$DXGI_WANT" "$log"; then
+        echo "Error: d3d12.exe for $arch on $impl did not fail to load d3d12.dll with 126 (status $RUN_STATUS)"
     elif grep -q "vkd3d-proton:" "$log"; then
-        echo "Error: d3d12.exe for $arch loaded vkd3d-proton"
+        echo "Error: d3d12.exe for $arch on $impl loaded vkd3d-proton"
     else
-        check_rules_read "d3d12.exe for $arch" "$log"
-        check_freetype "d3d12.exe for $arch" "$log"
+        check_rules_read "d3d12.exe for $arch on $impl" "$log"
+        check_freetype "d3d12.exe for $arch on $impl" "$log"
         grep "wine-build smoke test: $arch " "$log" | sed 's/^/    /'
         return 0
     fi
     cat "$log"
     smoke_stop
     exit 1
+}
+
+# check_d3d12_mullion_no_metal4 <arch> <exe> <env-command>...: run the
+# d3d12.exe <exe> for <arch> on the mullion tree on a Mac without a Metal 4
+# GPU, where Mullion's D3D12 still has a Metal device, with +loaddll in the
+# env-command's WINEDEBUG, and exit unless, within 120 seconds, the log has
+# the compatdb line of the mullion rule (DXGI_WANT), shows Mullion's D3D12
+# (mullion_d3d12_log_problems) and has no line of vkd3d-proton's, and the
+# run either passes every step (status 0, "d3d12 works on") or stops at its
+# first device (status 6) with the HRESULT D3D12CreateDevice returned.
+# Which of the two it does depends on the GPU's Metal families, so the line
+# printed says which, with METAL_DEVICES, for the record.
+check_d3d12_mullion_no_metal4() {
+    local arch="$1" exe="$2" log result=
+    shift 2
+    echo "  Running d3d12.exe for $arch on mullion without a Metal 4 GPU..."
+    log="$TMP_DIR/d3d12-$arch-mullion.log"
+    run_limited 120 "$log" "$@" "$WINE_DIR/bin/wine" "$exe" mullion
+    if [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: d3d12.exe for $arch on mullion did not exit within 120 seconds"
+    elif ! grep -q "$DXGI_WANT" "$log"; then
+        echo "Error: d3d12.exe for $arch on mullion did not print '$DXGI_WANT'"
+    elif ! mullion_d3d12_log_problems "$log" > "$log.problems"; then
+        echo "Error: the log of d3d12.exe for $arch on mullion does not show Mullion's D3D12:"
+        sed 's/^/  /' "$log.problems"
+    elif grep -q "vkd3d-proton:" "$log"; then
+        echo "Error: d3d12.exe for $arch on mullion ran on vkd3d-proton"
+    elif [ "$RUN_STATUS" -eq 0 ] && grep -q "wine-build smoke test: $arch d3d12 works on " "$log"; then
+        result="Mullion's D3D12 runs every step on $METAL_DEVICES."
+    elif [ "$RUN_STATUS" -eq 6 ] &&
+         grep -q "wine-build smoke test: $arch D3D12CreateDevice on the dxgi adapter failed, 0x" "$log"; then
+        result="Mullion's D3D12 has no device on $METAL_DEVICES:"
+    else
+        echo "Error: d3d12.exe for $arch on mullion without a Metal 4 GPU neither passed nor"
+        echo "stopped at its first device (status $RUN_STATUS)"
+    fi
+    if [ -z "$result" ]; then
+        cat "$log"
+        smoke_stop
+        exit 1
+    fi
+    echo "    $result"
+    check_rules_read "d3d12.exe for $arch on mullion" "$log"
+    check_freetype "d3d12.exe for $arch on mullion" "$log"
+    grep "wine-build smoke test: $arch " "$log" | sed 's/^/    /'
 }
 
 # check_d3d12_no_gpu <arch> <exe> <env-command>...: run the d3d12.exe <exe>
@@ -2160,56 +2285,71 @@ check_d3d12_no_gpu() {
     exit 1
 }
 
-# check_streamout_runs <env-command>...: build smoke/streamout.c for x86_64
-# and i686 and run it in the booted throwaway prefix, and exit with the log
-# unless each gets the default dxmt tree from compatdb.so, passes every case
-# of DXMT's stream output, and DXMT logged no failed command buffer
-# ("Device error") and no message of one ("Frame <n>: "). The runs have Metal
-# shader validation on, which reports each load or store outside a buffer in
-# such a message: the failure the bounds, unbind, no-target and
-# pipeline-switch cases guard against, and in the first three one no readback
-# sees, and what the functions that count a draw's output on the GPU (the
-# indirect and geometry cases) must not do either; Metal's "Metal GPU
-# Validation Enabled" line has to show that it was on. DXMT's shader cache is
-# off, so that a shader variant an earlier DXMT compiled and cached cannot
-# stand in for the one under test. The program prints each case's name as it
-# starts it, so the last of those is the case that hung or failed. A clean run
-# takes about a second, so the limit of 10 seconds catches a hang and nothing
-# else. On a Mac without a Metal 4 GPU (METAL4=0, see metal4_probe), whose GPU
-# is not of the Apple7 family either, DXMT takes its experimental path for
-# other GPUs (dxmt_device.cpp), which the check is not for, so the programs
-# are only built there.
+# shader_cache_off <impl>: print the assignment that turns off the shader
+# cache of the dxgi tree <impl>, DXMT's or Mullion's.
+shader_cache_off() {
+    case "$1" in
+        mullion) echo MULLION_SHADER_CACHE=0 ;;
+        *) echo DXMT_SHADER_CACHE=0 ;;
+    esac
+}
+
+# check_streamout_runs <impl> <env-command>...: build smoke/streamout.c for
+# x86_64 and i686 and run it in the booted throwaway prefix on the dxgi tree
+# <impl> (dxgi_rule), and exit with the log unless each passes every case of
+# the tree's stream output, and DXMT or Mullion, which log the same lines,
+# logged no failed command buffer ("Device error") and no message of one
+# ("Frame <n>: "). The runs have Metal shader validation on, which reports
+# each load or store outside a buffer in such a message: the failure the
+# bounds, unbind, no-target and pipeline-switch cases guard against, and in
+# the first three one no readback sees, and what the functions that count a
+# draw's output on the GPU (the indirect and geometry cases) must not do
+# either; Metal's "Metal GPU Validation Enabled" line has to show that it
+# was on. The tree's shader cache is off, so that a shader variant an
+# earlier build compiled and cached cannot stand in for the one under test.
+# The program prints each case's name as it starts it, so the last of those
+# is the case that hung or failed. A clean run takes about a second, so the
+# limit of 10 seconds catches a hang and nothing else. The program gets the
+# tree's name for the case whose result differs between the trees
+# (geometry-indirect). The containers the program builds carry their DXBC
+# checksum, which Mullion checks as Windows does. On a Mac without a Metal 4
+# GPU (METAL4=0, see metal4_probe), whose GPU is not of the Apple7 family
+# either, DXMT takes its experimental path for other GPUs
+# (dxmt_device.cpp). The cases are written for the Apple GPU path of both
+# trees, so the programs are only built there, also for mullion.
 check_streamout_runs() {
-    local arch exe log last want
+    local impl="$1" arch exe log last want
+    shift
     for arch in x86_64 i686; do
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/streamout-$arch.exe" \
             "$REPO_DIR/smoke/streamout.c"
     done
     if [ "$METAL4" -eq 0 ]; then
-        echo "  Skipping the stream output runs: DXMT's path for Apple GPUs needs one."
+        echo "  Skipping the stream output runs on $impl: the path for Apple GPUs needs one."
         return 0
     fi
     for arch in x86_64 i686; do
         exe="$TMP_DIR/streamout-$arch.exe"
-        time_mark "smoke: streamout.exe $arch"
-        echo "  Running streamout.exe for $arch with Metal shader validation..."
-        log="$TMP_DIR/streamout-$arch.log"
-        run_limited 10 "$log" "$@" MTL_SHADER_VALIDATION=1 DXMT_SHADER_CACHE=0 "$WINE_DIR/bin/wine" "$exe"
+        dxgi_rule "$impl" "$(basename "$exe")"
+        time_mark "smoke: streamout.exe $arch on $impl"
+        echo "  Running streamout.exe for $arch on $impl with Metal shader validation..."
+        log="$TMP_DIR/streamout-$arch-$impl.log"
+        run_limited 10 "$log" "$@" "${DXGI_RULE[@]}" MTL_SHADER_VALIDATION=1 "$(shader_cache_off "$impl")" \
+            "$WINE_DIR/bin/wine" "$exe" "$impl"
         last=$(grep "wine-build smoke test: $arch case " "$log" | tail -n 1 | tr -d '\r' | sed 's/.* case //')
-        smoke_check "streamout.exe for $arch, in case '$last'," 10 "$log"
-        for want in "wine-build smoke test: $arch stream output cases passed" \
-                    "compatdb: .*dxgi = ${DXGI_IMPLS%% *} (from" \
+        smoke_check "streamout.exe for $arch on $impl, in case '$last'," 10 "$log"
+        for want in "wine-build smoke test: $arch stream output cases passed" "$DXGI_WANT" \
                     "Metal GPU Validation Enabled"; do
             if ! grep -q "$want" "$log"; then
-                echo "Error: streamout.exe for $arch did not print '$want'"
+                echo "Error: streamout.exe for $arch on $impl did not print '$want'"
                 cat "$log"
                 smoke_stop
                 exit 1
             fi
         done
         if grep -Eq "err: +(Device error|Frame [0-9]+: )" "$log"; then
-            echo "Error: Metal shader validation or the GPU reported an error for streamout.exe for $arch;"
-            echo "the case named before the first DXMT 'err:' line about a frame caused it:"
+            echo "Error: Metal shader validation or the GPU reported an error for streamout.exe for $arch on $impl;"
+            echo "the case named before the first 'err:' line about a frame caused it:"
             cat "$log"
             smoke_stop
             exit 1
@@ -2218,9 +2358,10 @@ check_streamout_runs() {
     done
 }
 
-# check_dxmt_runs <env-command>...: build smoke/dxmt.c for x86_64 and i686
-# and run each of its cases in the booted throwaway prefix, and exit unless
-# every case passes: DXMT's CreateInputLayout and
+# check_dxmt_runs <impl> <env-command>...: build smoke/dxmt.c for x86_64,
+# i686 and aarch64 and run each of its cases in the booted throwaway prefix
+# on the dxgi tree <impl> (dxgi_rule), DXMT or Mullion, which derives from
+# it, and exit unless every case passes: DXMT's CreateInputLayout and
 # CreateGeometryShaderWithStreamOutput refuse bytecode whose header states
 # more than the length passed (bytecode), SwapDeviceContextState keeps the
 # installed state it swaps in again (swap-state), a deferred context
@@ -2240,9 +2381,9 @@ check_streamout_runs() {
 # a DXGI factory answers IDXGIFactory7 (factory7);
 # smoke/dxmt.c says how. Each case is a process of its
 # own, so a case that crashes cannot hide the result of another, and each
-# has to get the default dxmt tree from compatdb.so, since Wine's own d3d11
-# passes them too. DXMT's shader cache is off, so that a shader variant an
-# earlier DXMT compiled and cached, such as the depth bias of a converted
+# has to get the tree <impl> from compatdb.so, since Wine's own d3d11
+# passes them too. The tree's shader cache is off, so that a shader variant
+# an earlier build compiled and cached, such as the depth bias of a converted
 # pixel shader, cannot stand in for the one under test. Each case runs a
 # second time with Metal shader validation on, as check_streamout_runs runs
 # its program: a load outside a buffer, such as patches whose indices are
@@ -2257,8 +2398,10 @@ check_streamout_runs() {
 # limits of 5 and 10 seconds leave room for a loaded machine and for
 # winedbg's backtrace of a case that crashes.
 check_dxmt_runs() {
-    local arch exe log name
-    for arch in x86_64 i686; do
+    local impl="$1" arch exe log name cache
+    shift
+    cache=$(shader_cache_off "$impl")
+    for arch in x86_64 i686 aarch64; do
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/dxmt-$arch.exe" \
             "$REPO_DIR/smoke/dxmt.c" -ld3d11 -ldxgi
         # Beside the program, where its swap-chain-detach case loads it
@@ -2266,96 +2409,113 @@ check_dxmt_runs() {
             "$REPO_DIR/smoke/dxmthold.c"
     done
     if [ "$METAL4" -eq 0 ]; then
-        echo "  Skipping the dxmt.exe runs: DXMT's path for Apple GPUs needs one."
+        echo "  Skipping the dxmt.exe runs on $impl: the path for Apple GPUs needs one."
         return 0
     fi
-    for arch in x86_64 i686; do
+    for arch in x86_64 i686 aarch64; do
         exe="$TMP_DIR/dxmt-$arch.exe"
-        time_mark "smoke: dxmt.exe $arch"
+        dxgi_rule "$impl" "$(basename "$exe")"
+        time_mark "smoke: dxmt.exe $arch on $impl"
         for name in bytecode swap-state deferred depth-bias geometry-index tessellation-index \
                     release-after-draw pass-through swap-chain-detach factory7; do
-            log="$TMP_DIR/dxmt-$arch-$name.log"
-            echo "  Running dxmt.exe $name for $arch..."
-            run_limited 5 "$log" "$@" DXMT_SHADER_CACHE=0 "$WINE_DIR/bin/wine" "$exe" "$name"
-            smoke_check "dxmt.exe $name for $arch" 5 "$log"
-            check_dxmt_log "$arch" "$name" "$log"
+            log="$TMP_DIR/dxmt-$arch-$impl-$name.log"
+            echo "  Running dxmt.exe $name for $arch on $impl..."
+            run_limited 5 "$log" "$@" "${DXGI_RULE[@]}" "$cache" "$WINE_DIR/bin/wine" "$exe" "$name"
+            smoke_check "dxmt.exe $name for $arch on $impl" 5 "$log"
+            check_dxmt_log "$impl" "$arch" "$name" "$log"
             grep "wine-build smoke test: $arch " "$log" | sed 's/^/    /'
-            log="$TMP_DIR/dxmt-$arch-$name-validation.log"
-            echo "  Running dxmt.exe $name for $arch with Metal shader validation..."
-            run_limited 10 "$log" "$@" MTL_SHADER_VALIDATION=1 DXMT_SHADER_CACHE=0 "$WINE_DIR/bin/wine" "$exe" "$name"
+            log="$TMP_DIR/dxmt-$arch-$impl-$name-validation.log"
+            echo "  Running dxmt.exe $name for $arch on $impl with Metal shader validation..."
+            run_limited 10 "$log" "$@" "${DXGI_RULE[@]}" MTL_SHADER_VALIDATION=1 "$cache" \
+                "$WINE_DIR/bin/wine" "$exe" "$name"
             # Before the status: a case whose readback also failed exits 1
             if grep -Eq "err: +(Device error|Frame [0-9]+: )" "$log"; then
-                echo "Error: Metal shader validation or the GPU reported an error for dxmt.exe $name for $arch:"
+                echo "Error: Metal shader validation or the GPU reported an error for dxmt.exe $name for $arch on $impl:"
                 cat "$log"
                 smoke_stop
                 exit 1
             fi
-            smoke_check "dxmt.exe $name for $arch with Metal shader validation" 10 "$log"
-            check_dxmt_log "$arch" "$name" "$log" "Metal GPU Validation Enabled"
+            smoke_check "dxmt.exe $name for $arch on $impl with Metal shader validation" 10 "$log"
+            check_dxmt_log "$impl" "$arch" "$name" "$log" "Metal GPU Validation Enabled"
         done
     done
 }
 
-# check_nvext_runs <env-command>...: build smoke/nvext.c for x86_64 and
-# aarch64 and run it in the booted throwaway prefix three times, and exit
-# unless each run gets the default dxmt tree from compatdb.so, reads its
-# rule without a warning and finds what smoke/nvext.c expects: first with a
-# WINE_COMPATDB rule that sets nvext, which must turn DXMT's NVIDIA
+# check_nvext_runs <impl> <env-command>...: build smoke/nvext.c for x86_64
+# and aarch64 and run it in the booted throwaway prefix three times on the
+# dxgi tree <impl> (dxgi_rule), and exit unless each run reads its rule
+# without a warning and finds what smoke/nvext.c expects: first with a
+# WINE_COMPATDB rule that sets nvext, which must turn the tree's NVIDIA
 # extensions on (NVIDIA's vendor ID, the NGXCore registry value, nvngx.dll
 # loading from it with its NGX entry points, nvapi64.dll loading and
-# NvAPI_Initialize succeeding), then with no rule, which must leave them
-# off: Apple's vendor ID and both DLLs failing to load, with the registry
-# value the first run wrote left in place for games that have them. That
-# second run is the default every program gets. The third run sets
-# nvext=false with DXMT_ENABLE_NVEXT=1 exported, and the rule must remove
-# the variable and leave the extensions off. Each run also checks that
-# WinVerifyTrust accepts the signature Step 4e gave the
-# nvngx.dll placeholder in system32, which needs the prefix to trust the
-# bundle's certificate, and rejects a copy without it or with a changed
-# byte, and the copy Step 4e signed with a key whose certificate the prefix
-# does not trust (CERT_E_UNTRUSTEDROOT), and that Wine takes the lists Step 4d
-# shipped: the Disallowed store holds the disallowed list, and a chain to a
-# root of the root list adds that root. Wine ignores a list it cannot verify,
-# so this fails a bundle whose lists would not work. The DLLs are 64-bit only,
-# so there is no i686 run. A clean run takes about a second.
+# NvAPI_Initialize succeeding, and on a Mac with a Metal 4 GPU NGX
+# initialising with a D3D11 device, and on mullion, whose nvngx.dll has
+# D3D12 entry points too, with a D3D12 device), then without, which must
+# leave them off: the tree's own vendor ID (Apple's on dxmt, AMD's on
+# mullion) and both DLLs failing to load, with the registry value the first
+# run wrote left in place for games that have them. On the default tree
+# that second run is what every program gets. The third run sets
+# nvext=false with DXMT_ENABLE_NVEXT=1 and MULLION_ENABLE_NVEXT=1 exported:
+# the rule must remove the first, set the second to 0 and leave the
+# extensions off. Each run also checks that
+# neither Root store holds a certificate of Mullion's, that WinVerifyTrust
+# accepts the signature Step 4e gave the nvngx.dll placeholder in system32,
+# which needs the prefix to trust the bundle's certificate, and rejects a
+# copy without it or with a changed byte, and the copy Step 4e signed with a
+# key whose certificate the prefix does not trust (CERT_E_UNTRUSTEDROOT),
+# and that Wine takes the lists Step 4d shipped: the Disallowed store holds
+# the disallowed list, and a chain to a root of the root list adds that
+# root. Wine ignores a list it cannot verify, so this fails a bundle whose
+# lists would not work. The DLLs are 64-bit only, so there is no i686 run.
+# A clean run takes about a second.
 check_nvext_runs() {
-    local arch exe log run mode label rule want wants
+    local impl="$1" arch exe log run mode label exported want wants apis=()
+    shift
     cp "$TMP_DIR/nvngx-untrusted.dll" "$TMP_DIR/prefix/drive_c/nvngx-untrusted.dll"
+    # Without a Metal 4 GPU a device may not be there to hand to NGX.
+    if [ "$METAL4" -eq 1 ]; then
+        case "$impl" in
+            mullion) apis=("d3d11,d3d12") ;;
+            *) apis=(d3d11) ;;
+        esac
+    fi
     for arch in x86_64 aarch64; do
         exe="$TMP_DIR/nvext-$arch.exe"
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/nvext.c" \
-            -ldxgi -ladvapi32 -lwintrust -lcrypt32
-        time_mark "smoke: nvext.exe $arch"
+            -ldxgi -ld3d11 -ladvapi32 -lwintrust -lcrypt32
+        time_mark "smoke: nvext.exe $arch on $impl"
         for run in on off false; do
             mode=off
-            label="nvext.exe off for $arch"
-            log="$TMP_DIR/nvext-$arch-$run.log"
+            label="nvext.exe off for $arch on $impl"
+            log="$TMP_DIR/nvext-$arch-$impl-$run.log"
+            exported=()
             case "$run" in
                 on)
                     mode=on
-                    label="nvext.exe on for $arch"
-                    rule=(WINE_COMPATDB="exe=$(basename "$exe");nvext=true")
+                    label="nvext.exe on for $arch on $impl"
+                    dxgi_rule "$impl" "$(basename "$exe")" ";nvext=true"
                     wants=("compatdb: .*nvext = true, WINE_COMPATDB line 1")
                     ;;
                 off)
-                    rule=()
+                    dxgi_rule "$impl" "$(basename "$exe")"
                     wants=("compatdb: .*nvext = unset (upstream")
                     ;;
                 false)
-                    label+=" (nvext=false, DXMT_ENABLE_NVEXT=1 exported)"
-                    rule=(WINE_COMPATDB="exe=$(basename "$exe");nvext=false" DXMT_ENABLE_NVEXT=1)
+                    label+=" (nvext=false, DXMT_ENABLE_NVEXT=1 and MULLION_ENABLE_NVEXT=1 exported)"
+                    dxgi_rule "$impl" "$(basename "$exe")" ";nvext=false"
+                    exported=(DXMT_ENABLE_NVEXT=1 MULLION_ENABLE_NVEXT=1)
                     wants=("compatdb: .*nvext = false, WINE_COMPATDB line 1\$"
-                           "compatdb: .*env DXMT_ENABLE_NVEXT=, WINE_COMPATDB line 1: removed\$")
+                           "compatdb: .*env DXMT_ENABLE_NVEXT=, WINE_COMPATDB line 1: removed\$"
+                           "compatdb: .*env MULLION_ENABLE_NVEXT=0, WINE_COMPATDB line 1: set\$")
                     ;;
             esac
             echo "  Running $label..."
-            run_limited 30 "$log" "$@" "${rule[@]}" "$WINE_DIR/bin/wine" "$exe" "$mode" \
-                'C:\nvngx-untrusted.dll'
+            run_limited 30 "$log" "$@" "${DXGI_RULE[@]}" "${exported[@]}" "$WINE_DIR/bin/wine" "$exe" \
+                "$impl" "$mode" 'C:\nvngx-untrusted.dll' "${apis[@]}"
             smoke_check "$label" 30 "$log"
             check_rules_read "$label" "$log"
-            for want in "wine-build smoke test: $arch nvext $mode ok" \
-                        "compatdb: .*dxgi = ${DXGI_IMPLS%% *} (from" "${wants[@]}"; do
-                if ! grep -q "$want" "$log"; then
+            for want in "wine-build smoke test: $arch nvext $mode ok" "$DXGI_WANT" "${wants[@]}"; do
+                if ! tr -d '\r' <"$log" | grep -q "$want"; then
                     echo "Error: $label did not print '$want'"
                     cat "$log"
                     smoke_stop
@@ -2367,16 +2527,17 @@ check_nvext_runs() {
     done
 }
 
-# check_nvdriver_runs <env-command>...: build smoke/nvdriver.c for x86_64 and
-# run it twice, each in a new session of the booted throwaway prefix, and exit
-# unless each run gets the default dxmt tree and reads the display adapters'
-# DriverVersion and ProviderName that smoke/nvdriver.c expects: Wine's once
-# the session's desktop started, then, with a WINE_COMPATDB rule that sets
-# nvext, NVIDIA's after the program loads dxgi.dll, which DXMT's dxgi.dll
-# writes, and after a display mode reset rebuilds the display devices, which
-# win32u writes from the value compatdb.so hands to ntdll; without a rule,
-# Wine's after both. A game rebuilds them on its activation and display mode
-# changes, which is why the value has to reach win32u. The values come from
+# check_nvdriver_runs <impl> <env-command>...: build smoke/nvdriver.c for
+# x86_64 and run it twice on the dxgi tree <impl> (dxgi_rule), each in a new
+# session of the booted throwaway prefix, and exit unless each run gets that
+# tree and reads the display adapters' DriverVersion and ProviderName that
+# smoke/nvdriver.c expects: Wine's once the session's desktop started, then,
+# with a WINE_COMPATDB rule that sets nvext, NVIDIA's after the program loads
+# dxgi.dll, which the tree's dxgi.dll writes, and after a display mode reset
+# rebuilds the display devices, which win32u writes from the value
+# compatdb.so hands to ntdll; without nvext, Wine's after both. A game
+# rebuilds them on its activation and display mode changes, which is why the
+# value has to reach win32u. The values come from
 # the unix side and from code dxgi.dll's two halves share, so the x86_64 run
 # that games take covers them. The new sessions keep the values of the run
 # before out of each one. A run with nvext took up to 5.5 seconds on a
@@ -2384,27 +2545,29 @@ check_nvext_runs() {
 # display mode checks take about twice as long on a hosted runner, so the
 # limit of a run is 33 seconds, about 3 times that.
 check_nvdriver_runs() {
-    local exe="$TMP_DIR/nvdriver-x86_64.exe" log mode rule want
-    "$MINGW_DIR/bin/x86_64-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/nvdriver.c" \
-        -ladvapi32 -luser32
-    time_mark "smoke: nvdriver.exe"
+    local impl="$1" exe="$TMP_DIR/nvdriver-x86_64.exe" log mode want
+    shift
+    if [ ! -f "$exe" ]; then
+        "$MINGW_DIR/bin/x86_64-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/nvdriver.c" \
+            -ladvapi32 -luser32
+        time_mark "smoke: nvdriver.exe"
+    fi
     for mode in on off; do
-        log="$TMP_DIR/nvdriver-$mode.log"
-        echo "  Running nvdriver.exe $mode for x86_64 in a new session..."
+        log="$TMP_DIR/nvdriver-$impl-$mode.log"
+        echo "  Running nvdriver.exe $mode for x86_64 on $impl in a new session..."
         if [ "$mode" = on ]; then
-            rule=(WINE_COMPATDB="exe=$(basename "$exe");nvext=true")
+            dxgi_rule "$impl" "$(basename "$exe")" ";nvext=true"
             want="compatdb:   nvext = true, WINE_COMPATDB line 1"
         else
-            rule=()
+            dxgi_rule "$impl" "$(basename "$exe")"
             want="compatdb:   nvext = unset (upstream"
         fi
         smoke_stop
-        run_limited 33 "$log" "$@" "${rule[@]}" "$WINE_DIR/bin/wine" "$exe" "$mode"
-        smoke_check "nvdriver.exe $mode" 33 "$log"
-        for want in "wine-build smoke test: x86_64 nvdriver $mode ok" \
-                    "compatdb: .*dxgi = ${DXGI_IMPLS%% *} (from" "$want"; do
+        run_limited 33 "$log" "$@" "${DXGI_RULE[@]}" "$WINE_DIR/bin/wine" "$exe" "$mode"
+        smoke_check "nvdriver.exe $mode on $impl" 33 "$log"
+        for want in "wine-build smoke test: x86_64 nvdriver $mode ok" "$DXGI_WANT" "$want"; do
             if ! tr -d '\r' <"$log" | grep -q "$want"; then
-                echo "Error: nvdriver.exe $mode did not print '$want'"
+                echo "Error: nvdriver.exe $mode on $impl did not print '$want'"
                 cat "$log"
                 smoke_stop
                 exit 1
@@ -2414,16 +2577,16 @@ check_nvdriver_runs() {
     done
 }
 
-# check_dxmt_log <arch> <case> <log> [<line>...]: exit with the log unless
-# the dxmt.exe run of <case> for <arch> in <log> passed on the default dxmt
-# tree and printed each <line>.
+# check_dxmt_log <impl> <arch> <case> <log> [<line>...]: exit with the log
+# unless the dxmt.exe run of <case> for <arch> in <log> passed on the dxgi
+# tree <impl>, which the last dxgi_rule named (DXGI_WANT), and printed each
+# <line>.
 check_dxmt_log() {
-    local arch="$1" name="$2" log="$3" want
-    shift 3
-    for want in "wine-build smoke test: $arch $name check ok" \
-                "compatdb: .*dxgi = ${DXGI_IMPLS%% *} (from" "$@"; do
+    local impl="$1" arch="$2" name="$3" log="$4" want
+    shift 4
+    for want in "wine-build smoke test: $arch $name check ok" "$DXGI_WANT" "$@"; do
         if ! grep -q "$want" "$log"; then
-            echo "Error: dxmt.exe $name for $arch did not print '$want'"
+            echo "Error: dxmt.exe $name for $arch on $impl did not print '$want'"
             cat "$log"
             smoke_stop
             exit 1
@@ -2431,58 +2594,104 @@ check_dxmt_log() {
     done
 }
 
-# check_otherwindow_runs <env-command>...: build smoke/otherwindow.c for
-# x86_64 and i686 and run it in the booted throwaway prefix, and exit unless
-# its third process created Direct3D 11 swap chains on the windows of the
-# other two, on the default dxgi tree from compatdb.so, and a Vulkan surface
-# on the child window one of them made in the toplevel of the other, as the
-# GPU processes of Chromium-based programs do; smoke/otherwindow.c says
-# how. On a Mac without a Metal 4 GPU (METAL4=0, see metal4_probe) DXMT and
-# KosmicKrisp have no device for it, so these runs are left out there.
-# A clean run takes about 3 seconds, three Wine processes; the limit of 30
-# seconds leaves room for a loaded machine. Then each arch runs the program's
-# opengl case (run_otherwindow_opengl) on Zink with the built-in rules when
-# the Mac has Zink (ZINK_GL), and on Apple's OpenGL with an opengl=cgl rule
-# when it has an accelerated renderer (ACCEL_GL); the step says which runs
-# it leaves out.
+# check_otherwindow_runs <impl> <env-command>...: build smoke/otherwindow.c
+# for x86_64 and i686 and run it in the booted throwaway prefix, its three
+# processes on the dxgi tree <impl> (dxgi_rule), and exit unless its third
+# process created Direct3D 11 swap chains on the windows of the other two,
+# and a Vulkan surface on the child window one of them made in the toplevel
+# of the other, as the GPU processes of Chromium-based programs do;
+# smoke/otherwindow.c says how. On a Mac without a Metal 4 GPU (METAL4=0,
+# see metal4_probe) the tree and KosmicKrisp have no device for it, so
+# these runs are left out there. A clean run takes about 3 seconds, three
+# Wine processes; the limit of 30 seconds leaves room for a loaded machine.
+# On the default tree, before those runs, each arch runs the program's
+# opengl case (run_otherwindow_opengl), which no dxgi tree changes, on Zink
+# with the built-in rules when the Mac has Zink (ZINK_GL), and on Apple's
+# OpenGL with an opengl=cgl rule when it has an accelerated renderer
+# (ACCEL_GL); the step says which runs it leaves out.
 check_otherwindow_runs() {
-    local arch exe log want
+    local impl="$1" arch exe log want
+    shift
     for arch in x86_64 i686; do
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/otherwindow-$arch.exe" \
             "$REPO_DIR/smoke/otherwindow.c" -ld3d11 -ldxgi -ldxguid -lopengl32 -lgdi32
     done
-    xcrun clang -O2 -framework CoreFoundation -framework CoreGraphics -framework ImageIO \
-        -o "$TMP_DIR/wincapture" "$REPO_DIR/smoke/wincapture.c"
-    if [ "$ZINK_GL" -eq 0 ]; then
-        echo "  Skipping the otherwindow.exe opengl runs on Zink: they need a Metal 4 GPU."
-    fi
-    if [ "$ACCEL_GL" -eq 0 ]; then
-        echo "  Skipping the otherwindow.exe opengl runs on Apple's OpenGL: this Mac has no"
-        echo "  accelerated renderer."
-    fi
-    for arch in x86_64 i686; do
-        if [ "$ZINK_GL" -eq 1 ]; then
-            run_otherwindow_opengl "$arch" default zink "$@"
+    if [ "$impl" = "${DXGI_IMPLS%% *}" ]; then
+        xcrun clang -O2 -framework CoreFoundation -framework CoreGraphics -framework ImageIO \
+            -o "$TMP_DIR/wincapture" "$REPO_DIR/smoke/wincapture.c"
+        if [ "$ZINK_GL" -eq 0 ]; then
+            echo "  Skipping the otherwindow.exe opengl runs on Zink: they need a Metal 4 GPU."
         fi
-        if [ "$ACCEL_GL" -eq 1 ]; then
-            run_otherwindow_opengl "$arch" cgl Apple "$@" WINE_COMPATDB="exe=otherwindow-$arch.exe;opengl=cgl"
+        if [ "$ACCEL_GL" -eq 0 ]; then
+            echo "  Skipping the otherwindow.exe opengl runs on Apple's OpenGL: this Mac has no"
+            echo "  accelerated renderer."
         fi
-    done
+        for arch in x86_64 i686; do
+            if [ "$ZINK_GL" -eq 1 ]; then
+                run_otherwindow_opengl "$arch" default zink "$@"
+            fi
+            if [ "$ACCEL_GL" -eq 1 ]; then
+                run_otherwindow_opengl "$arch" cgl Apple "$@" WINE_COMPATDB="exe=otherwindow-$arch.exe;opengl=cgl"
+            fi
+        done
+    fi
     if [ "$METAL4" -eq 0 ]; then
-        echo "  Skipping the otherwindow.exe runs of DXMT and Vulkan: they need a Metal 4 GPU."
+        echo "  Skipping the otherwindow.exe runs on $impl: $impl and KosmicKrisp need a Metal 4 GPU."
         return 0
     fi
     for arch in x86_64 i686; do
         exe="$TMP_DIR/otherwindow-$arch.exe"
-        log="$TMP_DIR/otherwindow-$arch.log"
-        time_mark "smoke: otherwindow.exe $arch"
-        echo "  Running otherwindow.exe for $arch..."
-        run_limited 30 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
-        smoke_check "otherwindow.exe for $arch" 30 "$log"
-        for want in "wine-build smoke test: $arch other window ok" \
-                    "compatdb: .*dxgi = ${DXGI_IMPLS%% *} (from"; do
+        log="$TMP_DIR/otherwindow-$arch-$impl.log"
+        dxgi_rule "$impl" "$(basename "$exe")"
+        time_mark "smoke: otherwindow.exe $arch on $impl"
+        echo "  Running otherwindow.exe for $arch on $impl..."
+        run_limited 30 "$log" "$@" "${DXGI_RULE[@]}" "$WINE_DIR/bin/wine" "$exe"
+        smoke_check "otherwindow.exe for $arch on $impl" 30 "$log"
+        for want in "wine-build smoke test: $arch other window ok" "$DXGI_WANT"; do
             if ! grep -q "$want" "$log"; then
-                echo "Error: otherwindow.exe for $arch did not print '$want'"
+                echo "Error: otherwindow.exe for $arch on $impl did not print '$want'"
+                cat "$log"
+                smoke_stop
+                exit 1
+            fi
+        done
+        grep "wine-build smoke test: $arch " "$log" | sed 's/^/    /'
+    done
+}
+
+# check_sharedres_runs <impl> <env-command>...: build smoke/sharedres.c for
+# x86_64, i686 and aarch64 and run it in the booted throwaway prefix, both
+# of its processes on the dxgi tree <impl> (dxgi_rule), and exit unless the
+# second process opened the two textures the first shared, one through a
+# legacy shared handle and one through an inheritable NT handle, and each
+# process read back what the other drew, under the textures' keyed mutexes,
+# as the Rockstar Games Launcher's helper process hands its textures over;
+# smoke/sharedres.c says how. Without a Metal 4 GPU (METAL4=0, see
+# metal4_probe) the programs are only built, as for otherwindow.exe. A clean
+# run takes a few seconds, two Wine processes; the limit of 60 seconds
+# covers the program's own limits of 20 seconds per wait.
+check_sharedres_runs() {
+    local impl="$1" arch exe log want
+    shift
+    for arch in x86_64 i686 aarch64; do
+        "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/sharedres-$arch.exe" \
+            "$REPO_DIR/smoke/sharedres.c" -ld3d11 -ldxgi -ldxguid
+    done
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the sharedres.exe runs on $impl: $impl needs a Metal 4 GPU."
+        return 0
+    fi
+    for arch in x86_64 i686 aarch64; do
+        exe="$TMP_DIR/sharedres-$arch.exe"
+        log="$TMP_DIR/sharedres-$arch-$impl.log"
+        dxgi_rule "$impl" "$(basename "$exe")"
+        time_mark "smoke: sharedres.exe $arch on $impl"
+        echo "  Running sharedres.exe for $arch on $impl..."
+        run_limited 60 "$log" "$@" "${DXGI_RULE[@]}" "$WINE_DIR/bin/wine" "$exe"
+        smoke_check "sharedres.exe for $arch on $impl" 60 "$log"
+        for want in "wine-build smoke test: $arch shared resources ok" "$DXGI_WANT"; do
+            if ! grep -q "$want" "$log"; then
+                echo "Error: sharedres.exe for $arch on $impl did not print '$want'"
                 cat "$log"
                 smoke_stop
                 exit 1
@@ -5834,13 +6043,65 @@ check_vkd3d_proton_build() {
     echo "  vkd3d-proton: $(cat "$VKD3D_PROTON_DIST/DESCRIBE") ($built)"
 }
 
+# check_mullion_build: exit unless build-mullion.sh staged all of Mullion
+# from the commit MULLION_REF (mullion-src.ref unless the environment sets
+# it) names now, linked against this Wine, as check_dxmt_build does for
+# DXMT. Needs the network, to resolve a branch or tag.
+check_mullion_build() {
+    local f describe built want from
+    built=$(cat "$MULLION_DIST/COMMIT" 2>/dev/null) || {
+        echo "Error: $MULLION_DIST has no COMMIT; build-mullion.sh has not staged it (run build-wine.sh)"
+        exit 1
+    }
+    want=$(src_ref_commit "$MULLION_REF" "$MULLION_REPO")
+    from=$(ref_source MULLION_REF mullion-src.ref)
+    if [ -z "$want" ]; then
+        echo "Error: cannot resolve $from ($MULLION_REF) in $MULLION_REPO"
+        exit 1
+    fi
+    if [ "$built" != "$want" ]; then
+        echo "Error: Mullion was built from $built, but $from now names $want"
+        echo "(run build-mullion.sh)"
+        exit 1
+    fi
+    for f in $MULLION_FILES DESCRIBE; do
+        if [ ! -f "$MULLION_DIST/$f" ]; then
+            echo "Error: no $f in $MULLION_DIST (run build-mullion.sh)"
+            exit 1
+        fi
+    done
+    if [ "$(cat "$MULLION_DIST/WINE_COMMIT" 2>/dev/null)" != "$(wine_src_commit)" ]; then
+        echo "Error: $MULLION_DIST was built against Wine $(cat "$MULLION_DIST/WINE_COMMIT" 2>/dev/null || echo unknown),"
+        echo "but $WINE_SRC is at $(wine_src_commit) (run build-mullion.sh)"
+        exit 1
+    fi
+    describe=$(cat "$MULLION_DIST/DESCRIBE")
+    for f in "$PE64_DIR/d3d11.dll" "$PE64_DIR/d3d12core.dll" i386-windows/d3d11.dll; do
+        if ! strings -a "$MULLION_DIST/$f" | grep -xF "$describe" >/dev/null; then
+            echo "Error: $MULLION_DIST/$f is not Mullion $describe"
+            exit 1
+        fi
+    done
+    check_dist_licenses "$MULLION_DIST" build-mullion.sh mullion
+    echo "  Mullion: $describe ($built)"
+}
+
+# The files of MULLION_DIST that go into the mullion tree, relative to it
+# and to the tree alike.
+MULLION_FILES="$PE64_DIR/dxgi.dll $PE64_DIR/d3d10core.dll $PE64_DIR/d3d11.dll
+               $PE64_DIR/winemetal.dll $PE64_DIR/d3d12.dll $PE64_DIR/d3d12core.dll
+               $PE64_DIR/nvngx.dll $PE64_DIR/nvapi64.dll
+               i386-windows/dxgi.dll i386-windows/d3d10core.dll
+               i386-windows/d3d11.dll i386-windows/winemetal.dll $UNIX_DIR/winemetal.so"
+
 # The components besides Wine that these scripts build from source and the
 # graphics tests run on, as <name>:<dist variable>/<file with its commit>.
 # lib/wine/tests/COMPONENTS (Step 2d) names the commit of each, so test
 # results can be told apart by what they ran on, also in a copy of
 # lib/wine/tests taken alone.
 TEST_COMPONENTS="mesa:MESA_DIST/COMMIT vulkan-loader:MESA_DIST/LOADER_COMMIT
-                 dxmt:DXMT_DIST/COMMIT vkd3d-proton:VKD3D_PROTON_DIST/COMMIT fex:FEX_DIST/COMMIT"
+                 dxmt:DXMT_DIST/COMMIT vkd3d-proton:VKD3D_PROTON_DIST/COMMIT
+                 mullion:MULLION_DIST/COMMIT fex:FEX_DIST/COMMIT"
 
 # test_components: print lib/wine/tests/COMPONENTS, one <name>=<commit> line
 # per TEST_COMPONENTS: the commit its build script wrote into its dist, which
@@ -6628,6 +6889,7 @@ check_fex_build
 check_wine_sdk
 check_dxmt_build
 check_vkd3d_proton_build
+check_mullion_build
 check_mesa_build
 check_gstreamer_build
 check_gfxreconstruct_build
@@ -7070,9 +7332,10 @@ echo "  winegstreamer.so loads GStreamer from lib/external."
 # ── Step 3b: Remove Wine's D3D12 ────────────────────────────────────────
 # Wine's own D3D12 (d3d12.dll and d3d12core.dll, on vkd3d) is never shipped.
 # D3D12 comes from vkd3d-proton instead, whose DLLs Step 4 puts into the
-# dxmt tree, next to DXMT's dxgi.dll, which presents its swapchains. It is
-# 64-bit only, so a 32-bit process gets no d3d12.dll. The wined3d tree has
-# no D3D12, so under dxgi=wined3d d3d12.dll does not load.
+# dxmt tree, next to DXMT's dxgi.dll, which presents its swapchains, and
+# the mullion tree has its own. Both are 64-bit only, so a 32-bit process
+# gets no d3d12.dll on any tree. The wined3d tree has no D3D12, so under
+# dxgi=wined3d d3d12.dll does not load.
 # d3d10core stays: the Direct3D trees of Step 4 take it over.
 time_mark "Step 3b: D3D12 removal"
 echo "==> Step 3b: Remove Wine's D3D12"
@@ -7134,13 +7397,14 @@ echo "    share/licenses: $GFXR_LICENSES"
 # Direct3D comes from third-party implementations that talk to Metal
 # directly, plus Wine's own wined3d as the fallback for each: DXMT for D3D10
 # and D3D11, and mtld3d for D3D9 and D3D8. D3D12 is vkd3d-proton on
-# Vulkan, in the dxmt tree only, with no wined3d fallback. The trees are
-# DXGI_IMPLS, D3D9_IMPLS and D3D8_IMPLS in profile.sh. Every one lives in its
-# own tree under lib/wine/dxgi/<impl>, lib/wine/d3d9/<impl> or
-# lib/wine/d3d8/<impl>, with <pe64>-windows, i386-windows and, where it has a
-# unix half, <unix> subdirectories; a d3d8 tree has i386-windows only. The
-# default dirs hold only fake-module markers, and compatdb.so (Step 4b) picks
-# one tree per family per process.
+# Vulkan in the dxmt tree, with no wined3d fallback. Mullion, a fork of
+# DXMT with a D3D12 of its own, is a third dxgi tree that only a rule
+# selects. The trees are DXGI_IMPLS, D3D9_IMPLS and D3D8_IMPLS in
+# profile.sh. Every one lives in its own tree under lib/wine/dxgi/<impl>,
+# lib/wine/d3d9/<impl> or lib/wine/d3d8/<impl>, with <pe64>-windows,
+# i386-windows and, where it has a unix half, <unix> subdirectories; a d3d8
+# tree has i386-windows only. The default dirs hold only fake-module
+# markers, and compatdb.so (Step 4b) picks one tree per family per process.
 # DDraw stays on wined3d only. Nothing below rewrites install names, re-signs,
 # or walks the otool closure.
 time_mark "Step 4: Direct3D backends"
@@ -7148,8 +7412,9 @@ echo "==> Step 4: Direct3D backends"
 
 # Every download is fetched (or taken from the cache) before anything is
 # installed, so a bad pin fails the run before the tree is half-modified.
-# DXMT and vkd3d-proton are what build-dxmt.sh and build-vkd3d-proton.sh
-# staged, as the preflight checked.
+# DXMT, vkd3d-proton and Mullion are what build-dxmt.sh,
+# build-vkd3d-proton.sh and build-mullion.sh staged, as the preflight
+# checked.
 echo "  Fetching artifacts into $CACHE_DIR..."
 if in_list mtld3d "$D3D9_IMPLS"; then
     MTLD3D_TAR=$(fetch "$MTLD3D_URL" "$MTLD3D_SHA256")
@@ -7231,6 +7496,25 @@ if in_list dxmt "$DXGI_IMPLS"; then
     cp "$VKD3D_PROTON_DIST/$PE64_DIR/d3d12.dll" \
        "$VKD3D_PROTON_DIST/$PE64_DIR/d3d12core.dll" \
        "$dx64/"
+fi
+
+if in_list mullion "$DXGI_IMPLS"; then
+    # mullion tree: what build-mullion.sh staged in MULLION_DIST, as the
+    # preflight checked (MULLION_FILES), plus Wine's d3d10/d3d10_1, as in the
+    # dxmt tree. Mullion's own D3D12 and its NVIDIA DLLs are 64-bit only. Its
+    # winemetal.so is a file of the tree: DXMT's of the same name is in the
+    # default unix dir, and Wine loads the unix library of a builtin from
+    # beside the DLL, which here is the tree's own unix dir.
+    echo "  Installing Mullion..."
+    echo "    $MULLION_DIST"
+    for f in $MULLION_FILES; do
+        mkdir -p "$tree/mullion/${f%/*}"
+        cp "$MULLION_DIST/$f" "$tree/mullion/$f"
+    done
+    for arch in i386-windows "$PE64_DIR"; do
+        cp "$BUILD_DIR/dlls/d3d10/$arch/d3d10.dll"     "$tree/mullion/$arch/"
+        cp "$BUILD_DIR/dlls/d3d10_1/$arch/d3d10_1.dll" "$tree/mullion/$arch/"
+    done
 fi
 
 # D3D9, the second family: mtld3d and Wine's own. mtld3d's d3d9.dll bridges
@@ -7395,9 +7679,9 @@ cp "$REPO_DIR/licenses/uno-fluent-icons.txt" "$WINE_DIR/$ICON_FONT_LICENSE"
 #  - wine/: Wine's licence and NOTICES.md, the notices of the code Wine
 #    imported (its libs/ among them), from WINE_SRC, which the build is of.
 #  - fex/, mesa/, vulkan-loader/, vulkan-headers/, gstreamer/, dxmt/,
-#    vkd3d-proton/: what each build script staged out of its pinned tree,
-#    with those of what the component links statically (the preflight
-#    checked they are there).
+#    vkd3d-proton/, mullion/: what each build script staged out of its
+#    pinned tree, with those of what the component links statically (the
+#    preflight checked they are there).
 #  - mtld3d/: the LICENSE of its release tarball.
 #  - llvm-mingw/: the licence of the LLVM runtime (libc++, libunwind,
 #    compiler-rt) and the mingw-w64 texts (MINGW_LICENSES) of the CRT and
@@ -7414,7 +7698,7 @@ cp "$REPO_DIR/licenses/uno-fluent-icons.txt" "$WINE_DIR/$ICON_FONT_LICENSE"
 # LICENSE_WANT collects the texts and directories Step 5 checks.
 #
 # DIST_LICENSES names, by its staged name, every text the build scripts'
-# lists stage (and DXMT's llvm.txt), so a text dropped from a list fails
+# lists stage (and the llvm.txt of DXMT and Mullion), so a text dropped from a list fails
 # Step 5; a new entry in a list goes here too. COMPATDB_CRATES names the
 # crates compatdb.so is built from, whose directories rust-licenses.sh names
 # <crate>-<version>; a change to compatdb's dependencies goes here too.
@@ -7436,7 +7720,9 @@ vkd3d-proton/dxbc-spirv.txt vkd3d-proton/glslang-spvbuilder.txt
 vkd3d-proton/bc-decoder.txt vkd3d-proton/spirv-headers.txt
 vkd3d-proton/dxil-spirv-spirv-headers.txt
 vkd3d-proton/dxbc-spirv-spirv-headers.txt vkd3d-proton/vulkan-headers.md
-vkd3d-proton/vulkan-headers-LICENSES"
+vkd3d-proton/vulkan-headers-LICENSES
+mullion/LICENSE mullion/dxmt.txt mullion/dxmt-mit.txt mullion/dxvk.LICENSE
+mullion/dxbcparser.txt mullion/nvapi.txt mullion/llvm.txt"
 COMPATDB_CRATES="libc mach2"
 LICENSE_WANT=()
 stage_licenses "$WINE_SRC" "$LICENSES_DIR/wine" "LICENSE=LICENSE
@@ -7445,7 +7731,7 @@ NOTICES.md=NOTICES.md"
 LICENSE_WANT+=("share/licenses/wine/LICENSE" "share/licenses/wine/COPYING.LIB" "share/licenses/wine/NOTICES.md")
 for entry in "$FEX_DIST:fex" "$MESA_DIST:mesa" "$MESA_DIST:vulkan-loader" \
              "$MESA_DIST:vulkan-headers" "$GSTREAMER_DIST:gstreamer" \
-             "$DXMT_DIST:dxmt" "$VKD3D_PROTON_DIST:vkd3d-proton"; do
+             "$DXMT_DIST:dxmt" "$VKD3D_PROTON_DIST:vkd3d-proton" "$MULLION_DIST:mullion"; do
     cp -R "${entry%%:*}/share/licenses/${entry#*:}" "$LICENSES_DIR/"
 done
 for rel in $DIST_LICENSES; do
@@ -7592,13 +7878,24 @@ fi
 # stripping, which would drop the signature, and before Step 4g seals wine.app.
 # A copy of nvngx.dll that a second throwaway key signs, whose certificate
 # goes nowhere, lets check_nvext_runs check that WinVerifyTrust rejects a
-# signer the prefix does not trust.
-if in_list dxmt "$DXGI_IMPLS"; then
+# signer the prefix does not trust. Mullion's dxgi.dll registers the same
+# path, and its nvngx.dll is signed with the same key.
+NVNGX_TREES=""
+for impl in dxmt mullion; do
+    if in_list "$impl" "$DXGI_IMPLS"; then
+        NVNGX_TREES="$NVNGX_TREES $impl"
+    fi
+done
+if [ -n "$NVNGX_TREES" ]; then
     time_mark "Step 4e: Authenticode signatures"
     mkdir -p "$WINE_DIR/share/wine/certs"
     cp "$WINE_DIR/lib/wine/$PE64_DIR/nvngx.dll" "$TMP_DIR/nvngx-untrusted.dll"
+    nvngx_signed=("$WINE_DIR/lib/wine/$PE64_DIR/nvngx.dll")
+    for impl in $NVNGX_TREES; do
+        nvngx_signed+=("$WINE_DIR/lib/wine/dxgi/$impl/$PE64_DIR/nvngx.dll")
+    done
     TMPDIR="$TMP_DIR" perl "$REPO_DIR/bin/sign-pe.pl" "$WINE_DIR/share/wine/certs/$SIGNING_CERT" \
-        "$WINE_DIR/lib/wine/$PE64_DIR/nvngx.dll" "$WINE_DIR/lib/wine/dxgi/dxmt/$PE64_DIR/nvngx.dll"
+        "${nvngx_signed[@]}"
     TMPDIR="$TMP_DIR" perl "$REPO_DIR/bin/sign-pe.pl" "$TMP_DIR/untrusted.cer" \
         "$TMP_DIR/nvngx-untrusted.dll"
     echo "    nvngx.dll signed, certificate in share/wine/certs/$SIGNING_CERT"
@@ -7702,6 +7999,14 @@ if in_list dxmt "$DXGI_IMPLS"; then
            "lib/wine/dxgi/dxmt/$PE64_DIR/d3d12.dll"
            "lib/wine/dxgi/dxmt/$PE64_DIR/d3d12core.dll")
 fi
+if in_list mullion "$DXGI_IMPLS"; then
+    for f in $MULLION_FILES; do
+        WANT+=("lib/wine/dxgi/mullion/$f")
+    done
+    WANT+=("lib/wine/dxgi/mullion/$PE64_DIR/d3d10_1.dll"
+           "lib/wine/dxgi/mullion/i386-windows/d3d10_1.dll"
+           "share/wine/certs/$SIGNING_CERT")
+fi
 if in_list wined3d "$DXGI_IMPLS"; then
     WANT+=("lib/wine/dxgi/wined3d/$PE64_DIR/dxgi.dll"
            "lib/wine/dxgi/wined3d/$PE64_DIR/d3d10_1.dll"
@@ -7775,6 +8080,23 @@ if in_list mtld3d "$D3D9_IMPLS"; then
     if in_list mtld3d "$D3D8_IMPLS" \
         && ! cmp -s "$MTLD3D_SRC/i386-windows/d3d8.dll" "$TMP_DIR/installed/i386-windows/d3d8.dll"; then
         echo "  ERROR: d3d8/mtld3d/i386-windows/d3d8.dll is not the release's i386-windows/d3d8.dll"
+        MISSING=1
+    fi
+fi
+# Mullion's winemetal.so and DXMT's share a name but not their private call
+# interface with their DLLs, so the mullion tree's has to be a file of its
+# own, not a link to or a copy of DXMT's in the default unix dir, with the
+# rpath that finds winemac.so and ntdll.so from the tree.
+if in_list mullion "$DXGI_IMPLS"; then
+    f="$WINE_DIR/lib/wine/dxgi/mullion/$UNIX_DIR/winemetal.so"
+    if [ -L "$f" ] || [ ! -f "$f" ]; then
+        echo "  ERROR: dxgi/mullion/$UNIX_DIR/winemetal.so is not a file of its own"
+        MISSING=1
+    elif cmp -s "$f" "$WINE_DIR/lib/wine/$UNIX_DIR/winemetal.so"; then
+        echo "  ERROR: dxgi/mullion/$UNIX_DIR/winemetal.so is the default unix dir's winemetal.so"
+        MISSING=1
+    elif ! otool -l "$f" | grep -qE " +path @loader_path/\.\./\.\./\.\./$UNIX_DIR \(offset"; then
+        echo "  ERROR: dxgi/mullion/$UNIX_DIR/winemetal.so has no rpath to the default unix dir"
         MISSING=1
     fi
 fi

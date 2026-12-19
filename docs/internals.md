@@ -38,7 +38,8 @@ script's header says what it builds and stages.
   Their bottles can be above the floor, also on the floor's major macOS
   version; a CI build replaces those
   ([Homebrew libraries and the floor](#homebrew-libraries-and-the-floor)).
-- Xcode's Metal toolchain (`xcrun metal`), for DXMT's shaders.
+- Xcode's Metal toolchain (`xcrun metal`), for the shaders of DXMT and
+  Mullion.
 - [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) at `MINGW_DIR`,
   with its arm64ec toolchain. The scripts append its `bin/` to `PATH`;
   never prepend it, since its unprefixed `clang` breaks configure's host
@@ -54,10 +55,12 @@ script's header says what it builds and stages.
     [paths](#paths)), gets the loader's secure timestamp and fetches
     Microsoft's root and disallowed lists
     ([trusted roots](#trusted-roots)).
-  - `build-fex.sh`, `build-mesa.sh`, `build-dxmt.sh` and
-    `build-vkd3d-proton.sh` resolve their ref against `*_REPO` on every
-    run, which needs the network unless `*_REPO` is a local clone.
-  - When they build: `build-vkd3d-proton.sh` for the submodules,
+  - `build-fex.sh`, `build-mesa.sh`, `build-dxmt.sh`,
+    `build-vkd3d-proton.sh` and `build-mullion.sh` resolve their ref
+    against `*_REPO` on every run, which needs the network unless `*_REPO`
+    is a local clone.
+  - When they build: `build-vkd3d-proton.sh` and `build-mullion.sh` for
+    the submodules,
     `build-mesa.sh` for a new Vulkan loader or Python environment,
     `build-gstreamer.sh` unless its clone and wraps are already there, and
     `build-gfxreconstruct.sh` unless its clone is, and for a configure
@@ -79,13 +82,14 @@ script's header says what it builds and stages.
 
 | Script | What it does |
 |--------|--------------|
-| [`build-wine.sh`](../bin/build-wine.sh) | Runs `build-mesa.sh`, `build-gstreamer.sh` and `build-gfxreconstruct.sh`, builds Wine and the [Wine SDK](#wine-sdk), then runs `build-fex.sh`, `build-dxmt.sh` and `build-vkd3d-proton.sh`; passes `--clean` on to each of them |
+| [`build-wine.sh`](../bin/build-wine.sh) | Runs `build-mesa.sh`, `build-gstreamer.sh` and `build-gfxreconstruct.sh`, builds Wine and the [Wine SDK](#wine-sdk), then runs `build-fex.sh`, `build-dxmt.sh`, `build-vkd3d-proton.sh` and `build-mullion.sh`; passes `--clean` on to each of them |
 | [`build-mesa.sh`](../bin/build-mesa.sh) | The Vulkan loader, KosmicKrisp, and EGL with Zink ([Vulkan](#vulkan), [OpenGL](#opengl)) |
 | [`build-gstreamer.sh`](../bin/build-gstreamer.sh) | GStreamer with glib and FFmpeg ([GStreamer](#gstreamer)) |
 | [`build-gfxreconstruct.sh`](../bin/build-gfxreconstruct.sh) | GFXReconstruct's capture layer and tools ([Vulkan capture](#vulkan-capture)) |
 | [`build-fex.sh`](../bin/build-fex.sh) | FEX's emulator DLLs and their unix halves ([FEX](#fex)) |
 | [`build-dxmt.sh`](../bin/build-dxmt.sh) | DXMT, after a Wine build ([DXMT](#dxmt)) |
 | [`build-vkd3d-proton.sh`](../bin/build-vkd3d-proton.sh) | vkd3d-proton's D3D12 DLLs, after a Wine build ([vkd3d-proton](#vkd3d-proton)) |
+| [`build-mullion.sh`](../bin/build-mullion.sh) | Mullion, after a Wine build ([Mullion](#mullion)) |
 | [`bundle-wine.sh`](../bin/bundle-wine.sh) | Assembles the bundle, signs the loader and checks the result ([what the bundle step checks](#what-the-bundle-step-checks)) |
 | [`build-vk-gl-cts.sh`](../bin/build-vk-gl-cts.sh) | `deqp-vk` for the [deqp-vk suite](#deqp-vk-suite); not run by `build-wine.sh` |
 | [`build-vulkan-validation-layers.sh`](../bin/build-vulkan-validation-layers.sh) | Khronos' Vulkan validation layers, for the bundle step's checks that run under them ([what the bundle step checks](#what-the-bundle-step-checks)) and the runner's `--validation` ([validation layers](#validation-layers)); not run by `build-wine.sh`, and not in the bundle |
@@ -93,17 +97,17 @@ script's header says what it builds and stages.
 The flags are in [building.md](building.md#commands). The component
 scripts also run alone.
 
-- FEX, Mesa, DXMT and vkd3d-proton are fetched from their `*_REPO` at the
-  ref their `*-src.ref` names, or their `*_REF` when it is set
-  ([paths](#paths)). A commit that is only in a local clone is built only
-  with `*_REPO` set to that clone.
+- FEX, Mesa, DXMT, vkd3d-proton and Mullion are fetched from their
+  `*_REPO` at the ref their `*-src.ref` names, or their `*_REF` when it is
+  set ([paths](#paths)). A commit that is only in a local clone is built
+  only with `*_REPO` set to that clone.
 - Each staged directory (`*_DIST`) holds a `KEY` line naming what it was
   built from: the source commit, the hashes of the scripts, the tool
   versions (`dist_key` in `profile.sh`, and each script's key function).
 - A script builds nothing when its directory is complete and has the
   `KEY` it would write now (`skip_current_dist`); `--clean` deletes the
-  directory. DXMT also builds whenever the Wine source has uncommitted
-  changes.
+  directory. DXMT and Mullion also build whenever the Wine source has
+  uncommitted changes.
 - `--print-key` prints that `KEY` and exits; the release workflow keys
   its caches on it ([other caches](maintenance.md#other-caches)).
 - `WINE_BUILD_CCACHE`, the absolute path of a ccache, runs the compilers
@@ -130,12 +134,12 @@ directory relative to it is made absolute the same way. A
 | `BUILD_DIR` | The Wine build tree; also holds cargo's target directories for `compatdb.so` and for the test selection check, one per checkout of this repository (`COMPATDB_TARGET` in [`bundle-wine.sh`](../bin/bundle-wine.sh), `CONFORMANCE_TARGET` in [`build-wine.sh`](../bin/build-wine.sh)) |
 | `X86LIBS_BUILD_DIR` | The x86 tree for the SDK's x86_64 archives and [graphics tests](#graphics-tests) |
 | `WINE_SDK_DIR` | The [Wine SDK](#wine-sdk) |
-| `FEX_REPO`, `MESA_REPO`, `DXMT_REPO`, `VKD3D_PROTON_REPO` | The repositories the forks are fetched from |
-| `FEX_REF`, `MESA_REF`, `DXMT_REF`, `VKD3D_PROTON_REF` | The branch, tag or commit of that repository to build instead of the one its `*-src.ref` names, such as a candidate branch in a worktree of the fork's checkout (point `FEX_SRC` and `MESA_SRC` at other clones then: by default they are those checkouts, which the build would move to the candidate); the bundle step checks the staged commit against the same ref, so it needs the same variables |
+| `FEX_REPO`, `MESA_REPO`, `DXMT_REPO`, `VKD3D_PROTON_REPO`, `MULLION_REPO` | The repositories the forks are fetched from |
+| `FEX_REF`, `MESA_REF`, `DXMT_REF`, `VKD3D_PROTON_REF`, `MULLION_REF` | The branch, tag or commit of that repository to build instead of the one its `*-src.ref` names, such as a candidate branch in a worktree of the fork's checkout (point `FEX_SRC` and `MESA_SRC` at other clones then: by default they are those checkouts, which the build would move to the candidate); the bundle step checks the staged commit against the same ref, so it needs the same variables |
 | `FEX_SRC`, `MESA_SRC` | The local clones `build-fex.sh` and `build-mesa.sh` check out |
-| `FEX_BUILD_DIR`, `MESA_BUILD_DIR`, `DXMT_BUILD_DIR`, `VKD3D_PROTON_BUILD_DIR`, `GSTREAMER_BUILD_DIR` | Each component's trees, and the clones its script keeps there |
-| `DXMT_LLVM` | The LLVM static libraries `winemetal.so` links |
-| `FEX_DIST`, `MESA_DIST`, `DXMT_DIST`, `VKD3D_PROTON_DIST`, `GSTREAMER_DIST` | What the bundle installs from each component, with the commits it was built from; by default inside the component's build directory |
+| `FEX_BUILD_DIR`, `MESA_BUILD_DIR`, `DXMT_BUILD_DIR`, `VKD3D_PROTON_BUILD_DIR`, `MULLION_BUILD_DIR`, `GSTREAMER_BUILD_DIR` | Each component's trees, and the clones its script keeps there |
+| `DXMT_LLVM` | The LLVM static libraries the `winemetal.so` of DXMT and of Mullion link |
+| `FEX_DIST`, `MESA_DIST`, `DXMT_DIST`, `VKD3D_PROTON_DIST`, `MULLION_DIST`, `GSTREAMER_DIST` | What the bundle installs from each component, with the commits it was built from; by default inside the component's build directory |
 | `LOADER_PROFILE` | The provisioning profile the loader is signed for |
 | `VK_GL_CTS_BUILD_DIR`, `VK_GL_CTS_DIST` | The tree of [`build-vk-gl-cts.sh`](../bin/build-vk-gl-cts.sh), with its VK-GL-CTS clone, and the `deqp-vk` it stages |
 | `VULKAN_VALIDATION_LAYERS_BUILD_DIR`, `VULKAN_VALIDATION_LAYERS_DIST` | The tree of [`build-vulkan-validation-layers.sh`](../bin/build-vulkan-validation-layers.sh), with its clone and the sources it builds on, and the layers it stages, which the bundle step reads; the conformance runner takes another directory with `--validation-layers` |
@@ -867,9 +871,75 @@ upstream vkd3d-proton plus our commits. How it is built is the header of
   into the window, so the two are always loaded together.
 - D3D12 is 64-bit only: no tree has an i386 `d3d12.dll`, and a 32-bit
   process gets error 126 loading it (`check_d3d12_absent`).
-- No other tree has D3D12 (Step 3b of
+- Wine's own D3D12 is removed (Step 3b of
   [`bundle-wine.sh`](../bin/bundle-wine.sh)): under `dxgi=wined3d`,
-  `d3d12.dll` does not load (error 126).
+  `d3d12.dll` does not load (error 126). The `mullion` tree has
+  Mullion's.
+
+## Mullion
+
+Mullion is [athei/mullion](https://github.com/athei/mullion) at the ref in
+[`mullion-src.ref`](../pins/mullion-src.ref): an upstream Mullion release
+plus our commits. Mullion is a fork of DXMT that translates D3D10, D3D11
+and D3D12 to Metal. It is the `mullion` tree, which a rule selects with
+`dxgi=mullion`; no built-in rule does. How it is built is the header of
+[`build-mullion.sh`](../bin/build-mullion.sh).
+
+- The tree has Mullion's `dxgi.dll`, `d3d10core.dll`, `d3d11.dll` and
+  `winemetal.dll` for both arches, and, 64-bit only, its `d3d12.dll`,
+  `d3d12core.dll`, `nvngx.dll` and `nvapi64.dll`. `d3d10.dll` and
+  `d3d10_1.dll` are Wine's, as in the `dxmt` tree. A 32-bit process gets
+  no D3D12 under `dxgi=mullion`.
+- Its `winemetal.so` lies in the tree's own unix directory: Wine loads the
+  unix library of a builtin from beside the DLL, and DXMT's of the same
+  name is in the default one. Step 5 checks that it is a file of its own,
+  not DXMT's, with the rpath that finds `winemac.so` and `ntdll.so` from
+  the tree.
+- `nvext` sets `MULLION_ENABLE_NVEXT` next to `DXMT_ENABLE_NVEXT`, and
+  works as in the `dxmt` tree ([DXMT](#dxmt)), D3D12 DLSS included. Step 4e
+  signs the tree's `nvngx.dll` with the same build key. Upstream Mullion's
+  `dxgi.dll` adds its own signing certificate to the prefix's `Root` store;
+  ours does not, so only the bundle's certificate vouches for `nvngx.dll`.
+  `nvapi64.dll` refuses to load without `nvext`, as DXMT's does.
+  Without `nvext`, Mullion's `dxgi.dll` reports AMD's vendor ID, not
+  Apple's, because some games exit on a vendor other than AMD, Intel or
+  NVIDIA.
+- Its winemetal.so and DXMT's link the same LLVM 15 libraries in
+  `DXMT_LLVM`. Either build script builds them (`ensure_llvm15` in
+  [`llvm15.sh`](../bin/lib/llvm15.sh)) when they are missing and its own
+  dist is not current.
+- Shaders and pipelines are cached under `app.mach9/mullion/<exe>/` in
+  Metal's cache directory, with a hash of the converter's sources in each
+  file name, so two Mullion builds never read each other's entries.
+- DXMT and Mullion hand out shared resources in different formats (DXMT
+  through D3DKMT objects, Mullion through file mappings), so a texture one
+  of them shares cannot be opened by the other: the processes that share
+  resources, such as a launcher and its helper, need the same tree.
+- Every smoke check of D3D10 to D3D12 content runs once per tree of
+  DXGI_IMPLS that translates to Metal (`metal_dxgi_impls` in
+  [`bundle-wine.sh`](../bin/bundle-wine.sh)): `check_d3d12_runs`,
+  `check_streamout_runs`, `check_dxmt_runs`, `check_nvext_runs`,
+  `check_nvdriver_runs`, `check_otherwindow_runs` and
+  `check_sharedres_runs`. On a tree other than
+  the default, a `WINE_COMPATDB` rule gives the program that tree, and the
+  check wants the compatdb line that names that rule.
+- The x86_64 and aarch64 `d3d12.exe` runs on the mullion tree add
+  `+loaddll` to `WINEDEBUG`; the i686 run, which `check_d3d12_absent`
+  checks for error 126, does not. The x86_64 and aarch64 logs must have
+  the compatdb line of the mullion rule, the `+loaddll` lines of
+  `d3d12.dll`, `d3d12core.dll` and `winemetal.dll`, and none of
+  `winevulkan.dll`, `vulkan-1.dll` or vkd3d-proton
+  (`mullion_d3d12_log_problems` in
+  [`smoke-logs.sh`](../bin/lib/smoke-logs.sh), tested on sample logs by
+  [`test-smoke-logs.sh`](../bin/ci/test-smoke-logs.sh) in `release.yml`).
+  A `+loaddll` line names a builtin's placeholder in `system32`, never the
+  tree it came from, so these lines are what tells Mullion's D3D12 from
+  vkd3d-proton's.
+- On a Mac without a Metal 4 GPU, Mullion's D3D12 may still find a device.
+  `check_d3d12_mullion_no_metal4` makes the same log checks and then takes
+  either a full run (status 0) or a first device that fails with its
+  HRESULT (status 6), within 120 s, and prints which with the Mac's Metal
+  devices.
 
 ## mtld3d
 
@@ -1046,6 +1116,9 @@ the files are named.
   it has ended.
 - DXMT samples the chord once per frame on its own (our DXMT's
   `dxmt_capture.cpp`).
+- Mullion does the same with its own capture (`mullion_capture.cpp`),
+  configured by the `MULLION_CAPTURE_*` variables compatdb.so sets: the
+  chord, three frames and the folder.
 - mtld3d samples it too and writes beside its log file
   ([`docs/ARCHITECTURE.md`](https://github.com/athei/mtld3d/blob/main/docs/ARCHITECTURE.md)).
 - Open a `.gputrace` in Xcode, or inspect it with `gpudebug`.
@@ -1341,24 +1414,30 @@ validation layers and the llvm-mingw compilers.
 | Microsoft's root and disallowed lists signed by a certificate that chains to a pinned Microsoft root, each root's SHA-1 the one its entry names, a second fetch served from the cache, a changed list and a root under another hash rejected ([trusted roots](#trusted-roots)) | Step 4d: [`fetch-trust-lists.pl`](../bin/fetch-trust-lists.pl) and its `--self-test` |
 | Inherited `com.apple.quarantine` removed, nothing else | Step 4f |
 | No reference to `LEAK_PREFIXES`, no `@rpath` dependency outside the bundle, every dylib loads ([`smoke/dlopen.c`](../smoke/dlopen.c)), GStreamer loads only from the bundle | `check_no_leaks`, `check_rpath_deps`, `check_dylibs_load`, `check_gstreamer` |
-| Copied-in components and Wine's `winscard` (built only with PCSC), their [licences](#licences) and the source notice in place, the [icon font](#icon-font)'s aliases in `wine.inf`, mtld3d's DLLs the release's, FEX as `xtajit*.dll`, marker machines, no i386 `d3d12.dll` or `d3d12core.dll` in the default dir or any Direct3D tree, native 64-bit PE ([Direct3D trees](maintenance.md#direct3d-trees)) | Step 5, `check_trees_arm64x`, `check_pe64_native` (`profile.sh`) |
+| Copied-in components and Wine's `winscard` (built only with PCSC), their [licences](#licences) and the source notice in place, the [icon font](#icon-font)'s aliases in `wine.inf`, mtld3d's DLLs the release's, the `mullion` tree's `winemetal.so` a file of its own with the rpath to the default unix dir, FEX as `xtajit*.dll`, marker machines, no i386 `d3d12.dll` or `d3d12core.dll` in the default dir or any Direct3D tree, native 64-bit PE ([Direct3D trees](maintenance.md#direct3d-trees)) | Step 5, `check_trees_arm64x`, `check_pe64_native` (`profile.sh`) |
 | No PE debug sections or symbol tables (stripped by Step 4e; `--keep-symbols` skips the stripping in Step 4e, and Step 5 reports the count of files with symbols instead of failing), no dangling symlinks | Step 5 |
 | Vulkan driver and manifest, EGL with Zink, ntdll's compatdb hooks | `check_vulkan`, `check_egl`, `check_compat_hooks` |
 | The root of the bundle holding `wine.app` and the links into its tree and nothing else, `wine.app` signature, entitlements and `Info.plist`, the signature of every Mach-O file in it, by the loader's identity with the hardened runtime and its timestamp setting and without `get-task-allow`, the loader linking `winerealloc.dylib` in `Contents/Frameworks`, the same `Info.plist` embedded in its loader, the loader's `__PAGEZERO` size and `LSMinimumSystemVersion`; a process started through `bin/wine` keeping that path, outside `wine.app`, from a loader that embeds `wine.app`'s `Info.plist` ([`smoke/exepath.c`](../smoke/exepath.c)); dyld applying the interposers of `winerealloc.dylib` in a Wine process, and the kernel still refusing to grow a mapping in place with 4K pages, which they work around | `check_loader_app`, `check_exec_path_runs`, `check_realloc_probe` (smoke test) |
 | `minos` of every Mach-O at most the floor, no import of `FLOOR_NEWER_FUNCS` ([macOS floors](maintenance.md#macos-floors)) | `check_minos`, `check_floor_newer_imports` |
 | After the smoke test, `wine.app` still verifies as a whole; with `--runtime-dest`, the copy is the bundle without its development files, its `wine.app` sealed again passes `check_loader_app` | End of Step 5; Step 6, `copy_runtime` |
-| A fresh prefix boots with msync and compatdb, with the DLL overrides of the built-in rules alone and no Mono or Gecko dialog, and the programs in `smoke/` run on every arch and tree: Direct3D trees, WGL, on Zink a buffer an i686 program maps through a client pointer range keeping its memory and data, and an unmapped one losing its range, while another thread deletes a context of its share group or exits with one current, Vulkan, D3D12, Direct3D 11 swap chains and a Vulkan surface that a third process creates on the windows of two others, one of them a child window in the other's toplevel, OpenGL on Zink and on Apple's OpenGL that a process and a third one draw in colors of their own into child windows of the first in another process's toplevel, each child showing its color in a capture of that toplevel, DXMT's stream output from vertex and geometry shaders, with and without a rasterized stream, and its geometry pipeline without stream output drawing only stream 0 and running a vertex shader's UAV atomics once per strip vertex, and giving its geometry shader no triangles past the end of a triangle strip with adjacency and the adjacent vertices Direct3D gives its triangles, also with an odd count, under Metal shader validation, DXMT's bounds on shader bytecode, its `IDXGIFactory7`, its context state and deferred context lifetimes, the release of its device right after a draw and of a swap chain in a DLL's detach at process exit, its depth bias on D24 targets, its geometry and tessellation pipelines across index formats and indexed and non-indexed draws, and the geometry shaders it takes as pass-throughs, also behind tessellation, and those it must not, each of these also under Metal shader validation, DXMT's NVIDIA extensions on with `nvext` and off without it (vendor ID, NGX registry value, `nvngx.dll` and its entry points, `nvapi64.dll` and `NvAPI_Initialize`), the display adapters' `DriverVersion` and `ProviderName` NVIDIA's with `nvext` and Wine's without it, each in a new session, after `dxgi.dll` loads and after a display mode reset rebuilds the display devices, and `WinVerifyTrust` accepting the signed `nvngx.dll` placeholder and rejecting it unsigned, changed or signed by an untrusted key, with its signer chaining to a trusted root, a Direct3D device under each value of the backend keys ([below](#device-runs-by-key)), wined3d's command stream thread catching up with its client in fresh queues, WMA decoding, FEX on code that faults or changes, also from another process, x87 code included and with both x87 precisions, on stores into the code's own page that must not run the instructions before them again, on a page its code keeps storing to, whose code must still change when written, also below code that compiles before it, on the 64-bit stack depth after stores into the code's own page and suspends in a block that spills, on the address of a fault in a mov from a memory offset, on x87 operations, which must keep the callee-saved registers, on x87 integer stores of NaN and out of range values, which must store the integer indefinite value, on loads of SS with the selectors of Windows' GDT, which take only user data at RPL 3, also through IRETQ and on new threads after its disk cache filled the heap, on the processor count of `GetSystemInfo`, which must match its active processor mask, on code whose pages go away, that this or another process writes or that becomes writable while it compiles also with its disk cache on, alone and with full SMC checks, an i686 and an x86_64 process sharing its disk cache without deleting each other's, and memory and other system calls that write its pages, the EFLAGS exception handlers run with and give back, an aarch64 debugger attaching to and detaching from an i386 and an x86_64 process and an x86_64 debugger doing so with an i386 process, each once continuing its break-in and once passing it on, an aarch64 program starting a thread at a 64-bit address in an i386 process, threads terminated while they signal an event, wait on one, on two or alertably, close handles, map new msync pages or query memory, with a handle that takes the value of one a terminated thread used still cached by ntdll, a thread started with `CreateThread` getting its own copy of a thread-local variable, its DLL thread attach and detach and its FLS callback, the prefix's `vcruntime140.dll` with the file version of its `msvcp140.dll`, `gdi32.dll` exporting `D3DKMTSetProcessSchedulingPriorityClass` and a call of it returning, on every arch, the version resource a program reads from the prefix's `d3d9.dll` on every arch being mtld3d's, and of its i386 `d3d8.dll` being mtld3d's under the built-in rules and Wine's under `d3d8=wined3d` and under `d3d9=wined3d`, an exe whose base relocation directory points into zero fill, as in an NSIS installer with a mingw stub, running at its preferred base, `GetMenuItemRect` and `MenuItemFromPoint` recomputing an invalidated menu bar with an owner-drawn item without holding the user lock, on a display that lists two rates 1 Hz apart at the desktop's size, such as 59 and 60 Hz, each listed rate set at that size with EmulateModeset off, also each rate of a pair set while the other one is current, reading back as set, the cursor clipped to a fullscreen foreground window right after an emulated display mode change without a button press, and window rects, cursor clips and cursor positions reading back as set in an emulated mode whose edges fall on half a raw pixel, when the display lists such a mode, LDT selector queries answered as on Windows without an LDT, `WriteProcessMemory`, through the pseudo handle and a real one and refused through one without `PROCESS_VM_WRITE`, into the program's own writable and executable page after native code ran on it and `ReadFile` into one while another thread runs its code, the program's own code in an aarch64 program and ntdll's ARM64EC code in an x86_64 one, an aarch64 program's `NtWriteVirtualMemory` from a source that overlaps it from above and from below into a range that runs from a writable page into such a page, overlapped reads on a named pipe and a loopback socket completing with their `OVERLAPPED` at any offset from a 16-byte boundary, on every arch, a thread of an aarch64 program killed by the end of its process or by `TerminateThread`, also while suspended, inside a unix call that holds a lock its thread-local destructor takes ending only when the call returns, its handle signaled only then or after the wineserver's limit of a second, a request from the call that ends the process's other thread leaving the wineserver running, and a call that does not return not keeping the process, the main thread, which runs the Cocoa run loop without a TEB, running on at the end of its process with its server requests failing, the main queue and the main run loop staying on it and waits from another thread for blocks on them ending, a SIGQUIT to it neither ending the unix process nor moving the main queue, and a lingering process whose main thread runs so staying until its child exits, a process whose exit handler sleeps after it closed its server socket ending with its own status, not by the wineserver's SIGKILL, an `abort()` inside a unix call ending the process with the assertion exception and a read of address 0 inside one returning an access violation from the call, on every arch, `VirtualQuery()` returning while a thread is suspended inside `dlopen()` and another loads a builtin's unix library or unloads a builtin whose unix library is loaded, on every arch, a fake i686 `steamclient.dll` and x86_64 `steamclient64.dll` loading as they are without `lsteamclient.dll`, and with a stub `lsteamclient.dll` beside them, for x86_64 also an ARM64EC one, running the stub's code for the exports the stub shares, also when loaded under a file name in capitals, without their DllMain and the x86_64 one without its `tier0_s64.dll`, while their other exports, a data export and the i686 one's link-time base in its header stay as they are, and an ARM64 `steamclient64.dll` in an aarch64 process and an ARM64EC one in an x86_64 process, with a stub `lsteamclient.dll` beside them, left as they are, with ntdll's error line that it does not redirect ARM code, ARM64EC code calling an x64 memmove and memset through imports without an exit thunk, as an LLVM build's DLLs do with Microsoft's vcruntime140, a child that a program starts with an environment block of its own getting the program's x87 precision, from compatdb's built-in rule and from an exported value, a program that starts a child and exits ending at once for that child, its unix process staying until the child exits when `WINE_COMPATDB_APP_PID` names it ([linger at exit](compatdb.md#linger-at-exit)) and not without, a desktop started in a persistent wineserver after the Mac's display switched to a mode of another size while no Wine process ran reading the new size, and the old one after the switch back, when the display takes another mode ([`smoke/hostmode.c`](../smoke/hostmode.c) switches it), a running program reading each mode the Mac's display switches to and back from, of another size and of another rate, as its current and its registry display mode, with EmulateModeset off and on, and with it on a smaller mode the program set with `CDS_FULLSCREEN` staying current across such a switch while a reset with no mode goes to the mode switched to, and outside Wine, GStreamer, KosmicKrisp reading data written through one buffer or image back through another bound to the same memory and giving the same depth from two vertex shaders that compute the same position, with and without `Invariant`, warning once that a 64-bit view of an image without atomic usage takes the lock for 64-bit atomics, adding up 64-bit image atomics on one texel through two views of it and, in bounded time, from 65536 compute invocations through one, 64-bit adds, maximums and compare-exchanges of a compute dispatch on one buffer word, shared word or texel ending right and returning values that fit a serial order of all of them, also with lanes that leave a loop one after another, return early or fill only part of a subgroup, and, in a separate check that pins KosmicKrisp's subgroup lock and changes with it, in lane order within each subgroup, 64-bit image maximums with an unused result, as Unreal Engine 5's Nanite uses them, every lane on one texel, leaving the largest value both natively, on an image with atomic usage of a device whose other atomics take no lock, and under the lock, on an image without, its warning following only that image's descriptor, timestamps that read after the dispatches, draws and copies recorded before them, also inside render passes, and that are all written, a long run at NONE included, render passes split by such timestamps keeping their attachments, resolves and queries, and one split by an indirect-count draw keeping a read-only depth attachment it samples, statistics queries ended outside a render pass becoming available only with their full count, render pipelines keeping each shader's MSL text once and at its length and drawing from it, also under a fragment shader invocations query and when created from pipeline cache data, and keeping its device through presents to windows that are ordered out right after they were shown, each swapchain destroyed right after its present, losing the device 10 s into a compute dispatch that does not end, and, in a process started after that one ended, not for a submit held 12 s for a host signal (all built against the Vulkan headers in `MESA_BUILD_DIR`, so a bundle step on a Mac with a Metal 4 GPU needs that tree), and EGL with Zink's depth bias on 24-bit depth buffers, multisampled ones included, also on draws that pass the depth test only with their offset, its pixel buffer object transfers of float and signed normalized texels, programs drawn over many frames without color writes or with a point size and no points, through the variants Zink compiles for them in the background, its queries: statistics queries that are active together, occlusion queries over many frames with query objects that are not begun again, more live query objects than KosmicKrisp allows memory allocations and more occlusion queries alive at once than KosmicKrisp has slots for, the queries also under Khronos' validation layers, which may report no error | `smoke_test` and the `check_*` functions it calls |
+| A fresh prefix boots with msync and compatdb, with the DLL overrides of the built-in rules alone and no Mono or Gecko dialog, and the programs in `smoke/` run on every arch and tree: Direct3D trees, WGL, on Zink a buffer an i686 program maps through a client pointer range keeping its memory and data, and an unmapped one losing its range, while another thread deletes a context of its share group or exits with one current, Vulkan, D3D12, Direct3D 11 swap chains and a Vulkan surface that a third process creates on the windows of two others, one of them a child window in the other's toplevel, OpenGL on Zink and on Apple's OpenGL that a process and a third one draw in colors of their own into child windows of the first in another process's toplevel, each child showing its color in a capture of that toplevel, DXMT's stream output from vertex and geometry shaders, with and without a rasterized stream, and its geometry pipeline without stream output drawing only stream 0 and running a vertex shader's UAV atomics once per strip vertex, and giving its geometry shader no triangles past the end of a triangle strip with adjacency and the adjacent vertices Direct3D gives its triangles, also with an odd count, under Metal shader validation, DXMT's bounds on shader bytecode, its `IDXGIFactory7`, its context state and deferred context lifetimes, the release of its device right after a draw and of a swap chain in a DLL's detach at process exit, its depth bias on D24 targets, its geometry and tessellation pipelines across index formats and indexed and non-indexed draws, and the geometry shaders it takes as pass-throughs, also behind tessellation, and those it must not, each of these also under Metal shader validation, DXMT's NVIDIA extensions on with `nvext` and off without it (vendor ID, NGX registry value, `nvngx.dll` and its entry points, `nvapi64.dll` and `NvAPI_Initialize`), also with `nvext=false` and both trees' variables exported, Direct3D 11 textures shared between two processes through a legacy shared handle and an NT handle with a keyed mutex, the Direct3D 10 to 12 programs for x86_64, i686 and aarch64 again on the `mullion` tree under a `dxgi=mullion` rule, there with D3D12 on Mullion's own, its log showing `d3d12.dll`, `d3d12core.dll` and `winemetal.dll` loaded and no `winevulkan.dll`, `vulkan-1.dll` or vkd3d-proton, without a Metal 4 GPU also, where it passes or stops at its first device with the HRESULT, D3D12 for i686 failing to load with 126 on either tree, and with NGX initializing on a D3D11 and a D3D12 device and no Mullion certificate in the prefix's `Root` store, the display adapters' `DriverVersion` and `ProviderName` NVIDIA's with `nvext` and Wine's without it, each in a new session, after `dxgi.dll` loads and after a display mode reset rebuilds the display devices, and `WinVerifyTrust` accepting the signed `nvngx.dll` placeholder and rejecting it unsigned, changed or signed by an untrusted key, with its signer chaining to a trusted root, a Direct3D device under each value of the backend keys ([below](#device-runs-by-key)), wined3d's command stream thread catching up with its client in fresh queues, WMA decoding, FEX on code that faults or changes, also from another process, x87 code included and with both x87 precisions, on stores into the code's own page that must not run the instructions before them again, on a page its code keeps storing to, whose code must still change when written, also below code that compiles before it, on the 64-bit stack depth after stores into the code's own page and suspends in a block that spills, on the address of a fault in a mov from a memory offset, on x87 operations, which must keep the callee-saved registers, on x87 integer stores of NaN and out of range values, which must store the integer indefinite value, on loads of SS with the selectors of Windows' GDT, which take only user data at RPL 3, also through IRETQ and on new threads after its disk cache filled the heap, on the processor count of `GetSystemInfo`, which must match its active processor mask, on code whose pages go away, that this or another process writes or that becomes writable while it compiles also with its disk cache on, alone and with full SMC checks, an i686 and an x86_64 process sharing its disk cache without deleting each other's, and memory and other system calls that write its pages, the EFLAGS exception handlers run with and give back, an aarch64 debugger attaching to and detaching from an i386 and an x86_64 process and an x86_64 debugger doing so with an i386 process, each once continuing its break-in and once passing it on, an aarch64 program starting a thread at a 64-bit address in an i386 process, threads terminated while they signal an event, wait on one, on two or alertably, close handles, map new msync pages or query memory, with a handle that takes the value of one a terminated thread used still cached by ntdll, a thread started with `CreateThread` getting its own copy of a thread-local variable, its DLL thread attach and detach and its FLS callback, the prefix's `vcruntime140.dll` with the file version of its `msvcp140.dll`, `gdi32.dll` exporting `D3DKMTSetProcessSchedulingPriorityClass` and a call of it returning, on every arch, the version resource a program reads from the prefix's `d3d9.dll` on every arch being mtld3d's, and of its i386 `d3d8.dll` being mtld3d's under the built-in rules and Wine's under `d3d8=wined3d` and under `d3d9=wined3d`, an exe whose base relocation directory points into zero fill, as in an NSIS installer with a mingw stub, running at its preferred base, `GetMenuItemRect` and `MenuItemFromPoint` recomputing an invalidated menu bar with an owner-drawn item without holding the user lock, on a display that lists two rates 1 Hz apart at the desktop's size, such as 59 and 60 Hz, each listed rate set at that size with EmulateModeset off, also each rate of a pair set while the other one is current, reading back as set, the cursor clipped to a fullscreen foreground window right after an emulated display mode change without a button press, and window rects, cursor clips and cursor positions reading back as set in an emulated mode whose edges fall on half a raw pixel, when the display lists such a mode, LDT selector queries answered as on Windows without an LDT, `WriteProcessMemory`, through the pseudo handle and a real one and refused through one without `PROCESS_VM_WRITE`, into the program's own writable and executable page after native code ran on it and `ReadFile` into one while another thread runs its code, the program's own code in an aarch64 program and ntdll's ARM64EC code in an x86_64 one, an aarch64 program's `NtWriteVirtualMemory` from a source that overlaps it from above and from below into a range that runs from a writable page into such a page, overlapped reads on a named pipe and a loopback socket completing with their `OVERLAPPED` at any offset from a 16-byte boundary, on every arch, a thread of an aarch64 program killed by the end of its process or by `TerminateThread`, also while suspended, inside a unix call that holds a lock its thread-local destructor takes ending only when the call returns, its handle signaled only then or after the wineserver's limit of a second, a request from the call that ends the process's other thread leaving the wineserver running, and a call that does not return not keeping the process, the main thread, which runs the Cocoa run loop without a TEB, running on at the end of its process with its server requests failing, the main queue and the main run loop staying on it and waits from another thread for blocks on them ending, a SIGQUIT to it neither ending the unix process nor moving the main queue, and a lingering process whose main thread runs so staying until its child exits, a process whose exit handler sleeps after it closed its server socket ending with its own status, not by the wineserver's SIGKILL, an `abort()` inside a unix call ending the process with the assertion exception and a read of address 0 inside one returning an access violation from the call, on every arch, `VirtualQuery()` returning while a thread is suspended inside `dlopen()` and another loads a builtin's unix library or unloads a builtin whose unix library is loaded, on every arch, a fake i686 `steamclient.dll` and x86_64 `steamclient64.dll` loading as they are without `lsteamclient.dll`, and with a stub `lsteamclient.dll` beside them, for x86_64 also an ARM64EC one, running the stub's code for the exports the stub shares, also when loaded under a file name in capitals, without their DllMain and the x86_64 one without its `tier0_s64.dll`, while their other exports, a data export and the i686 one's link-time base in its header stay as they are, and an ARM64 `steamclient64.dll` in an aarch64 process and an ARM64EC one in an x86_64 process, with a stub `lsteamclient.dll` beside them, left as they are, with ntdll's error line that it does not redirect ARM code, ARM64EC code calling an x64 memmove and memset through imports without an exit thunk, as an LLVM build's DLLs do with Microsoft's vcruntime140, a child that a program starts with an environment block of its own getting the program's x87 precision, from compatdb's built-in rule and from an exported value, a program that starts a child and exits ending at once for that child, its unix process staying until the child exits when `WINE_COMPATDB_APP_PID` names it ([linger at exit](compatdb.md#linger-at-exit)) and not without, a desktop started in a persistent wineserver after the Mac's display switched to a mode of another size while no Wine process ran reading the new size, and the old one after the switch back, when the display takes another mode ([`smoke/hostmode.c`](../smoke/hostmode.c) switches it), a running program reading each mode the Mac's display switches to and back from, of another size and of another rate, as its current and its registry display mode, with EmulateModeset off and on, and with it on a smaller mode the program set with `CDS_FULLSCREEN` staying current across such a switch while a reset with no mode goes to the mode switched to, and outside Wine, GStreamer, KosmicKrisp reading data written through one buffer or image back through another bound to the same memory and giving the same depth from two vertex shaders that compute the same position, with and without `Invariant`, warning once that a 64-bit view of an image without atomic usage takes the lock for 64-bit atomics, adding up 64-bit image atomics on one texel through two views of it and, in bounded time, from 65536 compute invocations through one, 64-bit adds, maximums and compare-exchanges of a compute dispatch on one buffer word, shared word or texel ending right and returning values that fit a serial order of all of them, also with lanes that leave a loop one after another, return early or fill only part of a subgroup, and, in a separate check that pins KosmicKrisp's subgroup lock and changes with it, in lane order within each subgroup, 64-bit image maximums with an unused result, as Unreal Engine 5's Nanite uses them, every lane on one texel, leaving the largest value both natively, on an image with atomic usage of a device whose other atomics take no lock, and under the lock, on an image without, its warning following only that image's descriptor, timestamps that read after the dispatches, draws and copies recorded before them, also inside render passes, and that are all written, a long run at NONE included, render passes split by such timestamps keeping their attachments, resolves and queries, and one split by an indirect-count draw keeping a read-only depth attachment it samples, statistics queries ended outside a render pass becoming available only with their full count, render pipelines keeping each shader's MSL text once and at its length and drawing from it, also under a fragment shader invocations query and when created from pipeline cache data, and keeping its device through presents to windows that are ordered out right after they were shown, each swapchain destroyed right after its present, losing the device 10 s into a compute dispatch that does not end, and, in a process started after that one ended, not for a submit held 12 s for a host signal (all built against the Vulkan headers in `MESA_BUILD_DIR`, so a bundle step on a Mac with a Metal 4 GPU needs that tree), and EGL with Zink's depth bias on 24-bit depth buffers, multisampled ones included, also on draws that pass the depth test only with their offset, its pixel buffer object transfers of float and signed normalized texels, programs drawn over many frames without color writes or with a point size and no points, through the variants Zink compiles for them in the background, its queries: statistics queries that are active together, occlusion queries over many frames with query objects that are not begun again, more live query objects than KosmicKrisp allows memory allocations and more occlusion queries alive at once than KosmicKrisp has slots for, the queries also under Khronos' validation layers, which may report no error | `smoke_test` and the `check_*` functions it calls |
 
 On a Mac without a Metal 4 GPU, such as a hosted CI runner, the checks
 that need a KosmicKrisp device or Zink change or are left out, and so are
-the stream output and `dxmt.exe` runs, which are for DXMT on Apple GPUs;
-so are those that need Apple's accelerated OpenGL on a Mac without it
+the stream output and `dxmt.exe` runs on both Metal trees, which are for
+the path for Apple GPUs, and the `otherwindow.exe` and `sharedres.exe`
+runs. So are the checks that need Apple's accelerated OpenGL on a Mac
+without it
 ([`smoke/metal4.m`](../smoke/metal4.m),
 [`smoke/opengl.m`](../smoke/opengl.m)). The step says which, also for
 the OpenGL runs of [`smoke/otherwindow.c`](../smoke/otherwindow.c) on
 Zink and on Apple's OpenGL. Without the Screen Recording permission of
 the app that runs the step, those runs cannot capture the window, and the
-step says that it did not check the colors.
+step says that it did not check the colors. Mullion's D3D12 still runs
+without a Metal 4 GPU (`check_d3d12_mullion_no_metal4`, see
+[Mullion](#mullion)): its log must show Mullion's DLLs and no
+vkd3d-proton, and the run must pass or stop at its first device with the
+HRESULT.
 
 Each run of the smoke test has a time limit (`run_limited`). A run that
 reaches it fails the step, which first prints the pid and command line of
@@ -1378,16 +1457,16 @@ other programs the table names.
 | Key | Values and runs |
 |-----|-----------------|
 | `d3d9` | None (mtld3d), and `wined3d` on Zink, on Apple's OpenGL and on wined3d's Vulkan renderer: D3D9 on i686, x86_64 and aarch64 |
-| `dxgi` | None (DXMT): D3D10 and D3D10.1 on every arch, D3D11 on aarch64 (`dxmt.exe` covers the others). `wined3d`: D3D11 on Zink (11_1), Apple's OpenGL (9_3) and Vulkan; D3D10 and D3D10.1 on Zink and Vulkan; D3D10.1 at 9_3 on Apple's OpenGL |
+| `dxgi` | None (DXMT) and `mullion`: D3D10 and D3D10.1 on every arch, D3D11 on aarch64 (`dxmt.exe` covers the others on both trees). `wined3d`: D3D11 on Zink (11_1), Apple's OpenGL (9_3) and Vulkan; D3D10 and D3D10.1 on Zink and Vulkan; D3D10.1 at 9_3 on Apple's OpenGL |
 | `d3d8` | i686 only. None and `mtld3d`: mtld3d. `wined3d`, `default`, and under `d3d9=wined3d`, `d3d9=wined3d;d3d8=mtld3d` and `d3d9=default`: Wine's, on Zink; `wined3d` also on Apple's OpenGL and Vulkan |
 | `opengl` | None (`egl`, Zink) and `cgl` under each wined3d API above, DirectDraw's HAL device on every arch included. `wgl.exe` on x86_64 with `egl` (Zink) and `default` (Apple's OpenGL, upstream's choice) |
 | `wined3d` | `vulkan` under each wined3d API; `gl` over an exported `WINE_D3D_CONFIG=renderer=vulkan`, D3D9 on x86_64 |
-| `nvext` | `nvext.exe` on x86_64 and aarch64: `true`, none, and `false` over an exported `DXMT_ENABLE_NVEXT=1` |
+| `nvext` | `nvext.exe` on x86_64 and aarch64, on the dxmt and the mullion tree: `true`, none, and `false` over exported `DXMT_ENABLE_NVEXT=1` and `MULLION_ENABLE_NVEXT=1` |
 | `default` of `dxgi`, `d3d9`, `wined3d` and `nvext` | `hello.exe` on x86_64 and aarch64, which must get the wined3d trees |
 
-Without a Metal 4 GPU the DXMT and Vulkan runs are skipped, and the
-wined3d runs on the built-in `opengl` must fail with winemac.drv's line
-that Mesa's EGL did not start, then find no adapter. Without an
+Without a Metal 4 GPU the DXMT, Mullion and Vulkan runs are skipped, and
+the wined3d runs on the built-in `opengl` must fail with winemac.drv's
+line that Mesa's EGL did not start, then find no adapter. Without an
 accelerated Apple renderer the `opengl=cgl` runs must fail with CGL's
 `kCGLBadPixelFormat` and wined3d's missing context, then find no adapter.
 The mtld3d runs need only an Apple GPU family 2 device and run
@@ -1482,6 +1561,7 @@ release notes still name the branch, with that commit.
 | Mesa (KosmicKrisp) | [`mesa-src.ref`](../pins/mesa-src.ref) |
 | DXMT | [`dxmt-src.ref`](../pins/dxmt-src.ref) |
 | vkd3d-proton | [`vkd3d-proton-src.ref`](../pins/vkd3d-proton-src.ref); its submodules at the commits that ref records |
+| Mullion | [`mullion-src.ref`](../pins/mullion-src.ref); its submodules at the commits that ref records |
 | mtld3d | [`redist.env`](../pins/redist.env): URL and SHA-256 of the release tarball |
 | Icon font | [`redist.env`](../pins/redist.env): URL at a commit of its repository and SHA-256 |
 | LLVM for `winemetal.so` | [`redist.env`](../pins/redist.env): tag and commit |

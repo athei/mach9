@@ -92,6 +92,7 @@ how:
 | FEX | The newest release tag, `FEX-YYMM` or a point release `FEX-YYMM.N` ([FEX](#fex)) |
 | vkd3d-proton | The newest release tag ([DXMT and vkd3d-proton](#dxmt-and-vkd3d-proton)) |
 | DXMT | Upstream main ([DXMT and vkd3d-proton](#dxmt-and-vkd3d-proton)) |
+| Mullion | The newest release tag ([Mullion](#mullion)) |
 | Mesa | Upstream main ([Mesa](#mesa-and-the-vulkan-loader)) |
 | GStreamer | The newest stable release tag, whose minor version is even ([GStreamer](#gstreamer)) |
 | FFmpeg | The release branch of GStreamer's meson port for the newest FFmpeg release gst-libav builds against ([GStreamer](#gstreamer)) |
@@ -557,8 +558,8 @@ branches read `main`'s caches and write none.
   such a change, delete the `dxmt-llvm15-*` caches
   (`gh cache list --key dxmt-llvm15-`, then `gh cache delete <id>`) or
   change the pin. A cache saved before `ensure_llvm15` kept LLVM's licence
-  in it makes every run that builds DXMT fetch the licence alone; deleting
-  it saves that.
+  in it makes every run that builds DXMT or Mullion fetch the licence
+  alone; deleting it saves that.
 - A new download pinned in `redist.env` that `bundle-wine.sh` or
   `bin/ci/llvm-mingw.sh` keeps in `CACHE_DIR` needs its prefix added to the
   `pins-key.sh` call for the downloads cache in `release.yml`. Sparkle is
@@ -1094,6 +1095,29 @@ upgraded together when the swapchain interface between them changes.
   tree with the [conformance runner](internals.md#conformance-runner).
   Explain every regression before the bundle takes the new build, and
   record the suites again once the differences are understood.
+
+### Mullion
+
+A fork at the ref in [`mullion-src.ref`](../pins/mullion-src.ref)
+([Mullion](internals.md#mullion)), branch `macos-patched` of athei/mullion:
+the newest upstream release tag of dttdrv/mullion plus our commits.
+
+- To move to a new release, rebase our commits onto the tag with
+  `git rerere` enabled and drop the ones upstream has merged. Send the
+  general ones upstream as pull requests; keep only what upstream rejects
+  or has not merged.
+- Check that `trust_ngx_certificate`, `enable_d3d12`, `enable_nvngx` and
+  `enable_nvapi` still exist in its `meson.options`, that its airconv still
+  wants the LLVM version in [`redist.env`](../pins/redist.env), and that
+  `nvngx.dll` still has the NGX entry points
+  [`smoke/nvext.c`](../smoke/nvext.c) checks.
+- Our commit that draws into the windows of another process resolves
+  `macdrv_create_remote_metal_layer` from winemac.drv at run time; check it
+  against our Wine as for DXMT's `macdrv_functions`.
+- Run a full bundle step, whose smoke test runs the D3D10 to D3D12
+  programs on the `mullion` tree too, then the conformance suites with
+  `--dxgi mullion`, and record its baselines again once the differences
+  are understood.
 
 ### Rust toolchains
 

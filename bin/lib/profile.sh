@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # The settings build-wine.sh, bundle-wine.sh, build-fex.sh, build-mesa.sh,
-# build-gstreamer.sh, build-dxmt.sh, build-vkd3d-proton.sh and the CI scripts
-# in ci/ share, and the helpers they use.
+# build-gstreamer.sh, build-dxmt.sh, build-vkd3d-proton.sh, build-mullion.sh
+# and the CI scripts in ci/ share, and the helpers they use.
 # Source it with SCRIPT_DIR set to bin/ of this repository; it sets
 # everything as it is sourced. REPO_DIR is the repository itself, PINS_DIR
 # its pins/ (redist.env and the *-src.ref files).
@@ -84,12 +84,13 @@ macos_newer() {
       $(( ${b1:-0} * 10000 + ${b2:-0} * 100 + ${b3:-0} )) ]
 }
 
-# FEX_REF, MESA_REF, DXMT_REF and VKD3D_PROTON_REF, set below with each
-# fork's repository, are the refs (a branch, tag or commit) its build script
-# checks out and the bundle step checks the staged commit against. Each is
-# the ref its *-src.ref in PINS_DIR names (pin_ref) unless the environment
-# sets it, so a branch the pin does not name, such as a candidate in a
-# worktree of the fork's checkout, builds without moving the pinned branch.
+# FEX_REF, MESA_REF, DXMT_REF, VKD3D_PROTON_REF and MULLION_REF, set below
+# with each fork's repository, are the refs (a branch, tag or commit) its
+# build script checks out and the bundle step checks the staged commit
+# against. Each is the ref its *-src.ref in PINS_DIR names (pin_ref) unless
+# the environment sets it, so a branch the pin does not name, such as a
+# candidate in a worktree of the fork's checkout, builds without moving the
+# pinned branch.
 
 # pin_ref <ref-file>: print the ref <ref-file> in PINS_DIR names.
 pin_ref() {
@@ -363,8 +364,9 @@ RUST_TARGET=aarch64-apple-darwin
 # The Direct3D trees, in the order a default-dir marker prefers them. Each
 # name is a tree under lib/wine/dxgi, lib/wine/d3d9 or lib/wine/d3d8. The
 # d3d8 trees hold only i386-windows: neither implementation has a 64-bit
-# d3d8.dll.
-DXGI_IMPLS="dxmt wined3d"
+# d3d8.dll. The first name of a family is also the tree the built-in rules
+# give every program.
+DXGI_IMPLS="dxmt wined3d mullion"
 D3D9_IMPLS="mtld3d wined3d"
 D3D8_IMPLS="mtld3d wined3d"
 # The link-library tree for the x86_64 PE archives and the tests of
@@ -385,6 +387,15 @@ DXMT_REF="${DXMT_REF:-$(pin_ref dxmt-src.ref)}"
 path_setting DXMT_BUILD_DIR "$BUILD_TOP/dxmt"
 path_setting DXMT_LLVM "$DXMT_BUILD_DIR/llvm15"
 path_setting DXMT_DIST "$DXMT_BUILD_DIR/dist"
+# Mullion's repository (upstream Mullion plus our commits) and its ref, which
+# build-mullion.sh clones into MULLION_BUILD_DIR and checks out, its trees,
+# and Mullion as build-mullion.sh stages it for the bundle. Its shader
+# compiler links the same LLVM 15 as DXMT's, so it takes DXMT_LLVM.
+MULLION_REPO="${MULLION_REPO:-https://github.com/athei/mullion}"
+repo_setting MULLION_REPO
+MULLION_REF="${MULLION_REF:-$(pin_ref mullion-src.ref)}"
+path_setting MULLION_BUILD_DIR "$BUILD_TOP/mullion"
+path_setting MULLION_DIST "$MULLION_BUILD_DIR/dist"
 # vkd3d-proton's repository (upstream vkd3d-proton plus our commits) and its
 # ref, which build-vkd3d-proton.sh clones into VKD3D_PROTON_BUILD_DIR and
 # checks out, its trees, and its D3D12 DLLs as build-vkd3d-proton.sh stages
@@ -762,17 +773,17 @@ wine_build_version() {
 }
 
 # The staged dists. build-mesa.sh, build-gstreamer.sh, build-fex.sh,
-# build-dxmt.sh and build-vkd3d-proton.sh each stage what the bundle takes
-# from them in a directory of its own (MESA_DIST, GSTREAMER_DIST, FEX_DIST,
-# DXMT_DIST, VKD3D_PROTON_DIST) with two records: KEY, one line naming
-# everything the dist was built from (dist_key), and COMMIT, the source
-# commit, written last, so a dist without it is incomplete. Before it
-# fetches anything, each script asks the repository what its ref names now
-# (src_ref_commit; GStreamer's commit is pinned) and builds nothing when its
-# dist is complete and has the KEY it would write for that commit
-# (skip_current_dist). --clean deletes the dist, so it always builds. With
-# --print-key, each prints that KEY and exits instead (print_dist_key), and
-# release.yml keys its cache of the dist on it.
+# build-dxmt.sh, build-vkd3d-proton.sh and build-mullion.sh each stage what
+# the bundle takes from them in a directory of its own (MESA_DIST,
+# GSTREAMER_DIST, FEX_DIST, DXMT_DIST, VKD3D_PROTON_DIST, MULLION_DIST)
+# with two records: KEY, one line naming everything the dist was built from
+# (dist_key), and COMMIT, the source commit, written last, so a dist without
+# it is incomplete. Before it fetches anything, each script asks the
+# repository what its ref names now (src_ref_commit; GStreamer's commit is
+# pinned) and builds nothing when its dist is complete and has the KEY it
+# would write for that commit (skip_current_dist). --clean deletes the dist,
+# so it always builds. With --print-key, each prints that KEY and exits
+# instead (print_dist_key), and release.yml keys its cache of the dist on it.
 
 # dist_key [--hash <file>]... <script> <input>...: print, on one line, the
 # KEY <script> writes into its dist: the SHA-256 of <script>, of this file

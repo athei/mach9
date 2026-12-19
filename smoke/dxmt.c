@@ -92,12 +92,14 @@
  * needs fails otherwise, and 4 without a known case name. */
 
 #define COBJMACROS
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <windows.h>
 #include <initguid.h>
 #include <d3d11_1.h>
 #include <dxgi1_6.h>
+#include "dxbc.h"
 
 #if defined(__aarch64__) && !defined(__arm64ec__)
 #define ARCH "aarch64"
@@ -1412,9 +1414,9 @@ struct chunk
 #define CHUNK(a) {a, ARRAYSIZE(a)}
 
 /* build_container: the DXBC container of the count chunks in out, of
-   SHADER_WORDS words, with a zero checksum, which DXMT does not check. The
-   last chunk is the shader chunk, whose size and length are set from its
-   word count. Returns the container's size, 0 when it does not fit. */
+   SHADER_WORDS words, with its checksum. The last chunk is the shader
+   chunk, whose size and length are set from its word count. Returns the
+   container's size, 0 when it does not fit. */
 static UINT build_container(DWORD *out, const struct chunk *chunks, UINT count)
 {
     UINT size = 32 + 4 * count, i;
@@ -1438,6 +1440,7 @@ static UINT build_container(DWORD *out, const struct chunk *chunks, UINT count)
     shader[1] = 4 * (chunks[count - 1].count - 2);
     shader[3] = chunks[count - 1].count - 2;
     out[6] = size;
+    set_dxbc_checksum(out, size);
     return size;
 }
 

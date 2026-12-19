@@ -1,6 +1,7 @@
 /* The Direct3D 11 stream output program bundle-wine.sh builds for each x86 PE
  * architecture and runs under the bundled wine on DXMT, the dxgi tree
- * compatdb.so gives every process by default. Its cases draw through DXMT's
+ * compatdb.so gives every process by default, and on Mullion, which derives
+ * from it, under a dxgi=mullion rule. Its cases draw through the tree's
  * emulated stream output, a vertex shader passed to
  * CreateGeometryShaderWithStreamOutput, with D3D11_SO_NO_RASTERIZED_STREAM
  * unless the case says otherwise, and check what each draw wrote:
@@ -138,6 +139,7 @@
  *                    emits in draw order, and SO_STATISTICS counts them
  *   geometry-indirect  indirect draws through that shader append; one with
  *                    more input points than DXMT has room for writes nothing
+ *                    there, and fills the target on Mullion, as on Windows
  *   geometry-particles  a particle system: DrawAuto through a geometry shader
  *                    from the target the frame before filled, two targets
  *                    in turn for 5 frames, against the particles computed
@@ -160,16 +162,22 @@
  *
  * A store outside a buffer may land where no readback sees it. Metal shader
  * validation (MTL_SHADER_VALIDATION=1) reports such a store, or a load of an
- * unset table, in the command buffer's logs, which DXMT prints as "err:
- * Frame <n>: Invalid store ..." lines; bundle-wine.sh runs the program with
- * validation on and fails on those lines. It also turns DXMT's shader cache
- * off (DXMT_SHADER_CACHE=0), so every shader is compiled by the DXMT under
- * test.
+ * unset table, in the command buffer's logs, which DXMT and Mullion print as
+ * "err: Frame <n>: Invalid store ..." lines; bundle-wine.sh runs the program
+ * with validation on and fails on those lines. It also turns the tree's
+ * shader cache off (DXMT_SHADER_CACHE=0, MULLION_SHADER_CACHE=0), so every
+ * shader is compiled by the build under test.
  *
- * The cases run in order in one process, or just those named on the command
- * line. Each prints its name first. A case whose result is wrong prints why
- * and ends the process with 1, a call that fails with 2; 0 means every case
- * passed.
+ * The shader containers the program builds carry their DXBC checksum
+ * (dxbc.h), which Mullion checks as Windows does. Before any case the
+ * program checks that the checksum it computes for vs_code is the
+ * compiler's, and exits with 2 if not.
+ *
+ * A first argument "dxmt" or "mullion" names the tree, where a case expects
+ * what differs between the two (geometry-indirect). The cases run in order
+ * in one process, or just those named on the command line after it. Each
+ * prints its name first. A case whose result is wrong prints why and ends
+ * the process with 1, a call that fails with 2; 0 means every case passed.
  *
  * The shaders are the vs_code of test_stream_output_vs (POSITION, COLOR0 and
  * COLOR1 passed through), of test_stream_output (SV_Position and ATTRIB1 to
@@ -190,6 +198,7 @@
 #include <windows.h>
 #include <initguid.h>
 #include <d3d11_1.h>
+#include "dxbc.h"
 
 #if defined(__x86_64__)
 #define ARCH "x86_64"
@@ -657,6 +666,8 @@ static const uint32_t raster_streams_shdr[] = {
 
 static const char *current = "startup";
 static PFN_D3D11_CREATE_DEVICE create_device;
+/* Whether the first argument named the mullion tree */
+static BOOL on_mullion;
 
 /* What every case starts with (setup): a device, a render target, as in
  * Wine's test context, the input layout and shaders of vs_code with
@@ -1185,9 +1196,8 @@ static void start_component_case(void)
 }
 
 /* The output signature of <code> alone in <blob> of 128 words, a DXBC
- * container with only its OSGN chunk, as D3DGetOutputSignatureBlob returns it
- * (built here with a zero checksum, which DXMT does not check). Returns its
- * size. */
+ * container with only its OSGN chunk and its checksum, as
+ * D3DGetOutputSignatureBlob returns it. Returns its size. */
 static uint32_t build_signature_blob(const DWORD *code, uint32_t *blob)
 {
     const uint32_t *dwords = (const uint32_t *)code;
@@ -1212,6 +1222,7 @@ static uint32_t build_signature_blob(const DWORD *code, uint32_t *blob)
     blob[7] = 1;
     blob[8] = 36;
     memcpy(&blob[9], osgn, osgn_size);
+    set_dxbc_checksum(blob, size);
     return size;
 }
 
@@ -1232,6 +1243,7 @@ static void signature_blob_case(void)
     hr_no_decl = ID3D11Device_CreateGeometryShaderWithStreamOutput(device, blob, size, NULL, 0, NULL, 0,
                                                                    D3D11_SO_NO_RASTERIZED_STREAM, NULL, &no_decl_gs);
     blob[6] = 0x200;
+    set_dxbc_checksum(blob, size);
     hr_oversized = ID3D11Device_CreateGeometryShaderWithStreamOutput(device, blob, size, decl, 1, &stride, 1,
                                                                      D3D11_SO_NO_RASTERIZED_STREAM, NULL,
                                                                      &oversized_gs);
@@ -1441,8 +1453,8 @@ static void rasterized_case(void)
 }
 
 /* The DXBC container of an input signature, an output signature and a shader
- * chunk in <out> of CONTAINER_WORDS words, with a zero checksum, which DXMT
- * does not check. Returns its size. */
+ * chunk in <out> of CONTAINER_WORDS words, with its checksum. Returns its
+ * size. */
 static uint32_t build_container(uint32_t *out, const uint32_t *isgn, uint32_t isgn_words, const uint32_t *osgn,
                                 uint32_t osgn_words, const uint32_t *shdr, uint32_t shdr_words)
 {
@@ -1465,6 +1477,7 @@ static uint32_t build_container(uint32_t *out, const uint32_t *isgn, uint32_t is
         size += 4 * chunks[i].count;
     }
     out[6] = size;
+    set_dxbc_checksum(out, size);
     return size;
 }
 
@@ -2384,17 +2397,18 @@ static void geometry_large_case(void)
 
 /* Indirect draws through a geometry shader that streams out append like
  * direct ones. One with more than the 65536 mesh threadgroups DXMT has room
- * for is not drawn, which DXMT logs once at the indirect draw after it. */
+ * for is not drawn, which DXMT logs once at the indirect draw after it.
+ * Mullion (on_mullion) draws it as Windows does: its points fill the target,
+ * so the draw after it appends nothing. */
 static void geometry_indirect_case(void)
 {
     static const uint32_t arguments[3][4] = { { 5, 1, 0, 0 }, { 65568, 1, 0, 0 }, { 1, 1, 0, 0 } };
     static uint32_t data[TARGET_WORDS];
-    static float want[16][4];
+    static float want[24][4];
     ID3D11GeometryShader *count_gs;
     ID3D11VertexShader *id_vs;
     ID3D11Buffer *args[3];
     unsigned i, n;
-    int ok;
 
     for (i = 0; i < 3; i++)
         args[i] = create_data_buffer(arguments[i], sizeof(arguments[i]), 0, D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS);
@@ -2411,12 +2425,18 @@ static void geometry_indirect_case(void)
     for (i = 0; i < 3; i++) ID3D11Buffer_Release(args[i]);
     ID3D11GeometryShader_Release(count_gs);
     ID3D11VertexShader_Release(id_vs);
+    /* The points of the first draw, then those the large one starts with,
+       of which its first 6 are the first draw's again, as the third draw's
+       are: the 12 points both ways start with */
     n = count_points(want, 0, 5);
-    n = count_points(want, n, 5);
-    ok = has_points(data, 0, (const float (*)[4])want, n);
-    if (!ok || count_changed(data, n * 4, TARGET_WORDS, TARGET_FILL))
-        fail(1, "the %u points of the two draws %s, words after them changed %u (want 0)", n,
-             ok ? "in order" : "not in order", count_changed(data, n * 4, TARGET_WORDS, TARGET_FILL));
+    if (count_points(want, n, 8) < TARGET_WORDS / 4) fail(2, "the large draw's points do not fill the target");
+    if (on_mullion && !has_points(data, 0, (const float (*)[4])want, TARGET_WORDS / 4))
+        fail(1, "the target does not hold the first draw's and the large draw's points in order");
+    if (!on_mullion && (!has_points(data, 0, (const float (*)[4])want, 2 * n)
+                        || count_changed(data, 2 * n * 4, TARGET_WORDS, TARGET_FILL)))
+        fail(1, "the %u points of the first and the third draw %s, words after them changed %u (want 0)", 2 * n,
+             has_points(data, 0, (const float (*)[4])want, 2 * n) ? "in order" : "not in order",
+             count_changed(data, 2 * n * 4, TARGET_WORDS, TARGET_FILL));
 }
 
 /* Draw the quad's first triangle (vertices 0 to 2) through <code> streaming
@@ -3506,16 +3526,24 @@ static void run_case(unsigned i)
 
 int main(int argc, char **argv)
 {
+    static uint32_t copy[ARRAY_SIZE(vs_code)];
     unsigned i;
     HMODULE d3d11;
-    int a;
+    int a = 1;
 
+    if (argc > 1 && (!strcmp(argv[1], "dxmt") || !strcmp(argv[1], "mullion")))
+        on_mullion = !strcmp(argv[a++], "mullion");
+    memcpy(copy, vs_code, sizeof(copy));
+    set_dxbc_checksum(copy, sizeof(copy));
+    if (memcmp(copy, vs_code, sizeof(copy)))
+        fail(2, "the checksum computed for vs_code is %08x %08x %08x %08x, the compiler's %08lx %08lx %08lx %08lx",
+             copy[1], copy[2], copy[3], copy[4], vs_code[1], vs_code[2], vs_code[3], vs_code[4]);
     if (!(d3d11 = LoadLibraryA("d3d11.dll"))) fail(2, "cannot load d3d11.dll, error %lu", GetLastError());
     if (!(create_device = (PFN_D3D11_CREATE_DEVICE)(void *)GetProcAddress(d3d11, "D3D11CreateDevice")))
         fail(2, "d3d11.dll has no D3D11CreateDevice");
-    if (argc == 1)
+    if (a == argc)
         for (i = 0; i < ARRAY_SIZE(cases); i++) run_case(i);
-    for (a = 1; a < argc; a++)
+    for (; a < argc; a++)
     {
         for (i = 0; i < ARRAY_SIZE(cases); i++)
             if (!strcmp(argv[a], cases[i].name)) break;

@@ -8,7 +8,7 @@ in [internals.md](internals.md); what the build needs is in its
 ## Commands
 
 ```bash
-bin/build-wine.sh                        # Mesa and the Vulkan loader, GStreamer, Wine, the SDK, then FEX, DXMT and vkd3d-proton
+bin/build-wine.sh                        # Mesa and the Vulkan loader, GStreamer, Wine, the SDK, then FEX, DXMT, vkd3d-proton and Mullion
 bin/build-vulkan-validation-layers.sh    # on a Mac with a Metal 4 GPU, once per pin: the bundle step's checks run under them
 bin/bundle-wine.sh                       # assemble the bundle (see Bundle layout)
 ```
