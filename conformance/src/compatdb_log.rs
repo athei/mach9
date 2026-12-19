@@ -60,6 +60,9 @@ pub struct Processes<'a> {
 struct Block<'a> {
     /// The image name of the header line.
     exe: &'a str,
+    /// How many processes printed a header into it: more than one when
+    /// processes of one executable started at once ([`Processes::parse`]).
+    processes: usize,
     /// Its setting lines, without their indent.
     settings: Vec<&'a str>,
 }
@@ -98,6 +101,12 @@ impl<'a> Processes<'a> {
     /// A line without indent that is not a header, such as
     /// `required ntdll symbols missing, doing nothing`, ends the block
     /// before it and starts none.
+    ///
+    /// Two processes of one executable that start at once, as a test that
+    /// starts copies of itself does, print their headers one after the
+    /// other and their settings mixed: a header of the executable of an
+    /// open block that has no setting yet starts no block of its own, and
+    /// the settings of both go into that one, which counts both processes.
     #[must_use]
     pub fn parse(output: &'a str) -> Self {
         let mut blocks: Vec<Block<'a>> = Vec::new();
@@ -109,10 +118,20 @@ impl<'a> Processes<'a> {
                 }
                 continue;
             }
+            let header = header_exe(line);
+            if open
+                && let (Some(exe), Some(last)) = (header, blocks.last_mut())
+                && last.exe == exe
+                && last.settings.is_empty()
+            {
+                last.processes += 1;
+                continue;
+            }
             open = false;
-            if let Some(exe) = header_exe(line) {
+            if let Some(exe) = header {
                 blocks.push(Block {
                     exe,
+                    processes: 1,
                     settings: Vec::new(),
                 });
                 open = true;
@@ -223,8 +242,8 @@ impl<'a> Processes<'a> {
 
     /// The value of the setting `key` in every block of `exe`, read by
     /// `parse` from the text after `<key> = ` and the whole line, when all
-    /// its lines agree. A block with two lines for the setting holds the
-    /// lines of two processes that started together, and both count.
+    /// its lines agree. A block of processes that started together holds a
+    /// line of each: one with fewer lines than processes lacks a line.
     fn agreed<T: PartialEq>(
         &self,
         exe: &str,
@@ -246,7 +265,7 @@ impl<'a> Processes<'a> {
             {
                 found.push((parse(&line[prefix.len()..], line)?, line));
             }
-            if found.len() == before {
+            if found.len() - before < block.processes {
                 return Err(ImplError::NoLine);
             }
         }

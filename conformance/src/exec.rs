@@ -41,6 +41,7 @@
 //!   stderr, whatever order they were written in.
 
 use std::{
+    collections::BTreeMap,
     ffi::OsString,
     fmt::{self, Write as _},
     fs::{self, File},
@@ -53,7 +54,7 @@ use std::{
     process::{Child, Command, ExitStatus, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use nix::{
@@ -66,6 +67,10 @@ use crate::{output::Ending, procs};
 
 /// How often the loops look at the root process and the flag.
 const POLL: Duration = Duration::from_millis(50);
+
+/// How often the watching loop looks at the files of the directory a tree
+/// writes its output into ([`run_tree`]'s `written`).
+const SCAN: Duration = Duration::from_millis(250);
 
 /// Once the pipes are empty after the root exited, how long their ends
 /// are awaited from members of the killed group that are still dying.
@@ -133,11 +138,25 @@ pub struct Sampler {
     pub wineserver: Option<(PathBuf, PathBuf)>,
 }
 
+/// The files a tree writes its output into besides its pipes, as a test
+/// runner that writes each test's output into a log of its own does.
+pub struct Written<'a> {
+    /// The directory of the files. A change to any file in it counts as
+    /// output.
+    pub dir: &'a Path,
+    /// How long the tree may write a file: from the first look that finds
+    /// it changed since the tree started to a look that finds it changed
+    /// again; `None` for a file without a limit.
+    pub longest: &'a dyn Fn(&Path) -> Option<Duration>,
+}
+
 /// Which limit a stall hit.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Stall {
     Idle,
     Total,
+    /// A file of [`Written`] was the one written past its limit.
+    File,
 }
 
 /// A process tree that ran to its end or was killed for a stall.
@@ -158,6 +177,8 @@ pub struct Finished {
     pub pipe_closed: bool,
     /// The samples taken before a stall's kill.
     pub samples: Vec<PathBuf>,
+    /// The file of [`Written`] written past its limit, for [`Stall::File`].
+    pub over: Option<PathBuf>,
 }
 
 impl Finished {
@@ -175,6 +196,13 @@ impl Finished {
             (Ending::Stalled, Some(Stall::Total)) => format!(
                 "[conformance] stall: still running after {} s; the process group was killed\n",
                 limits.total.as_secs()
+            ),
+            (Ending::Stalled, Some(Stall::File)) => format!(
+                "[conformance] stall: {} was written past its limit; the process group was \
+                 killed after {seconds:.1} s\n",
+                self.over
+                    .as_deref()
+                    .map_or_else(|| String::from("a file"), |over| over.display().to_string())
             ),
             (Ending::Stalled, _) => format!(
                 "[conformance] stall: no output for {} s; the process group was killed after \
@@ -400,11 +428,13 @@ impl Capture {
 ///
 /// A tree that prints nothing for `limits.idle`, or runs longer than
 /// `limits.total`, is sampled with `sampler` and its group killed; it
-/// ends as [`Ending::Stalled`]. The group is killed after the root exits
-/// too, for the processes it left behind, and on every error after the
-/// spawn. The flag `stop` is read every 50 ms, also while the tree is
-/// sampled; once it is set the group is killed and the result is
-/// [`Error::Interrupted`].
+/// ends as [`Ending::Stalled`]. For a tree that writes the output of its
+/// tests into files and prints little itself, a change to a file of
+/// `written` counts as output, and one file written past its limit is a
+/// stall too. The group is killed after the root exits too, for the
+/// processes it left behind, and on every error after the spawn. The flag
+/// `stop` is read every 50 ms, also while the tree is sampled; once it is
+/// set the group is killed and the result is [`Error::Interrupted`].
 ///
 /// # Errors
 ///
@@ -413,6 +443,7 @@ pub fn run_tree(
     spec: &Spec<'_>,
     limits: &Limits,
     sampler: Option<&Sampler>,
+    written: Option<&Written<'_>>,
     stop: &AtomicBool,
 ) -> Result<Finished, Error> {
     let (out_reader, out_writer) = io::pipe().map_err(Error::Spawn)?;
@@ -425,9 +456,9 @@ pub fn run_tree(
     drop(command);
     let mut child = spawned.map_err(Error::Spawn)?;
     let mut capture = Capture::new(out_reader, error_reader);
-    let result = watch(&mut child, &mut capture, limits, sampler, stop);
+    let result = watch(&mut child, &mut capture, limits, sampler, written, stop);
     kill_group(&child);
-    let (status, stall, elapsed, taken) = match result {
+    let (status, stall, elapsed, taken, over) = match result {
         Ok(watched) => watched,
         Err(e) => {
             let _ = child.wait();
@@ -455,24 +486,39 @@ pub fn run_tree(
         elapsed,
         pipe_closed: closed,
         samples: taken,
+        over,
     })
 }
 
 /// What [`watch`] saw: the root's exit status (none for a stall), the
-/// stall, the run time and the samples.
-type Watched = (Option<ExitStatus>, Option<Stall>, Duration, Vec<PathBuf>);
+/// stall, the run time, the samples and the file written past its limit.
+type Watched = (
+    Option<ExitStatus>,
+    Option<Stall>,
+    Duration,
+    Vec<PathBuf>,
+    Option<PathBuf>,
+);
 
 /// Read the pipes into `capture` until the root exits or the watchdog
 /// fires, and sample a stalled tree. The caller kills the group.
+///
+/// A change to a file of `written` resets the idle limit as output does,
+/// and a file written past its limit ([`Written::longest`]) is a stall;
+/// the files are looked at every [`SCAN`].
 fn watch(
     child: &mut Child,
     capture: &mut Capture,
     limits: &Limits,
     sampler: Option<&Sampler>,
+    written: Option<&Written<'_>>,
     stop: &AtomicBool,
 ) -> Result<Watched, Error> {
     let start = Instant::now();
     let mut last_output = start;
+    let mut scanned = start;
+    let mut files = written.map(|written| Files::new(written, start));
+    let mut over = None;
     let mut ended = false;
     let mut buffer = vec![0u8; CHUNK];
     let (status, stall) = loop {
@@ -483,6 +529,19 @@ fn watch(
             break (Some(status), None);
         }
         let now = Instant::now();
+        if let Some(files) = &mut files
+            && now.duration_since(scanned) >= SCAN
+        {
+            scanned = now;
+            let seen = files.look(now);
+            if seen.changed {
+                last_output = now;
+            }
+            if seen.over.is_some() {
+                over = seen.over;
+                break (None, Some(Stall::File));
+            }
+        }
         if now.duration_since(last_output) >= limits.idle {
             break (None, Some(Stall::Idle));
         }
@@ -507,7 +566,78 @@ fn watch(
     if stop.load(Ordering::SeqCst) {
         return Err(Error::Interrupted);
     }
-    Ok((status, stall, elapsed, taken))
+    Ok((status, stall, elapsed, taken, over))
+}
+
+/// The files of a [`Written`] as [`watch`] saw them.
+struct Files<'w, 'a> {
+    written: &'w Written<'a>,
+    /// When the tree started: a file changed before is not its.
+    since: SystemTime,
+    /// When a file last changed; `None` for a directory without files or
+    /// one that cannot be read.
+    changed: Option<SystemTime>,
+    /// Each file with a limit that changed since the start: when it last
+    /// changed, the look that first found it changed, and its limit.
+    tracked: BTreeMap<PathBuf, (SystemTime, Instant, Duration)>,
+}
+
+/// What a look at the files of a [`Written`] found.
+struct Seen {
+    /// Whether a file changed since the look before.
+    changed: bool,
+    /// A file that changed again past its limit.
+    over: Option<PathBuf>,
+}
+
+impl<'w, 'a> Files<'w, 'a> {
+    /// The files of `written` of a tree that started at `start`, now.
+    fn new(written: &'w Written<'a>, start: Instant) -> Self {
+        let mut files = Self {
+            written,
+            since: SystemTime::now(),
+            changed: None,
+            tracked: BTreeMap::new(),
+        };
+        files.look(start);
+        files
+    }
+
+    /// Look at the files at `now`.
+    fn look(&mut self, now: Instant) -> Seen {
+        let mut seen = Seen {
+            changed: false,
+            over: None,
+        };
+        for entry in fs::read_dir(self.written.dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let Ok(modified) = entry.metadata().and_then(|meta| meta.modified()) else {
+                continue;
+            };
+            if self.changed < Some(modified) {
+                self.changed = Some(modified);
+                seen.changed = true;
+            }
+            if modified < self.since {
+                continue;
+            }
+            let path = entry.path();
+            if let Some((last, first, limit)) = self.tracked.get_mut(&path) {
+                if modified > *last {
+                    *last = modified;
+                    if now.duration_since(*first) >= *limit {
+                        seen.over = Some(path);
+                    }
+                }
+            } else if let Some(limit) = (self.written.longest)(&path) {
+                self.tracked.insert(path, (modified, now, limit));
+            }
+        }
+        seen
+    }
 }
 
 /// Read what is left in the pipes after the root exited and its group was

@@ -1,7 +1,7 @@
 use compatdb_core::{Dxgi, OpenGl};
 
 use super::*;
-use crate::scratch::Scratch;
+use crate::{model::MULLION, scratch::Scratch};
 
 const PASS: &str = include_str!("../../tests/fixtures/output/pass.txt");
 
@@ -94,7 +94,7 @@ fn a_test_that_changes_the_prefix_runs_in_a_fresh_one_and_so_does_the_next() {
 }
 
 #[test]
-fn only_user32_changes_the_prefix() {
+fn only_user32_and_mullion_change_the_prefix() {
     let config = config();
     let fresh: Vec<&str> = config
         .exes
@@ -102,7 +102,7 @@ fn only_user32_changes_the_prefix() {
         .filter(|exe| exe.fresh_prefix)
         .map(|exe| exe.name.as_str())
         .collect();
-    assert_eq!(fresh, ["user32"]);
+    assert_eq!(fresh, ["user32", MULLION]);
 }
 
 /// The executable whose controller check a selection runs before it starts.
@@ -1196,13 +1196,98 @@ fn the_vkd3d_proton_suite_s_header_names_its_programs() {
     let config = config();
     let plans = plan(&config, &suites(&["d3d12", "vkd3d-proton"]), None, None).unwrap();
     let bundle = Header::parse("wine-11.22\n", "fex=abc\n").unwrap();
-    let wine = plan_header(&plans[0], &bundle, Some(&tests));
+    let wine = plan_header(&plans[0], &bundle, Some(&tests), None);
     assert_eq!(wine, bundle);
-    let vkd3d = plan_header(&plans[1], &bundle, Some(&tests));
+    let vkd3d = plan_header(&plans[1], &bundle, Some(&tests), None);
     assert_eq!(
         vkd3d.components.get(layout::VKD3D_PROTON_TESTS_COMPONENT),
         Some(&String::from("1c2521d9"))
     );
+}
+
+#[test]
+fn the_mullion_suite_runs_on_the_mullion_tree_only() {
+    let config = config();
+    let named = |dxgi| plan_on(&config, &suites(&["mullion"]), None, None, dxgi);
+    for dxgi in [None, Some(Dxgi::Dxmt), Some(Dxgi::Wined3d)] {
+        let error = named(dxgi).err().unwrap_or_default();
+        assert!(error.contains("add --dxgi mullion"), "{dxgi:?}: {error}");
+        let all = plan_on(&config, &suites(&["all"]), None, None, dxgi).unwrap();
+        assert!(all.iter().all(|plan| plan.exe.name != MULLION), "{dxgi:?}");
+    }
+    let plans = named(Some(Dxgi::Mullion)).unwrap();
+    assert_eq!(plans[0].exe.program, Program::Mullion);
+    assert_eq!(plans[0].legs, [PeDir::Aarch64]);
+    assert_eq!(plans[0].expect.dxgi, Some(Dxgi::Mullion));
+    let error = plan_on(
+        &config,
+        &suites(&["mullion"]),
+        Some(PeDir::X86_64),
+        None,
+        Some(Dxgi::Mullion),
+    )
+    .err()
+    .unwrap_or_default();
+    assert!(error.contains("not built for x86_64-windows"), "{error}");
+    let only = plan_on(
+        &config,
+        &suites(&["mullion"]),
+        None,
+        Some("native_metal3/d3d12_clear"),
+        Some(Dxgi::Mullion),
+    )
+    .unwrap();
+    assert!(matches!(&only[0].scope, Scope::Tests(tests) if tests.len() == 1));
+    let all = plan_on(
+        &config,
+        &suites(&["all"]),
+        Some(PeDir::X86_64),
+        None,
+        Some(Dxgi::Mullion),
+    )
+    .unwrap();
+    assert!(all.iter().all(|plan| plan.exe.name != MULLION));
+}
+
+#[test]
+fn the_mullion_suite_s_tests_are_the_bundle_s_mullion() {
+    let dir = Scratch::new("runner", "mullion-header");
+    fs::write(dir.join("COMMIT"), "9b78f8fe\n").unwrap();
+    fs::write(dir.join("TESTS"), "d3d12_clear 600 /t/d3d12_clear.exe\n").unwrap();
+    for file in [
+        "src/tests/run.py",
+        "src/tests/compilers.py",
+        "arm64x/meson-info/intro-tests.json",
+    ] {
+        let path = dir.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "").unwrap();
+    }
+    let tests = MullionTests::open(&dir).unwrap();
+    let config = config();
+    let plans = plan_on(
+        &config,
+        &suites(&["d3d12", "mullion"]),
+        None,
+        None,
+        Some(Dxgi::Mullion),
+    )
+    .unwrap();
+    let bundle = Header::parse("wine-11.22\n", "mullion=9b78f8fe\n").unwrap();
+    assert_eq!(plan_header(&plans[0], &bundle, None, Some(&tests)), bundle);
+    let mullion = plan_header(&plans[1], &bundle, None, Some(&tests));
+    assert_eq!(
+        mullion.components.get(layout::MULLION_TESTS_COMPONENT),
+        Some(&String::from("9b78f8fe"))
+    );
+    assert_eq!(check_mullion_commit(&tests.commit, &bundle), Ok(()));
+    let other = Header::parse("wine-11.22\n", "mullion=4a1038d8\n").unwrap();
+    let error = check_mullion_commit(&tests.commit, &other)
+        .err()
+        .unwrap_or_default();
+    assert!(error.contains("MULLION_REF=4a1038d8"), "{error}");
+    let none = Header::parse("wine-11.22\n", "fex=abc\n").unwrap();
+    assert!(check_mullion_commit(&tests.commit, &none).is_err());
 }
 
 #[test]
@@ -1219,7 +1304,8 @@ fn a_tree_takes_the_suites_on_dxgi_and_expects_itself() {
             "d3d11",
             "d3d12",
             "dxgi",
-            "d2d1"
+            "d2d1",
+            "mullion"
         ]
     );
     assert!(
@@ -1329,6 +1415,8 @@ fn tree_options(dir: &Path, dxgi: Option<Dxgi>) -> Options {
         known: dir.join("baselines").join(validation::KNOWN_FILE),
         dxgi,
         vkd3d_proton_tests: dir.join("vkd3d-proton-tests"),
+        mullion_tests: dir.join("mullion-tests"),
+        mullion_compilers: dir.join("mullion-compilers"),
     }
 }
 

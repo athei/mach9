@@ -74,6 +74,10 @@ script's header says what it builds and stages.
   build runs: `build-vkd3d-proton-tests.sh` needs what
   `build-vkd3d-proton.sh` needs (git, Meson, Ninja, glslang, llvm-mingw)
   and the network for its clone.
+- For the [Mullion suite](#mullion-suite) only, which no CI build runs:
+  `build-mullion-tests.sh` needs what `build-mullion.sh` needs and Python
+  3, and the network for its clone; the runner needs Python 3, and the
+  network once for Microsoft's shader compilers.
 - For the bundle step on a Mac with a Metal 4 GPU, and for the
   conformance runner's `--validation`: Khronos' validation layers, which
   `build-vulkan-validation-layers.sh` builds with the same tools, and the
@@ -97,6 +101,7 @@ script's header says what it builds and stages.
 | [`bundle-wine.sh`](../bin/bundle-wine.sh) | Assembles the bundle, signs the loader and checks the result ([what the bundle step checks](#what-the-bundle-step-checks)) |
 | [`build-vk-gl-cts.sh`](../bin/build-vk-gl-cts.sh) | `deqp-vk` for the [deqp-vk suite](#deqp-vk-suite); not run by `build-wine.sh` |
 | [`build-vkd3d-proton-tests.sh`](../bin/build-vkd3d-proton-tests.sh) | vkd3d-proton's d3d12 test program for the [vkd3d-proton suite](#vkd3d-proton-suite); not run by `build-wine.sh`, and not in the bundle |
+| [`build-mullion-tests.sh`](../bin/build-mullion-tests.sh) | Mullion's own tests for the [Mullion suite](#mullion-suite), after a bundle; not run by `build-wine.sh`, and not in the bundle |
 | [`build-vulkan-validation-layers.sh`](../bin/build-vulkan-validation-layers.sh) | Khronos' Vulkan validation layers, for the bundle step's checks that run under them ([what the bundle step checks](#what-the-bundle-step-checks)) and the runner's `--validation` ([validation layers](#validation-layers)); not run by `build-wine.sh`, and not in the bundle |
 
 The flags are in [building.md](building.md#commands). The component
@@ -126,8 +131,9 @@ Every tree lives under `build/` and the bundle in `dist/wine`, in the
 [layout](building.md#layout). Each variable below overrides the default of
 the same name, set in [`profile.sh`](../bin/lib/profile.sh) or, for
 `MINGW_DIR`, `CACHE_DIR` and the `VK_GL_CTS_*`, `VKD3D_PROTON_TESTS_*`,
-`VULKAN_VALIDATION_LAYERS_*` and `GFXRECONSTRUCT_*` ones, at the top of the
-scripts that use them. Each override is read through `path_setting` in
+`MULLION_TESTS_*`, `VULKAN_VALIDATION_LAYERS_*` and `GFXRECONSTRUCT_*`
+ones, at the top of the scripts that use them. Each override is read
+through `path_setting` in
 `profile.sh`, which makes a relative one absolute, from the directory the
 script was started in, and drops a trailing slash; a `*_REPO` that names a
 directory relative to it is made absolute the same way. A
@@ -148,6 +154,8 @@ directory relative to it is made absolute the same way. A
 | `LOADER_PROFILE` | The provisioning profile the loader is signed for |
 | `VK_GL_CTS_BUILD_DIR`, `VK_GL_CTS_DIST` | The tree of [`build-vk-gl-cts.sh`](../bin/build-vk-gl-cts.sh), with its VK-GL-CTS clone, and the `deqp-vk` it stages |
 | `VKD3D_PROTON_TESTS_BUILD_DIR`, `VKD3D_PROTON_TESTS_DIST` | The tree of [`build-vkd3d-proton-tests.sh`](../bin/build-vkd3d-proton-tests.sh), with its vkd3d-proton clone, and the test program it stages; the conformance runner takes another directory with `--vkd3d-proton-tests` |
+| `MULLION_TESTS_BUILD_DIR` | The tree of [`build-mullion-tests.sh`](../bin/build-mullion-tests.sh), with its Mullion clone and the meson tree of the tests; the conformance runner takes another directory with `--mullion-tests` |
+| `MULLION_TESTS_WINE` | The installed Wine `build-mullion-tests.sh` links the tests against, `dist/wine` by default: a full bundle carries the Wine SDK |
 | `VULKAN_VALIDATION_LAYERS_BUILD_DIR`, `VULKAN_VALIDATION_LAYERS_DIST` | The tree of [`build-vulkan-validation-layers.sh`](../bin/build-vulkan-validation-layers.sh), with its clone and the sources it builds on, and the layers it stages, which the bundle step reads; the conformance runner takes another directory with `--validation-layers` |
 | `GFXRECONSTRUCT_BUILD_DIR`, `GFXRECONSTRUCT_DIST` | The tree of [`build-gfxreconstruct.sh`](../bin/build-gfxreconstruct.sh), with its clone, and the layer and tools it stages, which the bundle step and [`bench/gfxr-replay.sh`](../bench/gfxr-replay.sh) read |
 | `MINGW_DIR` | llvm-mingw |
@@ -406,7 +414,8 @@ cargo run -p conformance -- record d3d11     # write the baselines again
   no `WINEDLLOVERRIDES`: the DLL overrides are those of compatdb's
   built-in rules, as in a game's prefix, which keep the Gecko installer
   from opening a dialog; the bundle's [Wine Mono](#wine-mono) keeps the
-  Mono one closed.
+  Mono one closed. Mullion's `run.py` sets its own for the
+  [Mullion suite](#mullion-suite).
 - Every Wine process of `run` and `record` gets `DEFAULT_WINEDEBUG` (in
   [`environment.rs`](../conformance/src/environment.rs)) as its
   `WINEDEBUG`: Wine's `err` class of every channel without `fixme`, and
@@ -415,7 +424,8 @@ cargo run -p conformance -- record d3d11     # write the baselines again
   the default. A test that crashes or stalls once and passes when it runs
   again leaves only its raw log, which then has its `err:` lines, the
   `trace:seh:dispatch_exception` line of a fault and the load address of
-  each module. Their lines count as output for the stall limit.
+  each module. Their lines count as output for the stall limit. The tests
+  of the [Mullion suite](#mullion-suite) run without `+seh`.
 - Before it trusts a result, the runner checks the test process's
   `compatdb:` lines ([logging](compatdb.md#logging-and-verification))
   against the `expect` of its executable in `wine-tests.toml`, and stops on
@@ -449,9 +459,11 @@ cargo run -p conformance -- record d3d11     # write the baselines again
   `wine-tests.toml`. Without the option the runner sets no rule and the
   built-in rules give `dxmt`.
   - The option takes the suites whose `expect` names a `dxgi` (`d3d10`,
-    `d3d10_1`, `d3d10core`, `d3d11`, `d3d12`, `dxgi`, `d2d1`, and the
-    [vkd3d-proton suite](#vkd3d-proton-suite) when named); `all` names the
-    Wine suites among them, and another suite is an error.
+    `d3d10_1`, `d3d10core`, `d3d11`, `d3d12`, `dxgi`, `d2d1`, the
+    [vkd3d-proton suite](#vkd3d-proton-suite) when named, and on
+    `mullion` the [Mullion suite](#mullion-suite)); `all` names the Wine
+    suites among them and the Mullion suite, and another suite is an
+    error.
   - A suite that needs D3D12, `d3d12` or `vkd3d-proton`, runs only on the
     legs where the tree has a `d3d12.dll` (`tree_legs` in
     [`runner.rs`](../conformance/src/runner.rs)). D3D12 is 64-bit only, so
@@ -655,6 +667,121 @@ cargo run -p conformance -- compare --dxgi dxmt mullion vkd3d-proton
   that runs longer than `--idle-limit` (45 s) without a failure counts as
   a stall. Its run times are not measured yet; raise `--idle-limit` for a
   test that needs it.
+
+#### Mullion suite
+
+The suite `mullion` runs Mullion's own tests (`tests/` of the Mullion
+source, [Mullion](#mullion)) on the bundle's `mullion` tree, through
+Mullion's `tests/run.py`. It runs with `--dxgi mullion` only, where `all`
+takes it; the other trees leave it out, and naming it without that option
+is an error.
+
+```bash
+bin/build-mullion-tests.sh                                  # build the tests once per Mullion commit
+cargo run -p conformance -- record --dxgi mullion mullion
+cargo run -p conformance -- run --dxgi mullion all          # the Wine suites and this one
+```
+
+- [`build-mullion-tests.sh`](../bin/build-mullion-tests.sh) builds
+  Mullion's 64-bit meson tree with `-Denable_tests=true` and
+  `-Db_ndebug=false` in `build/mullion-tests`, from the repository and ref
+  the bundle's Mullion comes from (`MULLION_REPO`, `MULLION_REF`), linked
+  against the bundle's Wine SDK (`MULLION_TESTS_WINE`, `dist/wine` by
+  default). It writes `TESTS`, one line per test meson declares, and
+  `COMMIT` last. `--mullion-tests` names another tree. The bundle carries
+  none of it.
+- The runner refuses a tree whose `COMMIT` is not the `mullion=` commit of
+  the bundle's `COMPONENTS`: tests of another commit test what the
+  bundle's Mullion may not have.
+- The tests compile their HLSL with Microsoft's compilers, DXC and
+  `d3dcompiler_47.dll` for arm64, x64 and x86. Before the run starts, the
+  runner runs Mullion's `tests/compilers.py` into the compiler cache,
+  `cache/mullion-compilers` beside `build/` and `dist/` (the `CACHE_DIR`
+  of [`bundle-wine.sh`](../bin/bundle-wine.sh); `--mullion-compilers`
+  names another). It downloads the DXC release and the
+  `Microsoft.Windows.SDK.CPP` package once, checks the SHA-256 it pins and
+  unpacks the DLLs. The bundle never takes files from there.
+- run.py runs the tests in batches of 40 (`BATCH` in
+  [`runner/mullion.rs`](../conformance/src/runner/mullion.rs)) in the
+  session's prefix, with the bundle as its Wine and these options:
+  - `--no-install`: the tests load the bundle's Mullion that the
+    `dxgi=mullion` rule gives them, not the libraries of the test tree;
+  - `--validate`: Metal's API and shader validation;
+  - `--compilers <cache>`: run.py copies the compilers into the prefix
+    and refuses Wine's own `d3dcompiler_47.dll`;
+  - `--fresh`: no result from run.py's cache in
+    `~/Library/Caches/mullion-tests`;
+  - `--family native-metal3,native`: run.py's default families, which it
+    orders `native,native-metal3`, reversed on purpose. run.py runs every
+    test of the first family before the second, so a test run as
+    `native` has its `native-metal3` result already, and a stall leaves
+    no test with a `native` result but no `native-metal3` one.
+    `native-metal3` runs only the tests that load D3D12.
+- run.py writes into the user's `~/Library/Caches`: its cache of results
+  and the most memory each test took (`Mullion/test-peaks.json`), which it
+  waits for before it starts a test.
+- The tests that run on the host (meson's `host` suite) do not run: they
+  test the test tree's own build, not the bundle.
+- The keys are the test names in the units `native` and `native_metal3`,
+  on the `aarch64` leg; run.py's own list of known failures does not
+  count. [`mullion_output.rs`](../conformance/src/mullion_output.rs)
+  reads its report:
+
+  | run.py | Outcome |
+  |--------|---------|
+  | `passed` | `ok` |
+  | `skipped` | `ok` with `skipped=1` |
+  | `failed: <n> wrong ...` | `fail` with `failed=<n>` |
+  | another `failed` | `fail` with `failed=1` |
+  | `exit status ...`, `failed: exception ...` | `crash` |
+  | `still running after ...` | `stall` |
+  | not run, such as a test whose compiler the prefix lacks | `not-reached` in `native`, or in the family of a run with one family |
+
+  A test run.py does not run is a failure: `not-reached` ranks below
+  `fail`. When run.py runs no test because of the Wine (`the Wine runs
+  no aarch64 programs`, `no Wine runs here`), the run stops with its
+  reason instead: such a run tests nothing of the tree.
+- Each batch of run.py starts in the prefix the pass got: the first
+  batch of a pass in a fresh one, and the next suite in a fresh one too,
+  since run.py adds the compilers and `EmulateModeset` to it.
+- The `compatdb:` block of each result's log must name the `mullion` tree,
+  as for the Wine suites. The key's log is run.py's log of the result; the
+  output of each run of run.py is `run-py.<pass>.<n>.list.log` beside the
+  units, and `record` copies both into `baseline-raw/mullion/mullion/`.
+  A key's log keeps the first 64 MiB of run.py's log.
+- run.py's tests get `fixme-all,+loaddll` in place of `DEFAULT_WINEDEBUG`
+  (the channels of `--winedebug` still follow): run.py writes each test's
+  output to a file with no limit, and a test that faults in a loop wrote
+  37 GB of `trace:seh` lines in ten minutes.
+- run.py keeps to the meson timeouts of the tests, 600 s for most, and
+  ends a test that failed and then wrote nothing for 30 s. A hung test
+  that did not fail first runs to its timeout. The runner ends such a
+  test once it wrote nothing for 45 s (`NO_PROGRESS` in
+  [`runner/mullion.rs`](../conformance/src/runner/mullion.rs)): run.py
+  writes what a test prints into its log in `meson-logs/tests`, and a
+  change to a file there counts as output for the idle limit of the
+  batch. The tests print a `step:` line per case. The time a test runs is
+  no sign of a hang: under validation `d3d11_null_stage_indices` writes
+  steady steps for longer than 90 s.
+- A test that keeps writing never meets that limit, and run.py kills a
+  test past its timeout only after its sampling, which lasts until the
+  log has been quiet for 30 s. So the runner also ends run.py once one
+  test's log has been the one written for its timeout, 20 s of run.py's
+  sampling and 60 s more (`LEEWAY`, `log_limit`). The time limit of a
+  batch is the timeout and 20 s of every test and family, plus 120 s.
+- When run.py meets any of these limits, the runner ends it, restarts
+  the session, records the test whose log changed last without a result
+  as `stall`, and runs run.py again over what is left of the batch: a
+  test with a `native` result is finished, since it ran as
+  `native-metal3` before; one with a `native-metal3` result alone runs as
+  `native`; one without a result runs as both. A run.py that stalls with
+  no test running stops the run: before its first test, as on a machine
+  under memory pressure, where run.py waits up to 30 minutes before it
+  starts one, between two tests or after its last result.
+- An interrupted invocation keeps the batches that ended: the same command
+  runs only the tests without a result.
+- The baseline is `conformance/baselines/mullion/mullion.txt`. Its header
+  adds `mullion-tests=<commit>`.
 
 #### deqp-vk suite
 
@@ -1109,6 +1236,8 @@ and D3D12 to Metal. It is the `mullion` tree, which a rule selects with
   either a full run (status 0) or a first device that fails with its
   HRESULT (status 6), within 120 s, and prints which with the Mac's Metal
   devices.
+- Mullion's own tests run on the bundle's tree as the conformance
+  runner's [Mullion suite](#mullion-suite).
 
 ## mtld3d
 

@@ -1251,11 +1251,12 @@ impl Runner<'_> {
             wineserver: None,
         };
         let limits = &self.options.limits;
-        let finished =
-            exec::run_tree(&spec, limits, Some(&sampler), self.stop).map_err(|e| match e {
+        let finished = exec::run_tree(&spec, limits, Some(&sampler), None, self.stop).map_err(
+            |e| match e {
                 exec::Error::Interrupted => Failure::Interrupted,
                 e => Failure::Setup(format!("{} {e}", self.deqp.program.display())),
-            })?;
+            },
+        )?;
         let mut text = format!("[conformance] {what}: {}\n", self.deqp.program.display());
         text.push_str(&String::from_utf8_lossy(&finished.output));
         if !text.ends_with('\n') {

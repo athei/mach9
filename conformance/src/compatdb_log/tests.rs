@@ -45,6 +45,47 @@ fn a_parent_and_its_child_must_agree() {
     );
 }
 
+/// Two processes of one executable that start at once print both headers
+/// before their settings; the settings of both are one block's.
+#[test]
+fn two_headers_of_one_executable_at_once_share_their_settings() {
+    let text = "compatdb: a.exe [aarch64]\ncompatdb: a.exe [aarch64]\ncompatdb:   opengl = egl, \
+                built-in\ncompatdb:   opengl = egl, built-in\n";
+    assert_eq!(Processes::parse(text).opengl("a.exe"), Ok(OpenGl::Egl));
+    let other = text.replacen("a.exe", "b.exe", 1);
+    assert_eq!(
+        Processes::parse(&other).opengl("b.exe"),
+        Err(ImplError::NoLine)
+    );
+}
+
+/// The block of two processes that started at once holds a line of each:
+/// lines that disagree differ, and a block with one line lacks the other
+/// process's, as one of a process that printed only its header does.
+#[test]
+fn a_block_of_two_processes_needs_a_line_of_each() {
+    let headers = "compatdb: a.exe [aarch64]\ncompatdb: a.exe [aarch64]\n";
+    let differ = format!(
+        "{headers}compatdb:   opengl = egl, built-in\ncompatdb:   opengl = cgl, built-in\n"
+    );
+    assert_eq!(
+        Processes::parse(&differ).opengl("a.exe"),
+        Err(ImplError::Differ(vec![
+            String::from("opengl = egl, built-in"),
+            String::from("opengl = cgl, built-in"),
+        ]))
+    );
+    let one = format!("{headers}compatdb:   opengl = egl, built-in\n");
+    assert_eq!(
+        Processes::parse(&one).opengl("a.exe"),
+        Err(ImplError::NoLine)
+    );
+    assert_eq!(
+        Processes::parse(headers).opengl("a.exe"),
+        Err(ImplError::NoLine)
+    );
+}
+
 /// Two interleaved blocks can put two lines of one setting under one
 /// header; when they disagree the processes differ.
 #[test]

@@ -30,7 +30,11 @@ use std::{
 
 use compatdb_core::Dxgi;
 
-use crate::{model::PeDir, outcome::Key};
+use crate::{
+    model::PeDir,
+    mullion_output::{self, Listed},
+    outcome::Key,
+};
 
 /// The file that marks a tree, as `TREE_MARKER` in `profile.sh`.
 pub const TREE_MARKER: &str = ".wine-build-tree";
@@ -156,6 +160,119 @@ impl Vkd3dProtonTests {
     #[must_use]
     pub fn test_exe(&self, leg: PeDir) -> PathBuf {
         self.dir.join(leg.as_str()).join("vkd3d-proton_test.exe")
+    }
+}
+
+/// The default tree of Mullion's tests under `root`, where
+/// `bin/build-mullion-tests.sh` builds it.
+#[must_use]
+pub fn default_mullion_tests(root: &Path) -> PathBuf {
+    root.join("build").join("mullion-tests")
+}
+
+/// The default cache of Microsoft's shader compilers under `root`: in the
+/// cache directory of the build scripts (`CACHE_DIR` of
+/// `bin/bundle-wine.sh`), which the bundle never takes files from.
+#[must_use]
+pub fn default_mullion_compilers(root: &Path) -> PathBuf {
+    root.join("cache").join("mullion-compilers")
+}
+
+/// The header component that names the Mullion commit of the mullion
+/// suite's tests, in its baseline.
+pub const MULLION_TESTS_COMPONENT: &str = "mullion-tests";
+
+/// The header component of the bundle's Mullion, which the mullion suite's
+/// tests must be built from.
+pub const MULLION_COMPONENT: &str = "mullion";
+
+/// A tree of Mullion's tests, as `bin/build-mullion-tests.sh` builds it.
+pub struct MullionTests {
+    pub dir: PathBuf,
+    /// The Mullion commit the tests were built from, of `COMMIT`.
+    pub commit: String,
+    /// The tests the tree declares, of `TESTS`.
+    pub tests: Vec<Listed>,
+}
+
+impl MullionTests {
+    /// The tree in `dir`, made absolute.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when `COMMIT`, which the build script writes last,
+    /// is missing or empty, when `TESTS` does not parse
+    /// ([`crate::mullion_output::parse_list`]), and when `run.py`,
+    /// `compilers.py` or the meson tree is missing.
+    pub fn open(dir: &Path) -> Result<Self, String> {
+        let dir = std::path::absolute(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let read = |name: &str| {
+            let path = dir.join(name);
+            fs::read_to_string(&path).map_err(|e| {
+                format!(
+                    "{}: {e}; bin/build-mullion-tests.sh builds Mullion's tests",
+                    path.display()
+                )
+            })
+        };
+        let commit = read("COMMIT")?.trim().to_owned();
+        if commit.is_empty() {
+            return Err(format!("{} is empty", dir.join("COMMIT").display()));
+        }
+        let tests = mullion_output::parse_list(&read("TESTS")?)
+            .map_err(|e| format!("{}: {e}", dir.join("TESTS").display()))?;
+        let tree = Self { dir, commit, tests };
+        for path in [
+            tree.run_py(),
+            tree.compilers_py(),
+            tree.build().join("meson-info").join("intro-tests.json"),
+        ] {
+            if !path.is_file() {
+                return Err(format!(
+                    "{} is missing; bin/build-mullion-tests.sh builds Mullion's tests",
+                    path.display()
+                ));
+            }
+        }
+        Ok(tree)
+    }
+
+    /// The meson tree, `arm64x`.
+    #[must_use]
+    pub fn build(&self) -> PathBuf {
+        self.dir.join("arm64x")
+    }
+
+    /// The directory run.py writes the log of each result into,
+    /// `arm64x/meson-logs/tests`.
+    #[must_use]
+    pub fn logs(&self) -> PathBuf {
+        self.build().join("meson-logs").join("tests")
+    }
+
+    /// Mullion's runner of its tests, `src/tests/run.py`.
+    #[must_use]
+    pub fn run_py(&self) -> PathBuf {
+        self.dir.join("src").join("tests").join("run.py")
+    }
+
+    /// Mullion's fetcher of Microsoft's shader compilers,
+    /// `src/tests/compilers.py`.
+    #[must_use]
+    pub fn compilers_py(&self) -> PathBuf {
+        self.dir.join("src").join("tests").join("compilers.py")
+    }
+
+    /// `KEY`, what the tree was built from, whose digest identifies the
+    /// tests in the resume state.
+    #[must_use]
+    pub fn key_file(&self) -> PathBuf {
+        self.dir.join("KEY")
+    }
+
+    /// The tests that run in Wine, in the order of `TESTS`.
+    pub fn in_wine(&self) -> impl Iterator<Item = &Listed> {
+        self.tests.iter().filter(|test| test.runs_in_wine())
     }
 }
 

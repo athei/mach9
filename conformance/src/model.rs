@@ -56,6 +56,49 @@ pub enum Program {
     /// the dist `bin/build-vkd3d-proton-tests.sh` stages
     /// ([`crate::vkd3d_output`]). Opt-in: `all` leaves it out.
     Vkd3dProton,
+    /// Mullion's own tests, which its `tests/run.py` runs from the tree
+    /// `bin/build-mullion-tests.sh` builds ([`crate::mullion_output`]). It
+    /// runs on the mullion tree only, where `all` takes it.
+    Mullion,
+}
+
+/// The name of the mullion suite, [`Program::Mullion`].
+pub const MULLION: &str = "mullion";
+
+/// The mullion suite: Mullion's tests that run in Wine, a key each, in the
+/// units `native` and `native_metal3`, the GPU families its `run.py` runs
+/// them as ([`crate::mullion_output::FAMILIES`]). Its programs are ARM64,
+/// so its leg is `aarch64`. `run.py` puts Microsoft's shader compilers into
+/// the prefix and sets a registry value, so each of its runs starts in a
+/// fresh prefix, and so does the next test of another suite.
+fn mullion() -> Exe {
+    let unit = |name: &str| Unit {
+        name: name.to_owned(),
+        file: String::from("tests/meson.build"),
+        selection: Selection::Wrapped(Wrapping {
+            dispatch: Vec::new(),
+            setup: Vec::new(),
+            tests: Vec::new(),
+        }),
+    };
+    Exe {
+        name: String::from(MULLION),
+        dir: String::from("tests"),
+        pe_dirs: vec![PeDir::Aarch64],
+        expect: Expect {
+            dxgi: Some(Dxgi::Mullion),
+            opengl: None,
+            wined3d: None,
+        },
+        units: crate::mullion_output::FAMILIES
+            .iter()
+            .map(|family| unit(&crate::mullion_output::unit_of(family)))
+            .collect(),
+        unlisted: Vec::new(),
+        fresh_prefix: true,
+        no_game_controller: false,
+        program: Program::Mullion,
+    }
 }
 
 /// The name of the vkd3d-proton suite, [`Program::Vkd3dProton`].
@@ -230,7 +273,7 @@ impl Unit {
 
 impl Config {
     /// The configuration compiled into the binary: the exes of
-    /// `wine-tests.toml`, then the vkd3d-proton suite.
+    /// `wine-tests.toml`, then the vkd3d-proton and mullion suites.
     ///
     /// # Errors
     ///
@@ -239,6 +282,7 @@ impl Config {
     pub fn builtin() -> Result<Self, String> {
         let mut config = Self::parse(WINE_TESTS)?;
         config.exes.push(vkd3d_proton());
+        config.exes.push(mullion());
         Ok(config)
     }
 

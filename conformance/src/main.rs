@@ -162,8 +162,9 @@ struct WineMacros {
 #[derive(Args)]
 struct RunArgs {
     /// Test executables as wine-tests.toml names them (d3d11, dxgi, ddraw,
-    /// vulkan-1, ...), `vkd3d-proton` for vkd3d-proton's d3d12 tests, or
-    /// `all`, the Wine tests.
+    /// vulkan-1, ...), `vkd3d-proton` for vkd3d-proton's d3d12 tests,
+    /// `mullion` for Mullion's own tests (with `--dxgi mullion`), or `all`,
+    /// the Wine tests, and Mullion's with `--dxgi mullion`.
     #[arg(required = true, value_name = "SUITE")]
     suites: Vec<String>,
     /// Run this leg only; by default every leg the executable is built for.
@@ -212,6 +213,16 @@ struct RunArgs {
     /// `<root>/build/vkd3d-proton-tests/dist`.
     #[arg(long, value_name = "DIR")]
     vkd3d_proton_tests: Option<PathBuf>,
+    /// The tree of Mullion's tests, which the mullion suite runs and
+    /// bin/build-mullion-tests.sh built; by default
+    /// `<root>/build/mullion-tests`.
+    #[arg(long, value_name = "DIR")]
+    mullion_tests: Option<PathBuf>,
+    /// Where Mullion's tests/compilers.py keeps Microsoft's shader compilers
+    /// for the mullion suite, downloading them when it is empty; by default
+    /// `<root>/cache/mullion-compilers`.
+    #[arg(long, value_name = "DIR")]
+    mullion_compilers: Option<PathBuf>,
     #[command(flatten)]
     validation: ValidationArgs,
 }
@@ -430,6 +441,12 @@ fn run(config: &Config, mode: Mode, args: RunArgs) -> ExitCode {
         vkd3d_proton_tests: args
             .vkd3d_proton_tests
             .unwrap_or_else(|| layout::default_vkd3d_proton_tests(&root)),
+        mullion_tests: args
+            .mullion_tests
+            .unwrap_or_else(|| layout::default_mullion_tests(&root)),
+        mullion_compilers: args
+            .mullion_compilers
+            .unwrap_or_else(|| layout::default_mullion_compilers(&root)),
     };
     // Read before the runner becomes an application, which may set
     // variables of its own.

@@ -12,7 +12,7 @@ use std::{
 };
 
 use conformance::{
-    exec::{self, Error, Finished, Limits, Sampler, Spec, Stall},
+    exec::{self, Error, Finished, Limits, Sampler, Spec, Stall, Written},
     outcome::{Key, Status},
     output::{Crash, Ending, parse_listing, parse_run},
 };
@@ -76,7 +76,7 @@ fn run_with(
         env: &env,
         cwd: &tests_dir(),
     };
-    exec::run_tree(&spec, &LIMITS, sampler, stop)
+    exec::run_tree(&spec, &LIMITS, sampler, None, stop)
 }
 
 /// The merged stdout and stderr, as the raw log holds them.
@@ -421,7 +421,94 @@ fn a_missing_program_is_a_spawn_error() {
         cwd: &tests_dir(),
     };
     assert!(matches!(
-        exec::run_tree(&spec, &LIMITS, None, &stop),
+        exec::run_tree(&spec, &LIMITS, None, None, &stop),
         Err(Error::Spawn(_))
     ));
+}
+
+/// Run `/bin/sh -c script dir`, with `written` watching `dir`.
+fn run_writer(
+    script: &str,
+    dir: &Path,
+    limits: &Limits,
+    written: Option<&Written<'_>>,
+) -> Finished {
+    let program = PathBuf::from("/bin/sh");
+    let args = [
+        OsString::from("-c"),
+        OsString::from(script),
+        OsString::from("sh"),
+        dir.as_os_str().to_owned(),
+    ];
+    let env = env("STUB", "1");
+    let spec = Spec {
+        program: &program,
+        args: &args,
+        env: &env,
+        cwd: &tests_dir(),
+    };
+    let stop = AtomicBool::new(false);
+    exec::run_tree(&spec, limits, None, written, &stop).unwrap()
+}
+
+/// Writes into `<dir>/log` every 0.4 s for 2.4 s, printing nothing.
+const WRITER: &str = "for i in 1 2 3 4 5 6; do echo $i >> \"$1/log\"; sleep 0.4; done";
+
+/// A tree that writes into a file of the directory it is watched in is
+/// not idle, though it prints nothing; the same tree watched without the
+/// directory stalls.
+#[test]
+fn a_file_written_in_the_watched_directory_counts_as_output() {
+    let dir = Scratch::new("exec", "written");
+    let limits = Limits {
+        idle: Duration::from_secs(1),
+        total: Duration::from_secs(10),
+    };
+    let unlimited = |_: &Path| None;
+    let written = Written {
+        dir: &dir,
+        longest: &unlimited,
+    };
+    let watched = run_writer(WRITER, &dir, &limits, Some(&written));
+    assert_eq!(watched.ending, Ending::Exited(0));
+    let unwatched = run_writer(WRITER, &dir, &limits, None);
+    assert_eq!(unwatched.ending, Ending::Stalled);
+    assert_eq!(unwatched.stall, Some(Stall::Idle));
+}
+
+/// A file with a limit written past it is a stall, though the tree keeps
+/// writing and writes other files in between; a file without a limit is
+/// not.
+///
+/// The capped tree writes until it is killed, so a limit of the watchdog
+/// ends it: the file's, or the idle or total limit for a tree starved of
+/// time, and the stall says which. The file's limit ends it no sooner than
+/// the limit after the first look that found the file written.
+#[test]
+fn a_file_written_past_its_limit_is_a_stall() {
+    let dir = Scratch::new("exec", "written-long");
+    let limits = Limits {
+        idle: Duration::from_secs(5),
+        total: Duration::from_secs(20),
+    };
+    let log_only =
+        |path: &Path| (path.file_name() == Some("log".as_ref())).then_some(Duration::from_secs(1));
+    let written = Written {
+        dir: &dir,
+        longest: &log_only,
+    };
+    let both = "while :; do echo . >> \"$1/log\"; sleep 0.2; echo . >> \"$1/other\"; sleep 0.2; \
+                done";
+    let capped = run_writer(both, &dir, &limits, Some(&written));
+    assert_eq!(capped.ending, Ending::Stalled);
+    assert_eq!(capped.stall, Some(Stall::File), "{:?}", capped.elapsed);
+    assert_eq!(capped.over, Some(dir.join("log")));
+    assert!(
+        capped.elapsed >= Duration::from_secs(1),
+        "{:?}",
+        capped.elapsed
+    );
+    let other = WRITER.replace("$1/log", "$1/other");
+    let free = run_writer(&other, &dir, &limits, Some(&written));
+    assert_eq!(free.ending, Ending::Exited(0));
 }

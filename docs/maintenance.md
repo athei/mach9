@@ -1141,7 +1141,13 @@ the newest upstream release tag of dttdrv/mullion plus our commits.
 - Run a full bundle step, whose smoke test runs the D3D10 to D3D12
   programs on the `mullion` tree too, then the conformance suites with
   `--dxgi mullion`, and record its baselines again once the differences
-  are understood.
+  are understood. Rebuild Mullion's own tests for the new commit first
+  (`build-mullion-tests.sh`): the
+  [Mullion suite](internals.md#mullion-suite) refuses tests of another
+  commit than the bundle's Mullion.
+- A new release may pin other shader compilers in `tests/compilers.py`;
+  the runner downloads them into `cache/mullion-compilers` on the next
+  run.
 
 ### Rust toolchains
 

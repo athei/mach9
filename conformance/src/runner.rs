@@ -58,7 +58,7 @@ use crate::{
     environment,
     exec::{self, Finished, Limits, Sampler, Spec},
     header::{self, Header},
-    layout::{self, BASELINE_RAW_TREE, Bundle, State, Vkd3dProtonTests},
+    layout::{self, BASELINE_RAW_TREE, Bundle, MullionTests, State, Vkd3dProtonTests},
     model::{Config, Exe, Expect, NO_32BIT_D3D12, PeDir, Program, Selection},
     outcome::{Key, Outcome, Status, TestId},
     output::{self, Ending},
@@ -113,6 +113,12 @@ pub struct Options {
     /// The dist of vkd3d-proton's test programs, which the vkd3d-proton
     /// suite runs.
     pub vkd3d_proton_tests: PathBuf,
+    /// The tree of Mullion's tests, which the mullion suite runs.
+    pub mullion_tests: PathBuf,
+    /// The cache of Microsoft's shader compilers the mullion suite's tests
+    /// compile their shaders with, which Mullion's `tests/compilers.py`
+    /// fills.
+    pub mullion_compilers: PathBuf,
 }
 
 /// Check `--validation` for `mode`.
@@ -249,7 +255,8 @@ pub enum Select<'a> {
 /// [`crate::vkd3d_output::parse_run`] needs, and without vkd3d-proton's
 /// shader cache, as vkd3d-proton's `tests/test-runner.sh` runs it: the
 /// cache is shared by every process of the prefix, and a test that creates
-/// devices on several threads races on it.
+/// devices on several threads races on it. Mullion's tests get none: its
+/// `run.py` starts their processes ([`mullion::run_py_args`]).
 #[must_use]
 pub fn invocation(
     program: Program,
@@ -280,22 +287,54 @@ pub fn invocation(
             };
             (args, env)
         }
+        Program::Mullion => (Vec::new(), Vec::new()),
     }
 }
 
 /// The header of the results of `plan`: the bundle's `header`, and for the
-/// vkd3d-proton suite also the commit of its programs, so that a baseline
-/// names the build of the tests it holds and `record` of some keys refuses
-/// another one.
-fn plan_header(plan: &Plan<'_>, header: &Header, tests: Option<&Vkd3dProtonTests>) -> Header {
+/// vkd3d-proton and mullion suites also the commit of their programs, so
+/// that a baseline names the build of the tests it holds and `record` of
+/// some keys refuses another one.
+fn plan_header(
+    plan: &Plan<'_>,
+    header: &Header,
+    vkd3d_proton: Option<&Vkd3dProtonTests>,
+    mullion: Option<&MullionTests>,
+) -> Header {
     let mut header = header.clone();
-    if let (Program::Vkd3dProton, Some(tests)) = (plan.exe.program, tests) {
-        header.components.insert(
-            String::from(layout::VKD3D_PROTON_TESTS_COMPONENT),
-            tests.commit.clone(),
-        );
+    let component = match (plan.exe.program, vkd3d_proton, mullion) {
+        (Program::Vkd3dProton, Some(tests), _) => {
+            Some((layout::VKD3D_PROTON_TESTS_COMPONENT, &tests.commit))
+        }
+        (Program::Mullion, _, Some(tests)) => {
+            Some((layout::MULLION_TESTS_COMPONENT, &tests.commit))
+        }
+        _ => None,
+    };
+    if let Some((name, commit)) = component {
+        header.components.insert(String::from(name), commit.clone());
     }
     header
+}
+
+/// Check that Mullion's tests at `commit` are of the Mullion of the bundle
+/// whose header is `header`: tests of another commit test what the
+/// bundle's Mullion may not have.
+///
+/// # Errors
+///
+/// Returns a message for a bundle without Mullion and for another commit.
+pub fn check_mullion_commit(commit: &str, header: &Header) -> Result<(), String> {
+    match header.components.get(layout::MULLION_COMPONENT) {
+        Some(bundled) if bundled == commit => Ok(()),
+        Some(bundled) => Err(format!(
+            "Mullion's tests are of Mullion {commit}, the bundle's Mullion is {bundled}: build \
+             them with MULLION_REF={bundled} bin/build-mullion-tests.sh"
+        )),
+        None => Err(String::from(
+            "the bundle has no Mullion: its COMPONENTS names no mullion",
+        )),
+    }
 }
 
 /// How a command ended when it got that far.
@@ -466,6 +505,11 @@ fn named_suite<'c>(
     {
         return Err(format!("{suite} is not built for {}", leg.as_str()));
     }
+    if exe.program == Program::Mullion && dxgi != Some(Dxgi::Mullion) {
+        return Err(format!(
+            "{suite} tests Mullion, so it runs on the mullion tree only: add --dxgi mullion"
+        ));
+    }
     let Some(dxgi) = dxgi else {
         return Ok(exe);
     };
@@ -501,7 +545,8 @@ pub fn plan<'c>(
 
 /// [`plan`] on the DXGI-family tree `dxgi` of `--dxgi`.
 ///
-/// `all` names the Wine tests only: the vkd3d-proton suite
+/// `all` names the Wine tests, and on the mullion tree the mullion suite
+/// ([`Program::Mullion`]), which runs there only: the vkd3d-proton suite
 /// ([`Program::Vkd3dProton`]) needs a dist of its own and runs when it is
 /// named.
 ///
@@ -514,7 +559,8 @@ pub fn plan<'c>(
 /// # Errors
 ///
 /// As [`plan`], and for a suite without `expect.dxgi` under a tree, for
-/// one that needs D3D12 on a tree without it or with `--leg i386`, and for
+/// one that needs D3D12 on a tree without it or with `--leg i386`, for the
+/// mullion suite on another tree than mullion, and for
 /// an `--only` none of whose keys runs on the plan's legs
 /// ([`runs_on_leg`]). A plan with `--only` keeps only the legs it selects
 /// keys on.
@@ -535,7 +581,11 @@ pub fn plan_on<'c>(
             config
                 .exes
                 .iter()
-                .filter(|exe| exe.program == Program::Wine)
+                .filter(|exe| match exe.program {
+                    Program::Wine => true,
+                    Program::Vkd3dProton => false,
+                    Program::Mullion => dxgi == Some(Dxgi::Mullion),
+                })
                 .filter(|exe| on_tree(exe))
                 .filter(|exe| {
                     let legs = tree_legs(exe, dxgi);
@@ -743,8 +793,10 @@ pub struct Prepared<'c> {
     pub bundle: Bundle,
     /// The dist of vkd3d-proton's test programs, when a plan runs them.
     vkd3d_proton: Option<Vkd3dProtonTests>,
+    /// The tree of Mullion's tests, when a plan runs them.
+    mullion: Option<MullionTests>,
     /// The header of each plan's results: the bundle's, and for the
-    /// vkd3d-proton suite also the commit of its programs.
+    /// vkd3d-proton and mullion suites also the commit of their programs.
     headers: Vec<Header>,
     triage: Triage,
     olds: Vec<Option<Baseline>>,
@@ -833,9 +885,19 @@ pub fn prepare<'c>(config: &'c Config, options: &Options) -> Result<Prepared<'c>
         .then(|| Vkd3dProtonTests::open(&options.vkd3d_proton_tests))
         .transpose()
         .map_err(Failure::Setup)?;
+    let mullion = plans
+        .iter()
+        .any(|plan| plan.exe.program == Program::Mullion)
+        .then(|| {
+            let tests = MullionTests::open(&options.mullion_tests)?;
+            check_mullion_commit(&tests.commit, &header)?;
+            Ok(tests)
+        })
+        .transpose()
+        .map_err(Failure::Setup)?;
     let headers: Vec<Header> = plans
         .iter()
-        .map(|plan| plan_header(plan, &header, vkd3d_proton.as_ref()))
+        .map(|plan| plan_header(plan, &header, vkd3d_proton.as_ref(), mullion.as_ref()))
         .collect();
     let triage = load_triage(&options.baselines, options.dxgi).map_err(Failure::Setup)?;
     let known = options
@@ -859,6 +921,9 @@ pub fn prepare<'c>(config: &'c Config, options: &Options) -> Result<Prepared<'c>
         .map_err(Failure::Setup)?;
         olds.push(old);
     }
+    if let Some(tests) = &mullion {
+        mullion::fetch_compilers(tests, &options.mullion_compilers).map_err(Failure::Setup)?;
+    }
     let state = State::claim(&options.state).map_err(Failure::Setup)?;
     session::check_servers(&bundle, &state.prefix())?;
     let ports = window_server::check().map_err(Failure::Setup)?;
@@ -867,6 +932,7 @@ pub fn prepare<'c>(config: &'c Config, options: &Options) -> Result<Prepared<'c>
         plans,
         bundle,
         vkd3d_proton,
+        mullion,
         headers,
         triage,
         olds,
@@ -958,6 +1024,8 @@ impl Prepared<'_> {
         let mut runner = Runner {
             bundle: &self.bundle,
             vkd3d_proton: self.vkd3d_proton.as_ref(),
+            mullion: self.mullion.as_ref(),
+            mullion_compilers: &options.mullion_compilers,
             state,
             run_id,
             run_dir,
@@ -1272,6 +1340,11 @@ struct Runner<'a> {
     bundle: &'a Bundle,
     /// The dist of vkd3d-proton's test programs, when a plan runs them.
     vkd3d_proton: Option<&'a Vkd3dProtonTests>,
+    /// The tree of Mullion's tests, when a plan runs them.
+    mullion: Option<&'a MullionTests>,
+    /// The cache of Microsoft's shader compilers, which [`prepare`] filled
+    /// when a plan runs Mullion's tests.
+    mullion_compilers: &'a Path,
     state: &'a State,
     /// The id of this invocation, whose directory `run_dir` is.
     run_id: String,
@@ -1310,10 +1383,13 @@ struct Runner<'a> {
 impl Runner<'_> {
     /// The executable of `plan` on `leg`: a Wine test of the bundle, or
     /// vkd3d-proton's program of its dist, which [`prepare`] opened for
-    /// every plan of [`Program::Vkd3dProton`].
+    /// every plan of [`Program::Vkd3dProton`]. For the mullion suite it is
+    /// the `KEY` of the tree of its tests, whose digest identifies them in
+    /// the resume state.
     fn test_exe(&self, plan: &Plan<'_>, leg: PeDir) -> PathBuf {
-        match (plan.exe.program, self.vkd3d_proton) {
-            (Program::Vkd3dProton, Some(tests)) => tests.test_exe(leg),
+        match (plan.exe.program, self.vkd3d_proton, self.mullion) {
+            (Program::Vkd3dProton, Some(tests), _) => tests.test_exe(leg),
+            (Program::Mullion, _, Some(tests)) => tests.key_file(),
             _ => self.bundle.test_exe(leg, &plan.exe.name),
         }
     }
@@ -1341,8 +1417,7 @@ impl Runner<'_> {
             check_controllers(plan.exe)?;
         }
         let mut second = BTreeMap::new();
-        for id in again {
-            let ran = self.confirm(plan, &mut legs, &id)?;
+        for (id, ran) in self.confirm_all(plan, &mut legs, again)? {
             add_run(&mut runs, &id, ran.run);
             second.insert(id, ran.outcome);
         }
@@ -1382,8 +1457,7 @@ impl Runner<'_> {
             check_controllers(plan.exe)?;
         }
         let mut second = BTreeMap::new();
-        for id in again {
-            let ran = self.confirm(plan, &mut legs, &id)?;
+        for (id, ran) in self.confirm_all(plan, &mut legs, again)? {
             add_run(&mut runs, &id, ran.run);
             second.insert(id, ran.outcome);
         }
@@ -1449,8 +1523,12 @@ impl Runner<'_> {
     }
 
     /// Run every key of `plan` once, leg by leg, taking the resumed ones
-    /// from the leg's state.
+    /// from the leg's state; Mullion's tests in batches of its `run.py`
+    /// ([`Self::mullion_first_pass`]).
     fn first_pass(&mut self, plan: &Plan<'_>, legs: &mut [LegRun]) -> Result<FirstPass, Failure> {
+        if plan.exe.program == Program::Mullion {
+            return self.mullion_first_pass(plan, legs);
+        }
         let mut results = BTreeMap::new();
         let mut order = Vec::new();
         let mut runs = Runs::new();
@@ -1498,6 +1576,27 @@ impl Runner<'_> {
             order,
             runs,
         })
+    }
+
+    /// Run each of `again` a second time, in this order, or take its second
+    /// result from the state; Mullion's tests in batches of its `run.py`
+    /// ([`Self::mullion_confirm`]).
+    fn confirm_all(
+        &mut self,
+        plan: &Plan<'_>,
+        legs: &mut [LegRun],
+        again: Vec<TestId>,
+    ) -> Result<Vec<(TestId, Ran)>, Failure> {
+        if plan.exe.program == Program::Mullion {
+            return self.mullion_confirm(plan, legs, again);
+        }
+        again
+            .into_iter()
+            .map(|id| {
+                let ran = self.confirm(plan, legs, &id)?;
+                Ok((id, ran))
+            })
+            .collect()
     }
 
     /// Run `id` a second time, or take its second result from the state.
@@ -1640,9 +1739,11 @@ impl Runner<'_> {
             }
             let stdout = String::from_utf8_lossy(&finished.stdout);
             let run = match plan.exe.program {
-                Program::Wine => output::parse_run(&stdout, unit, key, finished.ending),
                 Program::Vkd3dProton => {
                     vkd3d_output::parse_run(&stdout, unit, key, finished.ending)
+                }
+                Program::Wine | Program::Mullion => {
+                    output::parse_run(&stdout, unit, key, finished.ending)
                 }
             };
             append_log(
@@ -1723,12 +1824,11 @@ impl Runner<'_> {
                 .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned()),
             wineserver: Some(self.session.server()),
         };
-        let finished = exec::run_tree(&spec, &self.limits, Some(&sampler), self.stop).map_err(
-            |e| match e {
+        let finished = exec::run_tree(&spec, &self.limits, Some(&sampler), None, self.stop)
+            .map_err(|e| match e {
                 exec::Error::Interrupted => Failure::Interrupted,
                 e => Failure::Setup(format!("{} {e}", self.bundle.wine.display())),
-            },
-        )?;
+            })?;
         let mut selected = String::new();
         for (name, value) in &extra_env {
             let _ = write!(selected, " {name}={value}");
@@ -2275,6 +2375,8 @@ fn append_log(path: &Path, text: &str) -> Result<(), Failure> {
         .and_then(|mut file| file.write_all(text.as_bytes()))
         .map_err(|e| setup_io(path, &e))
 }
+
+pub mod mullion;
 
 #[cfg(test)]
 mod tests;

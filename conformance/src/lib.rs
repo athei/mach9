@@ -13,7 +13,9 @@
 //! [`resume`] keeps the finished outcomes of an interrupted run.
 //! [`compare`] sets the baselines of two DXGI-family trees side by side.
 //! The vkd3d-proton suite runs vkd3d-proton's d3d12 test program the same
-//! way, with a reader of its own ([`vkd3d_output`]).
+//! way, with a reader of its own ([`vkd3d_output`]). The mullion suite runs
+//! Mullion's own tests through Mullion's `tests/run.py`, whose report gives
+//! the outcomes ([`mullion_output`], [`runner::mullion`]).
 //!
 //! [`runner`] is the `run` and `record` commands on top of that: it finds
 //! the bundle and its state directory ([`layout`]), runs each process tree
@@ -49,6 +51,7 @@ pub mod header;
 pub mod interrupt;
 pub mod layout;
 pub mod model;
+pub mod mullion_output;
 pub mod outcome;
 pub mod output;
 pub mod procs;

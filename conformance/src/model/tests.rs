@@ -197,6 +197,7 @@ fn the_builtin_config_expects_the_default_implementations() {
         let wanted = match exe.name.as_str() {
             "d3d10" | "d3d10_1" | "d3d10core" | "d3d11" | "d3d12" | "dxgi" | "d2d1"
             | VKD3D_PROTON => (Some(Dxgi::Dxmt), None, None),
+            MULLION => (Some(Dxgi::Mullion), None, None),
             "ddraw" => (None, Some(OpenGl::Egl), Some(Wined3d::Gl)),
             "opengl32" => (None, Some(OpenGl::Egl), None),
             "vulkan-1" | "dinput" | "user32" => (None, None, None),
@@ -207,15 +208,27 @@ fn the_builtin_config_expects_the_default_implementations() {
 }
 
 #[test]
-fn the_vkd3d_proton_suite_follows_the_wine_tests() {
+fn the_vkd3d_proton_and_mullion_suites_follow_the_wine_tests() {
     let config = Config::builtin().unwrap();
-    let last = config.exes.last().unwrap();
-    assert_eq!(last.name, VKD3D_PROTON);
-    assert_eq!(last.program, Program::Vkd3dProton);
-    assert_eq!(last.pe_dirs, [PeDir::X86_64]);
-    let units: Vec<&str> = last.units.iter().map(|unit| unit.name.as_str()).collect();
+    let [.., vkd3d, mullion] = &config.exes[..] else {
+        panic!("too few suites");
+    };
+    assert_eq!(vkd3d.name, VKD3D_PROTON);
+    assert_eq!(vkd3d.program, Program::Vkd3dProton);
+    assert_eq!(vkd3d.pe_dirs, [PeDir::X86_64]);
+    let units: Vec<&str> = vkd3d.units.iter().map(|unit| unit.name.as_str()).collect();
     assert_eq!(units, ["d3d12"]);
-    let others = &config.exes[..config.exes.len() - 1];
+    assert_eq!(mullion.name, MULLION);
+    assert_eq!(mullion.program, Program::Mullion);
+    assert_eq!(mullion.pe_dirs, [PeDir::Aarch64]);
+    assert!(mullion.fresh_prefix);
+    let units: Vec<&str> = mullion
+        .units
+        .iter()
+        .map(|unit| unit.name.as_str())
+        .collect();
+    assert_eq!(units, ["native", "native_metal3"]);
+    let others = &config.exes[..config.exes.len() - 2];
     assert!(others.iter().all(|exe| exe.program == Program::Wine));
 }
 
