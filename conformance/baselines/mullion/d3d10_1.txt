@@ -1,0 +1,48 @@
+# Conformance baseline of d3d10_1_test.exe, one line per test.
+# Written by `cargo run -p conformance -- record --dxgi mullion d3d10_1`: do not edit.
+# dxgi: mullion
+# wine: wine-12.0-rc2-102-gdaaec7d64b1
+# component: dxmt=6bf11f646a18a9d7872c3e2dab044528452dcf72
+# component: fex=a51beb137fe357bd724a40a4fb5077601fed89fa
+# component: mesa=a5f6a8eab1ac740b303ff929df535ad7f4143cb6
+# component: mullion=78e1b676cea62e63fd0676f8e0e3a82c8509225c
+# component: vkd3d-proton=1c2521d999cea0563567bc0f8864634d9bdd6ed1
+# component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
+
+[i386-windows d3d10_1]
+test_compile_effect ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_create_blend_state ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_create_device ok failed=0 sites=0 todo_succeeded=2 skipped=0
+test_create_shader_resource_view ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_device_interfaces ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_fx_4_1_blend_state ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_getdc ok failed=0 sites=0 todo_succeeded=4 skipped=0
+test_shader_profiles ok failed=0 sites=0 todo_succeeded=0 skipped=0
+
+[i386-windows reflection]
+test_d3d10_interfaces ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_reflection_bound_resources ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_reflection_constant_buffer ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_reflection_cs ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_reflection_desc_ps ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_reflection_desc_ps_output ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_reflection_desc_vs ok failed=0 sites=0 todo_succeeded=0 skipped=0
+
+[x86_64-windows d3d10_1]
+test_compile_effect ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_create_blend_state ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_create_device ok failed=0 sites=0 todo_succeeded=2 skipped=0
+test_create_shader_resource_view ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_device_interfaces ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_fx_4_1_blend_state ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_getdc ok failed=0 sites=0 todo_succeeded=4 skipped=0
+test_shader_profiles ok failed=0 sites=0 todo_succeeded=0 skipped=0
+
+[x86_64-windows reflection]
+test_d3d10_interfaces ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_reflection_bound_resources ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_reflection_constant_buffer ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_reflection_cs ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_reflection_desc_ps ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_reflection_desc_ps_output ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_reflection_desc_vs ok failed=0 sites=0 todo_succeeded=0 skipped=0

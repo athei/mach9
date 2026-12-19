@@ -1,11 +1,12 @@
 # Conformance baseline of d3d10_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record d3d10`: do not edit.
-# wine: wine-12.0-rc2-83-gf09cb251890
-# component: dxmt=86fa9653e34a1cc4a7bf322e5c2229b01f6a9f7e
-# component: fex=babdaa53b4dc2ae7e4344c97b179d09bc7f0bce7
-# component: mesa=15570c48cfdf9a45fe31175be5d1e3e7ca25f541
-# component: vkd3d-proton=029b50c47295528eb22943b9b63f83524dff05f5
-# component: vulkan-loader=fa218055ff4948b159f31d43f800c808a13d51df
+# wine: wine-12.0-rc2-102-gdaaec7d64b1
+# component: dxmt=6bf11f646a18a9d7872c3e2dab044528452dcf72
+# component: fex=a51beb137fe357bd724a40a4fb5077601fed89fa
+# component: mesa=a5f6a8eab1ac740b303ff929df535ad7f4143cb6
+# component: mullion=78e1b676cea62e63fd0676f8e0e3a82c8509225c
+# component: vkd3d-proton=1c2521d999cea0563567bc0f8864634d9bdd6ed1
+# component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 
 [i386-windows device]
 test_create_device ok failed=0 sites=0 todo_succeeded=0 skipped=0
