@@ -266,7 +266,8 @@ and the i386 `d3d8_test.exe`.
   source and the tests run on (`TEST_COMPONENTS` in
   [`bundle-wine.sh`](../bin/bundle-wine.sh)), so results from two bundles
   show what each ran on. The SDK has no such file.
-- `d3d12_test.exe` needs the `dxmt` tree ([vkd3d-proton](#vkd3d-proton)).
+- `d3d12_test.exe` is built for x86_64 only, as D3D12 is 64-bit only in
+  the bundle. It needs the `dxmt` tree ([vkd3d-proton](#vkd3d-proton)).
   On the `wined3d` tree the loader stops it with `c0000135` (a missing
   DLL) and it exits with 53.
 

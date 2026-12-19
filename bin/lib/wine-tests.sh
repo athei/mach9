@@ -16,8 +16,9 @@
 #   configure.ac), and so no 64-bit d3d8 test. dinput's tests also run as
 #   native ARM64 code: their test drivers are built for the test's machine
 #   and the 64-bit winedevice.exe that loads them is native ARM64, which
-#   loads no x86_64 driver.
-WINE_TESTS="ddraw d3d8:i386-windows d3d9 d3d10 d3d10_1 d3d10core d3d11 d3d12 dxgi d2d1 opengl32 vulkan-1 dinput:i386-windows,x86_64-windows,aarch64-windows user32"
+#   loads no x86_64 driver. D3D12 is 64-bit only in the bundle, so d3d12's
+#   tests are built for x86_64 only.
+WINE_TESTS="ddraw d3d8:i386-windows d3d9 d3d10 d3d10_1 d3d10core d3d11 d3d12:x86_64-windows dxgi d2d1 opengl32 vulkan-1 dinput:i386-windows,x86_64-windows,aarch64-windows user32"
 # Every PE directory a test of WINE_TESTS is built for.
 WINE_TEST_PE_DIRS="$TEST_PE_DIRS aarch64-windows"
 

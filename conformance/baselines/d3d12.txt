@@ -7,18 +7,6 @@
 # component: vkd3d-proton=029b50c47295528eb22943b9b63f83524dff05f5
 # component: vulkan-loader=fa218055ff4948b159f31d43f800c808a13d51df
 
-[i386-windows d3d12]
-test_create_device ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_desktop_window ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_draw ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_interfaces ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_invalid_command_queue_types ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_ordinals ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_swapchain_backbuffer_index ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_swapchain_draw ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_swapchain_refcount ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_swapchain_size_mismatch ok failed=0 sites=0 todo_succeeded=0 skipped=0
-
 [x86_64-windows d3d12]
 test_create_device ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_desktop_window ok failed=0 sites=0 todo_succeeded=0 skipped=0

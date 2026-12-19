@@ -82,6 +82,10 @@ fn defaults_fill_in_the_file_and_the_key_position() {
         .map(|h| h.prefix.as_str())
         .collect();
     assert_eq!(prefixes, ["", "d3d10:", "d3d12:"]);
+    let dxgi = unit(&config, "dxgi", "dxgi");
+    assert!(dxgi.runs_on_d3d12("d3d12:test_swapchain_present"));
+    assert!(!dxgi.runs_on_d3d12("d3d10:test_swapchain_present"));
+    assert!(!dxgi.runs_on_d3d12("test_adapter_luid"));
 }
 
 /// A config with one exe and one unit whose body is `unit`.
@@ -116,6 +120,14 @@ fn mistakes_in_the_config_are_errors() {
         (
             "dispatch = [{ name = \"f\", argc = 1 }]",
             "unknown dispatch key `argc`",
+        ),
+        (
+            "dispatch = [{ name = \"f\", prefix = \"a:\", d3d12 = 1 }]",
+            "`d3d12` of f must be a boolean",
+        ),
+        (
+            "dispatch = [{ name = \"f\", d3d12 = true }]",
+            "`d3d12` of f needs a `prefix`",
         ),
         (
             "whole = true\nsetup = [\"f\"]",

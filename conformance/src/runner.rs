@@ -59,7 +59,7 @@ use crate::{
     exec::{self, Finished, Limits, Sampler, Spec},
     header::{self, Header},
     layout::{self, BASELINE_RAW_TREE, Bundle, State},
-    model::{Config, Exe, Expect, PeDir, Selection},
+    model::{Config, Exe, Expect, NO_32BIT_D3D12, PeDir, Selection},
     outcome::{Key, Outcome, Status, TestId},
     output::{self, Ending},
     record::{self, RecordError},
@@ -254,13 +254,40 @@ impl Plan<'_> {
     }
 }
 
+/// Whether the key `key` of `exe`'s `unit` runs on `leg`: on i386, not one
+/// of a dispatch helper that runs its test function on D3D12
+/// ([`crate::model::Unit::runs_on_d3d12`], [`NO_32BIT_D3D12`]).
+#[must_use]
+pub fn runs_on_leg(exe: &Exe, leg: PeDir, unit: &str, key: &Key) -> bool {
+    let Key::Function(name) = key else {
+        return true;
+    };
+    leg != PeDir::I386
+        || !exe
+            .units
+            .iter()
+            .any(|known| known.name == unit && known.runs_on_d3d12(name))
+}
+
+/// The keys of `listed`, the listing of `exe`'s `unit` on `leg`, that run
+/// there ([`runs_on_leg`]).
+#[must_use]
+pub fn leg_keys(exe: &Exe, leg: PeDir, unit: &str, listed: Vec<String>) -> Vec<String> {
+    listed
+        .into_iter()
+        .filter(|key| runs_on_leg(exe, leg, unit, &Key::Function(key.clone())))
+        .collect()
+}
+
 /// The executables `suites` name, each with its legs and scope.
 ///
 /// # Errors
 ///
 /// Returns a message for no suite, an unknown suite, a leg a named
-/// executable is not built for, `--only` with other than one executable,
-/// and a bad `--only` ([`parse_only`]).
+/// executable is not built for, a D3D12 suite with `--leg i386`, `--only`
+/// with other than one executable, a bad `--only` ([`parse_only`]), and an
+/// `--only` none of whose keys runs on the plan's legs ([`runs_on_leg`]).
+/// A plan with `--only` keeps only the legs it selects keys on.
 pub fn plan<'c>(
     config: &'c Config,
     suites: &[String],
@@ -291,6 +318,9 @@ pub fn plan<'c>(
                         names.join(", ")
                     )
                 })?;
+            if leg == Some(PeDir::I386) && exe.needs_d3d12() {
+                return Err(format!("{suite} has no i386 leg: {NO_32BIT_D3D12}"));
+            }
             if let Some(leg) = leg
                 && !exe.pe_dirs.contains(&leg)
             {
@@ -312,20 +342,37 @@ pub fn plan<'c>(
             let legs = leg.map_or_else(|| exe.pe_dirs.clone(), |leg| vec![leg]);
             let only = only.map(|text| parse_only(text, exe)).transpose()?;
             let scope = match (&only, legs.as_slice()) {
-                (Some(keys), _) => Scope::Tests(
-                    legs.iter()
+                (Some(keys), _) => {
+                    let tests: BTreeSet<TestId> = legs
+                        .iter()
                         .flat_map(|&leg| {
-                            keys.iter().map(move |(unit, key)| TestId {
-                                leg,
-                                unit: unit.clone(),
-                                key: key.clone(),
-                            })
+                            keys.iter()
+                                .filter(move |(unit, key)| runs_on_leg(exe, leg, unit, key))
+                                .map(move |(unit, key)| TestId {
+                                    leg,
+                                    unit: unit.clone(),
+                                    key: key.clone(),
+                                })
                         })
-                        .collect(),
-                ),
+                        .collect();
+                    if tests.is_empty() {
+                        return Err(format!(
+                            "--only selects no key of {} that runs on its legs: {NO_32BIT_D3D12}",
+                            exe.name
+                        ));
+                    }
+                    Scope::Tests(tests)
+                }
                 (None, _) if legs == exe.pe_dirs => Scope::All,
                 (None, [leg]) => Scope::Leg(*leg),
                 (None, _) => Scope::All,
+            };
+            let legs = match &scope {
+                Scope::Tests(tests) => legs
+                    .into_iter()
+                    .filter(|&leg| tests.iter().any(|id| id.leg == leg))
+                    .collect(),
+                _ => legs,
             };
             Ok(Plan {
                 exe,
@@ -1035,18 +1082,23 @@ impl Runner<'_> {
 
     /// The keys of `unit` the plan runs, in the order its listing prints
     /// them: all of them, or the `--only` ones, which the listing must
-    /// print.
+    /// print. Neither has those that run on D3D12 on i386 ([`leg_keys`]).
     fn listed_keys(
         &mut self,
         plan: &Plan<'_>,
         leg: PeDir,
         unit: &str,
     ) -> Result<Vec<Key>, Failure> {
-        let listed = self.list(plan, leg, unit)?;
+        let listed = leg_keys(plan.exe, leg, unit, self.list(plan, leg, unit)?);
         let Some(only) = &plan.only else {
             return Ok(listed.into_iter().map(Key::Function).collect());
         };
-        select_listed(&listed, only, unit).map_err(|key| {
+        let only: BTreeSet<(String, Key)> = only
+            .iter()
+            .filter(|(of, key)| runs_on_leg(plan.exe, leg, of, key))
+            .cloned()
+            .collect();
+        select_listed(&listed, &only, unit).map_err(|key| {
             Failure::Setup(format!(
                 "{} {}: the listing of {unit} has no key {key}; it lists {}",
                 plan.exe.name,

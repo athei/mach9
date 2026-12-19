@@ -17,6 +17,7 @@ fn helper(name: &str) -> Dispatch {
         args: 1,
         key: 1,
         prefix: String::new(),
+        d3d12: false,
     }
 }
 

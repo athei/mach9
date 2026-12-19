@@ -42,6 +42,25 @@ pub struct Exe {
     pub no_game_controller: bool,
 }
 
+/// Why no suite runs D3D12 on i386, as the error for `--leg i386` gives it:
+/// `d3d12` has no i386 leg, and the keys of a dispatch with
+/// [`Dispatch::d3d12`] none either.
+pub const NO_32BIT_D3D12: &str = "D3D12 is 64-bit only in the bundle: no tree has an i386 \
+     d3d12.dll, and the bundle's smoke test checks that a 32-bit process cannot load one";
+
+/// The name of Wine's D3D12 tests, `d3d12_test.exe`.
+pub const D3D12: &str = "d3d12";
+
+impl Exe {
+    /// Whether its tests need a D3D12, which no tree has on i386
+    /// ([`NO_32BIT_D3D12`]): those of `d3d12`. The other suites of the
+    /// DXGI family need a DXGI and D3D11 only.
+    #[must_use]
+    pub fn needs_d3d12(&self) -> bool {
+        self.name == D3D12
+    }
+}
+
 /// The implementations an executable's tests must run on, as the
 /// `compatdb:` block of the test process reports them; `None` checks
 /// nothing.
@@ -137,6 +156,25 @@ pub struct Dispatch {
     /// function the unit runs through two helpers: a C name and `:`, or
     /// empty.
     pub prefix: String,
+    /// Whether the helper runs its test function on D3D12, so that its
+    /// keys do not run on i386 ([`NO_32BIT_D3D12`]); `d3d12 = true` in the
+    /// TOML, which takes it only with a `prefix`, the start of those keys.
+    pub d3d12: bool,
+}
+
+impl Unit {
+    /// Whether `key` is one of the unit's keys that run on D3D12: those of
+    /// a dispatch helper with [`Dispatch::d3d12`].
+    #[must_use]
+    pub fn runs_on_d3d12(&self, key: &str) -> bool {
+        match &self.selection {
+            Selection::Whole => false,
+            Selection::Wrapped(wrapping) => wrapping
+                .dispatch
+                .iter()
+                .any(|dispatch| dispatch.d3d12 && key.starts_with(&dispatch.prefix)),
+        }
+    }
 }
 
 impl Config {
@@ -426,7 +464,7 @@ fn parse_dispatch(value: &Value, context: &str) -> Result<Dispatch, String> {
         .ok_or_else(|| format!("{context}: a `dispatch` entry must be an inline table"))?;
     if let Some((key, _)) = table
         .iter()
-        .find(|(key, _)| !["name", "args", "key", "prefix"].contains(key))
+        .find(|(key, _)| !["name", "args", "key", "prefix", "d3d12"].contains(key))
     {
         return Err(format!("{context}: unknown dispatch key `{key}`"));
     }
@@ -462,11 +500,23 @@ fn parse_dispatch(value: &Value, context: &str) -> Result<Dispatch, String> {
             .to_owned(),
         None => String::new(),
     };
+    let d3d12 = match table.get("d3d12") {
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| format!("{context}: `d3d12` of {name} must be a boolean"))?,
+        None => false,
+    };
+    if d3d12 && prefix.is_empty() {
+        return Err(format!(
+            "{context}: `d3d12` of {name} needs a `prefix`, which starts the keys it marks"
+        ));
+    }
     Ok(Dispatch {
         name,
         args,
         key,
         prefix,
+        d3d12,
     })
 }
 

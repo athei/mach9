@@ -40,7 +40,9 @@
 # - `dispatch`: helpers that take the test function as an argument. `args` is
 #   the number of arguments (default 1), `key` the 1-based position of the
 #   test function (default 1), and `prefix` goes before the function's name
-#   in the key, for a function the unit runs through two helpers.
+#   in the key, for a function the unit runs through two helpers. `d3d12 =
+#   true` marks a helper that runs its function on D3D12: its keys, which
+#   need a `prefix`, do not run on i386, where conformance tests no D3D12.
 # - `setup`: local functions and function-like macros of the file the body
 #   calls that stay unwrapped: setup, child process entry points, the call
 #   that runs the queued tests, and check macros.
@@ -153,6 +155,7 @@ setup = ["test_create_device_child", "print_adapter_info", "run_queued_tests"]
 [[exe]]
 name = "d3d12"
 dir = "dlls/d3d12/tests"
+pe_dirs = ["x86_64-windows"]
 expect = { dxgi = "dxmt" }
 
 [[exe.unit]]
@@ -169,7 +172,7 @@ name = "dxgi"
 dispatch = [
     { name = "queue_test" },
     { name = "run_on_d3d10", prefix = "d3d10:" },
-    { name = "run_on_d3d12", prefix = "d3d12:" },
+    { name = "run_on_d3d12", prefix = "d3d12:", d3d12 = true },
 ]
 setup = ["run_queued_tests"]
 

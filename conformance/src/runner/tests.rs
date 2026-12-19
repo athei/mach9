@@ -160,9 +160,9 @@ fn only_selects_keys_of_one_exe_on_each_leg() {
     let config = config();
     let plans = plan(
         &config,
-        &suites(&["d3d12"]),
+        &suites(&["d3d11"]),
         None,
-        Some("d3d12/test_ordinals,d3d12/test_interfaces"),
+        Some("d3d11/test_create_device,d3d11/test_device_interfaces"),
     )
     .unwrap();
     let Scope::Tests(ids) = &plans[0].scope else {
@@ -171,12 +171,12 @@ fn only_selects_keys_of_one_exe_on_each_leg() {
     assert_eq!(ids.len(), 4);
     assert!(ids.contains(&TestId {
         leg: PeDir::I386,
-        unit: String::from("d3d12"),
-        key: function("test_ordinals"),
+        unit: String::from("d3d11"),
+        key: function("test_create_device"),
     }));
     assert_eq!(
         plans[0].scope_text(),
-        "legs=i386-windows,x86_64-windows only=d3d12/test_interfaces,d3d12/test_ordinals"
+        "legs=i386-windows,x86_64-windows only=d3d11/test_create_device,d3d11/test_device_interfaces"
     );
     let ddraw = plan(&config, &suites(&["ddraw"]), None, Some("d3d/*")).unwrap();
     assert!(ddraw[0].runs_unit("d3d"));
@@ -1062,4 +1062,76 @@ fn a_log_in_a_deleted_run_directory_is_missing() {
         fs::read_to_string(copied).unwrap(),
         "the second run, in C\n"
     );
+}
+
+#[test]
+fn no_d3d12_suite_has_an_i386_leg() {
+    let config = config();
+    let plans = plan(&config, &suites(&["d3d12"]), None, None).unwrap();
+    assert_eq!(plans[0].legs, [PeDir::X86_64]);
+    let error = plan(&config, &suites(&["d3d12"]), Some(PeDir::I386), None)
+        .err()
+        .unwrap_or_default();
+    assert!(error.contains(NO_32BIT_D3D12), "{error}");
+    let i386 = plan(&config, &suites(&["all"]), Some(PeDir::I386), None).unwrap();
+    assert!(i386.iter().all(|plan| plan.exe.name != "d3d12"));
+    let dxgi = plan(&config, &suites(&["dxgi"]), None, None).unwrap();
+    assert_eq!(dxgi[0].legs, [PeDir::I386, PeDir::X86_64]);
+}
+
+#[test]
+fn the_d3d12_keys_of_dxgi_do_not_run_on_i386() {
+    let config = config();
+    let dxgi = config.exes.iter().find(|exe| exe.name == "dxgi").unwrap();
+    let listed = || {
+        [
+            "test_adapter_luid",
+            "d3d10:test_swapchain_present",
+            "d3d12:test_swapchain_present",
+        ]
+        .map(String::from)
+        .to_vec()
+    };
+    assert_eq!(
+        leg_keys(dxgi, PeDir::I386, "dxgi", listed()),
+        ["test_adapter_luid", "d3d10:test_swapchain_present"]
+    );
+    assert_eq!(leg_keys(dxgi, PeDir::X86_64, "dxgi", listed()), listed());
+    let only = |leg| {
+        plan(
+            &config,
+            &suites(&["dxgi"]),
+            leg,
+            Some("dxgi/d3d12:test_swapchain_present,dxgi/test_adapter_luid"),
+        )
+    };
+    let both = only(None).unwrap();
+    let Scope::Tests(tests) = &both[0].scope else {
+        panic!("not a selection");
+    };
+    let legs: Vec<(PeDir, String)> = tests
+        .iter()
+        .map(|test| (test.leg, test.key.to_string()))
+        .collect();
+    assert!(legs.contains(&(PeDir::X86_64, String::from("d3d12:test_swapchain_present"))));
+    assert!(!legs.contains(&(PeDir::I386, String::from("d3d12:test_swapchain_present"))));
+    assert!(legs.contains(&(PeDir::I386, String::from("test_adapter_luid"))));
+    let error = plan(
+        &config,
+        &suites(&["dxgi"]),
+        Some(PeDir::I386),
+        Some("dxgi/d3d12:test_swapchain_present"),
+    )
+    .err()
+    .unwrap_or_default();
+    assert!(error.contains(NO_32BIT_D3D12), "{error}");
+    assert_eq!(both[0].legs, [PeDir::I386, PeDir::X86_64]);
+    let d3d12_only = plan(
+        &config,
+        &suites(&["dxgi"]),
+        None,
+        Some("dxgi/d3d12:test_swapchain_present"),
+    )
+    .unwrap();
+    assert_eq!(d3d12_only[0].legs, [PeDir::X86_64]);
 }
