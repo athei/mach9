@@ -11,6 +11,7 @@
 //! committed [`baseline`] ([`diff`]) or recorded into it ([`record`]), with
 //! the build they come from ([`header`]) and the notes of [`triage`];
 //! [`resume`] keeps the finished outcomes of an interrupted run.
+//! [`compare`] sets the baselines of two DXGI-family trees side by side.
 //!
 //! [`runner`] is the `run` and `record` commands on top of that: it finds
 //! the bundle and its state directory ([`layout`]), runs each process tree
@@ -34,6 +35,7 @@
 
 pub mod activation;
 pub mod baseline;
+pub mod compare;
 pub mod compatdb_log;
 pub mod controllers;
 pub mod deqp;

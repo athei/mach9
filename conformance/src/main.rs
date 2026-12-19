@@ -50,10 +50,31 @@ enum Command {
     /// Exits with 0 when the baseline is stable, 1 when keys were unstable,
     /// and 2 for a usage or setup error.
     Record(RunArgs),
+    /// Print, per suite, the tests that pass on one DXGI-family tree and
+    /// not on the other, from the committed baselines of both.
+    ///
+    /// Exits with 0 after the report and 2 for a usage error or a missing
+    /// baseline.
+    Compare(CompareArgs),
     /// Run the groups of `deqp-vk.toml` on KosmicKrisp with `deqp-vk`, or
     /// record their expected results.
     #[command(subcommand)]
     DeqpVk(DeqpCommand),
+}
+
+#[derive(Args)]
+struct CompareArgs {
+    /// The two trees, in compatdb's spelling: `--dxgi dxmt mullion`.
+    #[arg(long, num_args = 2, required = true, value_names = ["A", "B"],
+          value_parser = parse_dxgi)]
+    dxgi: Vec<Dxgi>,
+    /// The suites; by default each one with a baseline on both trees.
+    #[arg(value_name = "SUITE")]
+    suites: Vec<String>,
+    /// The baselines of the default tree, whose `<impl>/` holds those of
+    /// another; by default the committed `conformance/baselines`.
+    #[arg(long, value_name = "DIR")]
+    baselines: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -259,8 +280,28 @@ fn main() -> ExitCode {
         Command::WineMacros(args) => wine_macros(&config, &args),
         Command::Run(args) => run(&config, Mode::Run, args),
         Command::Record(args) => run(&config, Mode::Record, args),
+        Command::Compare(args) => compare(&args),
         Command::DeqpVk(DeqpCommand::Run(args)) => deqp_vk(Mode::Run, args),
         Command::DeqpVk(DeqpCommand::Record(args)) => deqp_vk(Mode::Record, args),
+    }
+}
+
+/// `compare`.
+fn compare(args: &CompareArgs) -> ExitCode {
+    let [first, second] = args.dxgi[..] else {
+        eprintln!("conformance: --dxgi takes two trees");
+        return ExitCode::from(2);
+    };
+    let base = args.baselines.clone().unwrap_or_else(baseline::dir);
+    match conformance::compare::report(&base, first, second, &args.suites) {
+        Ok(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("conformance: {e}");
+            ExitCode::from(2)
+        }
     }
 }
 

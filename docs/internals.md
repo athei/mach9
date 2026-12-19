@@ -455,6 +455,23 @@ cargo run -p conformance -- record d3d11     # write the baselines again
   cargo run -p conformance -- run --dxgi mullion d3d11
   ```
 
+- `compare --dxgi <a> <b> [<suite>...]` prints, per suite, each test that
+  passes on one tree and not on the other, with its outcome there, from
+  the committed baselines of both trees; it runs nothing. Without a suite
+  it takes each one with a baseline on both
+  ([`compare.rs`](../conformance/src/compare.rs)).
+  - It lists the tests that pass on both trees with another count of
+    skips.
+  - It warns when the two baselines name another Wine or another commit
+    of a component both name: then the difference may be the build's.
+  - It refuses a baseline whose `# dxgi:` line names another tree than
+    that of its directory, as `run` does.
+
+  ```bash
+  cargo run -p conformance -- compare --dxgi dxmt mullion
+  cargo run -p conformance -- compare --dxgi dxmt mullion d3d11 d3d12
+  ```
+
 - The state directory, `build/conformance` in the
   [layout](building.md#layout) by default, serves one invocation at a
   time:
