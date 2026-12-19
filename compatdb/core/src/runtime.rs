@@ -22,8 +22,9 @@ pub use self::{
         capture_hook_value, metal_capture_env, vulkan_capture_env, vulkan_capture_file,
     },
     process::{
-        Arch, IMAGE_FILE_MACHINE_ARM64, STEAM_APP_VAR, append_cmdline, append_cmdline_each,
-        basename_of, env_to_apply, env_value, linger_at_exit, merge_env, steam_app,
+        Arch, FEATURE_LIST_SWITCHES, IMAGE_FILE_MACHINE_ARM64, STEAM_APP_VAR, append_cmdline,
+        append_cmdline_each, basename_of, env_to_apply, env_value, linger_at_exit, merge_env,
+        steam_app,
     },
     version::version_info,
 };

@@ -177,10 +177,254 @@ fn a_chromium_child_keeps_the_switches_it_inherited() {
     assert_eq!(append_cmdline(&u16s(child), &["--in-process-gpu"]), None);
 }
 
+/// [`append_cmdline_each`] on `base` with `appends`, the command line as a
+/// string.
+fn append_str(base: &str, appends: &[&str]) -> (Option<String>, Vec<bool>) {
+    let (out, appended) = append_cmdline_each(&u16s(base), appends);
+    (out.map(|c| String::from_utf16_lossy(&c)), appended)
+}
+
+/// The arguments of `cmdline` after the program name, without their
+/// indexes.
+fn args_of(cmdline: &[u16]) -> Vec<Vec<u16>> {
+    args_after_program(cmdline)
+        .into_iter()
+        .map(|(_, arg)| arg)
+        .collect()
+}
+
+const WEBVIEW2: &str = "msedgewebview2.exe --embedded-browser-webview=1";
+
+#[test]
+fn a_feature_list_switch_keeps_the_list_the_program_passed() {
+    // A Tauri app passes its own list; a second switch as text would undo
+    // it, since Chromium reads the last occurrence. The new name goes
+    // first, since Chromium keeps the first entry for a feature.
+    let base = format!("{WEBVIEW2} --disable-features=msWebOOUI,msPdfOOUI --no-first-run");
+    assert_eq!(
+        append_str(&base, &["--disable-features=ForceSW"]),
+        (
+            Some(format!(
+                "{base} --disable-features=ForceSW,msWebOOUI,msPdfOOUI"
+            )),
+            vec![true]
+        )
+    );
+    // Without a list on the command line the switch goes in as it is.
+    assert_eq!(
+        append_str(WEBVIEW2, &["--disable-features=ForceSW"]),
+        (
+            Some(format!("{WEBVIEW2} --disable-features=ForceSW")),
+            vec![true]
+        )
+    );
+    // --enable-features is merged the same way, and apart from it.
+    let base = format!("{WEBVIEW2} --enable-features=A --disable-features=B");
+    assert_eq!(
+        append_str(&base, &["--enable-features=C"]),
+        (Some(format!("{base} --enable-features=C,A")), vec![true])
+    );
+}
+
+#[test]
+fn a_feature_list_that_names_every_feature_holds_the_switch() {
+    for base in [
+        "app.exe --disable-features=A,ForceSW,B",
+        "app.exe --disable-features=ForceSW",
+        // A child that got the list from its parent, the name with a trial,
+        // with blanks or empty entries.
+        "app.exe --type=gpu-process \"--disable-features=A, ForceSW<Study\"",
+        "app.exe --disable-features=,ForceSW<Study.Group,",
+        // Switch names have no case on Windows, and take any of the
+        // prefixes.
+        "app.exe --Disable-Features=ForceSW",
+        "app.exe -disable-features=ForceSW",
+        "app.exe /disable-features=ForceSW",
+    ] {
+        assert_eq!(
+            append_str(base, &["--disable-features=ForceSW"]),
+            (None, vec![false]),
+            "{base}"
+        );
+    }
+    // Feature names have case.
+    assert!(
+        append_str(
+            "app.exe --disable-features=forcesw",
+            &["--disable-features=ForceSW"]
+        )
+        .0
+        .is_some()
+    );
+}
+
+#[test]
+fn a_default_state_entry_does_not_name_the_feature() {
+    // `*ForceSW` asks for ForceSW's default state; the rule's entry goes
+    // ahead of it, so Chromium registers the rule's.
+    let base = "app.exe --disable-features=*ForceSW,A";
+    assert_eq!(
+        append_str(base, &["--disable-features=ForceSW"]),
+        (
+            Some(format!("{base} --disable-features=ForceSW,*ForceSW,A")),
+            vec![true]
+        )
+    );
+}
+
+#[test]
+fn only_enable_features_takes_parameters() {
+    // `--enable-features` splits parameters off at `:`.
+    assert_eq!(
+        append_str(
+            "app.exe --enable-features=ForceSW:p/1",
+            &["--enable-features=ForceSW"]
+        ),
+        (None, vec![false])
+    );
+    // `--disable-features` does not: `ForceSW:p/1` names no feature
+    // ForceSW.
+    let base = "app.exe --disable-features=ForceSW:p/1";
+    assert_eq!(
+        append_str(base, &["--disable-features=ForceSW"]),
+        (
+            Some(format!("{base} --disable-features=ForceSW,ForceSW:p/1")),
+            vec![true]
+        )
+    );
+}
+
+#[test]
+fn only_the_last_occurrence_of_a_feature_list_counts() {
+    // Chromium reads the last one: the feature in an earlier list is not
+    // disabled.
+    let base = "app.exe --disable-features=ForceSW --disable-features=A";
+    assert_eq!(
+        append_str(base, &["--disable-features=ForceSW"]),
+        (
+            Some(format!("{base} --disable-features=ForceSW,A")),
+            vec![true]
+        )
+    );
+    let base = "app.exe --disable-features=A --disable-features=ForceSW";
+    assert_eq!(
+        append_str(base, &["--disable-features=ForceSW"]),
+        (None, vec![false])
+    );
+}
+
+#[test]
+fn texts_go_in_before_the_end_of_the_switches() {
+    // Switches end at `--`: what follows is an argument, and the merged
+    // switch goes in before it.
+    assert_eq!(
+        append_str(
+            "app.exe --disable-features=A -- --disable-features=ForceSW",
+            &["--disable-features=ForceSW"]
+        ),
+        (
+            Some(
+                "app.exe --disable-features=A --disable-features=ForceSW,A -- \
+                 --disable-features=ForceSW"
+                    .into()
+            ),
+            vec![true]
+        )
+    );
+    // Other texts too, in order, and only the first `--` counts.
+    assert_eq!(
+        append_str("app.exe -a   -- f.txt -- g", &["--x", "--y 1"]),
+        (
+            Some("app.exe -a --x --y 1 -- f.txt -- g".into()),
+            vec![true, true]
+        )
+    );
+    assert_eq!(
+        append_str("\"C:\\a b\\app.exe\" --", &["--x"]),
+        (Some("\"C:\\a b\\app.exe\" --x --".into()), vec![true])
+    );
+    // A `--` inside a quoted argument or as part of one is no end.
+    assert_eq!(
+        append_str("app.exe \"-- x\" a--", &["--x"]),
+        (Some("app.exe \"-- x\" a-- --x".into()), vec![true])
+    );
+}
+
+#[test]
+fn feature_list_texts_add_to_each_other() {
+    // Two rules that each disable a feature: the second adds to the list
+    // the first appended, and a name both give is added once.
+    let base = "app.exe --disable-features=A";
+    assert_eq!(
+        append_str(
+            base,
+            &[
+                "--disable-features=B",
+                "--disable-features=C,B",
+                "--disable-features=A"
+            ]
+        ),
+        (
+            Some(format!(
+                "{base} --disable-features=B,A --disable-features=C,B,A"
+            )),
+            vec![true, true, false]
+        )
+    );
+}
+
+#[test]
+fn a_feature_list_switch_without_a_name_or_among_other_arguments_is_text() {
+    // No name to add: nothing goes in.
+    for text in [
+        "--disable-features=",
+        "--disable-features",
+        "--disable-features=,",
+    ] {
+        assert_eq!(
+            append_str("app.exe --disable-features=A", &[text]),
+            (None, vec![false]),
+            "{text}"
+        );
+    }
+    // An entry of several arguments is text, held only as a whole.
+    let base = "app.exe --disable-features=A";
+    assert_eq!(
+        append_str(base, &["--disable-features=B --x"]),
+        (Some(format!("{base} --disable-features=B --x")), vec![true])
+    );
+    // Another switch whose name starts the same is text too.
+    assert_eq!(
+        append_str(base, &["--disable-features-x=B"]),
+        (Some(format!("{base} --disable-features-x=B")), vec![true])
+    );
+}
+
+#[test]
+fn a_merged_list_is_quoted_back_into_one_argument() -> TestResult {
+    // The program's list had a blank inside an entry; the appended switch
+    // must split back into one argument with the same list.
+    let base = "app.exe \"--disable-features=A B,C\"";
+    let (out, appended) = append_str(base, &["--disable-features=D"]);
+    let out = out.ok_or("appended")?;
+    assert_eq!(appended, [true]);
+    assert_eq!(out, format!("{base} \"--disable-features=D,A B,C\""));
+    let args = args_of(&u16s(&out));
+    assert_eq!(args.last(), Some(&u16s("--disable-features=D,A B,C")));
+    for arg in [r#"a"b"#, r"a\b", r#"a\"b"#, r"a b\", "", "plain"] {
+        let line: Vec<u16> = u16s("x.exe ")
+            .into_iter()
+            .chain(quote_arg(&u16s(arg)))
+            .collect();
+        assert_eq!(args_of(&line), [u16s(arg)], "{arg:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn the_command_line_splits_as_the_c_runtime_splits_it() {
     let split = |line: &str| -> Vec<String> {
-        args_after_program(&u16s(line))
+        args_of(&u16s(line))
             .iter()
             .map(|arg| String::from_utf16_lossy(arg))
             .collect()

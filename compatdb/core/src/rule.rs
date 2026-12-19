@@ -770,15 +770,26 @@ impl Rule {
     /// it: the entry's arguments occur there in a row, as whole arguments
     /// after the program name, compared case-sensitively
     /// ([`runtime::append_cmdline`] has the splitting). That leaves a
-    /// Chromium `--type=` child that inherited its parent's switches alone,
-    /// and entries never hold each other back, so a value that repeats is
-    /// appended each time.
+    /// Chromium `--type=` child that inherited its parent's switches alone.
+    /// Entries that are not feature lists never hold each other back, so a
+    /// value that repeats is appended each time. Entries go in before a `--`
+    /// argument, which ends the switches, and at the end without one.
     ///
     /// Write a switch and its value as one entry (`+r_SSDO 0`): they are
     /// then held only together, while a value on its own is held whenever
     /// the command line has that value as an argument anywhere.
     ///
+    /// An entry that is Chromium's `--disable-features=<names>` or
+    /// `--enable-features=<names>` alone adds its names to the list the
+    /// command line gives that switch, since Chromium reads only the last
+    /// occurrence of a switch: it is held when the list has each feature,
+    /// and otherwise appends the switch with the missing names ahead of the
+    /// list, since Chromium keeps the first entry for a feature
+    /// ([`runtime::FEATURE_LIST_SWITCHES`]). So the entry keeps the features
+    /// the program itself disables, and those a parent passes to a child.
+    ///
     /// [`runtime::append_cmdline`]: crate::runtime::append_cmdline
+    /// [`runtime::FEATURE_LIST_SWITCHES`]: crate::runtime::FEATURE_LIST_SWITCHES
     #[must_use]
     pub fn arguments(&self) -> &[Argument] {
         &self.arguments

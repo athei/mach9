@@ -115,6 +115,16 @@ pub fn basename_of(image_path: &[u16]) -> String {
     String::from_utf16_lossy(image_path.get(start..).unwrap_or(&[]))
 }
 
+/// The Chromium switches whose value is a comma-separated list of feature
+/// names, which [`append_cmdline`] merges into the list the command line
+/// already gives instead of appending them as text.
+///
+/// Chromium takes the last occurrence of a switch, so a second
+/// `--disable-features` appended as text would undo the list the program
+/// passed (a Tauri app passes one to WebView2), and in a child process the
+/// list its parent passed on.
+pub const FEATURE_LIST_SWITCHES: [&str; 2] = ["disable-features", "enable-features"];
+
 /// Append each text to the command line unless the command line already
 /// holds it.
 ///
@@ -123,38 +133,251 @@ pub fn basename_of(image_path: &[u16]) -> String {
 /// case-sensitively. Both are split as the Microsoft C runtime splits a
 /// command line, so quoting and the spaces between arguments do not matter,
 /// and a text that is only part of a longer argument is not held. The test
-/// looks only at the command line the process started with: a Chromium
-/// `--type=` child, which inherits its parent's switches, stays as it is,
-/// and the texts never hold each other back, so a value that repeats is
-/// appended each time. Returns `None` when nothing changed.
+/// looks only at the command line the process started with, so a Chromium
+/// `--type=` child, which inherits its parent's switches, stays as it is.
+/// Texts that are not feature lists never hold each other back, so a value
+/// that repeats is appended each time.
+///
+/// A text goes in before a `--` argument, where Chromium and getopt stop
+/// reading switches, and at the end when there is none.
+///
+/// A text that is one of the [`FEATURE_LIST_SWITCHES`] alone, such as
+/// `--disable-features=A,B`, adds its features to that switch's list
+/// instead. The list is the value of the switch's last occurrence, as
+/// Chromium reads it: switches end at a `--` argument, a switch starts with
+/// `--`, `-` or `/`, and its name has no case. An entry names a feature by
+/// its text before a `<` (a field trial) and, in `--enable-features`, before
+/// a `:` (parameters), compared case-sensitively. A leading `*` is part of
+/// that key: `*A` asks for A's default state and does not name the override
+/// `A`. The text is held when the list has an entry under each of its keys.
+/// Otherwise the switch is appended again with the missing entries first
+/// and the list after them: Chromium keeps the first entry for a feature,
+/// so the text's entries win, and the rest of the list stays. A later text
+/// for the same switch adds to that one. Returns `None` when nothing
+/// changed.
 #[must_use]
 pub fn append_cmdline(cmdline: &[u16], appends: &[impl AsRef<str>]) -> Option<Vec<u16>> {
     append_cmdline_each(cmdline, appends).0
 }
 
-/// [`append_cmdline`], also saying for each text whether it was appended:
-/// false for one the command line already holds, or one without an
-/// argument (empty or only blanks).
+/// [`append_cmdline`], also saying for each text whether it was appended.
+///
+/// A text is not appended when the command line already holds it, when it
+/// has no argument (empty or only blanks), or when it is a feature list
+/// switch without a feature name.
 #[must_use]
 pub fn append_cmdline_each(
     cmdline: &[u16],
     appends: &[impl AsRef<str>],
 ) -> (Option<Vec<u16>>, Vec<bool>) {
-    let held = args_after_program(cmdline);
-    let mut cur = cmdline.to_vec();
+    let (starts, held): (Vec<usize>, Vec<Vec<u16>>) =
+        args_after_program(cmdline).into_iter().unzip();
+    let mut lists = FEATURE_LIST_SWITCHES.map(|_| None);
+    for arg in chromium_switches(&held) {
+        if let Some((index, value)) = feature_list_switch(arg)
+            && let Some(list) = lists.get_mut(index)
+        {
+            *list = Some(value.to_vec());
+        }
+    }
+    let mut added = Vec::new();
     let mut appended = Vec::with_capacity(appends.len());
     for text in appends {
         let text = text.as_ref();
-        let wanted = split_args(text.encode_utf16().peekable());
+        let wanted = split_text(text);
+        if let [arg] = wanted.as_slice()
+            && let Some((index, value)) = feature_list_switch(arg)
+            && let (Some(list), Some(name)) =
+                (lists.get_mut(index), FEATURE_LIST_SWITCHES.get(index))
+        {
+            let Some(merged) = merge_feature_list(name, list.as_deref(), value) else {
+                appended.push(false);
+                continue;
+            };
+            let mut switch: Vec<u16> = format!("--{name}=").encode_utf16().collect();
+            switch.extend_from_slice(&merged);
+            added.push(u16::from(b' '));
+            added.extend(quote_arg(&switch));
+            *list = Some(merged);
+            appended.push(true);
+            continue;
+        }
         if wanted.is_empty() || held.windows(wanted.len()).any(|run| run == wanted) {
             appended.push(false);
             continue;
         }
-        cur.push(u16::from(b' '));
-        cur.extend(text.encode_utf16());
+        added.push(u16::from(b' '));
+        added.extend(text.encode_utf16());
         appended.push(true);
     }
-    (appended.contains(&true).then_some(cur), appended)
+    if added.is_empty() {
+        return (None, appended);
+    }
+    let terminator = held
+        .iter()
+        .position(|arg| is_terminator(arg))
+        .and_then(|index| starts.get(index))
+        .and_then(|&at| cmdline.split_at_checked(at));
+    let out = match terminator {
+        Some((switches, rest)) => {
+            let mut out = trim_end_blanks(switches).to_vec();
+            out.extend(added);
+            out.push(u16::from(b' '));
+            out.extend_from_slice(rest);
+            out
+        }
+        None => [cmdline, &added].concat(),
+    };
+    (Some(out), appended)
+}
+
+/// The arguments Chromium reads switches from: those before a `--`
+/// argument, which ends the switches.
+fn chromium_switches(args: &[Vec<u16>]) -> impl Iterator<Item = &[u16]> {
+    args.iter()
+        .map(Vec::as_slice)
+        .take_while(|arg| !is_terminator(arg))
+}
+
+/// Whether `arg` is `--`, which ends the switches.
+fn is_terminator(arg: &[u16]) -> bool {
+    arg == [u16::from(b'-'), u16::from(b'-')]
+}
+
+/// The name and value of `arg` as a Chromium switch on Windows: `--`, `-` or
+/// `/`, then the name, then `=` and the value, or nothing for an empty
+/// value.
+fn chromium_switch(arg: &[u16]) -> Option<(&[u16], &[u16])> {
+    let rest = ["--", "-", "/"]
+        .iter()
+        .find_map(|prefix| strip_ascii_prefix(arg, prefix))?;
+    match rest.iter().position(|&u| u == u16::from(b'=')) {
+        Some(at) => Some((rest.get(..at)?, rest.get(at.saturating_add(1)..)?)),
+        None => Some((rest, &[])),
+    }
+}
+
+/// Whether the switch name `name` is `switch`, which is in lower case:
+/// switch names have no case on Windows.
+fn is_switch(name: &[u16], switch: &str) -> bool {
+    name.len() == switch.len()
+        && name
+            .iter()
+            .map(|&u| to_lower_u16(u))
+            .eq(switch.encode_utf16())
+}
+
+/// The index in [`FEATURE_LIST_SWITCHES`] and the value of `arg` when it is
+/// one of those switches.
+fn feature_list_switch(arg: &[u16]) -> Option<(usize, &[u16])> {
+    let (name, value) = chromium_switch(arg)?;
+    let index = FEATURE_LIST_SWITCHES
+        .iter()
+        .position(|switch| is_switch(name, switch))?;
+    Some((index, value))
+}
+
+/// `arg` without `prefix`, an ASCII string, when it starts with it.
+fn strip_ascii_prefix<'a>(arg: &'a [u16], prefix: &str) -> Option<&'a [u16]> {
+    let prefix: Vec<u16> = prefix.encode_utf16().collect();
+    arg.strip_prefix(prefix.as_slice())
+}
+
+/// The entries of a feature list, split at `,` and trimmed of blanks, the
+/// empty ones dropped.
+fn feature_entries(list: &[u16]) -> impl Iterator<Item = &[u16]> {
+    list.split(|&u| u == u16::from(b','))
+        .map(trim_blanks)
+        .filter(|entry| !entry.is_empty())
+}
+
+/// `units` without the blanks at its start and end.
+fn trim_blanks(units: &[u16]) -> &[u16] {
+    let start = units
+        .iter()
+        .position(|&u| !is_blank(u))
+        .unwrap_or(units.len());
+    trim_end_blanks(units.get(start..).unwrap_or(&[]))
+}
+
+/// `units` without the blanks at its end.
+fn trim_end_blanks(units: &[u16]) -> &[u16] {
+    let end = units
+        .iter()
+        .rposition(|&u| !is_blank(u))
+        .map_or(0, |last| last.saturating_add(1));
+    units.get(..end).unwrap_or(&[])
+}
+
+/// The key Chromium registers an entry of the list of `switch` under: the
+/// entry up to a `<` (field trial) and, for `enable-features`, a `:`
+/// (parameters), since `--disable-features` takes no parameters. A leading
+/// `*` stays in the key: `FeatureList` reads `*A` as "A in its default
+/// state", which is not the override `A`.
+fn feature_key<'a>(switch: &str, entry: &'a [u16]) -> &'a [u16] {
+    let params = switch == "enable-features";
+    let end = entry
+        .iter()
+        .position(|&u| u == u16::from(b'<') || (params && u == u16::from(b':')))
+        .unwrap_or(entry.len());
+    entry.get(..end).unwrap_or(entry)
+}
+
+/// The entries of `adds` that `current` has no entry for, followed by
+/// `current`, as the list of `switch`; `None` when there is no such entry.
+///
+/// `FeatureList` keeps the first entry it registers for a feature, so the
+/// added entries go first to win over one the list has under another key,
+/// such as `*A` for `A`.
+fn merge_feature_list(switch: &str, current: Option<&[u16]>, adds: &[u16]) -> Option<Vec<u16>> {
+    let current: Vec<&[u16]> = feature_entries(current.unwrap_or(&[])).collect();
+    let mut merged: Vec<&[u16]> = Vec::new();
+    for entry in feature_entries(adds) {
+        let key = feature_key(switch, entry);
+        if !current
+            .iter()
+            .chain(&merged)
+            .any(|have| feature_key(switch, have) == key)
+        {
+            merged.push(entry);
+        }
+    }
+    if merged.is_empty() {
+        return None;
+    }
+    merged.extend(current);
+    Some(merged.join(&u16::from(b',')))
+}
+
+/// `arg` quoted for a command line, so that the C runtime splits it back
+/// into the same argument: as it is when it has no blank or quote and is not
+/// empty, else in quotes with each quote and the backslashes before a quote
+/// escaped.
+fn quote_arg(arg: &[u16]) -> Vec<u16> {
+    if !arg.is_empty() && !arg.iter().any(|&u| is_blank(u) || u == QUOTE) {
+        return arg.to_vec();
+    }
+    let mut out = vec![QUOTE];
+    let mut backslashes: usize = 0;
+    for &u in arg {
+        if u == BACKSLASH {
+            backslashes = backslashes.saturating_add(1);
+            continue;
+        }
+        if u == QUOTE {
+            out.extend(repeat_n(
+                BACKSLASH,
+                backslashes.saturating_mul(2).saturating_add(1),
+            ));
+        } else {
+            out.extend(repeat_n(BACKSLASH, backslashes));
+        }
+        backslashes = 0;
+        out.push(u);
+    }
+    out.extend(repeat_n(BACKSLASH, backslashes.saturating_mul(2)));
+    out.push(QUOTE);
+    out
 }
 
 /// The value of the variable `name` in a `NAME=value\0...\0\0` block, the
@@ -306,15 +529,16 @@ const fn is_blank(u: u16) -> bool {
     u == b' ' as u16 || u == b'\t' as u16
 }
 
-/// The arguments of a command line after the program name.
+/// The arguments of a command line after the program name, each with the
+/// index in `cmdline` of its first unit.
 ///
 /// The program name ends at the first blank outside quotes and takes no
 /// backslash escapes, so a quoted path that ends in a backslash ends at its
 /// closing quote.
-fn args_after_program(cmdline: &[u16]) -> Vec<Vec<u16>> {
-    let mut units = cmdline.iter().copied().peekable();
+fn args_after_program(cmdline: &[u16]) -> Vec<(usize, Vec<u16>)> {
+    let mut units = cmdline.iter().copied().enumerate().peekable();
     let mut quoted = false;
-    while let Some(u) = units.next_if(|&u| quoted || !is_blank(u)) {
+    while let Some((_, u)) = units.next_if(|&(_, u)| quoted || !is_blank(u)) {
         if u == QUOTE {
             quoted = !quoted;
         }
@@ -322,27 +546,35 @@ fn args_after_program(cmdline: &[u16]) -> Vec<Vec<u16>> {
     split_args(units)
 }
 
-/// Split text into arguments by the rules of the Microsoft C runtime:
-/// blanks outside quotes separate, quotes group, `""` inside quotes is a
-/// quote, and backslashes escape only a quote (`2n` backslashes before a
-/// quote are `n` backslashes and a grouping quote, `2n+1` are `n` and a
-/// literal quote).
-fn split_args(mut units: Peekable<impl Iterator<Item = u16>>) -> Vec<Vec<u16>> {
+/// The arguments of `text`, split as [`split_args`] splits them.
+fn split_text(text: &str) -> Vec<Vec<u16>> {
+    split_args(text.encode_utf16().enumerate().peekable())
+        .into_iter()
+        .map(|(_, arg)| arg)
+        .collect()
+}
+
+/// Split indexed units into arguments by the rules of the Microsoft C
+/// runtime: blanks outside quotes separate, quotes group, `""` inside quotes
+/// is a quote, and backslashes escape only a quote (`2n` backslashes before
+/// a quote are `n` backslashes and a grouping quote, `2n+1` are `n` and a
+/// literal quote). Each argument comes with the index of its first unit.
+fn split_args(mut units: Peekable<impl Iterator<Item = (usize, u16)>>) -> Vec<(usize, Vec<u16>)> {
     let mut args = Vec::new();
     loop {
-        while units.next_if(|&u| is_blank(u)).is_some() {}
-        if units.peek().is_none() {
+        while units.next_if(|&(_, u)| is_blank(u)).is_some() {}
+        let Some(&(start, _)) = units.peek() else {
             return args;
-        }
+        };
         let mut arg = Vec::new();
         let mut quoted = false;
-        while let Some(u) = units.next_if(|&u| quoted || !is_blank(u)) {
+        while let Some((_, u)) = units.next_if(|&(_, u)| quoted || !is_blank(u)) {
             if u == BACKSLASH {
                 let mut count: usize = 1;
-                while units.next_if_eq(&BACKSLASH).is_some() {
+                while units.next_if(|&(_, u)| u == BACKSLASH).is_some() {
                     count = count.saturating_add(1);
                 }
-                if units.peek() == Some(&QUOTE) {
+                if units.peek().is_some_and(|&(_, u)| u == QUOTE) {
                     arg.extend(repeat_n(BACKSLASH, count / 2));
                     if !count.is_multiple_of(2) {
                         units.next();
@@ -352,7 +584,7 @@ fn split_args(mut units: Peekable<impl Iterator<Item = u16>>) -> Vec<Vec<u16>> {
                     arg.extend(repeat_n(BACKSLASH, count));
                 }
             } else if u == QUOTE {
-                if quoted && units.next_if_eq(&QUOTE).is_some() {
+                if quoted && units.next_if(|&(_, u)| u == QUOTE).is_some() {
                     arg.push(QUOTE);
                 } else {
                     quoted = !quoted;
@@ -361,7 +593,7 @@ fn split_args(mut units: Peekable<impl Iterator<Item = u16>>) -> Vec<Vec<u16>> {
                 arg.push(u);
             }
         }
-        args.push(arg);
+        args.push((start, arg));
     }
 }
 

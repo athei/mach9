@@ -246,7 +246,7 @@ with `compatdb:`.
 | `vulkan_capture = unset ...; GFXRECON_CAPTURE_PROCESS_NAME=<name> inherited: ...` | The process inherited the capture variables from the program that started it: the layer loads and records nothing |
 | `vulkan_capture, <source>: ignored, ...` | A rule for `*` or a Steam app id set it, which only a rule that names one program may |
 | `metal_capture = ...` | The same lines for the Metal capture ([Metal capture](internals.md#metal-capture)); its inherited note names `MTL_CAPTURE_ENABLED` and `MESA_KK_GPU_CAPTURE` |
-| `dll_overrides`, `arguments` | Each entry with its source; for an argument, whether it was appended or already present |
+| `dll_overrides`, `arguments` | Each entry with its source; for an argument, whether it was appended or already present. A `--disable-features=` or `--enable-features=` entry is appended as that switch with the entry's missing names ahead of the list the command line already gave it, and is already present when the list has each of them ([`Rule::arguments`][arguments]) |
 | `debug_channels` | Each entry with its source; only logged. Wine gives an entry of a rule for `game.exe` to a process whose command line starts with a path that ends in the component `game.exe`, in any case, whatever its image name, so a program started as `wine game` misses it ([`Table::winedebug`][winedebug]) |
 | `dll_overrides <module>=default, <source>: ...` | The overrides an entry with the order `default` removed, or that there was none |
 | `arguments_override, <source>: dropped ...` | The arguments it dropped, each with its source |
@@ -277,6 +277,7 @@ proves it.
 [env]: https://mach9.app/compatdb_core/struct.Rule.html#method.env
 [nvext]: https://mach9.app/compatdb_core/struct.Rule.html#method.nvext
 [emulate-modeset]: https://mach9.app/compatdb_core/struct.Rule.html#method.emulate_modeset
+[arguments]: https://mach9.app/compatdb_core/struct.Rule.html#method.arguments
 [arguments-override]: https://mach9.app/compatdb_core/struct.Rule.html#method.arguments_override
 [fold-profiler]: https://mach9.app/compatdb_core/struct.Resolution.html#method.fold_profiler_env
 [app-pid]: https://mach9.app/compatdb_core/constant.APP_PID_VAR.html
