@@ -27,22 +27,25 @@ fn a_native_arm64_program_gets_dxmt_and_mtld3d_and_either_tree_a_rule_asks_for()
     }
 }
 
-/// No built-in rule sets d3d8, so a process asks for wined3d unless a rule
-/// of the caller asks for mtld3d, which it gets only beside mtld3d's D3D9;
-/// the d3d8 line says why when it does not.
+/// The built-in rules give every process mtld3d's D3D8, which it gets only
+/// beside mtld3d's D3D9; the d3d8 line says why when it does not.
 #[test]
 fn the_d3d8_line_says_why_a_process_does_not_get_mtld3d() -> TestResult {
     let game = Table::builtin().resolve("game.exe", &VersionInfo::default(), None);
-    assert_eq!(game.d3d8(), None);
+    assert_eq!(game.d3d8(), Some(D3d8::Mtld3d));
+    assert_eq!(scalar_source(&game, Scalar::D3d8), "built-in");
+    let d3d9 = effective_d3d9(game.d3d9(), Arch::I386);
+    let asked = effective_d3d8(game.d3d8(), Arch::I386);
     assert_eq!(
-        scalar_source(&game, Scalar::D3d8),
-        "unset (upstream: wined3d)"
+        (asked, d3d8_tree(asked, d3d9)),
+        (D3d8::Mtld3d, D3d8::Mtld3d)
     );
-    assert_eq!(effective_d3d8(game.d3d8(), Arch::I386), D3d8::Wined3d);
+    assert_eq!(d3d8_note(asked, d3d8_tree(asked, d3d9), d3d9), "");
 
-    let table =
-        Table::parse_strict("exe=game.exe;d3d8=mtld3d\nexe=old.exe;d3d8=mtld3d;d3d9=wined3d")?
-            .with_builtin();
+    let table = Table::parse_strict(
+        "exe=game.exe;d3d8=mtld3d\nexe=old.exe;d3d8=mtld3d;d3d9=wined3d\nexe=d3d9.exe;d3d9=wined3d",
+    )?
+    .with_builtin();
     let version = VersionInfo::default();
     let game = table.resolve("game.exe", &version, None);
     let d3d9 = effective_d3d9(game.d3d9(), Arch::I386);
@@ -52,6 +55,17 @@ fn the_d3d8_line_says_why_a_process_does_not_get_mtld3d() -> TestResult {
         (D3d8::Mtld3d, D3d8::Mtld3d)
     );
     assert_eq!(d3d8_note(asked, d3d8_tree(asked, d3d9), d3d9), "");
+
+    // A rule that moves D3D9 to wined3d moves the built-in D3D8 with it.
+    let moved = table.resolve("d3d9.exe", &version, None);
+    let d3d9 = effective_d3d9(moved.d3d9(), Arch::I386);
+    let asked = effective_d3d8(moved.d3d8(), Arch::I386);
+    assert_eq!(scalar_source(&moved, Scalar::D3d8), "built-in");
+    assert_eq!(d3d8_tree(asked, d3d9), D3d8::Wined3d);
+    assert_eq!(
+        d3d8_note(asked, d3d8_tree(asked, d3d9), d3d9),
+        ": mtld3d needs d3d9 = mtld3d, the process has d3d9 = wined3d"
+    );
 
     let old = table.resolve("old.exe", &version, None);
     let d3d9 = effective_d3d9(old.d3d9(), Arch::I386);
@@ -66,6 +80,10 @@ fn the_d3d8_line_says_why_a_process_does_not_get_mtld3d() -> TestResult {
         d3d8_no_tree_line(D3d8::Mtld3d, &scalar_source(&old, Scalar::D3d8)),
         "  d3d8 = mtld3d, WINE_COMPATDB line 2: no tree, neither implementation has a 64-bit \
          d3d8.dll"
+    );
+    assert_eq!(
+        d3d8_no_tree_line(D3d8::Mtld3d, &scalar_source(&moved, Scalar::D3d8)),
+        "  d3d8 = mtld3d, built-in: no tree, neither implementation has a 64-bit d3d8.dll"
     );
     Ok(())
 }

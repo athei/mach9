@@ -66,7 +66,8 @@ impl D3d9 {
 /// works with either [`D3d9`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum D3d8 {
-    /// mtld3d's D3D8 frontend, on mtld3d's D3D9.
+    /// mtld3d's D3D8 frontend, on mtld3d's D3D9, which a built-in rule gives
+    /// every 32-bit program ([`builtin::d3d8_mtld3d`](crate::builtin::d3d8_mtld3d)).
     Mtld3d,
     /// Wine's own, on wined3d: what upstream Wine loads, and so what a
     /// process gets when no rule names an implementation.

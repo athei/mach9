@@ -595,15 +595,7 @@ fn every_process_gets_the_wildcard_defaults() {
     assert_eq!(resolution.env, wildcard_env());
     assert_eq!(resolution.dxgi(), Some(Dxgi::Dxmt));
     assert_eq!(resolution.d3d9(), Some(D3d9::Mtld3d));
-    // D3D8 stays Wine's until a game is measured on mtld3d's: no built-in
-    // rule, for every process or for one program, sets it.
-    assert_eq!(resolution.d3d8(), None);
-    assert!(
-        Table::builtin()
-            .rules()
-            .iter()
-            .all(|rule| rule.d3d8().is_unset())
-    );
+    assert_eq!(resolution.d3d8(), Some(D3d8::Mtld3d));
     assert_eq!(resolution.arguments, [] as [&str; 0]);
     // Every value comes from a built-in `*` rule.
     let set: Vec<Scalar> = Scalar::ALL
@@ -611,7 +603,7 @@ fn every_process_gets_the_wildcard_defaults() {
         .copied()
         .filter(|&scalar| resolution.scalar(scalar).value.is_some())
         .collect();
-    assert_eq!(set.len(), 7);
+    assert_eq!(set.len(), 8);
     for scalar in set {
         assert_eq!(
             resolution.scalar(scalar).set_by,
@@ -846,6 +838,11 @@ fn a_star_rule_gives_every_process_wined3d() {
     let game = table.resolve("game.exe", &VersionInfo::default(), None);
     assert_eq!(game.dxgi(), Some(Dxgi::Dxmt));
     assert_eq!(game.d3d9(), Some(D3d9::Wined3d));
+    assert_eq!(game.d3d8(), Some(D3d8::Mtld3d));
+    let table = with_lines("exe=*;d3d8=wined3d");
+    let game = table.resolve("game.exe", &VersionInfo::default(), None);
+    assert_eq!(game.d3d9(), Some(D3d9::Mtld3d));
+    assert_eq!(game.d3d8(), Some(D3d8::Wined3d));
     // A rule for one game gives it wined3d and leaves the others alone.
     let table = with_lines("exe=game.exe;dxgi=wined3d;d3d9=wined3d");
     let game = table.resolve("Game.exe", &VersionInfo::default(), None);
@@ -853,6 +850,25 @@ fn a_star_rule_gives_every_process_wined3d() {
     assert_eq!(game.d3d9(), Some(D3d9::Wined3d));
     let other = table.resolve("other.exe", &VersionInfo::default(), None);
     assert_eq!(other.dxgi(), Some(Dxgi::Dxmt));
+}
+
+#[test]
+fn a_game_rule_gives_one_game_wines_d3d8() {
+    let table = with_lines("exe=Game.exe;d3d8=wined3d");
+    let game = table.resolve("game.exe", &VersionInfo::default(), None);
+    assert_eq!(game.d3d8(), Some(D3d8::Wined3d));
+    assert_eq!(
+        game.scalar(Scalar::D3d8).set_by.as_ref(),
+        Some(&Origin::Line(1))
+    );
+    // Its D3D9 stays mtld3d's.
+    assert_eq!(game.d3d9(), Some(D3d9::Mtld3d));
+    let other = table.resolve("other.exe", &VersionInfo::default(), None);
+    assert_eq!(other.d3d8(), Some(D3d8::Mtld3d));
+    assert_eq!(
+        other.scalar(Scalar::D3d8).set_by.as_ref(),
+        Some(&Origin::BuiltIn)
+    );
 }
 
 #[test]
@@ -1115,27 +1131,27 @@ fn within_wine_compatdb_a_more_specific_rule_still_wins() {
 fn default_hands_a_setting_back_to_upstream_wine() {
     // For every process: each built-in `*` value becomes unset.
     let table = with_lines(
-        "exe=*;dxgi=default;d3d9=default;opengl=default;dpi_aware=default;gcmouse=default;\
-         emulate_modeset=default;force_nx=default",
+        "exe=*;dxgi=default;d3d9=default;d3d8=default;opengl=default;dpi_aware=default;\
+         gcmouse=default;emulate_modeset=default;force_nx=default",
     );
     let game = table.resolve("game.exe", &VersionInfo::default(), None);
     assert_eq!(game.dxgi(), None);
     assert_eq!(game.d3d9(), None);
+    assert_eq!(game.d3d8(), None);
     assert_eq!(game.opengl(), None);
     assert_eq!(game.dpi_aware(), None);
     assert_eq!(game.gcmouse(), None);
     assert_eq!(game.emulate_modeset(), None);
     assert_eq!(game.force_nx(), None);
-    // Each says which rule reset it; d3d8, wined3d, large_address_aware,
-    // metal_hud, the captures and nvext, which no built-in `*` rule sets, the
-    // line leaves alone.
+    // Each says which rule reset it; wined3d, large_address_aware, metal_hud,
+    // the captures and nvext, which no built-in `*` rule sets, the line
+    // leaves alone.
     for &scalar in Scalar::ALL {
         let state = game.scalar(scalar);
         assert_eq!(state.set_by, None, "{scalar}");
         let reset = !matches!(
             scalar,
-            Scalar::D3d8
-                | Scalar::Wined3d
+            Scalar::Wined3d
                 | Scalar::LargeAddressAware
                 | Scalar::MetalHud
                 | Scalar::VulkanCapture
@@ -1148,6 +1164,10 @@ fn default_hands_a_setting_back_to_upstream_wine() {
     assert_eq!(
         crate::runtime::effective_dxgi(game.dxgi(), crate::runtime::Arch::X86_64),
         Dxgi::Wined3d
+    );
+    assert_eq!(
+        crate::runtime::effective_d3d8(game.d3d8(), crate::runtime::Arch::I386),
+        D3d8::Wined3d
     );
     // A rule folded later sets it again, and the reset is gone.
     let table = with_lines("exe=*;dpi_aware=default\nexe=game.exe;dpi_aware=false");

@@ -1,4 +1,4 @@
-use compatdb_core::{D3d8, Dxgi, OpenGl};
+use compatdb_core::{Dxgi, OpenGl};
 
 use super::*;
 use crate::scratch::Scratch;
@@ -17,10 +17,21 @@ fn function(name: &str) -> Key {
     Key::Function(name.to_owned())
 }
 
+/// A config with an exe `both` built for the two x86 legs and an exe `old`
+/// built for i386 only, which no exe of the built-in config is.
+fn one_leg_config() -> Config {
+    Config::parse(
+        "[[exe]]\nname = \"both\"\ndir = \"dlls/both/tests\"\n\n[[exe.unit]]\nname = \"both\"\n\n\
+         [[exe]]\nname = \"old\"\ndir = \"dlls/old/tests\"\npe_dirs = [\"i386-windows\"]\n\n\
+         [[exe.unit]]\nname = \"old\"\n",
+    )
+    .unwrap()
+}
+
 #[test]
 fn a_plan_takes_every_leg_an_exe_is_built_for() {
-    let config = config();
-    let plans = plan(&config, &suites(&["d3d12", "d3d8"]), None, None).unwrap();
+    let config = one_leg_config();
+    let plans = plan(&config, &suites(&["both", "old"]), None, None).unwrap();
     let got: Vec<(&str, Vec<PeDir>, bool)> = plans
         .iter()
         .map(|plan| {
@@ -34,8 +45,8 @@ fn a_plan_takes_every_leg_an_exe_is_built_for() {
     assert_eq!(
         got,
         [
-            ("d3d12", vec![PeDir::I386, PeDir::X86_64], true),
-            ("d3d8", vec![PeDir::I386], true),
+            ("both", vec![PeDir::I386, PeDir::X86_64], true),
+            ("old", vec![PeDir::I386], true),
         ]
     );
     assert_eq!(
@@ -46,14 +57,14 @@ fn a_plan_takes_every_leg_an_exe_is_built_for() {
 
 #[test]
 fn a_leg_narrows_the_scope_unless_it_is_the_only_one() {
-    let config = config();
+    let config = one_leg_config();
     let plans = plan(&config, &suites(&["all"]), Some(PeDir::X86_64), None).unwrap();
-    assert!(plans.iter().all(|plan| plan.exe.name != "d3d8"));
+    assert!(plans.iter().all(|plan| plan.exe.name != "old"));
     assert!(plans.iter().all(|plan| plan.legs == [PeDir::X86_64]));
     assert!(matches!(plans[0].scope, Scope::Leg(PeDir::X86_64)));
-    let d3d8 = plan(&config, &suites(&["d3d8"]), Some(PeDir::I386), None).unwrap();
-    assert!(matches!(d3d8[0].scope, Scope::All));
-    let all = plan(&config, &suites(&["all", "d3d11"]), None, None).unwrap();
+    let old = plan(&config, &suites(&["old"]), Some(PeDir::I386), None).unwrap();
+    assert!(matches!(old[0].scope, Scope::All));
+    let all = plan(&config, &suites(&["all", "both"]), None, None).unwrap();
     assert_eq!(all.len(), config.exes.len());
 }
 
@@ -236,12 +247,6 @@ fn bad_selections_are_errors() {
             "unknown suite \"d3d13\"; the suites are ddraw",
         ),
         (
-            &["d3d8"][..],
-            Some(PeDir::X86_64),
-            None,
-            "d3d8 is not built for x86_64-windows",
-        ),
-        (
             &["d3d11", "dxgi"][..],
             None,
             Some("d3d11/test_a"),
@@ -295,12 +300,23 @@ fn bad_selections_are_errors() {
             .unwrap_or_default();
         assert!(error.contains(expected), "{names:?} {only:?}: {error}");
     }
+    let error = plan(
+        &one_leg_config(),
+        &suites(&["old"]),
+        Some(PeDir::X86_64),
+        None,
+    )
+    .err()
+    .unwrap_or_default();
+    assert!(
+        error.contains("old is not built for x86_64-windows"),
+        "{error}"
+    );
 }
 
 fn expect(dxgi: Option<Dxgi>, opengl: Option<OpenGl>, wined3d: Option<Wined3d>) -> Expect {
     Expect {
         dxgi,
-        d3d8: None,
         opengl,
         wined3d,
     }
@@ -356,38 +372,6 @@ fn the_expected_implementations_are_checked() {
         .err()
         .unwrap_or_default();
     assert_eq!(error, "d3d11_test.exe runs with wined3d = vulkan, not gl");
-}
-
-/// The d3d8 suite's process names its D3D8 tree, which must be the one
-/// its `expect` names.
-#[test]
-fn the_expected_d3d8_tree_is_checked() {
-    let exe = "d3d8_test.exe";
-    let block = |tree: &str| {
-        format!(
-            "compatdb: {exe} [i386]\ncompatdb:   d3d8 = {tree} (from \
-             /Users/me/dist/wine/lib/wine/d3d8/{tree}), built-in\ncompatdb:   emulate_modeset \
-             = true, built-in\n"
-        )
-    };
-    let wined3d = Expect {
-        d3d8: Some(D3d8::Wined3d),
-        ..expect(None, None, None)
-    };
-    check_expect(&wined3d, &block("wined3d"), exe).unwrap();
-    assert_eq!(
-        check_expect(&wined3d, &block("mtld3d"), exe)
-            .err()
-            .unwrap_or_default(),
-        "d3d8_test.exe runs with d3d8 = mtld3d, not wined3d"
-    );
-    assert_eq!(
-        check_expect(&wined3d, PASS, "d3d11_test.exe")
-            .err()
-            .unwrap_or_default(),
-        "cannot tell the d3d8 of d3d11_test.exe: a compatdb block of the process lacks the \
-         setting"
-    );
 }
 
 /// Every test process has to run with the built-in `emulate_modeset`,
@@ -894,8 +878,8 @@ fn only_run_takes_debug_channels() {
 
 #[test]
 fn a_traced_scope_differs_from_the_untraced_one() {
-    let config = config();
-    let plans = plan(&config, &suites(&["d3d8"]), None, None).unwrap();
+    let config = one_leg_config();
+    let plans = plan(&config, &suites(&["old"]), None, None).unwrap();
     let scope = plans[0].scope_text();
     assert_eq!(traced_scope(scope.clone(), None), scope);
     assert_eq!(

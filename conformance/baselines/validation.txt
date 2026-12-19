@@ -16,16 +16,10 @@
 
 # Zink's own blit and clear shaders write gl_FragData[1] with one attachment
 # bound; a warning, not a usage error.
-d3d8/*/* Undefined-Value-ShaderOutputNotConsumed-DynamicRendering
 ddraw/*/* Undefined-Value-ShaderOutputNotConsumed-DynamicRendering
 opengl32/opengl/test_bitmap_rendering Undefined-Value-ShaderOutputNotConsumed-DynamicRendering
 opengl32/opengl/test_d3dkmt_rendering Undefined-Value-ShaderOutputNotConsumed-DynamicRendering
 d3d12/d3d12/test_create_device Undefined-Value-ShaderOutputNotConsumed-DynamicRendering  # on a Zink command buffer, after vkd3d-proton made its swapchain
-
-# The layers record a host layout transition of a 3D image with
-# VK_REMAINING_ARRAY_LAYERS for slice 0 only, although maintenance9 makes it
-# cover every slice; Zink's host image copy uploads make such transitions.
-d3d8/visual/volume_dxtn_test VUID-vkCmdDraw-None-09600 issue=131
 
 # The tests' own Vulkan usage, not that of winevulkan or KosmicKrisp:
 vulkan-1/vulkan/test_physical_device_groups VUID-VkPhysicalDeviceGroupProperties-sType-sType  # calloc'ed output structs without sType

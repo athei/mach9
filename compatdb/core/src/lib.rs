@@ -479,7 +479,7 @@
 //! | Let a game's launch switch the display to the modes it sets, in a session started for it ([`Rule::emulate_modeset`]) | `exe=*;emulate_modeset=false` |
 //! | Give every process wined3d for D3D10 and D3D11, and no D3D12 | `exe=*;dxgi=wined3d` |
 //! | Give every process wined3d for D3D9 | `exe=*;d3d9=wined3d` |
-//! | Give one 32-bit game mtld3d for D3D8 | `exe=Game.exe;d3d8=mtld3d` |
+//! | Give one 32-bit game Wine's D3D8 instead of mtld3d's ([`builtin::d3d8_mtld3d`]) | `exe=Game.exe;d3d8=wined3d` |
 //! | Hide D3D12 from one game, keeping DXMT for D3D10 and D3D11 | `exe=Game.exe;dll_overrides=d3d12,d3d12core=` |
 //! | Give one game Wine's D3DX9 instead of its native copy | `exe=Game.exe;dll_overrides=d3dx9_43=b` |
 //! | Change a vkd3d-proton setting for one game | `exe=Game.exe;env=VKD3D_CONFIG=<options>` |

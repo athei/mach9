@@ -22,7 +22,8 @@ use std::fmt;
 #[cfg(doc)]
 use crate::Table;
 use crate::{
-    Arch, Argument, D3d9, DllOverride, Dxgi, EnvEntry, Exe, Fingerprint, Key, OpenGl, Rule, Setting,
+    Arch, Argument, D3d8, D3d9, DllOverride, Dxgi, EnvEntry, Exe, Fingerprint, Key, OpenGl, Rule,
+    Setting,
 };
 
 /// The rules the bundle ships with: the [`defaults`] for every process, then
@@ -40,6 +41,7 @@ pub fn defaults() -> Vec<Rule> {
     vec![
         dxgi_dxmt(),
         d3d9_mtld3d(),
+        d3d8_mtld3d(),
         dpi_aware(),
         gcmouse(),
         emulate_modeset(),
@@ -117,6 +119,24 @@ pub fn d3d9_mtld3d() -> Rule {
     Rule {
         exe: Exe::Any,
         d3d9: Setting::Set(D3d9::Mtld3d),
+        ..Rule::default()
+    }
+}
+
+/// mtld3d for D3D8 in every 32-bit process.
+///
+/// mtld3d's `d3d8.dll` runs on mtld3d's `d3d9.dll` and draws on Metal
+/// directly, as [`d3d9_mtld3d`] does, instead of through wined3d on OpenGL. A
+/// process whose D3D9 is wined3d still gets Wine's `d3d8.dll` (see
+/// [`runtime::d3d8_tree`](crate::runtime::d3d8_tree)), so a rule that moves a
+/// game's D3D9 to wined3d moves its D3D8 too. A rule for one program with
+/// `d3d8 = wined3d` gives it Wine's D3D8 alone, and a `*` rule with it gives
+/// every process Wine's. A 64-bit process gets no `d3d8` tree.
+#[must_use]
+pub fn d3d8_mtld3d() -> Rule {
+    Rule {
+        exe: Exe::Any,
+        d3d8: Setting::Set(D3d8::Mtld3d),
         ..Rule::default()
     }
 }

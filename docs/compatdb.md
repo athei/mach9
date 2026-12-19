@@ -51,8 +51,8 @@
   126; the smoke test checks that it does and that `dxgi.dll` still
   loads.
 - Only an i386 process gets a `d3d8` tree, after its `d3d9` tree: neither
-  implementation has a 64-bit `d3d8.dll`. Unset, it is wined3d, and no
-  built-in rule sets it.
+  implementation has a 64-bit `d3d8.dll`. The built-in rule
+  [`builtin::d3d8_mtld3d`][d3d8-mtld3d] gives every process mtld3d's.
 - mtld3d's `d3d8.dll` runs on mtld3d's `d3d9.dll`. A process whose `d3d9`
   is wined3d gets the wined3d `d3d8` tree even under `d3d8=mtld3d`, and
   its `d3d8` line says why.
@@ -220,7 +220,7 @@ with `compatdb:`.
 | `warning: WINE_COMPATDB line <n>: ...`, `warning: WINE_COMPATDB_FILE line <n>: ...` | A field or line of the rules it ignored, in the variable or the file; a matcher field it cannot read drops the whole line ([parsing][parsing]) |
 | `WINE_PROF_SERVICE = <name>: ...` | Whether the process [checked in](#profiler-check-in), or why it did not; only when the variable is set |
 | `dxgi = <impl> (from <path>), <source>`, `d3d9 = ...`, `d3d8 = ...` | The trees it prepended; a family no rule chose gets `wined3d` |
-| `d3d8 = wined3d (from <path>), <source>: mtld3d needs d3d9 = mtld3d, ...` | A rule asked for mtld3d's D3D8, which the process's wined3d D3D9 cannot run |
+| `d3d8 = wined3d (from <path>), <source>: mtld3d needs d3d9 = mtld3d, ...` | The built-in rule or the caller's asked for mtld3d's D3D8, which the process's wined3d D3D9 cannot run |
 | `d3d8 = <impl>, <source>: no tree, ...` | A 64-bit process, which gets no `d3d8` tree |
 | `wined3d = ...` | The wined3d renderer a rule set, or the one a `WINE_D3D_CONFIG` from a rule's `env` or inherited asks for; unset, wined3d's registry settings or its default decide |
 | `metal_hud = <value>, <source>` | The HUD setting; its variables are in the `env` lines |
@@ -257,6 +257,7 @@ proves it.
 [dxgi]: https://mach9.app/compatdb_core/struct.Rule.html#method.dxgi
 [d3d9]: https://mach9.app/compatdb_core/struct.Rule.html#method.d3d9
 [d3d8]: https://mach9.app/compatdb_core/struct.Rule.html#method.d3d8
+[d3d8-mtld3d]: https://mach9.app/compatdb_core/builtin/fn.d3d8_mtld3d.html
 [env]: https://mach9.app/compatdb_core/struct.Rule.html#method.env
 [nvext]: https://mach9.app/compatdb_core/struct.Rule.html#method.nvext
 [emulate-modeset]: https://mach9.app/compatdb_core/struct.Rule.html#method.emulate_modeset

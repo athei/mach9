@@ -1198,18 +1198,24 @@ check_rules_read() {
     fi
 }
 
-# check_default_trees <log>: exit unless compatdb.so reported in <log> the
-# tree the built-in rules for dxgi and d3d9 give every process, the first of
-# each family's list in profile.sh, which is the same for every arch. The
-# "(from ...)" lines only appear once it found and prepended them.
+# check_default_trees <arch> <log>: exit unless compatdb.so reported in <log>
+# the tree the built-in rules for dxgi, d3d9 and d3d8 give a process of
+# <arch> (an arch of SMOKE_PE_ARCHS), the first of each family's list in
+# profile.sh. The dxgi and d3d9 trees are the same for every arch; only an
+# i686 process gets a d3d8 tree, and a 64-bit one logs that it gets none.
+# The "(from ...)" lines only appear once it found and prepended them.
 check_default_trees() {
-    local want dxgi_want d3d9_want
-    dxgi_want="dxgi = ${DXGI_IMPLS%% *} (from"
-    d3d9_want="d3d9 = ${D3D9_IMPLS%% *} (from"
-    for want in "$dxgi_want" "$d3d9_want"; do
-        if ! grep -q "compatdb: .*$want" "$1"; then
-            echo "Error: compatdb.so did not report '$want'"
-            grep "compatdb:" "$1" || echo "  (no compatdb lines at all)"
+    local arch="$1" log="$2" want wants
+    wants=("dxgi = ${DXGI_IMPLS%% *} (from" "d3d9 = ${D3D9_IMPLS%% *} (from")
+    if [ "$arch" = i686 ]; then
+        wants+=("d3d8 = ${D3D8_IMPLS%% *} (from")
+    else
+        wants+=("d3d8 = mtld3d, built-in: no tree")
+    fi
+    for want in "${wants[@]}"; do
+        if ! grep -q "compatdb: .*$want" "$log"; then
+            echo "Error: compatdb.so did not report '$want' for $arch"
+            grep "compatdb:" "$log" || echo "  (no compatdb lines at all)"
             exit 1
         fi
     done
@@ -1363,7 +1369,8 @@ smoke_test() {
     # prints a marker naming the architecture it was compiled for, then loads
     # the DLLs it is given and says whether all of them loaded. Its compatdb
     # lines say which trees it got: the ones the built-in dxgi and d3d9
-    # rules give every arch (compatdb/core/src/builtin.rs). An x86
+    # rules give every arch and the d3d8 tree the built-in d3d8 rule gives
+    # i686 alone (compatdb/core/src/builtin.rs). An x86
     # program loads dxgi.dll and d3d9.dll. A native ARM64 program also loads
     # winemetal.dll and mtld3d.dll, which only the dxmt and mtld3d trees
     # have, so the loads show that the ARM64 halves of DXMT's and mtld3d's
@@ -1394,7 +1401,7 @@ smoke_test() {
             fi
         done
         grep "wine-build smoke test: $arch " "$log" | sed 's/^/    /'
-        check_default_trees "$log"
+        check_default_trees "$arch" "$log"
     done
     check_exec_path_runs "${wine_env[@]}"
     echo "  Loading each Direct3D tree's modules..."
@@ -1543,140 +1550,206 @@ check_child_env_runs() {
 }
 
 # check_wined3d_device <env-command>...: build smoke/wined3d.c for x86_64 and
-# i686 and run it twice in the booted throwaway prefix, with the winediag
-# channel on, on which wined3d reports a renderer it was told to use. The
-# i686 program creates a Direct3D 8 device on the wined3d d3d8 tree, which
-# compatdb gives an i386 process when no rule sets d3d8. Wine builds no
-# 64-bit d3d8.dll ("configure: Disable d3d8.dll on 64-bit targets."), so the
-# x86_64 program is built with SMOKE_D3D9 and creates a Direct3D 9 device
-# instead, with a WINE_COMPATDB rule giving it the wined3d d3d9 tree in both
-# runs. compatdb.so must report the program's wined3d tree in each run, or
-# the run would not go through wined3d. In the first run, where only that
-# rule is added to the built-in ones, each program must create a device and
-# wined3d must not report the Vulkan renderer: wined3d on Vulkan is opt-in,
-# and <env-command> drops the caller's WINE_D3D_CONFIG. In the second the
-# program's rule also sets wined3d=vulkan, as a rule for a game does, and
-# wined3d must report the Vulkan renderer and the program create its device
-# on it. wined3d does not fall back to OpenGL when its Vulkan adapter fails,
-# so the second run is what shows the opt-in works. It needs a KosmicKrisp
-# device, so on a Mac without a Metal 4 GPU (metal4_probe) only the first
-# run happens. The first needs an OpenGL context, which winemac.drv gets
-# from Zink with a Metal 4 GPU (ZINK_GL), through compatdb's opengl=egl,
-# and otherwise only from an accelerated Apple renderer, for which
-# smoke_test sets GL_SETTING to opengl=cgl, which goes into the program's
-# rule. With neither (gl_probe) it must fail the
-# way a missing renderer makes it fail instead (check_wined3d_no_gl). The
-# second does not use OpenGL and still happens on a Mac with a Metal 4 GPU.
+# i686 and run it in the booted throwaway prefix through wined3d, with the
+# winediag channel on, on which wined3d reports a renderer it was told to
+# use, and +loaddll. Wine builds no 64-bit d3d8.dll ("configure: Disable
+# d3d8.dll on 64-bit targets."), so the x86_64 program is built with
+# SMOKE_D3D9 and creates a Direct3D 9 device, with a WINE_COMPATDB rule
+# giving it the wined3d d3d9 tree. The i686 program creates a Direct3D 8
+# device. The built-in rules give it mtld3d's d3d8 tree (check_d3d8_mtld3d),
+# so it runs once under each rule that gives it the wined3d d3d8 tree
+# instead: d3d8=wined3d, d3d8=default, d3d9=wined3d, d3d9=wined3d with
+# d3d8=mtld3d, and d3d9=default. d3d9=mtld3d resolves as no rule and
+# d3d8=wined3d;d3d9=wined3d as d3d8=wined3d, so neither gets a run. Each i686
+# run must log its whole d3d8 line, which names the rule the value came from
+# and, when the process asked for mtld3d's D3D8, why it did not get it, and
+# must load wined3d.dll and no mtld3d.dll (check_d3d8_mtld3d says why that
+# tells the trees apart).
+# compatdb.so must report the program's wined3d tree in each run, or the run
+# would not go through wined3d. In these runs each program must create a
+# device and wined3d must not report the Vulkan renderer: wined3d on Vulkan
+# is opt-in, and <env-command> drops the caller's WINE_D3D_CONFIG. Then each
+# program runs once more with wined3d=vulkan added to its rule, the i686 one
+# under d3d8=wined3d, as a rule for a game does, and wined3d must report the
+# Vulkan renderer and the program create its device on it. wined3d does not
+# fall back to OpenGL when its Vulkan adapter fails, so that run is what
+# shows the opt-in works. It needs a KosmicKrisp device, so on a Mac without
+# a Metal 4 GPU (metal4_probe) it does not happen. The runs on wined3d's
+# default renderer need an OpenGL context, which winemac.drv gets from Zink
+# with a Metal 4 GPU (ZINK_GL), through compatdb's opengl=egl, and otherwise
+# only from an accelerated Apple renderer, for which smoke_test sets
+# GL_SETTING to opengl=cgl, which goes into the program's rule. With neither
+# (gl_probe) each must fail the way a missing renderer makes it fail instead
+# (check_wined3d_no_gl). The Vulkan run does not use OpenGL and still
+# happens on a Mac with a Metal 4 GPU.
 check_wined3d_device() {
-    local arch exe log want api flags rule tree
-    for arch in x86_64 i686; do
-        exe="$TMP_DIR/wined3d-$arch.exe"
-        rule="exe=$(basename "$exe")$GL_SETTING"
-        # The compatdb line each run must show for the program's wined3d
-        # tree.
-        if [ "$arch" = x86_64 ]; then
-            api=d3d9
-            flags=(-DSMOKE_D3D9)
-            rule+=";d3d9=wined3d"
-        else
-            api=d3d8
-            flags=()
-        fi
-        tree="compatdb: .*$api = wined3d (from"
-        "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 "${flags[@]}" -o "$exe" "$REPO_DIR/smoke/wined3d.c"
-        time_mark "smoke: wined3d.exe $arch ($api)"
-        if [ "$ZINK_GL" -eq 0 ] && [ "$ACCEL_GL" -eq 0 ]; then
-            check_wined3d_no_gl "$arch" "$api" "$exe" "$rule" "$tree" "$@"
-        else
-            echo "  Running wined3d.exe for $arch ($api) with the default renderer..."
-            log="$TMP_DIR/wined3d-$arch.log"
-            run_limited 120 "$log" "$@" WINEDEBUG=-all,err+winediag,err+wgl \
-                WINE_COMPATDB="$rule" "$WINE_DIR/bin/wine" "$exe"
-            check_egl_used "wined3d.exe for $arch ($api)" "$log"
-            smoke_check "wined3d.exe for $arch ($api)" 120 "$log"
-            check_rules_read "wined3d.exe for $arch ($api)" "$log"
-            if ! grep -q "wine-build smoke test: $arch $api device on " "$log" \
-                || grep -q "err:winediag:.*Using the Vulkan renderer\." "$log"; then
-                echo "Error: wined3d.exe for $arch did not create a $api device on wined3d's default renderer"
-                cat "$log"
-                smoke_stop
-                exit 1
-            fi
-            if ! grep -q "$tree" "$log"; then
-                echo "Error: compatdb.so did not give wined3d.exe for $arch the wined3d $api tree"
-                echo "(no '$tree' line), so the run proves nothing about wined3d"
-                cat "$log"
-                smoke_stop
-                exit 1
-            fi
-            grep "wine-build smoke test: $arch " "$log" | sed 's/^/    /'
-        fi
-        # wined3d on Vulkan needs a KosmicKrisp device (metal4_probe).
-        [ "$METAL4" -eq 1 ] || continue
-        time_mark "smoke: wined3d.exe $arch ($api) on Vulkan"
-        echo "  Running wined3d.exe for $arch ($api) with wined3d on Vulkan..."
-        log="$TMP_DIR/wined3d-vulkan-$arch.log"
-        run_limited 120 "$log" "$@" WINEDEBUG=-all,err+winediag \
-            WINE_COMPATDB="$rule;wined3d=vulkan" "$WINE_DIR/bin/wine" "$exe"
-        smoke_check "wined3d.exe for $arch ($api) with wined3d on Vulkan" 120 "$log"
-        check_rules_read "wined3d.exe for $arch ($api) with wined3d on Vulkan" "$log"
-        for want in "wine-build smoke test: $arch $api device on " \
-                    "err:winediag:.*Using the Vulkan renderer\." "$tree"; do
-            if ! grep -q "$want" "$log"; then
-                echo "Error: wined3d.exe for $arch ($api) with wined3d on Vulkan did not print '$want'"
-                cat "$log"
-                smoke_stop
-                exit 1
-            fi
-        done
-        grep "wine-build smoke test: $arch " "$log" | sed 's/^/    /'
-    done
+    local exe rule base from note
+    exe="$TMP_DIR/wined3d-x86_64.exe"
+    "$MINGW_DIR/bin/x86_64-w64-mingw32-clang" -O2 -DSMOKE_D3D9 -o "$exe" "$REPO_DIR/smoke/wined3d.c"
+    rule="exe=$(basename "$exe")$GL_SETTING;d3d9=wined3d"
+    wined3d_device_run x86_64 d3d9 "$exe" "$rule" "$TMP_DIR/wined3d-x86_64.log" \
+        "wined3d.exe for x86_64 (d3d9)" "$@"
+    check_wined3d_log "wined3d.exe for x86_64 (d3d9)" "$TMP_DIR/wined3d-x86_64.log" "" \
+        "compatdb: .*d3d9 = wined3d (from"
+    wined3d_vulkan_run x86_64 d3d9 "$exe" "$rule" "compatdb: .*d3d9 = wined3d (from" "$@"
+
+    exe="$TMP_DIR/wined3d-i686.exe"
+    "$MINGW_DIR/bin/i686-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/wined3d.c"
+    base="exe=$(basename "$exe")$GL_SETTING"
+    from="compatdb: .*d3d8 = wined3d (from [^)]*), "
+    note=": mtld3d needs d3d9 = mtld3d, the process has d3d9 = wined3d\$"
+    wined3d_d3d8_run "$exe" "$base" d3d8=wined3d "${from}WINE_COMPATDB line 1\$" "" "$@"
+    wined3d_d3d8_run "$exe" "$base" d3d8=default \
+        "${from}unset (upstream: wined3d), reset by WINE_COMPATDB line 1\$" "" "$@"
+    wined3d_d3d8_run "$exe" "$base" d3d9=wined3d "${from}built-in$note" \
+        "compatdb: .*d3d9 = wined3d (from [^)]*), WINE_COMPATDB line 1\$" "$@"
+    wined3d_d3d8_run "$exe" "$base" "d3d9=wined3d;d3d8=mtld3d" "${from}WINE_COMPATDB line 1$note" \
+        "compatdb: .*d3d9 = wined3d (from [^)]*), WINE_COMPATDB line 1\$" "$@"
+    wined3d_d3d8_run "$exe" "$base" d3d9=default "${from}built-in$note" \
+        "compatdb: .*d3d9 = wined3d (from [^)]*), unset (upstream: wined3d), reset by WINE_COMPATDB line 1\$" \
+        "$@"
+    wined3d_vulkan_run i686 d3d8 "$exe" "$base;d3d8=wined3d" "${from}WINE_COMPATDB line 1\$" "$@"
 }
 
-# check_wined3d_no_gl <arch> <api> <exe> <rules> <tree> <env-command>...:
-# run the wined3d.exe <exe> for <arch> as check_wined3d_device's first run
-# does, with the WINE_COMPATDB rules <rules>, on a Mac without an accelerated
-# OpenGL renderer, with wined3d's errors and the OpenGL driver's errors and
-# warnings in the log, and exit unless it failed as wined3d_no_gl describes,
-# had FreeType, did not report the Vulkan renderer or a failure to load
-# OpenGL (an error of macdrv_OpenGLInit), and got the compatdb line <tree>
-# for its wined3d tree. That still shows that the
-# program's <api> DLL, wined3d, winemac.drv and Apple's OpenGL all load; only
-# the accelerated renderer is missing. A failure prints the log without the
-# driver's warnings about each GL function it did not find, which run to
-# thousands of lines when its OpenGL does not start.
-check_wined3d_no_gl() {
-    local arch="$1" api="$2" exe="$3" rules="$4" tree="$5" log want
+# wined3d_d3d8_run <exe> <base> <setting> <d3d8-line> <line> <env-command>...:
+# run the i686 wined3d.exe <exe> as check_wined3d_device does, with the
+# WINE_COMPATDB rule <base>;<setting>, and exit unless it got its device (or,
+# without OpenGL, failed as check_wined3d_no_gl expects), logged a line that
+# matches <d3d8-line> and, unless it is empty, one that matches <line>, and
+# loaded wined3d.dll and no mtld3d.dll.
+wined3d_d3d8_run() {
+    local exe="$1" base="$2" setting="$3" d3d8_line="$4" line="$5" label log
     shift 5
-    echo "  Running wined3d.exe for $arch ($api), which must find no accelerated OpenGL renderer..."
-    log="$TMP_DIR/wined3d-$arch.log"
-    run_limited 120 "$log" "$@" WINEDEBUG=-all,err+winediag,err+wgl,warn+wgl,err+d3d \
+    label="wined3d.exe for i686 (d3d8) with $setting"
+    log="$TMP_DIR/wined3d-i686-${setting//[;=]/-}.log"
+    wined3d_device_run i686 d3d8 "$exe" "$base;$setting" "$log" "$label" "$@"
+    check_wined3d_log "$label" "$log" mtld3d "$d3d8_line" "$line" \
+        "trace:loaddll:.* Loaded L\".*wined3d\\.dll\" at .*: builtin"
+}
+
+# wined3d_device_run <arch> <api> <exe> <rule> <log> <label> <env-command>...:
+# run the wined3d.exe <exe> for <arch> with the WINE_COMPATDB rule <rule> on
+# wined3d's default renderer, its log in <log>, and exit unless it created
+# its <api> device there and wined3d did not report the Vulkan renderer, or,
+# on a Mac with no OpenGL for wined3d, failed as check_wined3d_no_gl
+# expects. The caller checks its compatdb lines.
+wined3d_device_run() {
+    local arch="$1" api="$2" exe="$3" rule="$4" log="$5" label="$6"
+    shift 6
+    time_mark "smoke: $label"
+    if [ "$ZINK_GL" -eq 0 ] && [ "$ACCEL_GL" -eq 0 ]; then
+        check_wined3d_no_gl "$arch" "$api" "$exe" "$rule" "$log" "$label" "$@"
+        return 0
+    fi
+    echo "  Running $label with the default renderer..."
+    run_limited 120 "$log" "$@" WINEDEBUG=-all,err+winediag,err+wgl,+loaddll \
+        WINE_COMPATDB="$rule" "$WINE_DIR/bin/wine" "$exe"
+    check_egl_used "$label" "$log"
+    smoke_check "$label" 120 "$log"
+    check_rules_read "$label" "$log"
+    if ! grep -q "wine-build smoke test: $arch $api device on " "$log" \
+        || grep -q "err:winediag:.*Using the Vulkan renderer\." "$log"; then
+        echo "Error: $label did not create a $api device on wined3d's default renderer"
+        cat "$log"
+        smoke_stop
+        exit 1
+    fi
+    grep "wine-build smoke test: $arch " "$log" | sed 's/^/    /'
+}
+
+# wined3d_vulkan_run <arch> <api> <exe> <rule> <tree> <env-command>...: on a
+# Mac with a KosmicKrisp device (metal4_probe), run the wined3d.exe <exe> for
+# <arch> with the WINE_COMPATDB rule <rule>;wined3d=vulkan, and exit unless
+# wined3d reported the Vulkan renderer, the program created its <api> device
+# on it and compatdb.so logged a line that matches <tree>.
+wined3d_vulkan_run() {
+    local arch="$1" api="$2" exe="$3" rule="$4" tree="$5" log label
+    shift 5
+    [ "$METAL4" -eq 1 ] || return 0
+    label="wined3d.exe for $arch ($api) with wined3d on Vulkan"
+    log="$TMP_DIR/wined3d-vulkan-$arch.log"
+    time_mark "smoke: $label"
+    echo "  Running $label..."
+    run_limited 120 "$log" "$@" WINEDEBUG=-all,err+winediag \
+        WINE_COMPATDB="$rule;wined3d=vulkan" "$WINE_DIR/bin/wine" "$exe"
+    smoke_check "$label" 120 "$log"
+    check_rules_read "$label" "$log"
+    check_wined3d_log "$label" "$log" "" "wine-build smoke test: $arch $api device on " \
+        "err:winediag:.*Using the Vulkan renderer\." "$tree"
+    grep "wine-build smoke test: $arch " "$log" | sed 's/^/    /'
+}
+
+# check_wined3d_log <label> <log> <dll> <want>...: exit with <log> unless it
+# has a line that matches each <want> that is not empty and, when <dll> is
+# not empty, no +loaddll line that loads <dll>.dll.
+check_wined3d_log() {
+    local label="$1" log="$2" dll="$3" want
+    shift 3
+    for want in "$@"; do
+        [ -n "$want" ] || continue
+        if ! grep -q "$want" "$log"; then
+            echo "Error: $label did not print '$want'"
+            print_wined3d_log "$log"
+            smoke_stop
+            exit 1
+        fi
+    done
+    want="trace:loaddll:.* Loaded L\".*$dll\\.dll\""
+    if [ -n "$dll" ] && grep -q "$want" "$log"; then
+        echo "Error: $label loaded $dll.dll:"
+        grep "$want" "$log"
+        print_wined3d_log "$log"
+        smoke_stop
+        exit 1
+    fi
+}
+
+# print_wined3d_log <log>: print <log> without winemac.drv's warnings about
+# each GL function it did not find, which run to thousands of lines when its
+# OpenGL does not start.
+print_wined3d_log() {
+    local skip=':warn:wgl:display_funcs_init [^ ]* not found\.'
+    grep -v "$skip" "$1" || true
+    echo "(left out: $(grep -c "$skip" "$1" || true) lines of display_funcs_init's 'not found.' warnings)"
+}
+
+# check_wined3d_no_gl <arch> <api> <exe> <rules> <log> <label> <env-command>...:
+# run the wined3d.exe <exe> for <arch> as wined3d_device_run does, with the
+# WINE_COMPATDB rules <rules>, on a Mac without an accelerated OpenGL
+# renderer, with wined3d's errors and the OpenGL driver's errors and
+# warnings in the log <log>, and exit unless it failed as wined3d_no_gl
+# describes, had FreeType, and did not report the Vulkan renderer or a
+# failure to load OpenGL (an error of macdrv_OpenGLInit). That still shows
+# that the program's <api> DLL, wined3d, winemac.drv and Apple's OpenGL all
+# load; only the accelerated renderer is missing. The caller checks that the
+# compatdb lines name its wined3d tree. A failure prints the log as
+# print_wined3d_log does.
+check_wined3d_no_gl() {
+    local arch="$1" api="$2" exe="$3" rules="$4" log="$5" label="$6"
+    shift 6
+    echo "  Running $label, which must find no accelerated OpenGL renderer..."
+    run_limited 120 "$log" "$@" WINEDEBUG=-all,err+winediag,err+wgl,warn+wgl,err+d3d,+loaddll \
         WINE_COMPATDB="$rules" "$WINE_DIR/bin/wine" "$exe"
     if [ "$RUN_STATUS" -eq 142 ]; then
-        echo "Error: wined3d.exe for $arch ($api) did not exit within 120 seconds"
+        echo "Error: $label did not exit within 120 seconds"
     elif [ "$RUN_STATUS" -eq 0 ]; then
-        echo "Error: wined3d.exe for $arch created a $api device, though smoke/opengl.m found no"
+        echo "Error: $label created a $api device, though smoke/opengl.m found no"
         echo "accelerated OpenGL renderer"
     elif grep "err:wgl:macdrv_OpenGLInit" "$log" >/dev/null; then
-        echo "Error: winemac.drv could not load OpenGL in wined3d.exe for $arch ($api)"
+        echo "Error: winemac.drv could not load OpenGL in $label"
     elif grep "err:winediag:.*Using the Vulkan renderer\." "$log" >/dev/null; then
-        echo "Error: wined3d.exe for $arch ($api) reported the Vulkan renderer, which is opt-in"
+        echo "Error: $label reported the Vulkan renderer, which is opt-in"
     elif ! wined3d_no_gl "$arch" "$api" "$RUN_STATUS" "$log"; then
-        echo "Error: wined3d.exe for $arch ($api) failed (status $RUN_STATUS), but not with wined3d"
+        echo "Error: $label failed (status $RUN_STATUS), but not with wined3d"
         echo "finding no adapter after winemac.drv found no accelerated OpenGL renderer"
-    elif ! grep "$tree" "$log" >/dev/null; then
-        echo "Error: compatdb.so did not give wined3d.exe for $arch the wined3d $api tree"
-        echo "(no '$tree' line), so the run proves nothing about wined3d"
     else
-        check_freetype "wined3d.exe for $arch ($api)" "$log"
-        check_rules_read "wined3d.exe for $arch ($api)" "$log"
+        check_freetype "$label" "$log"
+        check_rules_read "$label" "$log"
         grep "wine-build smoke test: $arch " "$log" | sed 's/^/    /'
         echo "    winemac.drv found no accelerated OpenGL renderer, and wined3d no adapter."
         return 0
     fi
-    want=':warn:wgl:display_funcs_init [^ ]* not found\.'
-    grep -v "$want" "$log" || true
-    echo "(left out: $(grep -c "$want" "$log" || true) lines of display_funcs_init's 'not found.' warnings)"
+    print_wined3d_log "$log"
     smoke_stop
     exit 1
 }
@@ -1703,34 +1776,54 @@ wined3d_no_gl() {
 
 # check_d3d8_mtld3d <env-command>...: run the i686 wined3d.exe that
 # check_wined3d_device built, a Direct3D 8 program, in the booted throwaway
-# prefix with a WINE_COMPATDB rule that sets d3d8=mtld3d, and exit unless
-# compatdb.so gives it the mtld3d d3d8 tree and the mtld3d d3d9 tree the
-# built-in rules give, and the program loads mtld3d.dll and creates its
-# device. A +loaddll line names a builtin by its placeholder in syswow64, not
-# by the tree it came from; mtld3d.dll tells the trees apart, since only
-# mtld3d's d3d8.dll imports it and Wine's imports wined3d.dll alone.
-# wined3d's renderer checks do not apply. The limit is check_wined3d_device's.
+# prefix twice: with no WINE_COMPATDB rule, where the built-in rules give it
+# mtld3d's D3D8, and with a rule that sets d3d8=mtld3d. Exit unless in each
+# run compatdb.so gives it the mtld3d d3d8 tree, with its whole d3d8 line
+# naming the source, and the mtld3d d3d9 tree the built-in rules give, and
+# the program loads mtld3d.dll and no wined3d.dll and creates its device. A
+# +loaddll line names a builtin by its placeholder in syswow64, not by the
+# tree it came from; mtld3d.dll and wined3d.dll tell the trees apart, since
+# only mtld3d's d3d8.dll imports mtld3d.dll and Wine's imports wined3d.dll
+# alone. wined3d's renderer checks do not apply. The limit is
+# check_wined3d_device's.
 check_d3d8_mtld3d() {
-    local exe="$TMP_DIR/wined3d-i686.exe" log="$TMP_DIR/d3d8-mtld3d.log" want
+    local exe="$TMP_DIR/wined3d-i686.exe"
     in_list mtld3d "$D3D8_IMPLS" || return 0
-    time_mark "smoke: wined3d.exe i686 (d3d8) on mtld3d"
-    echo "  Running wined3d.exe for i686 (d3d8) with d3d8=mtld3d..."
-    run_limited 120 "$log" "$@" WINEDEBUG=-all,+loaddll \
-        WINE_COMPATDB="exe=$(basename "$exe");d3d8=mtld3d" "$WINE_DIR/bin/wine" "$exe"
-    smoke_check "wined3d.exe for i686 (d3d8) with d3d8=mtld3d" 120 "$log"
-    check_rules_read "wined3d.exe for i686 (d3d8) with d3d8=mtld3d" "$log"
-    for want in "compatdb: .*d3d8 = mtld3d (from .*), WINE_COMPATDB line 1\$" \
-                "compatdb: .*d3d9 = mtld3d (from" \
-                "trace:loaddll:.* Loaded L\".*d3d8\\.dll\" at .*: builtin" \
-                "trace:loaddll:.* Loaded L\".*mtld3d\\.dll\" at .*: builtin" \
-                "wine-build smoke test: i686 d3d8 device on "; do
-        if ! grep -q "$want" "$log"; then
-            echo "Error: wined3d.exe for i686 (d3d8) with d3d8=mtld3d did not print '$want'"
-            cat "$log"
-            smoke_stop
-            exit 1
-        fi
-    done
+    d3d8_mtld3d_run "$exe" "" built-in "$@"
+    d3d8_mtld3d_run "$exe" d3d8=mtld3d "WINE_COMPATDB line 1" "$@"
+}
+
+# d3d8_mtld3d_run <exe> <setting> <source> <env-command>...: run <exe> as
+# check_d3d8_mtld3d does, with the WINE_COMPATDB rule that adds <setting> for
+# it, or with none when <setting> is empty, and exit unless its d3d8 line
+# names mtld3d's tree and ends with the source <source>.
+d3d8_mtld3d_run() {
+    local exe="$1" setting="$2" source="$3" label log
+    shift 3
+    label="wined3d.exe for i686 (d3d8) on mtld3d"
+    if [ -n "$setting" ]; then
+        label+=" with $setting"
+        log="$TMP_DIR/d3d8-mtld3d-${setting//[;=]/-}.log"
+    else
+        label+=" with no rule"
+        log="$TMP_DIR/d3d8-mtld3d.log"
+    fi
+    time_mark "smoke: $label"
+    echo "  Running $label..."
+    if [ -n "$setting" ]; then
+        run_limited 120 "$log" "$@" WINEDEBUG=-all,+loaddll \
+            WINE_COMPATDB="exe=$(basename "$exe");$setting" "$WINE_DIR/bin/wine" "$exe"
+    else
+        run_limited 120 "$log" "$@" WINEDEBUG=-all,+loaddll "$WINE_DIR/bin/wine" "$exe"
+    fi
+    smoke_check "$label" 120 "$log"
+    check_rules_read "$label" "$log"
+    check_wined3d_log "$label" "$log" wined3d \
+        "compatdb: .*d3d8 = mtld3d (from [^)]*), $source\$" \
+        "compatdb: .*d3d9 = mtld3d (from" \
+        "trace:loaddll:.* Loaded L\".*d3d8\\.dll\" at .*: builtin" \
+        "trace:loaddll:.* Loaded L\".*mtld3d\\.dll\" at .*: builtin" \
+        "wine-build smoke test: i686 d3d8 device on "
     grep "wine-build smoke test: i686 " "$log" | sed 's/^/    /'
 }
 
@@ -3412,41 +3505,57 @@ check_d3dkmtprio_runs() {
 # check_d3dversion_runs <env-command>...: build smoke/d3dversion.c for each
 # arch of SMOKE_PE_ARCHS and run it in the booted throwaway prefix on
 # d3d9.dll, with the mtld3d tree the built-in rules give, and the i686 build
-# once more on d3d8.dll with a WINE_COMPATDB rule that sets d3d8=mtld3d. Exit
-# with the log unless each run read the file version and ProductName of
-# mtld3d's DLL through the placeholder in its system directory
-# (smoke/d3dversion.c says how and why). Without the rule, Wine's d3d8.dll
-# answers with Wine's ProductName, which fails the run. Clean runs took at
-# most 0.05 seconds; it has no waits, so the limit is that of
-# check_vcruntime_runs.
+# on d3d8.dll: with no rule, which gets mtld3d's d3d8 tree from the built-in
+# rules, and, when D3D8_IMPLS has wined3d, with a WINE_COMPATDB rule that
+# sets d3d8=wined3d and with one that sets d3d9=wined3d, which both get
+# Wine's. Exit with the log unless each run read the file version and the
+# ProductName of the DLL of its tree through the placeholder in its system
+# directory (smoke/d3dversion.c says how and why). Clean runs took at most
+# 0.05 seconds; it has no waits, so the limit is that of check_vcruntime_runs.
 check_d3dversion_runs() {
     local arch exe
     [ "${D3D9_IMPLS%% *}" = mtld3d ] || return 0
     for arch in $SMOKE_PE_ARCHS; do
         exe="$TMP_DIR/d3dversion-$arch.exe"
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/d3dversion.c" -lversion
-        run_d3dversion "$arch" d3d9 "$@" "$WINE_DIR/bin/wine" "$exe" d3d9.dll
+        run_d3dversion "$arch" d3d9 mtld3d "" "$@" "$WINE_DIR/bin/wine" "$exe" d3d9.dll=mtld3d
     done
-    in_list mtld3d "$D3D8_IMPLS" || return 0
-    run_d3dversion i686 d3d8 "$@" WINE_COMPATDB="exe=d3dversion-i686.exe;d3d8=mtld3d" \
-        "$WINE_DIR/bin/wine" "$TMP_DIR/d3dversion-i686.exe" d3d8.dll
+    exe="$TMP_DIR/d3dversion-i686.exe"
+    if in_list mtld3d "$D3D8_IMPLS"; then
+        run_d3dversion i686 d3d8 mtld3d "" "$@" "$WINE_DIR/bin/wine" "$exe" d3d8.dll=mtld3d
+    fi
+    in_list wined3d "$D3D8_IMPLS" || return 0
+    run_d3dversion i686 d3d8 wined3d d3d8=wined3d "$@" \
+        WINE_COMPATDB="exe=d3dversion-i686.exe;d3d8=wined3d" \
+        "$WINE_DIR/bin/wine" "$exe" d3d8.dll=wined3d
+    run_d3dversion i686 d3d8 wined3d d3d9=wined3d "$@" \
+        WINE_COMPATDB="exe=d3dversion-i686.exe;d3d9=wined3d" \
+        "$WINE_DIR/bin/wine" "$exe" d3d8.dll=wined3d
 }
 
-# run_d3dversion <arch> <family> <command>...: run the d3dversion.exe for
-# <arch> that <command> starts on <family>.dll, and exit with its log unless
-# compatdb.so gave it the mtld3d tree of <family> and the program found
-# mtld3d's version in the DLL.
+# run_d3dversion <arch> <family> <tree> <setting> <command>...: run the
+# d3dversion.exe for <arch> that <command> starts on <family>.dll, and exit
+# with its log unless compatdb.so gave it the <tree> tree of <family> and the
+# program found the version of that tree's DLL. <setting> is what the
+# WINE_COMPATDB rule <command> sets, "" for none; it names the run and its
+# log.
 run_d3dversion() {
-    local arch="$1" family="$2" log="$TMP_DIR/d3dversion-$1-$2.log" want
-    shift 2
-    time_mark "smoke: d3dversion.exe $arch $family.dll"
-    echo "  Running d3dversion.exe for $arch on $family.dll..."
+    local arch="$1" family="$2" tree="$3" setting="$4" log want label
+    shift 4
+    label="d3dversion.exe for $arch on $family.dll"
+    log="$TMP_DIR/d3dversion-$arch-$family.log"
+    if [ -n "$setting" ]; then
+        label+=" with $setting"
+        log="$TMP_DIR/d3dversion-$arch-$family-${setting//[;=]/-}.log"
+    fi
+    time_mark "smoke: $label"
+    echo "  Running $label..."
     run_limited 2 "$log" "$@"
-    smoke_check "d3dversion.exe for $arch on $family.dll" 2 "$log"
-    check_rules_read "d3dversion.exe for $arch on $family.dll" "$log"
-    for want in "compatdb: .*$family = mtld3d (from" "wine-build smoke test: $arch d3d version ok"; do
+    smoke_check "$label" 2 "$log"
+    check_rules_read "$label" "$log"
+    for want in "compatdb: .*$family = $tree (from" "wine-build smoke test: $arch d3d version ok"; do
         if ! grep -q "$want" "$log"; then
-            echo "Error: d3dversion.exe for $arch on $family.dll did not print '$want'"
+            echo "Error: $label did not print '$want'"
             cat "$log"
             smoke_stop
             exit 1
@@ -6604,7 +6713,7 @@ echo "    share/licenses: $GFXR_LICENSES"
 # ── Step 4: Direct3D backends ───────────────────────────────────────────
 # Direct3D comes from third-party implementations that talk to Metal
 # directly, plus Wine's own wined3d as the fallback for each: DXMT for D3D10
-# and D3D11, and mtld3d for D3D9 and, opt-in, D3D8. D3D12 is vkd3d-proton on
+# and D3D11, and mtld3d for D3D9 and D3D8. D3D12 is vkd3d-proton on
 # Vulkan, in the dxmt tree only, with no wined3d fallback. The trees are
 # DXGI_IMPLS, D3D9_IMPLS and D3D8_IMPLS in profile.sh. Every one lives in its
 # own tree under lib/wine/dxgi/<impl>, lib/wine/d3d9/<impl> or

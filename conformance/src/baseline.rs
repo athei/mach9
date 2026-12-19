@@ -9,17 +9,17 @@
 //! every update:
 //!
 //! ```text
-//! # Conformance baseline of d3d8_test.exe, one line per test.
-//! # Written by `cargo run -p conformance -- record d3d8`: do not edit.
+//! # Conformance baseline of ddraw_test.exe, one line per test.
+//! # Written by `cargo run -p conformance -- record ddraw`: do not edit.
 //! # wine: wine-11.21-37-g53def89293a
 //! # component: dxmt=8c0b5f1
 //!
-//! [i386-windows device]
-//! test_filter fail failed=2 sites=1 todo_succeeded=0 skipped=0
-//! test_fpu_setup ok failed=0 sites=0 todo_succeeded=0 skipped=1
-//! test_format fail failed=1 sites=1 todo_succeeded=0 skipped=0 unexplained=1
+//! [i386-windows ddraw1]
+//! test_clear fail failed=2 sites=1 todo_succeeded=0 skipped=0
+//! test_coop_level_create_device_window ok failed=0 sites=0 todo_succeeded=0 skipped=1
+//! test_surface_lock fail failed=1 sites=1 todo_succeeded=0 skipped=0 unexplained=1
 //!
-//! [i386-windows stateblock]
+//! [i386-windows visual]
 //! * ok failed=0 sites=0 todo_succeeded=0 skipped=0
 //! ```
 //!

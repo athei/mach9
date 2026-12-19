@@ -409,7 +409,8 @@ impl Rule {
     /// [`runtime::d3d8_tree`](crate::runtime::d3d8_tree)).
     ///
     /// With no rule setting it, the process gets wined3d, as in upstream
-    /// Wine; no built-in rule sets it. `DirectDraw` stays on wined3d.
+    /// Wine. [`builtin::d3d8_mtld3d`] sets it for every process. `DirectDraw`
+    /// stays on wined3d.
     #[must_use]
     pub const fn d3d8(&self) -> Setting<D3d8> {
         self.d3d8
