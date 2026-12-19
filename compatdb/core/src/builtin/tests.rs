@@ -1643,6 +1643,7 @@ fn the_rules_for_one_program_match_the_real_binaries_resources() {
         "AoK HD.exe",
         "WoW.exe",
         "Bitwarden.exe",
+        "msedgewebview2.exe",
     ] {
         assert_eq!(
             table.resolve(exe, &VersionInfo::default(), None),
@@ -1739,6 +1740,80 @@ fn the_arguments_of_the_arm64_bitwarden_rule_reach_the_command_line_once() {
     );
     // A Chromium child inherits the switch and does not get it again.
     let child = "Bitwarden.exe --type=renderer --no-sandbox";
+    let (cmdline, appended) =
+        crate::runtime::append_cmdline_each(&utf16(child), &resolution.arguments);
+    assert_eq!(appended, [false]);
+    assert_eq!(cmdline, None);
+}
+
+/// The version resource of the WebView2 runtime's `msedgewebview2.exe`
+/// 159.0.4402.72, as compatdb.so reads it from the shipped exe, in a process
+/// of `arch`.
+fn webview2_version(arch: Arch) -> VersionInfo {
+    VersionInfo {
+        company: "Microsoft Corporation".into(),
+        product: "Microsoft Edge WebView2".into(),
+        original_filename: "msedgewebview2.exe".into(),
+        arch: Some(arch),
+    }
+}
+
+#[test]
+fn only_the_arm64_webview2_runtime_runs_without_the_sandbox() {
+    let table = Table::builtin();
+    let from = Origin::BuiltInFor(
+        "msedgewebview2.exe [aarch64] (Microsoft Corporation, Microsoft Edge WebView2)".into(),
+    );
+    let mut expected = plain();
+    expected.arguments = vec![Argument::literal("--no-sandbox")];
+    expected.arguments_from = vec![from];
+    assert_eq!(
+        table.resolve("msedgewebview2.exe", &webview2_version(Arch::Aarch64), None),
+        expected
+    );
+    // The x64 runtime keeps its sandbox, and so does a process whose arch
+    // is not known.
+    for arch in [Arch::X86_64, Arch::I386] {
+        assert_eq!(
+            table.resolve("msedgewebview2.exe", &webview2_version(arch), None),
+            plain(),
+            "{arch}"
+        );
+    }
+    let unknown = VersionInfo {
+        arch: None,
+        ..webview2_version(Arch::Aarch64)
+    };
+    assert_eq!(table.resolve("msedgewebview2.exe", &unknown, None), plain());
+    // Another ARM64 program of the same name gets only the `*` rules.
+    let other = VersionInfo {
+        arch: Some(Arch::Aarch64),
+        ..VersionInfo::default()
+    };
+    assert_eq!(table.resolve("msedgewebview2.exe", &other, None), plain());
+    // So does Edge itself, which has the same company but another product.
+    let edge = VersionInfo {
+        product: "Microsoft Edge".into(),
+        ..webview2_version(Arch::Aarch64)
+    };
+    assert_eq!(table.resolve("msedgewebview2.exe", &edge, None), plain());
+}
+
+#[test]
+fn the_arguments_of_the_arm64_webview2_rule_reach_the_command_line_once() {
+    let table = Table::builtin();
+    let resolution = table.resolve("msedgewebview2.exe", &webview2_version(Arch::Aarch64), None);
+    let exe = "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\159.0.4402.72\\\
+               msedgewebview2.exe\" --embedded-browser-webview=1";
+    let (cmdline, appended) =
+        crate::runtime::append_cmdline_each(&utf16(exe), &resolution.arguments);
+    assert_eq!(appended, [true]);
+    assert_eq!(
+        cmdline.map(|c| String::from_utf16_lossy(&c)),
+        Some(format!("{exe} --no-sandbox"))
+    );
+    // A child the browser starts with the switch does not get it again.
+    let child = "msedgewebview2.exe --type=gpu-process --no-sandbox";
     let (cmdline, appended) =
         crate::runtime::append_cmdline_each(&utf16(child), &resolution.arguments);
     assert_eq!(appended, [false]);

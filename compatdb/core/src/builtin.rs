@@ -79,6 +79,7 @@ pub fn programs() -> Vec<Rule> {
         social_club_helper(),
         steam_web_helper(),
         bitwarden_arm64(),
+        webview2_arm64(),
         gta_iv(),
         nostale(),
         age_of_empires_ii_hd(),
@@ -457,6 +458,36 @@ pub fn bitwarden_arm64() -> Rule {
         exe: Exe::literal("Bitwarden.exe"),
         company: Some(Fingerprint::literal("Bitwarden Inc.")),
         product: Some(Fingerprint::literal("Bitwarden")),
+        arch: Some(Arch::Aarch64),
+        arguments: vec![Argument::literal("--no-sandbox")],
+        ..Rule::default()
+    }
+}
+
+/// No sandbox for the ARM64 build of Microsoft's WebView2 runtime.
+///
+/// The runtime is Chromium, and every program that embeds WebView2 starts
+/// its `msedgewebview2.exe`. Its ARM64 build meets the sandbox check of
+/// [`bitwarden_arm64`]: each sandboxed child process stops before it runs,
+/// and after several the browser process stops at a breakpoint a few seconds
+/// after start. `--no-sandbox` turns the sandbox off, as on Bitwarden.
+///
+/// The rule also appends the switch to the `--type=crashpad-handler` child,
+/// since a rule cannot match a child by its command line, and that handler
+/// then exits about 0.1 s after start, so the runtime writes no crash dumps.
+///
+/// A launcher could pass the switch only through
+/// `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`, which reaches every WebView2
+/// runtime it starts. The x64 runtime is the same program under the same
+/// name, and Wine's x64 ntdll exports have the Windows stub layout its
+/// sandbox checks for, so the rule pins `arch` and the x64 runtime keeps its
+/// sandbox.
+#[must_use]
+pub fn webview2_arm64() -> Rule {
+    Rule {
+        exe: Exe::literal("msedgewebview2.exe"),
+        company: Some(Fingerprint::literal("Microsoft Corporation")),
+        product: Some(Fingerprint::literal("Microsoft Edge WebView2")),
         arch: Some(Arch::Aarch64),
         arguments: vec![Argument::literal("--no-sandbox")],
         ..Rule::default()
