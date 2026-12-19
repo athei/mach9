@@ -1,0 +1,42 @@
+#version 450
+// The dispatch of smoke/vkhang.c: one invocation runs chunks of 4096
+// multiply-adds until the host writes a nonzero stop word, or until it has
+// run pc.limit chunks, which bounds the GPU work should the host's write
+// never reach it. It counts the chunks and writes how it ended: 1 on the stop
+// word, 2 on the limit. vkhang.comp.h is its SPIR-V:
+// glslangValidator -V --target-env vulkan1.3 --vn vkhang_comp -o vkhang.comp.h vkhang.comp
+layout(local_size_x = 1) in;
+
+layout(std430, set = 0, binding = 0) buffer Ctl
+{
+    uint stop;
+    uint chunks;
+    uint how;
+    uint sink;
+} ctl;
+
+layout(push_constant) uniform Push
+{
+    uint limit;
+} pc;
+
+void main()
+{
+    uint x = 1u, n = 0u, how = 2u;
+    while (n < pc.limit)
+    {
+        // An atomic, so each iteration reads the word from memory.
+        if (atomicAdd(ctl.stop, 0u) != 0u)
+        {
+            how = 1u;
+            break;
+        }
+        for (uint i = 0u; i < 4096u; i++)
+            x = x * 1664525u + 1013904223u;
+        n++;
+        atomicExchange(ctl.chunks, n);
+    }
+    ctl.how = how;
+    if (x == 0xdeadbeefu)
+        ctl.sink = x;
+}

@@ -1311,6 +1311,7 @@ smoke_test() {
     check_vkstatsfs_host
     check_vkmsltext_host
     check_vkhidden_host
+    check_vkhang_host
     check_gst_host
 
     # wineboot creates the prefix here, so the limit is generous. Only the
@@ -3088,6 +3089,65 @@ check_vkhidden_host() {
     else
         echo "    KosmicKrisp: $(sed -n 's/^vkhidden: \([0-9]*\) rounds.*/\1/p' "$log") rounds of presents to hidden windows keep the device"
         return 0
+    fi
+    cat "$log"
+    exit 1
+}
+
+# check_vkhang_host: build smoke/vkhang.c for the host and run its cases on
+# the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c, each in a process of its own. Exit unless a compute
+# dispatch that does not end loses the device 9 to 20 s after its submit,
+# with KosmicKrisp's message once; and unless a submit that waits 12 s for
+# a host signal, run once the first process is gone, completes without
+# losing the device. A Metal 4 queue lets such a dispatch run on with no
+# error, and a wait on the signals after it never returned (#336). Metal
+# cannot cancel the dispatch, so the hang process ends without
+# vkDestroyDevice, and its exit ends the GPU work; the held case's 12 s
+# hold-back keeps its command buffer from queueing behind it. The cases
+# take about 10 and 12 s; each limit is about 3 times that, a little above
+# the program's own watchdog. Skipped like check_vkalias_host on a Mac
+# without a Metal 4 GPU.
+check_vkhang_host() {
+    local log="$TMP_DIR/vkhang-hang.log" held_log="$TMP_DIR/vkhang-held.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include" count
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host GPU hang check: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vkhang.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkhang" "$REPO_DIR/smoke/vkhang.c"
+    echo "  Running the host GPU hang check on lib/external/libvulkan.1.dylib (about 23 s)..."
+    run_limited 33 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        "$TMP_DIR/vkhang" "$EXT_DIR/libvulkan.1.dylib" hang
+    count=$(grep -c "A command buffer did not complete within 10 s;" "$log" || true)
+    if [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vkhang.c hang did not exit within 33 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: the bundle's KosmicKrisp kept a compute dispatch that does not end for 20 s without losing the device"
+    elif [ "$RUN_STATUS" -eq 4 ]; then
+        echo "Error: the bundle's KosmicKrisp ended the wait on a compute dispatch that does not end otherwise than with a lost device 9 to 20 s after the submit"
+    elif [ "$RUN_STATUS" -ne 0 ]; then
+        echo "Error: smoke/vkhang.c could not run its hang case on the bundle's KosmicKrisp, a missing feature, a failed setup or submit or its watchdog included (status $RUN_STATUS)"
+    elif [ "$count" -ne 1 ]; then
+        echo "Error: the bundle's KosmicKrisp printed its message about a command buffer that did not complete $count times, not once"
+    else
+        run_limited 40 "$held_log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+            "$TMP_DIR/vkhang" "$EXT_DIR/libvulkan.1.dylib" held
+        log=$held_log
+        if [ "$RUN_STATUS" -eq 142 ]; then
+            echo "Error: smoke/vkhang.c held did not exit within 40 seconds"
+        elif [ "$RUN_STATUS" -eq 3 ]; then
+            echo "Error: the bundle's KosmicKrisp lost the device, or did not complete the work, on a submit that waited 12 s for a host signal"
+        elif [ "$RUN_STATUS" -ne 0 ]; then
+            echo "Error: smoke/vkhang.c could not run its held case on the bundle's KosmicKrisp, a missing feature, a failed setup or submit or its watchdog included (status $RUN_STATUS)"
+        else
+            echo "    KosmicKrisp: a compute dispatch that does not end loses the device after 10 s, a submit held 12 s for a host signal does not"
+            return 0
+        fi
     fi
     cat "$log"
     exit 1
