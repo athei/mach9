@@ -9,7 +9,6 @@ set -e
 # install's lib/wine:
 #
 #   aarch64-windows/{d3d12,d3d12core}.dll   ARM64X
-#   i386-windows/{d3d12,d3d12core}.dll      i386
 #   share/licenses/vkd3d-proton/
 #                the licences of vkd3d-proton and of the submodules it
 #                compiles in (LICENSES below), which the bundle step installs
@@ -30,20 +29,18 @@ set -e
 # build-arm64ec.txt does. An x64 game runs as ARM64EC and loads the ARM64EC
 # half, so vkd3d-proton runs natively in it; a native ARM64 program loads the
 # ARM64 half. Wine looks up both kinds of 64-bit builtin in aarch64-windows,
-# where they are staged. The i386 DLLs are x86 code, built with
-# build-win32.txt; a 32-bit game runs under WoW64 and FEX, and they run
-# there with it, emulated.
+# where they are staged. There is no i386 build: D3D12 is 64-bit only in
+# the bundle, and a 32-bit process gets no d3d12.dll on any tree.
 #
 # Unlike DXMT, vkd3d-proton links nothing of Wine: it is plain PE code on the
 # mingw runtime, and it reaches Vulkan by loading winevulkan.dll or
 # vulkan-1.dll at run time. It needs Wine only for winebuild. Wine ignores a
 # DLL in its lib/wine directories that is not marked as a builtin, and
 # vkd3d-proton's build has no step for that, so the staged copies are marked
-# with `winebuild --builtin`: the 64-bit ones with the Wine build tree's
-# winebuild, the i386 ones with the Wine SDK's, the same two DXMT's build
-# uses. The mark does not depend on the Wine version, so a new Wine commit
+# with `winebuild --builtin` of the Wine build tree, as DXMT's 64-bit DLLs
+# are. The mark does not depend on the Wine version, so a new Wine commit
 # does not need a new vkd3d-proton build. WINE_COMMIT only records which
-# commit WINE_SRC was at; the two winebuilds may come from an older build.
+# commit WINE_SRC was at; the winebuild may come from an older build.
 #
 # vkd3d-proton compiles its internal shaders with glslang, from Homebrew
 # (pins/brew-formulae).
@@ -66,8 +63,8 @@ while [ $# -gt 0 ]; do
 done
 
 # profile.sh names VKD3D_PROTON_REPO, VKD3D_PROTON_REF,
-# VKD3D_PROTON_BUILD_DIR, VKD3D_PROTON_DIST, and the Wine build tree and SDK
-# whose winebuild marks the DLLs.
+# VKD3D_PROTON_BUILD_DIR, VKD3D_PROTON_DIST, and the Wine build tree whose
+# winebuild marks the DLLs.
 # shellcheck source=lib/profile.sh
 . "$SCRIPT_DIR/lib/profile.sh"
 path_setting MINGW_DIR /opt/llvm-mingw
@@ -100,7 +97,6 @@ fi
 VKD3D_PROTON_SRC="$VKD3D_PROTON_BUILD_DIR/src"
 PE_DLLS="d3d12 d3d12core"
 WINEBUILD64="$BUILD_DIR/tools/winebuild/winebuild"
-WINEBUILD32="$WINE_SDK_DIR/bin/winebuild"
 
 # ── Preflight ───────────────────────────────────────────────────────────
 for tool in git meson ninja; do
@@ -137,6 +133,7 @@ print_dist_key "$VKD3D_PROTON_WANT" "$(ref_source VKD3D_PROTON_REF vkd3d-proton-
 claim_tree "$VKD3D_PROTON_BUILD_DIR" vkd3d-proton
 if [ "$CLEAN" -eq 1 ]; then
     echo "==> Cleaning the vkd3d-proton trees..."
+    # win32 is the tree of the i386 DLLs this script no longer builds.
     remove_tree "$VKD3D_PROTON_SRC" "$VKD3D_PROTON_BUILD_DIR/arm64x" "$VKD3D_PROTON_BUILD_DIR/win32"
 fi
 claim_tree "$VKD3D_PROTON_DIST" vkd3d-proton-dist "$CLEAN"
@@ -144,10 +141,6 @@ skip_current_dist "$VKD3D_PROTON_DIST" vkd3d-proton "$VKD3D_PROTON_WANT" vkd3d_p
 
 if [ ! -x "$WINEBUILD64" ]; then
     echo "Error: $WINEBUILD64 not found (run build-wine.sh first)"
-    exit 1
-fi
-if [ ! -x "$WINEBUILD32" ]; then
-    echo "Error: the Wine SDK at $WINE_SDK_DIR has no bin/winebuild (run build-wine.sh)"
     exit 1
 fi
 
@@ -160,14 +153,12 @@ fi
 # llvm-mingw does not have, over the prefixed one the cross files name, so
 # one elsewhere in PATH is refused too.
 export PATH="$PATH:$MINGW_DIR/bin"
-for triple in i686-w64-mingw32 arm64ec-w64-mingw32; do
-    for tool in gcc g++ ar strip widl windres; do
-        if [ "$(command -v "$triple-$tool")" != "$MINGW_DIR/bin/$triple-$tool" ]; then
-            echo "Error: $triple-$tool does not resolve to $MINGW_DIR/bin"
-            echo "  (found: $(command -v "$triple-$tool" || echo nothing))"
-            exit 1
-        fi
-    done
+for tool in gcc g++ ar strip widl windres; do
+    if [ "$(command -v "arm64ec-w64-mingw32-$tool")" != "$MINGW_DIR/bin/arm64ec-w64-mingw32-$tool" ]; then
+        echo "Error: arm64ec-w64-mingw32-$tool does not resolve to $MINGW_DIR/bin"
+        echo "  (found: $(command -v "arm64ec-w64-mingw32-$tool" || echo nothing))"
+        exit 1
+    fi
 done
 if command -v widl >/dev/null; then
     echo "Error: $(command -v widl) would take the place of llvm-mingw's widl; remove it from PATH"
@@ -242,10 +233,6 @@ echo "==> Building vkd3d-proton's ARM64X PE DLLs..."
 vkd3d_setup "$VKD3D_PROTON_BUILD_DIR/arm64x" build-arm64x.txt
 ninja -C "$VKD3D_PROTON_BUILD_DIR/arm64x" "${PE_TARGETS[@]}"
 
-echo "==> Building vkd3d-proton's i386 PE DLLs..."
-vkd3d_setup "$VKD3D_PROTON_BUILD_DIR/win32" build-win32.txt
-ninja -C "$VKD3D_PROTON_BUILD_DIR/win32" "${PE_TARGETS[@]}"
-
 # ── Stage ───────────────────────────────────────────────────────────────
 # Staged next to VKD3D_PROTON_DIST and renamed into place once complete and
 # checked, so an interrupted or failed run never leaves a VKD3D_PROTON_DIST
@@ -254,12 +241,10 @@ ninja -C "$VKD3D_PROTON_BUILD_DIR/win32" "${PE_TARGETS[@]}"
 echo "==> Staging vkd3d-proton into $VKD3D_PROTON_DIST..."
 part="$VKD3D_PROTON_DIST.part"
 claim_tree "$part" vkd3d-proton-dist 1
-mkdir -p "$part/$PE64_DIR" "$part/i386-windows"
+mkdir -p "$part/$PE64_DIR"
 for dll in $PE_DLLS; do
     cp "$VKD3D_PROTON_BUILD_DIR/arm64x/libs/$dll/$dll.dll" "$part/$PE64_DIR/"
-    cp "$VKD3D_PROTON_BUILD_DIR/win32/libs/$dll/$dll.dll" "$part/i386-windows/"
     "$WINEBUILD64" --builtin "$part/$PE64_DIR/$dll.dll"
-    "$WINEBUILD32" --builtin "$part/i386-windows/$dll.dll"
 done
 
 # pe_export_views <file> <symbol>: print how many export tables of the PE
@@ -272,37 +257,30 @@ pe_export_views() {
 # A cross file that silently fell back to another compiler would still
 # produce DLLs, only of the wrong machine, and one linked without -marm64x
 # would carry the x86_64 or plain ARM64 machine and no second half. So each
-# 64-bit DLL must be ARM64X (pe_is_arm64x) and each i386 one i386. Each must
-# carry Wine's builtin marker, and export the entry points Wine's d3d12 has,
-# in every view: d3d12.dll D3D12CreateDevice, which games call, and
-# d3d12core.dll D3D12GetInterface and D3D12SDKVersion, through which
-# d3d12.dll finds it.
+# DLL must be ARM64X (pe_is_arm64x), carry Wine's builtin marker, and export
+# the entry points Wine's d3d12 has in both views: d3d12.dll
+# D3D12CreateDevice, which games call, and d3d12core.dll D3D12GetInterface
+# and D3D12SDKVersion, through which d3d12.dll finds it.
 for dll in $PE_DLLS; do
     f="$part/$PE64_DIR/$dll.dll"
     if ! pe_is_arm64x "$f"; then
         echo "Error: $PE64_DIR/$dll.dll is not ARM64X (PE machine $(pe_machine "$f"))"
         exit 1
     fi
-    f="$part/i386-windows/$dll.dll"
-    [ "$(pe_machine "$f")" = 014c ] \
-        || { echo "Error: i386-windows/$dll.dll has the PE machine $(pe_machine "$f"), not 014c"; exit 1; }
+    head -c 128 "$f" | grep -qa "Wine builtin DLL" \
+        || { echo "Error: $PE64_DIR/$dll.dll is not marked as a Wine builtin"; exit 1; }
     case $dll in
         d3d12) syms="D3D12CreateDevice" ;;
         d3d12core) syms="D3D12GetInterface D3D12SDKVersion" ;;
     esac
-    for f in "$PE64_DIR/$dll.dll" "i386-windows/$dll.dll"; do
-        head -c 128 "$part/$f" | grep -qa "Wine builtin DLL" \
-            || { echo "Error: $f is not marked as a Wine builtin"; exit 1; }
-        if [ "${f%%/*}" = "$PE64_DIR" ]; then views=2; else views=1; fi
-        for sym in $syms; do
-            n=$(pe_export_views "$part/$f" "$sym")
-            if [ "$n" != "$views" ]; then
-                echo "Error: $f exports $sym in $n of its $views views"
-                exit 1
-            fi
-        done
+    for sym in $syms; do
+        n=$(pe_export_views "$f" "$sym")
+        if [ "$n" != 2 ]; then
+            echo "Error: $PE64_DIR/$dll.dll exports $sym in $n of its 2 views"
+            exit 1
+        fi
     done
-    echo "    $dll.dll: ARM64X and i386, Wine builtins, export $syms"
+    echo "    $dll.dll: ARM64X, a Wine builtin, exports $syms"
 done
 
 stage_licenses "$VKD3D_PROTON_SRC" "$part/share/licenses/vkd3d-proton" "$LICENSES"

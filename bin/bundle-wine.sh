@@ -2052,12 +2052,20 @@ vulkan_no_gpu() {
 # without a Metal 4 GPU (METAL4=0, see metal4_probe) KosmicKrisp has no
 # device, so each run must fail creating its first device instead
 # (check_d3d12_no_gpu).
+#
+# D3D12 is 64-bit only (Step 5 checks that no i386 d3d12.dll is installed),
+# so the i686 run must stop at d3d12.dll, which fails to load with 126
+# (ERROR_MOD_NOT_FOUND, check_d3d12_absent).
 check_d3d12_runs() {
     local arch exe log want
     for arch in x86_64 i686 aarch64; do
         exe="$TMP_DIR/d3d12-$arch.exe"
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/d3d12.c"
         time_mark "smoke: d3d12.exe $arch"
+        if [ "$arch" = i686 ]; then
+            check_d3d12_absent "$arch" "$exe" "$@"
+            continue
+        fi
         if [ "$METAL4" -eq 0 ]; then
             check_d3d12_no_gpu "$arch" "$exe" "$@"
             continue
@@ -2079,6 +2087,36 @@ check_d3d12_runs() {
         grep "wine-build smoke test: $arch " "$log" | sed 's/^/    /'
         echo "    vkd3d-proton: $(grep -m 1 -o "Releasing the frame latency handle when the GPU has completed a present" "$log")"
     done
+}
+
+# check_d3d12_absent <arch> <exe> <env-command>...: run the d3d12.exe <exe>
+# for <arch>, for which the default dxmt tree has no d3d12.dll, and exit
+# unless it got that tree from compatdb.so, found the tree's adapter and then
+# failed to load d3d12.dll with 126 (ERROR_MOD_NOT_FOUND), exiting with 5:
+# the default dir has no d3d12.dll for that arch either.
+check_d3d12_absent() {
+    local arch="$1" exe="$2" log
+    shift 2
+    echo "  Running d3d12.exe for $arch, which has no D3D12..."
+    log="$TMP_DIR/d3d12-$arch.log"
+    run_limited 30 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
+    if [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: d3d12.exe for $arch did not exit within 30 seconds"
+    elif [ "$RUN_STATUS" -ne 5 ] ||
+         ! grep -q "wine-build smoke test: $arch cannot load d3d12.dll, error 126[^0-9]*\$" "$log" ||
+         ! grep -q "compatdb: .*dxgi = ${DXGI_IMPLS%% *} (from" "$log"; then
+        echo "Error: d3d12.exe for $arch did not fail to load d3d12.dll with 126 (status $RUN_STATUS)"
+    elif grep -q "vkd3d-proton:" "$log"; then
+        echo "Error: d3d12.exe for $arch loaded vkd3d-proton"
+    else
+        check_rules_read "d3d12.exe for $arch" "$log"
+        check_freetype "d3d12.exe for $arch" "$log"
+        grep "wine-build smoke test: $arch " "$log" | sed 's/^/    /'
+        return 0
+    fi
+    cat "$log"
+    smoke_stop
+    exit 1
 }
 
 # check_d3d12_no_gpu <arch> <exe> <env-command>...: run the d3d12.exe <exe>
@@ -5187,9 +5225,9 @@ smoke_stop() {
 # d3d9.dll or dxgi.dll. This is what proves the default-dir placeholders let
 # each tree's modules into a process of that arch, for x86_64 and aarch64 (a
 # native ARM64 program) through the hybrid placeholders of every 64-bit name
-# (Step 4, the markers). While a dxgi tree has d3d12.dll, every dxgi tree
-# gets a second run that must fail to load it (check_no_d3d12): one without
-# D3D12 as it is, and one with D3D12 with the rule that hides it from a game.
+# (Step 4, the markers). Every dxgi tree gets a second run that must fail to
+# load d3d12.dll (check_no_d3d12): one without D3D12 for the arch as it is,
+# and one with D3D12 with the rule that hides it from a game.
 # <env-command> is the env invocation the runs start with; the rule is
 # appended to it.
 check_tree_loads() {
@@ -5229,13 +5267,14 @@ check_tree_loads() {
                 fi
             done
             echo "    $arch, $family=$impl: loads ${names[*]}"
-            # A dxgi tree without D3D12 of its own (wined3d's) must not reach
-            # vkd3d-proton's in another tree: the default dir has only the
-            # marker of d3d12.dll, which Wine does not load as a module. On a
-            # tree with D3D12, the recipe that hides it from one game
-            # (compatdb-core's recipes) must disable it through compatdb's
-            # load-order hook and leave the tree's dxgi.dll alone.
-            [ "$family" = dxgi ] && [ -f "$WINE_DIR/lib/wine/$dir/d3d12.dll" ] || continue
+            # A dxgi tree without D3D12 of its own (wined3d's, and every
+            # tree for i686, as D3D12 is 64-bit only) must not reach another
+            # tree's: the default dir has only the marker of the 64-bit
+            # d3d12.dll, which Wine does not load as a module, and none for
+            # i386. On a tree with D3D12, the recipe that hides it from one
+            # game (compatdb-core's recipes) must disable it through
+            # compatdb's load-order hook and leave the tree's dxgi.dll alone.
+            [ "$family" = dxgi ] || continue
             if [ -f "$WINE_DIR/lib/wine/$family/$impl/$dir/d3d12.dll" ]; then
                 check_no_d3d12 "$arch" "$exe" "$family=$impl;dll_overrides=d3d12,d3d12core=" \
                     "$family=$impl with d3d12 and d3d12core disabled" "$@"
@@ -5763,7 +5802,7 @@ check_dxmt_build() {
 }
 
 # check_vkd3d_proton_build: exit unless build-vkd3d-proton.sh staged both of
-# vkd3d-proton's DLLs for both arches from the commit VKD3D_PROTON_REF
+# vkd3d-proton's DLLs, ARM64X only, from the commit VKD3D_PROTON_REF
 # (vkd3d-proton-src.ref unless the environment sets it) names now: the
 # COMMIT it wrote last. Its WINE_COMMIT is not compared: the DLLs link
 # nothing of Wine, and the builtin mark winebuild gave them does not change
@@ -5785,8 +5824,7 @@ check_vkd3d_proton_build() {
         echo "(run build-vkd3d-proton.sh)"
         exit 1
     fi
-    for f in "$PE64_DIR/d3d12.dll" "$PE64_DIR/d3d12core.dll" \
-             i386-windows/d3d12.dll i386-windows/d3d12core.dll DESCRIBE; do
+    for f in "$PE64_DIR/d3d12.dll" "$PE64_DIR/d3d12core.dll" DESCRIBE; do
         if [ ! -f "$VKD3D_PROTON_DIST/$f" ]; then
             echo "Error: no $f in $VKD3D_PROTON_DIST (run build-vkd3d-proton.sh)"
             exit 1
@@ -7032,8 +7070,9 @@ echo "  winegstreamer.so loads GStreamer from lib/external."
 # ── Step 3b: Remove Wine's D3D12 ────────────────────────────────────────
 # Wine's own D3D12 (d3d12.dll and d3d12core.dll, on vkd3d) is never shipped.
 # D3D12 comes from vkd3d-proton instead, whose DLLs Step 4 puts into the
-# dxmt tree, next to DXMT's dxgi.dll, which presents its swapchains. The
-# wined3d tree has no D3D12, so under dxgi=wined3d d3d12.dll does not load.
+# dxmt tree, next to DXMT's dxgi.dll, which presents its swapchains. It is
+# 64-bit only, so a 32-bit process gets no d3d12.dll. The wined3d tree has
+# no D3D12, so under dxgi=wined3d d3d12.dll does not load.
 # d3d10core stays: the Direct3D trees of Step 4 take it over.
 time_mark "Step 3b: D3D12 removal"
 echo "==> Step 3b: Remove Wine's D3D12"
@@ -7181,19 +7220,17 @@ if in_list dxmt "$DXGI_IMPLS"; then
     cp "$BUILD_DIR/dlls/d3d10/i386-windows/d3d10.dll"     "$dx32/"
     cp "$BUILD_DIR/dlls/d3d10_1/i386-windows/d3d10_1.dll" "$dx32/"
 
-    # D3D12 in the same tree: vkd3d-proton's d3d12/d3d12core, ARM64X and
-    # i386 like DXMT's, as build-vkd3d-proton.sh staged them in
-    # VKD3D_PROTON_DIST. A D3D12 game creates its swapchain through this
-    # tree's dxgi.dll, which presents vkd3d-proton's Vulkan swapchain, so the
-    # two only work together and never go into the wined3d tree.
+    # D3D12 in the same tree: vkd3d-proton's d3d12/d3d12core, ARM64X like
+    # DXMT's, as build-vkd3d-proton.sh staged them in VKD3D_PROTON_DIST. D3D12
+    # is 64-bit only: no tree has an i386 d3d12.dll. A D3D12 game creates its
+    # swapchain through this tree's dxgi.dll, which presents vkd3d-proton's
+    # Vulkan swapchain, so the two only work together and never go into the
+    # wined3d tree.
     echo "  Installing vkd3d-proton..."
     echo "    $VKD3D_PROTON_DIST"
     cp "$VKD3D_PROTON_DIST/$PE64_DIR/d3d12.dll" \
        "$VKD3D_PROTON_DIST/$PE64_DIR/d3d12core.dll" \
        "$dx64/"
-    cp "$VKD3D_PROTON_DIST"/i386-windows/d3d12.dll \
-       "$VKD3D_PROTON_DIST"/i386-windows/d3d12core.dll \
-       "$dx32/"
 fi
 
 # D3D9, the second family: mtld3d and Wine's own. mtld3d's d3d9.dll bridges
@@ -7663,9 +7700,7 @@ if in_list dxmt "$DXGI_IMPLS"; then
            "lib/wine/dxgi/dxmt/i386-windows/dxgi.dll"
            "lib/wine/dxgi/dxmt/i386-windows/winemetal.dll"
            "lib/wine/dxgi/dxmt/$PE64_DIR/d3d12.dll"
-           "lib/wine/dxgi/dxmt/$PE64_DIR/d3d12core.dll"
-           "lib/wine/dxgi/dxmt/i386-windows/d3d12.dll"
-           "lib/wine/dxgi/dxmt/i386-windows/d3d12core.dll")
+           "lib/wine/dxgi/dxmt/$PE64_DIR/d3d12core.dll")
 fi
 if in_list wined3d "$DXGI_IMPLS"; then
     WANT+=("lib/wine/dxgi/wined3d/$PE64_DIR/dxgi.dll"
@@ -7702,6 +7737,17 @@ for want in "${WANT[@]}"; do
     # -e follows symlinks, so this also proves the tree .so links resolve.
     if [ ! -e "$WINE_DIR/$want" ]; then
         echo "  ERROR: missing $want"
+        MISSING=1
+    fi
+done
+# D3D12 is 64-bit only: no i386 d3d12.dll or d3d12core.dll in the default
+# dir (Step 3b) or in any Direct3D tree (lib/wine/<family>/<impl>), so a
+# 32-bit process gets 126 loading it whichever trees compatdb.so prepends,
+# which the smoke test's i686 runs check (check_d3d12_runs).
+for f in "$WINE_DIR"/lib/wine/i386-windows/d3d12.dll "$WINE_DIR"/lib/wine/i386-windows/d3d12core.dll \
+         "$WINE_DIR"/lib/wine/*/*/i386-windows/d3d12.dll "$WINE_DIR"/lib/wine/*/*/i386-windows/d3d12core.dll; do
+    if [ -e "$f" ]; then
+        echo "  ERROR: ${f#"$WINE_DIR/"} is installed, though D3D12 is 64-bit only"
         MISSING=1
     fi
 done

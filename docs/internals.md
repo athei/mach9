@@ -864,6 +864,8 @@ upstream vkd3d-proton plus our commits. How it is built is the header of
 - `d3d12.dll` and `d3d12core.dll` go into the `dxmt` tree. vkd3d-proton
   has no DXGI of its own: DXMT's `dxgi.dll` presents its Vulkan swapchain
   into the window, so the two are always loaded together.
+- D3D12 is 64-bit only: no tree has an i386 `d3d12.dll`, and a 32-bit
+  process gets error 126 loading it (`check_d3d12_absent`).
 - No other tree has D3D12 (Step 3b of
   [`bundle-wine.sh`](../bin/bundle-wine.sh)): under `dxgi=wined3d`,
   `d3d12.dll` does not load (error 126).
@@ -1338,7 +1340,7 @@ validation layers and the llvm-mingw compilers.
 | Microsoft's root and disallowed lists signed by a certificate that chains to a pinned Microsoft root, each root's SHA-1 the one its entry names, a second fetch served from the cache, a changed list and a root under another hash rejected ([trusted roots](#trusted-roots)) | Step 4d: [`fetch-trust-lists.pl`](../bin/fetch-trust-lists.pl) and its `--self-test` |
 | Inherited `com.apple.quarantine` removed, nothing else | Step 4f |
 | No reference to `LEAK_PREFIXES`, no `@rpath` dependency outside the bundle, every dylib loads ([`smoke/dlopen.c`](../smoke/dlopen.c)), GStreamer loads only from the bundle | `check_no_leaks`, `check_rpath_deps`, `check_dylibs_load`, `check_gstreamer` |
-| Copied-in components and Wine's `winscard` (built only with PCSC), their [licences](#licences) and the source notice in place, the [icon font](#icon-font)'s aliases in `wine.inf`, mtld3d's DLLs the release's, FEX as `xtajit*.dll`, marker machines, native 64-bit PE ([Direct3D trees](maintenance.md#direct3d-trees)) | Step 5, `check_trees_arm64x`, `check_pe64_native` (`profile.sh`) |
+| Copied-in components and Wine's `winscard` (built only with PCSC), their [licences](#licences) and the source notice in place, the [icon font](#icon-font)'s aliases in `wine.inf`, mtld3d's DLLs the release's, FEX as `xtajit*.dll`, marker machines, no i386 `d3d12.dll` or `d3d12core.dll` in the default dir or any Direct3D tree, native 64-bit PE ([Direct3D trees](maintenance.md#direct3d-trees)) | Step 5, `check_trees_arm64x`, `check_pe64_native` (`profile.sh`) |
 | No PE debug sections or symbol tables (stripped by Step 4e; `--keep-symbols` skips the stripping in Step 4e, and Step 5 reports the count of files with symbols instead of failing), no dangling symlinks | Step 5 |
 | Vulkan driver and manifest, EGL with Zink, ntdll's compatdb hooks | `check_vulkan`, `check_egl`, `check_compat_hooks` |
 | The root of the bundle holding `wine.app` and the links into its tree and nothing else, `wine.app` signature, entitlements and `Info.plist`, the signature of every Mach-O file in it, by the loader's identity with the hardened runtime and its timestamp setting and without `get-task-allow`, the loader linking `winerealloc.dylib` in `Contents/Frameworks`, the same `Info.plist` embedded in its loader, the loader's `__PAGEZERO` size and `LSMinimumSystemVersion`; a process started through `bin/wine` keeping that path, outside `wine.app`, from a loader that embeds `wine.app`'s `Info.plist` ([`smoke/exepath.c`](../smoke/exepath.c)); dyld applying the interposers of `winerealloc.dylib` in a Wine process, and the kernel still refusing to grow a mapping in place with 4K pages, which they work around | `check_loader_app`, `check_exec_path_runs`, `check_realloc_probe` (smoke test) |

@@ -1078,8 +1078,8 @@ upgraded together when the swapchain interface between them changes.
   that `enable_d3d12` still exists in its `meson.options`, and that the
   LLVM version in [`redist.env`](../pins/redist.env) is still the one
   DXMT's airconv wants.
-- vkd3d-proton: check that `build-arm64x.txt`, `build-win32.txt` and the
-  `enable_tests` option still exist, that the submodules still build with
+- vkd3d-proton: check that `build-arm64x.txt` and the `enable_tests`
+  option still exist, that the submodules still build with
   llvm-mingw, and that the DLLs still export what `build-vkd3d-proton.sh`
   checks. A new tool its build runs belongs in
   [`brew-formulae`](../pins/brew-formulae).
