@@ -636,8 +636,9 @@ cargo run -p conformance -- compare --dxgi dxmt mullion vkd3d-proton
 - [`build-vkd3d-proton-tests.sh`](../bin/build-vkd3d-proton-tests.sh)
   builds the program from the vkd3d-proton fork and ref the bundle's
   vkd3d-proton comes from (`VKD3D_PROTON_REPO`, `VKD3D_PROTON_REF`), with
-  `-Denable_tests=true`, as an x86_64 Windows executable, and stages it
-  as `x86_64-windows/vkd3d-proton_test.exe` in
+  `-Denable_tests=true` and `-ffp-contract=off` (so `test_precise_mad`
+  computes its expected MAD unfused), as an x86_64 Windows executable,
+  and stages it as `x86_64-windows/vkd3d-proton_test.exe` in
   `build/vkd3d-proton-tests/dist`; `--vkd3d-proton-tests` names another
   dist.
 - The program loads `d3d12.dll` and `dxgi.dll` by name, and nothing else

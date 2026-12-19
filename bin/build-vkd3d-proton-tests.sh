@@ -16,7 +16,8 @@ set -e
 #
 # The source is the same repository and ref as build-vkd3d-proton.sh's
 # (VKD3D_PROTON_REPO, VKD3D_PROTON_REF of profile.sh), in a checkout of
-# this script's own, configured with -Denable_tests=true.
+# this script's own, configured with -Denable_tests=true and C code compiled
+# with -ffp-contract=off (Meson trees below).
 #
 # A Windows build of the program loads d3d12.dll by name (LoadLibraryA in
 # get_d3d12_pfn_ of tests/d3d12_crosstest.h; the import of mingw's
@@ -164,13 +165,20 @@ echo "    at $COMMIT ($DESCRIBE)"
 
 # ── Meson trees ─────────────────────────────────────────────────────────
 # tests_setup <dir> <cross-file>: configure a tree with the tests, again from
-# scratch whenever the commit, llvm-mingw's clang or glslang differ from
-# what it was configured with.
+# scratch whenever the commit, its options, llvm-mingw's clang or glslang
+# differ from what it was configured with.
+#
+# -ffp-contract=off: clang's default, on, contracts a * b + c into a fused
+# multiply-add, also when it folds constants. test_precise_mad computes the
+# unfused result a precise mad must give in C that way, so with contraction
+# its expected MAD equals its expected FMA and the test checks nothing.
+# The cross files set no c_args, and vkd3d-proton adds its own flags as
+# project arguments, which this option does not replace.
 CLANG_VERSION=$("$MINGW_DIR/bin/clang" --version | head -n 1)
 GLSLANG_VERSION=$("$GLSLANG" --version | head -n 1)
 tests_setup() {
     local dir="$1" cross="$2" key
-    set -- --buildtype release -Denable_tests=true
+    set -- --buildtype release -Denable_tests=true -Dc_args=-ffp-contract=off
     key="$COMMIT $cross $* clang=$CLANG_VERSION glslang=$GLSLANG_VERSION"
     if [ "$(cat "$dir/.setup-key" 2>/dev/null)" != "$key" ]; then
         remove_tree "$dir"
