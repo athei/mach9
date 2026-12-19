@@ -1417,6 +1417,7 @@ smoke_test() {
     check_streamout_runs "${wine_env[@]}"
     check_dxmt_runs "${wine_env[@]}"
     check_nvext_runs "${wine_env[@]}"
+    check_nvdriver_runs "${wine_env[@]}"
     check_otherwindow_runs "${wine_env[@]}"
     check_wined3d_device "${wine_env[@]}"
     check_d3d8_mtld3d "${wine_env[@]}"
@@ -2232,6 +2233,53 @@ check_nvext_runs() {
             done
             grep "wine-build smoke test: $arch " "$log" | sed 's/^/    /'
         done
+    done
+}
+
+# check_nvdriver_runs <env-command>...: build smoke/nvdriver.c for x86_64 and
+# run it twice, each in a new session of the booted throwaway prefix, and exit
+# unless each run gets the default dxmt tree and reads the display adapters'
+# DriverVersion and ProviderName that smoke/nvdriver.c expects: Wine's once
+# the session's desktop started, then, with a WINE_COMPATDB rule that sets
+# nvext, NVIDIA's after the program loads dxgi.dll, which DXMT's dxgi.dll
+# writes, and after a display mode reset rebuilds the display devices, which
+# win32u writes from the value compatdb.so hands to ntdll; without a rule,
+# Wine's after both. A game rebuilds them on its activation and display mode
+# changes, which is why the value has to reach win32u. The values come from
+# the unix side and from code dxgi.dll's two halves share, so the x86_64 run
+# that games take covers them. The new sessions keep the values of the run
+# before out of each one. A run with nvext took up to 5.5 seconds on a
+# current Mac, its session start and display device rebuild included. The
+# display mode checks take about twice as long on a hosted runner, so the
+# limit of a run is 33 seconds, about 3 times that.
+check_nvdriver_runs() {
+    local exe="$TMP_DIR/nvdriver-x86_64.exe" log mode rule want
+    "$MINGW_DIR/bin/x86_64-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/nvdriver.c" \
+        -ladvapi32 -luser32
+    time_mark "smoke: nvdriver.exe"
+    for mode in on off; do
+        log="$TMP_DIR/nvdriver-$mode.log"
+        echo "  Running nvdriver.exe $mode for x86_64 in a new session..."
+        if [ "$mode" = on ]; then
+            rule=(WINE_COMPATDB="exe=$(basename "$exe");nvext=true")
+            want="compatdb:   nvext = true, WINE_COMPATDB line 1"
+        else
+            rule=()
+            want="compatdb:   nvext = unset (upstream"
+        fi
+        smoke_stop
+        run_limited 33 "$log" "$@" "${rule[@]}" "$WINE_DIR/bin/wine" "$exe" "$mode"
+        smoke_check "nvdriver.exe $mode" 33 "$log"
+        for want in "wine-build smoke test: x86_64 nvdriver $mode ok" \
+                    "compatdb: .*dxgi = ${DXGI_IMPLS%% *} (from" "$want"; do
+            if ! tr -d '\r' <"$log" | grep -q "$want"; then
+                echo "Error: nvdriver.exe $mode did not print '$want'"
+                cat "$log"
+                smoke_stop
+                exit 1
+            fi
+        done
+        grep "wine-build smoke test: x86_64 " "$log" | sed 's/^/    /'
     done
 }
 
@@ -5251,13 +5299,15 @@ check_capture_layer() {
 # program without NX_COMPAT runs with no-execute off, every process gets
 # Apple's OpenGL, and a display mode change switches the display unless the
 # registry says otherwise. The same for set_compat_capture, without which
-# vulkan_capture and metal_capture record nothing, and
+# vulkan_capture and metal_capture record nothing,
 # set_compat_linger_at_exit, without which a game that its own launcher
-# started from Finder or the Dock ends with the launcher.
+# started from Finder or the Dock ends with the launcher, and
+# set_compat_nvext, without which a game with nvext gets Wine's driver
+# values for the display adapters back each time it rebuilds them.
 check_compat_hooks() {
     local hook
     for hook in set_compat_force_nx set_compat_opengl set_compat_emulate_modeset set_compat_capture \
-        set_compat_linger_at_exit; do
+        set_compat_linger_at_exit set_compat_nvext; do
         if ! nm -gU "$unixdir/ntdll.so" 2>/dev/null | awk '{print $NF}' | grep -xF "_$hook" >/dev/null; then
             echo "Error: $UNIX_DIR/ntdll.so does not export $hook, the hook through which"
             echo "compatdb.so hands that setting over; the Wine source lacks it"
@@ -5265,7 +5315,7 @@ check_compat_hooks() {
         fi
     done
     echo "  ntdll exports set_compat_force_nx, set_compat_opengl, set_compat_emulate_modeset,"
-    echo "  set_compat_capture and set_compat_linger_at_exit."
+    echo "  set_compat_capture, set_compat_linger_at_exit and set_compat_nvext."
 }
 
 # check_egl: exit unless OpenGL through Zink hangs together in the bundle:

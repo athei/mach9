@@ -124,7 +124,7 @@ extern "C" fn run() {
         config.as_ref().map(|(value, rule)| (value.as_str(), *rule)),
     ));
     log::line(&switch_line(&resolution, Scalar::MetalHud));
-    log::line(&switch_line(&resolution, Scalar::Nvext));
+    apply::nvext(&nt, &resolution);
     // The capture layer's variables go in with the env entries below.
     capture::apply(&nt, &process, &mut resolution);
 
@@ -414,6 +414,22 @@ fn switch_line(resolution: &Resolution, key: Scalar) -> String {
         || format!("  {key} = {source}"),
         |value| format!("  {key} = {value}, {source}"),
     )
+}
+
+/// The log line of DXMT's NVIDIA extensions, the [`switch_line`] of
+/// [`Scalar::Nvext`]. A rule's value also goes to ntdll, for the driver
+/// values win32u writes for the display adapters; `hooked` is whether ntdll
+/// has that hook. Without it the line of a rule's value says that the
+/// adapters keep Wine's driver values, while the variable still applies.
+fn nvext_line(resolution: &Resolution, hooked: bool) -> String {
+    let line = switch_line(resolution, Scalar::Nvext);
+    if hooked || resolution.nvext().is_none() {
+        line
+    } else {
+        format!(
+            "{line}: ntdll lacks set_compat_nvext, the display adapters keep Wine's driver values"
+        )
+    }
 }
 
 /// The log line of the `debug_channels` of the matching rules, each with

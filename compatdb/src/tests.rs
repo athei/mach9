@@ -438,6 +438,34 @@ fn the_nvext_line_names_value_and_source() -> TestResult {
 }
 
 #[test]
+fn the_nvext_line_says_when_ntdll_cannot_take_the_driver_values() -> TestResult {
+    let table = Table::parse_strict("exe=game.exe;nvext=true\nexe=other.exe;nvext=false")?;
+    let none = VersionInfo::default();
+    let line = |exe: &str, hooked| nvext_line(&table.resolve(exe, &none, None), hooked);
+    assert_eq!(
+        line("game.exe", true),
+        "  nvext = true, WINE_COMPATDB line 1"
+    );
+    assert_eq!(
+        line("game.exe", false),
+        "  nvext = true, WINE_COMPATDB line 1: ntdll lacks set_compat_nvext, the display \
+         adapters keep Wine's driver values"
+    );
+    assert_eq!(
+        line("other.exe", false),
+        "  nvext = false, WINE_COMPATDB line 2: ntdll lacks set_compat_nvext, the display \
+         adapters keep Wine's driver values"
+    );
+    // Without a rule nothing goes to ntdll, so the hook does not matter.
+    assert_eq!(
+        line("tool.exe", false),
+        "  nvext = unset (upstream: the DXMT_ENABLE_NVEXT of the environment the process was \
+         started with, otherwise off)"
+    );
+    Ok(())
+}
+
+#[test]
 fn the_linger_line_says_whether_the_app_pid_names_this_process() {
     let pid = std::process::id();
     let app = pid.to_string();

@@ -195,6 +195,7 @@ type FnSetCompatForceNx = unsafe extern "C" fn(c_int);
 type FnSetCompatLingerAtExit = unsafe extern "C" fn(c_int);
 type FnSetCompatOpengl = unsafe extern "C" fn(c_int);
 type FnSetCompatCapture = unsafe extern "C" fn(c_int);
+type FnSetCompatNvext = unsafe extern "C" fn(c_int);
 type FnGetUnixFileName = unsafe extern "C" fn(*const u16, *mut *mut c_char, u32) -> NtStatus;
 
 /// The disposition `ntdll_get_unix_file_name` takes for a file that exists.
@@ -216,6 +217,7 @@ pub struct Ntdll {
     set_compat_linger_at_exit: Option<FnSetCompatLingerAtExit>,
     set_compat_opengl: Option<FnSetCompatOpengl>,
     set_compat_capture: Option<FnSetCompatCapture>,
+    set_compat_nvext: Option<FnSetCompatNvext>,
     get_unix_file_name: Option<FnGetUnixFileName>,
 }
 
@@ -254,6 +256,7 @@ impl Ntdll {
             let set_linger = sym(b"set_compat_linger_at_exit\0");
             let set_opengl = sym(b"set_compat_opengl\0");
             let set_capture = sym(b"set_compat_capture\0");
+            let set_nvext = sym(b"set_compat_nvext\0");
             let unix_name = sym(b"ntdll_get_unix_file_name\0");
             Some(Self {
                 current_teb: std::mem::transmute::<*mut c_void, FnCurrentTeb>(teb),
@@ -290,6 +293,8 @@ impl Ntdll {
                     .then(|| std::mem::transmute::<*mut c_void, FnSetCompatOpengl>(set_opengl)),
                 set_compat_capture: (!set_capture.is_null())
                     .then(|| std::mem::transmute::<*mut c_void, FnSetCompatCapture>(set_capture)),
+                set_compat_nvext: (!set_nvext.is_null())
+                    .then(|| std::mem::transmute::<*mut c_void, FnSetCompatNvext>(set_nvext)),
                 get_unix_file_name: (!unix_name.is_null())
                     .then(|| std::mem::transmute::<*mut c_void, FnGetUnixFileName>(unix_name)),
             })
@@ -478,6 +483,21 @@ impl Ntdll {
     /// `ntdll_get_compat_capture` when it loads the Vulkan loader.
     pub fn set_compat_capture(&self, value: c_int) {
         if let Some(f) = self.set_compat_capture {
+            // SAFETY: the hook takes a plain int and only stores it.
+            unsafe { f(value) }
+        }
+    }
+
+    pub const fn has_set_compat_nvext(&self) -> bool {
+        self.set_compat_nvext.is_some()
+    }
+
+    /// Tell ntdll whether the process has NVIDIA's extensions: 1 for on, 0
+    /// for off. win32u reads the value back through `ntdll_get_compat_nvext`
+    /// each time it writes the display adapters to the registry, and at 1
+    /// writes the driver values of an NVIDIA GPU.
+    pub fn set_compat_nvext(&self, value: c_int) {
+        if let Some(f) = self.set_compat_nvext {
             // SAFETY: the hook takes a plain int and only stores it.
             unsafe { f(value) }
         }

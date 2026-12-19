@@ -70,6 +70,21 @@
 - The variable also makes DXMT's `dxgi.dll` report NVIDIA's vendor ID,
   `0x10DE`, instead of Apple's to every caller in the process, so put the
   key on the game that uses DLSS, not on `*`.
+- A game that checks the driver against its minimum for NVIDIA reads
+  `DriverVersion` and `ProviderName` from the display adapter's key under
+  `HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}`.
+  With `nvext` they are `35.0.15.6094`, the version Wine gives an NVIDIA
+  GPU, and `NVIDIA`; without it Wine writes Apple's `35.0.10.1000` and no
+  `ProviderName`.
+  - DXMT's `dxgi.dll` writes them when it loads.
+  - win32u writes the keys again each time the process rebuilds its display
+    devices: on its activation and after its display mode changes. It takes
+    the values from the rule, which compatdb.so hands to ntdll's
+    `set_compat_nvext`, not from the variable, and does so for every
+    `dxgi` tree and arch.
+  - The keys are the prefix's. A process without the key reads the values
+    of the last process that rebuilt them; the desktop writes Wine's when it
+    starts and when the Mac's display changes.
 - Unset, the process keeps the `DXMT_ENABLE_NVEXT` it was started with;
   `nvext=false` removes it. No built-in rule sets it.
 - An existing prefix gets the `system32` placeholders of the two DLLs from
@@ -224,7 +239,8 @@ with `compatdb:`.
 | `d3d8 = <impl>, <source>: no tree, ...` | A 64-bit process, which gets no `d3d8` tree |
 | `wined3d = ...` | The wined3d renderer a rule set, or the one a `WINE_D3D_CONFIG` from a rule's `env` or inherited asks for; unset, wined3d's registry settings or its default decide |
 | `metal_hud = <value>, <source>` | The HUD setting; its variables are in the `env` lines |
-| `nvext = <value>, <source>` | DXMT's NVIDIA extensions ([DLSS and NVAPI](#dlss-and-nvapi)); its `DXMT_ENABLE_NVEXT` is in the `env` lines |
+| `nvext = <value>, <source>` | DXMT's NVIDIA extensions and the display adapters' driver values ([DLSS and NVAPI](#dlss-and-nvapi)); its `DXMT_ENABLE_NVEXT` is in the `env` lines |
+| `nvext = <value>, <source>: ntdll lacks set_compat_nvext, ...` | The variable applies, but win32u writes Wine's driver values when the process rebuilds its display devices |
 | `vulkan_capture = true, <source>: Ctrl+Shift+P records into <folder>` | The capture layer is loaded and the chord armed; its variables are in the `env` lines ([Vulkan capture](internals.md#vulkan-capture)) |
 | `vulkan_capture = true, <source>: error: <reason>; no capture` | The folder cannot be made or written to, the layer is missing, or ntdll lacks a hook; the process runs without the layer |
 | `vulkan_capture = unset ...; GFXRECON_CAPTURE_PROCESS_NAME=<name> inherited: ...` | The process inherited the capture variables from the program that started it: the layer loads and records nothing |

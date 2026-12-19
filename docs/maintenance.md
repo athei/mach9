@@ -677,12 +677,13 @@ code runs, and exports for it:
 | `set_compat_force_nx` | Stored; after the library returns, ntdll turns no-execute permanently on through the DEP mitigation option when it is 1 ([`Rule::force_nx`][force_nx]) |
 | `set_compat_opengl` | Stored; winemac reads it through `ntdll_get_compat_opengl` when the process first uses OpenGL ([`Rule::opengl`][opengl]) |
 | `set_compat_capture` | Stored; win32u reads it through `ntdll_get_compat_capture` when it loads the Vulkan loader, and samples the capture chord per present while it is set ([`Rule::vulkan_capture`][vulkan_capture], [`Rule::metal_capture`][metal_capture]) |
+| `set_compat_nvext` | Stored; win32u reads it through `ntdll_get_compat_nvext` in `write_gpu_to_registry`, each time the process rebuilds its display devices, and at 1 writes `DriverVersion` `35.0.15.6094` and `ProviderName` `NVIDIA` into each adapter's class key ([DLSS and NVAPI](compatdb.md#dlss-and-nvapi)) |
 | `set_compat_linger_at_exit` | Stored; when the process terminates itself, ntdll asks the wineserver with its `linger_at_exit` request whether to keep the unix process until no other user process runs ([linger at exit](compatdb.md#linger-at-exit)) |
 | `ntdll_get_unix_file_name` | Not a hook: the unix path of the executable, for the `captures` folder |
 
 On an ntdll without one of them, compatdb.so logs that and skips the
 setting; the bundle step checks the `force_nx`, `opengl`,
-`emulate_modeset`, `capture` and `linger_at_exit` hooks
+`emulate_modeset`, `capture`, `linger_at_exit` and `nvext` hooks
 ([what the bundle step checks](internals.md#what-the-bundle-step-checks)).
 
 - winemac exports `macdrv_functions`, the window, Metal and monitor

@@ -202,9 +202,12 @@ pub enum Key {
     MetalCapture,
     #[doc = summary!(Nvext)]
     ///
-    /// `nvext`, through the variable [`NVEXT_VAR`] (see [`Rule::nvext`]).
-    /// Unset: the process keeps the variable it was started with, and
-    /// without it DXMT reports Apple's vendor ID and has no NVAPI or DLSS.
+    /// `nvext`, through the variable [`NVEXT_VAR`] and ntdll's
+    /// `set_compat_nvext`, with which win32u writes the driver values of an
+    /// NVIDIA GPU for the display adapters (see [`Rule::nvext`]). Unset: the
+    /// process keeps the variable it was started with, and without it DXMT
+    /// reports Apple's vendor ID and has no NVAPI or DLSS; win32u writes
+    /// Wine's driver values.
     Nvext,
     #[doc = summary!(DllOverrides)]
     ///
@@ -582,8 +585,9 @@ pub enum Scalar {
     /// [`Key::MetalCapture`]: Metal frame captures from the backend. Unset:
     /// no capture.
     MetalCapture,
-    /// [`Key::Nvext`]: DXMT's NVIDIA vendor ID, NVAPI and DLSS. Unset: the
-    /// inherited variable decides.
+    /// [`Key::Nvext`]: DXMT's NVIDIA vendor ID, NVAPI and DLSS, and the
+    /// driver values of an NVIDIA GPU for the display adapters. Unset: the
+    /// inherited variable decides, and the adapters get Wine's driver values.
     Nvext,
 }
 

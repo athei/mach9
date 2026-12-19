@@ -694,7 +694,23 @@ impl Rule {
     ///   with `MetalFX` on a GPU that has its temporal scaler; `nvapi64.dll`
     ///   answers NVAPI for an NVIDIA GPU. Without the variable both fail to
     ///   load (`ERROR_DLL_INIT_FAILED`), as on Windows without NVIDIA's
-    ///   driver.
+    ///   driver;
+    /// - writes the driver values of an NVIDIA GPU into the display
+    ///   adapters' keys under
+    ///   `HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}`
+    ///   when it loads: `DriverVersion` `35.0.15.6094`, the version Wine
+    ///   gives an NVIDIA GPU, instead of Apple's `35.0.10.1000`, and
+    ///   `ProviderName` `NVIDIA`, which Wine does not write. A game that
+    ///   checks the driver against its minimum for NVIDIA reads them.
+    ///
+    /// Wine writes those keys again each time a process rebuilds its display
+    /// devices, as the process does on its own activation and display mode
+    /// changes. `compatdb.so` also hands the value to ntdll, so win32u
+    /// writes the NVIDIA values then for `true` and Wine's for `false`,
+    /// whatever the `dxgi` tree and the arch of the process. The keys are
+    /// the prefix's: a process without the key reads the values of the last
+    /// process that rebuilt them, and the desktop writes Wine's when it
+    /// starts and when the Mac's display changes.
     ///
     /// The DLSS SDK checks the Authenticode signature of `nvngx.dll` before
     /// it loads it. The bundle signs the file with a key made for that build
@@ -702,14 +718,16 @@ impl Rule {
     /// in every prefix and process, with or without this key.
     ///
     /// Neither DLL has a 32-bit build, and DXMT's 32-bit `dxgi.dll` ignores
-    /// the variable, so it changes nothing in a 32-bit process. DLSS is
-    /// D3D11 only: `nvngx.dll` has no `NVSDK_NGX_D3D12_` entry points, and
-    /// D3D12 games run on vkd3d-proton. Under `dxgi=wined3d` it changes
-    /// nothing either. Like
+    /// the variable, so in a 32-bit process only win32u's driver values
+    /// follow the key. DLSS is D3D11 only: `nvngx.dll` has no
+    /// `NVSDK_NGX_D3D12_` entry points, and D3D12 games run on vkd3d-proton.
+    /// Under `dxgi=wined3d` too only the driver values follow the key. Like
     /// [`Rule::metal_hud`] it reaches the programs the process starts, which
-    /// inherit the variable. With no rule setting it, the process keeps the
-    /// variable it was started with, and without that the extensions are
-    /// off; no built-in rule sets it.
+    /// inherit the variable; the driver values win32u writes do not, as each
+    /// process gets them from its own rules. With no rule setting it, the
+    /// process keeps the variable it was started with, and without that the
+    /// extensions are off, and win32u writes Wine's driver values; no
+    /// built-in rule sets it.
     #[must_use]
     pub const fn nvext(&self) -> Setting<bool> {
         self.nvext

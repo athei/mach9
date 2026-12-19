@@ -14,7 +14,7 @@ use std::{
 };
 
 use compatdb_core::{
-    DllOverride, EnvEntry, OpenGl,
+    DllOverride, EnvEntry, OpenGl, Resolution,
     runtime::{self, merge_env, opengl_hook_value},
 };
 
@@ -192,6 +192,18 @@ pub fn opengl(nt: &Ntdll, opengl: OpenGl, source: &str) {
     }
     nt.set_compat_opengl(opengl_hook_value(opengl));
     log::line(&format!("  opengl = {name}, {source}"));
+}
+
+/// Tell ntdll whether the process has NVIDIA's extensions, when a rule sets
+/// `nvext`, so win32u writes the driver values of an NVIDIA GPU into the
+/// class key of the display adapters each time the process rebuilds them,
+/// or Wine's values for `false`. Logs [`crate::nvext_line`].
+pub fn nvext(nt: &Ntdll, resolution: &Resolution) {
+    let hooked = nt.has_set_compat_nvext();
+    if hooked && let Some(on) = resolution.nvext() {
+        nt.set_compat_nvext(i32::from(on));
+    }
+    log::line(&crate::nvext_line(resolution, hooked));
 }
 
 /// Tell ntdll to keep the unix process after the Windows process exits, while
