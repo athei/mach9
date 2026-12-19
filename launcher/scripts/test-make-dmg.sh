@@ -9,8 +9,9 @@
 # It runs make-dmg.sh with a stand-in hdiutil first in PATH, which runs
 # /usr/bin/hdiutil for everything but detach, and checks that
 #   - with every detach failing for its first 10 s, make-dmg.sh retries,
-#     detaches the volume without -force, exits 0, and its DMG holds the app
-#     and the marker that keeps Spotlight off the volume;
+#     detaches the volume without -force and leaves no image attached,
+#     exits 0, and its DMG holds the app and the marker that keeps
+#     Spotlight off the volume;
 #   - with every detach failing, forced or not, it exits non-zero, and its
 #     log has the error of the forced attempt, which is the last one, and
 #     lsof's line for a file the stand-in holds open on the volume;
@@ -206,9 +207,25 @@ show_log() {
   sed 's/^/    /' "$LOG"
 }
 
-# Check that the run's image is no longer attached after release_run.
+# Check that the run's image is no longer attached after release_run. With
+# "detached", make-dmg.sh must have detached it itself, which is checked
+# before release_run, since its forced detach would hide an image that
+# make-dmg.sh left attached.
 check_released() {
   local disk
+  if [[ "${1:-}" == detached ]]; then
+    disk="$(run_disk "$STATE")"
+    # hdiutil info can list the image for a moment after a detach.
+    if [[ -n "$disk" ]]; then
+      sleep 1
+      disk="$(run_disk "$STATE")"
+    fi
+    if [[ -n "$disk" ]]; then
+      fail "make-dmg.sh left the image $(cat "$STATE/image") attached as $disk"
+      release_run "$STATE"
+      return
+    fi
+  fi
   release_run "$STATE"
   disk="$(run_disk "$STATE")"
   if [[ ! -f "$STATE/image" ]]; then
@@ -255,7 +272,7 @@ if [[ -f "$OUT" ]]; then
 else
   fail "no DMG at $OUT"
 fi
-check_released
+check_released detached
 
 # --- detach always fails ----------------------------------------------------------
 
