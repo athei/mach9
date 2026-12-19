@@ -64,7 +64,8 @@ set -e
 # requires native_llvm_path to exist, so both trees point at DXMT_LLVM.
 # There is no arm64 LLVM 15 to install, so its static libraries are built
 # from the pinned tag into DXMT_LLVM, following Hadron's recipe, and reused
-# while the pin stays.
+# while the pin stays (ensure_llvm15 in lib/llvm15.sh, which Mullion's
+# build uses too).
 #
 # Nothing is built, LLVM included, when DXMT_DIST is complete and has the
 # KEY this run would write (skip_current_dist in profile.sh). --clean wipes
@@ -95,6 +96,8 @@ path_setting MINGW_DIR /opt/llvm-mingw
 . "$PINS_DIR/redist.env"
 # shellcheck source=lib/licenses.sh
 . "$SCRIPT_DIR/lib/licenses.sh"
+# shellcheck source=lib/llvm15.sh
+. "$SCRIPT_DIR/lib/llvm15.sh"
 
 # The licence texts of what the staged files are built from, as
 # <staged name>=<source in the checkout> (stage_licenses in licenses.sh):
@@ -143,7 +146,7 @@ fi
 WINE_COMMIT=$(wine_src_commit)
 dxmt_key() {
     dist_key --hash "$SCRIPT_DIR/build-wine.sh" --hash "$SCRIPT_DIR/lib/licenses.sh" \
-        "$SCRIPT_DIR/build-dxmt.sh" "dxmt=$1" \
+        --hash "$SCRIPT_DIR/lib/llvm15.sh" "$SCRIPT_DIR/build-dxmt.sh" "dxmt=$1" \
         "wine=$WINE_COMMIT" "llvm=$LLVM15_GIT_COMMIT" "$(mingw_key)" \
         "cc=$(cc_version /usr/bin/clang)" "$(sdk_key)" \
         "metal=$(xcrun -sdk macosx metal --version 2>/dev/null | head -n 1)" "floor=$MACOS_FLOOR"
@@ -224,61 +227,7 @@ if [ ! -x "$MINGW_DIR/bin/llvm-readobj" ]; then
 fi
 
 # ── LLVM 15 ─────────────────────────────────────────────────────────────
-# Only the libraries airconv links: no targets, no tools. The libc++ define
-# and the other options are Hadron's, which builds LLVM 15 with the same
-# SDK; zstd is off so the result needs nothing from Homebrew. DXMT_LLVM/COMMIT
-# records the commit they were built from; libraries from another one (a
-# bumped pin), or none, are rebuilt.
-if [ "$(cat "$DXMT_LLVM/COMMIT" 2>/dev/null)" != "$LLVM15_GIT_COMMIT" ]; then
-    echo "==> Building LLVM 15 static libraries into $DXMT_LLVM..."
-    remove_tree "$DXMT_LLVM" "$DXMT_BUILD_DIR/llvm-build"
-    pinned_clone "$LLVM15_GIT_URL" "$LLVM15_GIT_TAG" "$LLVM15_GIT_COMMIT" "$DXMT_BUILD_DIR/llvm-project"
-    cmake -S "$DXMT_BUILD_DIR/llvm-project/llvm" -B "$DXMT_BUILD_DIR/llvm-build" -G Ninja \
-        -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
-        -DCMAKE_INSTALL_PREFIX="$DXMT_LLVM" \
-        -DCMAKE_OSX_ARCHITECTURES=arm64 \
-        -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOS_FLOOR" \
-        -DLLVM_HOST_TRIPLE=arm64-apple-darwin \
-        -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_CXX_FLAGS="-D_LIBCPP_KEEP_TRANSITIVE_INCLUDES_LLVM23" \
-        -DLLVM_ENABLE_ASSERTIONS=On \
-        -DLLVM_ENABLE_ZSTD=Off \
-        -DLLVM_TARGETS_TO_BUILD="" \
-        -DLLVM_BUILD_TOOLS=Off \
-        -DLLVM_INCLUDE_BENCHMARKS=Off \
-        -DLLVM_INCLUDE_TESTS=Off \
-        -DLLVM_INCLUDE_EXAMPLES=Off \
-        -DLLVM_VERSION_PRINTER_SHOW_HOST_TARGET_INFO=Off >/dev/null
-    cmake --build "$DXMT_BUILD_DIR/llvm-build"
-    # Installed next to DXMT_LLVM and renamed into place, so an interrupted
-    # install never leaves a DXMT_LLVM behind.
-    claim_tree "$DXMT_LLVM.part" dxmt-llvm 1
-    cmake --install "$DXMT_BUILD_DIR/llvm-build" --prefix "$DXMT_LLVM.part" >/dev/null
-    stage_licenses "$DXMT_BUILD_DIR/llvm-project" "$DXMT_LLVM.part" "LICENSE.TXT=llvm/LICENSE.TXT"
-    echo "$LLVM15_GIT_COMMIT" > "$DXMT_LLVM.part/COMMIT"
-    mv "$DXMT_LLVM.part" "$DXMT_LLVM"
-    # The source and build trees are large and no longer needed.
-    remove_tree "$DXMT_BUILD_DIR/llvm-build" "$DXMT_BUILD_DIR/llvm-project"
-fi
-# LLVM's licence, which the build above keeps in DXMT_LLVM. Libraries built
-# before this script kept it have none; for them the pinned commit's
-# llvm/LICENSE.TXT is fetched alone, from a clone that holds only the commit
-# and fetches the trees and the file it reads on demand, so they need no
-# rebuild.
-if [ ! -s "$DXMT_LLVM/LICENSE.TXT" ]; then
-    echo "==> LLVM 15's licence into $DXMT_LLVM..."
-    remove_tree "$DXMT_BUILD_DIR/llvm-license"
-    GIT_TERMINAL_PROMPT=0 git -c advice.detachedHead=false clone --quiet --depth 1 --filter=tree:0 \
-        --no-checkout --branch "$LLVM15_GIT_TAG" "$LLVM15_GIT_URL" "$DXMT_BUILD_DIR/llvm-license"
-    if [ "$(git -C "$DXMT_BUILD_DIR/llvm-license" rev-parse HEAD)" != "$LLVM15_GIT_COMMIT" ]; then
-        echo "Error: $LLVM15_GIT_URL $LLVM15_GIT_TAG is not at $LLVM15_GIT_COMMIT, which redist.env pins"
-        exit 1
-    fi
-    GIT_TERMINAL_PROMPT=0 git -C "$DXMT_BUILD_DIR/llvm-license" show "$LLVM15_GIT_COMMIT:llvm/LICENSE.TXT" \
-        > "$DXMT_LLVM/LICENSE.TXT.part"
-    mv "$DXMT_LLVM/LICENSE.TXT.part" "$DXMT_LLVM/LICENSE.TXT"
-    remove_tree "$DXMT_BUILD_DIR/llvm-license"
-fi
+ensure_llvm15
 
 # ── DXMT source ─────────────────────────────────────────────────────────
 # DXMT_SRC is this script's own scratch clone, not somebody's work tree, so

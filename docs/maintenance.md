@@ -552,10 +552,11 @@ last run on `main`. A cache saved on a tag or another branch would serve
 only later runs on that ref, so runs on tags, pull requests and other
 branches read `main`'s caches and write none.
 
-- The LLVM key does not change with how `build-dxmt.sh` builds LLVM. To
-  rebuild it after such a change, delete the `dxmt-llvm15-*` caches
+- The LLVM key does not change with how `ensure_llvm15`
+  ([`llvm15.sh`](../bin/lib/llvm15.sh)) builds LLVM. To rebuild it after
+  such a change, delete the `dxmt-llvm15-*` caches
   (`gh cache list --key dxmt-llvm15-`, then `gh cache delete <id>`) or
-  change the pin. A cache saved before `build-dxmt.sh` kept LLVM's licence
+  change the pin. A cache saved before `ensure_llvm15` kept LLVM's licence
   in it makes every run that builds DXMT fetch the licence alone; deleting
   it saves that.
 - A new download pinned in `redist.env` that `bundle-wine.sh` or
