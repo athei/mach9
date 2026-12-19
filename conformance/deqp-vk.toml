@@ -254,3 +254,14 @@ cases = [
     "dEQP-VK.pipeline.monolithic.extended_dynamic_state.*prim_restart*",
     "dEQP-VK.pipeline.monolithic.extended_dynamic_state.*topology*",
 ]
+
+# Pipelines created with
+# VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT, which must return
+# VK_PIPELINE_COMPILE_REQUIRED unless the pipeline cache has them (#368): the
+# common runtime looks up a pipeline's final shaders before it precompiles
+# its stages, and keeps the precompiled stages out of the cache's data.
+# msl-text has the other pipeline cache cases.
+[[group]]
+name = "compile-required"
+issues = [368]
+cases = ["dEQP-VK.pipeline.monolithic.creation_cache_control.*"]

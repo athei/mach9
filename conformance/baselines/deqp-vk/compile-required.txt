@@ -1,0 +1,6 @@
+# Expected deqp-vk results of the group compile-required: every case that does not pass.
+# Written by `cargo run -p conformance -- deqp-vk record --group compile-required`: do not edit.
+# component: mesa=f553eac055d72fbef935390402a9b1b23d83c334
+# component: vk-gl-cts=0d18b347943e5e843529a05c95220e27fe30c538
+# component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
+# cases: 18
