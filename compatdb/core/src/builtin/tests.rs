@@ -1820,6 +1820,23 @@ fn the_arguments_of_the_arm64_webview2_rule_reach_the_command_line_once() {
     assert_eq!(cmdline, None);
 }
 
+#[test]
+fn the_webview2_crashpad_handler_keeps_its_command_line() {
+    // The handler the browser starts, as the runtime starts it: the rule
+    // matches it, and its switch does not reach it, so it stays up.
+    let table = Table::builtin();
+    let resolution = table.resolve("msedgewebview2.exe", &webview2_version(Arch::Aarch64), None);
+    assert_eq!(resolution.arguments, ["--no-sandbox"]);
+    let handler = "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\159.0.4402.72\\\
+                   msedgewebview2.exe\" --type=crashpad-handler \
+                   --user-data-dir=C:\\users\\user\\AppData\\Local\\app\\EBWebView /prefetch:4 \
+                   --monitor-self-annotation=ptype=crashpad-handler \
+                   --user-stream-region=96,655";
+    let (cmdline, appended) =
+        crate::runtime::append_cmdline_each(&utf16(handler), &resolution.arguments);
+    assert_eq!((cmdline, appended), (None, vec![false]));
+}
+
 /// The version resource of Age of Empires II HD's `AoK HD.exe`, as
 /// compatdb.so reads it from the shipped exe.
 fn aoe2_hd_version() -> VersionInfo {

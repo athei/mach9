@@ -374,6 +374,42 @@ fn feature_list_texts_add_to_each_other() {
 }
 
 #[test]
+fn a_crashpad_handler_gets_no_text() {
+    let handler = "\"C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\\
+                   159.0.4402.72\\msedgewebview2.exe\" --type=crashpad-handler \
+                   --user-data-dir=C:\\x /prefetch:4 \
+                   --monitor-self-annotation=ptype=crashpad-handler";
+    assert!(is_crashpad_handler(&u16s(handler)));
+    assert_eq!(
+        append_str(
+            handler,
+            &["--no-sandbox", "--disable-features=ForceSW", "plain"]
+        ),
+        (None, vec![false; 3])
+    );
+    // Any prefix and case of the switch name.
+    for line in [
+        "app.exe /type=crashpad-handler",
+        "app.exe --TYPE=crashpad-handler",
+    ] {
+        assert!(is_crashpad_handler(&u16s(line)), "{line}");
+    }
+    // Other children, the last `--type` deciding, switches after `--`, and
+    // the value in another switch are no handler.
+    for line in [
+        "app.exe --type=gpu-process",
+        "app.exe --type=crashpad-handler --type=renderer",
+        "app.exe -- --type=crashpad-handler",
+        "app.exe --monitor-self-annotation=ptype=crashpad-handler",
+        "app.exe --type=Crashpad-Handler",
+        "app.exe",
+    ] {
+        assert!(!is_crashpad_handler(&u16s(line)), "{line}");
+        assert_eq!(append_str(line, &["--x"]).1, [true], "{line}");
+    }
+}
+
+#[test]
 fn a_feature_list_switch_without_a_name_or_among_other_arguments_is_text() {
     // No name to add: nothing goes in.
     for text in [

@@ -153,8 +153,10 @@ pub const FEATURE_LIST_SWITCHES: [&str; 2] = ["disable-features", "enable-featur
 /// Otherwise the switch is appended again with the missing entries first
 /// and the list after them: Chromium keeps the first entry for a feature,
 /// so the text's entries win, and the rest of the list stays. A later text
-/// for the same switch adds to that one. Returns `None` when nothing
-/// changed.
+/// for the same switch adds to that one.
+///
+/// Nothing is appended to a Chromium crashpad handler
+/// ([`is_crashpad_handler`]). Returns `None` when nothing changed.
 #[must_use]
 pub fn append_cmdline(cmdline: &[u16], appends: &[impl AsRef<str>]) -> Option<Vec<u16>> {
     append_cmdline_each(cmdline, appends).0
@@ -163,8 +165,8 @@ pub fn append_cmdline(cmdline: &[u16], appends: &[impl AsRef<str>]) -> Option<Ve
 /// [`append_cmdline`], also saying for each text whether it was appended.
 ///
 /// A text is not appended when the command line already holds it, when it
-/// has no argument (empty or only blanks), or when it is a feature list
-/// switch without a feature name.
+/// has no argument (empty or only blanks), when it is a feature list switch
+/// without a feature name, or when the process is a crashpad handler.
 #[must_use]
 pub fn append_cmdline_each(
     cmdline: &[u16],
@@ -172,6 +174,9 @@ pub fn append_cmdline_each(
 ) -> (Option<Vec<u16>>, Vec<bool>) {
     let (starts, held): (Vec<usize>, Vec<Vec<u16>>) =
         args_after_program(cmdline).into_iter().unzip();
+    if crashpad_handler(&held) {
+        return (None, vec![false; appends.len()]);
+    }
     let mut lists = FEATURE_LIST_SWITCHES.map(|_| None);
     for arg in chromium_switches(&held) {
         if let Some((index, value)) = feature_list_switch(arg)
@@ -229,6 +234,33 @@ pub fn append_cmdline_each(
         None => [cmdline, &added].concat(),
     };
     (Some(out), appended)
+}
+
+/// Whether `cmdline` starts a Chromium crashpad handler: the last `--type`
+/// switch says `crashpad-handler`.
+///
+/// [`append_cmdline`] appends nothing to it. A rule cannot match the
+/// handler apart from its program, since both are the same exe, but none
+/// of a rule's arguments is for it: the handler reads its own options with
+/// getopt and exits at one it does not know, such as any Chromium switch,
+/// and it runs without a sandbox, so it needs no `--no-sandbox` either.
+#[must_use]
+pub fn is_crashpad_handler(cmdline: &[u16]) -> bool {
+    let args: Vec<Vec<u16>> = args_after_program(cmdline)
+        .into_iter()
+        .map(|(_, arg)| arg)
+        .collect();
+    crashpad_handler(&args)
+}
+
+/// [`is_crashpad_handler`] on the arguments after the program name.
+fn crashpad_handler(args: &[Vec<u16>]) -> bool {
+    let handler: Vec<u16> = "crashpad-handler".encode_utf16().collect();
+    chromium_switches(args)
+        .filter_map(chromium_switch)
+        .filter(|(name, _)| is_switch(name, "type"))
+        .last()
+        .is_some_and(|(_, value)| value == handler.as_slice())
 }
 
 /// The arguments Chromium reads switches from: those before a `--`

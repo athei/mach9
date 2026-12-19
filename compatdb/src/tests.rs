@@ -229,23 +229,32 @@ fn a_reset_scalar_and_a_default_dll_override_say_which_line_reset_them() {
 #[test]
 fn the_list_and_env_lines_name_the_source_of_each_entry_and_what_happened() -> TestResult {
     assert_eq!(
-        list_line(Key::Arguments, &[] as &[String], &[], Some(&[])),
+        list_line(Key::Arguments, &[] as &[String], &[], Applied::Each(&[])),
         "  arguments = unset (upstream: the command line the process was started with)"
     );
     let args = ["--in-process-gpu".to_string(), "-x".to_string()];
     let from = [wow(), Origin::Line(1)];
     assert_eq!(
-        list_line(Key::Arguments, &args, &from, Some(&[false, true])),
+        list_line(Key::Arguments, &args, &from, Applied::Each(&[false, true])),
         "  arguments = --in-process-gpu (built-in for WoW.exe (Blizzard Entertainment, \
          World of Warcraft, WoW.exe), already present); -x (WINE_COMPATDB line 1, \
          appended)"
     );
     assert_eq!(
         list_line(
+            Key::Arguments,
+            &["-x"],
+            &[Origin::Line(1)],
+            Applied::Skipped("Chromium crashpad handler")
+        ),
+        "  arguments = -x (WINE_COMPATDB line 1, skipped: Chromium crashpad handler)"
+    );
+    assert_eq!(
+        list_line(
             Key::DllOverrides,
             &[DllOverride::new("mscoree,mshtml=")?],
             &[Origin::BuiltIn],
-            None
+            Applied::Always
         ),
         "  dll_overrides = mscoree,mshtml= (built-in)"
     );

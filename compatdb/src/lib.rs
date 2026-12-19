@@ -47,7 +47,8 @@ use compatdb_core::{
     Resolution, Scalar, Table, VersionInfo, Wined3d,
     runtime::{
         Arch, STEAM_APP_VAR, append_cmdline_each, basename_of, d3d8_tree, effective_d3d8,
-        effective_d3d9, effective_dxgi, env_to_apply, env_value, steam_app, wined3d_renderer_in,
+        effective_d3d9, effective_dxgi, env_to_apply, env_value, is_crashpad_handler, steam_app,
+        wined3d_renderer_in,
     },
 };
 
@@ -132,7 +133,7 @@ extern "C" fn run() {
         Key::DllOverrides,
         &resolution.dll_overrides,
         &resolution.dll_overrides_from,
-        None,
+        Applied::Always,
     ));
     for reset in &resolution.dll_overrides_reset {
         log::line(&dll_reset_line(reset));
@@ -141,11 +142,16 @@ extern "C" fn run() {
     apply_hooks(&nt, &process, &resolution);
     apply::linger_at_exit(&nt, read_env(APP_PID_VAR).as_deref(), std::process::id());
     let (cmd, appended) = append_cmdline_each(&process.cmdline, &resolution.arguments);
+    let applied = if is_crashpad_handler(&process.cmdline) {
+        Applied::Skipped("Chromium crashpad handler")
+    } else {
+        Applied::Each(&appended)
+    };
     log::line(&list_line(
         Key::Arguments,
         &resolution.arguments,
         &resolution.arguments_from,
-        Some(&appended),
+        applied,
     ));
     for dropped in &resolution.arguments_dropped {
         log::line(&dropped_line(dropped));
@@ -355,14 +361,21 @@ fn dll_reset_line(reset: &DllOverrideReset) -> String {
     )
 }
 
-/// The log line of a list setting: each entry with where it came from, and,
-/// when `applied` is given, whether it went in.
-fn list_line(
-    key: Key,
-    entries: &[impl Display],
-    from: &[Origin],
-    applied: Option<&[bool]>,
-) -> String {
+/// Whether the entries of a list setting went in, as its log line says.
+#[derive(Clone, Copy)]
+enum Applied<'a> {
+    /// Every entry applies, and the line says nothing about it.
+    Always,
+    /// For each entry, whether it was appended; otherwise it was already
+    /// present.
+    Each(&'a [bool]),
+    /// No entry went in, for the reason given.
+    Skipped(&'a str),
+}
+
+/// The log line of a list setting: each entry with where it came from and,
+/// unless every entry always applies, whether it went in.
+fn list_line(key: Key, entries: &[impl Display], from: &[Origin], applied: Applied<'_>) -> String {
     if entries.is_empty() {
         return unset_line(key);
     }
@@ -371,10 +384,13 @@ fn list_line(
         .enumerate()
         .map(|(i, entry)| {
             let label = from.get(i).map_or_default(Origin::label);
-            match applied.map(|applied| applied.get(i).copied().unwrap_or(false)) {
-                Some(true) => format!("{entry} ({label}, appended)"),
-                Some(false) => format!("{entry} ({label}, already present)"),
-                None => format!("{entry} ({label})"),
+            match applied {
+                Applied::Always => format!("{entry} ({label})"),
+                Applied::Each(each) if each.get(i).copied().unwrap_or(false) => {
+                    format!("{entry} ({label}, appended)")
+                }
+                Applied::Each(_) => format!("{entry} ({label}, already present)"),
+                Applied::Skipped(why) => format!("{entry} ({label}, skipped: {why})"),
             }
         })
         .collect();
@@ -440,7 +456,7 @@ fn debug_channels_line(resolution: &Resolution) -> String {
         Key::DebugChannels,
         &resolution.debug_channels,
         &resolution.debug_channels_from,
-        None,
+        Applied::Always,
     );
     if resolution.debug_channels.is_empty() {
         line

@@ -472,9 +472,10 @@ pub fn bitwarden_arm64() -> Rule {
 /// and after several the browser process stops at a breakpoint a few seconds
 /// after start. `--no-sandbox` turns the sandbox off, as on Bitwarden.
 ///
-/// The rule also appends the switch to the `--type=crashpad-handler` child,
-/// since a rule cannot match a child by its command line, and that handler
-/// then exits about 0.1 s after start, so the runtime writes no crash dumps.
+/// The rule matches the `--type=crashpad-handler` child too, since a rule
+/// cannot match a child by its command line, but compatdb appends nothing
+/// to a crashpad handler ([`runtime::is_crashpad_handler`]): the handler
+/// runs without a sandbox and exits at a switch it does not know.
 ///
 /// A launcher could pass the switch only through
 /// `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`, which reaches every WebView2
@@ -482,6 +483,8 @@ pub fn bitwarden_arm64() -> Rule {
 /// name, and Wine's x64 ntdll exports have the Windows stub layout its
 /// sandbox checks for, so the rule pins `arch` and the x64 runtime keeps its
 /// sandbox.
+///
+/// [`runtime::is_crashpad_handler`]: crate::runtime::is_crashpad_handler
 #[must_use]
 pub fn webview2_arm64() -> Rule {
     Rule {

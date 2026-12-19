@@ -788,8 +788,12 @@ impl Rule {
     /// ([`runtime::FEATURE_LIST_SWITCHES`]). So the entry keeps the features
     /// the program itself disables, and those a parent passes to a child.
     ///
+    /// A Chromium crashpad handler (`--type=crashpad-handler`) gets no entry
+    /// ([`runtime::is_crashpad_handler`]).
+    ///
     /// [`runtime::append_cmdline`]: crate::runtime::append_cmdline
     /// [`runtime::FEATURE_LIST_SWITCHES`]: crate::runtime::FEATURE_LIST_SWITCHES
+    /// [`runtime::is_crashpad_handler`]: crate::runtime::is_crashpad_handler
     #[must_use]
     pub fn arguments(&self) -> &[Argument] {
         &self.arguments

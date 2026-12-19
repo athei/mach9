@@ -23,8 +23,8 @@ pub use self::{
     },
     process::{
         Arch, FEATURE_LIST_SWITCHES, IMAGE_FILE_MACHINE_ARM64, STEAM_APP_VAR, append_cmdline,
-        append_cmdline_each, basename_of, env_to_apply, env_value, linger_at_exit, merge_env,
-        steam_app,
+        append_cmdline_each, basename_of, env_to_apply, env_value, is_crashpad_handler,
+        linger_at_exit, merge_env, steam_app,
     },
     version::version_info,
 };
