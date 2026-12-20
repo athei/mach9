@@ -47,12 +47,13 @@
  *                        the resolved stencil 1, 1, 2 and 7 at those pixels,
  *                        exactly
  *
- * A last scenario, depth-sampled-split, covers the split that no application
- * barrier orders: a D32_SFLOAT_S8_UINT image whose depth is copied from a
- * pattern of distinct values is the depth attachment of a render pass in
- * VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_STENCIL_ATTACHMENT_OPTIMAL (depth loaded,
- * stencil cleared to 0) and is sampled in the same pass through a depth view
- * (vksplit_sample.frag writes the texel into an R32_SFLOAT color target).
+ * The next scenario, depth-sampled-split, covers the split that no
+ * application barrier orders: a D32_SFLOAT_S8_UINT image whose depth is
+ * copied from a pattern of distinct values is the depth attachment of a
+ * render pass in VK_IMAGE_LAYOUT_DEPTH_READ_ONLY_STENCIL_ATTACHMENT_OPTIMAL
+ * (depth loaded, stencil cleared to 0) and is sampled in the same pass
+ * through a depth view (vksplit_sample.frag writes the texel into an
+ * R32_SFLOAT color target).
  * Three draws with depth test ALWAYS, depth writes off and stencil REPLACE
  * cover x in [0, W/3), [W/3, 2W/3) and [2W/3, W) with stencil references 1,
  * 2 and 3; the middle one is a vkCmdDrawIndirectCount, which KosmicKrisp
@@ -60,6 +61,32 @@
  * is stored and the draws after it sample what the store wrote. Every pixel
  * of the color target has to hold the pattern's depth, the stencil 1, 2 or 3
  * and the depth the pattern, exactly.
+ *
+ * The last scenario, unroll-after-geometry, covers the draws whose indices
+ * KosmicKrisp unrolls with a compute kernel, which it can run in a command
+ * buffer committed before the render encoder instead of splitting the pass.
+ * One command buffer draws into a W x H color buffer, in this order:
+ *
+ *   R1  in a render pass that clears the buffer to black, 1024 triangles
+ *       over x in [0, W/3) in blue, an indexed triangle list with primitive
+ *       restart, a restart index after every triangle; the first unroll of a
+ *       command buffer lets KosmicKrisp give each later render pass a Metal
+ *       command buffer of its own
+ *   D   in a second render pass that loads the buffer, R1's first triangle
+ *       again without indices, which KosmicKrisp draws as it is: its render
+ *       encoder starts there, and the heap of the first pass is free again
+ *   G   in that pass, one triangle over x in [W/3, 2W/3) in green through
+ *       vksplit.geom, an indirect draw: KosmicKrisp runs its vertex and
+ *       geometry stages in a compute pass that resets the geometry heap and
+ *       allocates their output there, and the draw reads it from the heap
+ *   R2  in that pass, 4096 triangles as R1 over x in [2W/3, W) in yellow,
+ *       through vertices 256 to 258, which vksplit.vert places where it
+ *       places 0 to 2
+ *
+ * R2's unroll must not reset the heap under G's output before the render
+ * encoder that draws G has read it. The same command buffer with restart off
+ * and the restart indices left out runs second, and both have to give every
+ * pixel the color of its third, exactly.
  *
  * Prints a line per scenario and a last line with the result, and exits with
  * 0 when every scenario passed, 1 when one failed, 2 when one could not run,
@@ -80,6 +107,7 @@
 #include <unistd.h>
 
 #include "vksplit.frag.h"
+#include "vksplit.geom.h"
 #include "vksplit.vert.h"
 #include "vksplit_sample.frag.h"
 
@@ -147,7 +175,10 @@
     X(vkCreateDescriptorPool)                                                                      \
     X(vkAllocateDescriptorSets)                                                                    \
     X(vkUpdateDescriptorSets)                                                                      \
-    X(vkCreateSampler)
+    X(vkCreateSampler)                                                                             \
+    X(vkCmdBindIndexBuffer)                                                                        \
+    X(vkCmdDrawIndexed)                                                                            \
+    X(vkCmdDrawIndirect)
 
 #define DECLARE(name) static PFN_##name name;
 FUNCS(DECLARE)
@@ -248,8 +279,12 @@ static bool allocate(VkMemoryRequirements req, VkMemoryPropertyFlags flags, VkDe
 
 static bool create_device(void)
 {
+    VkPhysicalDevicePrimitiveTopologyListRestartFeaturesEXT list_restart = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRIMITIVE_TOPOLOGY_LIST_RESTART_FEATURES_EXT
+    };
     VkPhysicalDeviceVulkan11Features features11 = {
-        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
+        .pNext = &list_restart
     };
     VkPhysicalDeviceVulkan12Features features12 = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
@@ -261,8 +296,13 @@ static bool create_device(void)
     };
     VkPhysicalDeviceFeatures2 features = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
                                            .pNext = &features13 };
+    VkPhysicalDevicePrimitiveTopologyListRestartFeaturesEXT enable_list_restart = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRIMITIVE_TOPOLOGY_LIST_RESTART_FEATURES_EXT,
+        .primitiveTopologyListRestart = VK_TRUE
+    };
     VkPhysicalDeviceVulkan11Features enable11 = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES,
+        .pNext = &enable_list_restart,
         .multiview = VK_TRUE
     };
     VkPhysicalDeviceVulkan12Features enable12 = {
@@ -278,7 +318,9 @@ static bool create_device(void)
         .dynamicRendering = VK_TRUE
     };
     VkPhysicalDeviceFeatures enable = { .pipelineStatisticsQuery = VK_TRUE,
-                                        .occlusionQueryPrecise = VK_TRUE };
+                                        .occlusionQueryPrecise = VK_TRUE,
+                                        .geometryShader = VK_TRUE };
+    const char *extension = VK_EXT_PRIMITIVE_TOPOLOGY_LIST_RESTART_EXTENSION_NAME;
     float priority = 1.0f;
     VkDeviceQueueCreateInfo queue_info = { .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
                                            .queueCount = 1,
@@ -287,6 +329,8 @@ static bool create_device(void)
                                 .pNext = &enable13,
                                 .queueCreateInfoCount = 1,
                                 .pQueueCreateInfos = &queue_info,
+                                .enabledExtensionCount = 1,
+                                .ppEnabledExtensionNames = &extension,
                                 .pEnabledFeatures = &enable };
     VkQueueFamilyProperties families[16];
     VkPhysicalDeviceProperties props;
@@ -305,7 +349,8 @@ static bool create_device(void)
     printf("vksplit: device %s, driverVersion %#x\n", props.deviceName, props.driverVersion);
     if (!features13.synchronization2 || !features13.dynamicRendering ||
         !features12.hostQueryReset || !features12.drawIndirectCount || !features11.multiview ||
-        !features.features.pipelineStatisticsQuery || !features.features.occlusionQueryPrecise)
+        !features.features.pipelineStatisticsQuery || !features.features.occlusionQueryPrecise ||
+        !features.features.geometryShader || !list_restart.primitiveTopologyListRestart)
     {
         printf("vksplit: the device lacks a feature this test needs\n");
         return false;
@@ -1183,6 +1228,269 @@ static int run_depth_sampled_split(void)
     return wrong_color || wrong_depth || wrong_stencil ? 1 : 0;
 }
 
+/* The pipelines of unroll-after-geometry: a triangle list into an
+ * R8G8B8A8_UNORM target without depth, through vksplit.geom when `geometry`
+ * is set, with primitive restart when `restart` is. */
+static bool create_unroll_pipeline(bool geometry, bool restart, VkPipeline *out)
+{
+    VkShaderModuleCreateInfo vert_info = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+                                           .codeSize = sizeof(vksplit_vert),
+                                           .pCode = vksplit_vert };
+    VkShaderModuleCreateInfo geom_info = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+                                           .codeSize = sizeof(vksplit_geom),
+                                           .pCode = vksplit_geom };
+    VkShaderModuleCreateInfo frag_info = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+                                           .codeSize = sizeof(vksplit_frag),
+                                           .pCode = vksplit_frag };
+    VkShaderModule vert, geom, frag;
+    VkPipelineShaderStageCreateInfo stages[3] = {
+        { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+          .stage = VK_SHADER_STAGE_VERTEX_BIT,
+          .pName = "main" },
+        { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+          .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+          .pName = "main" },
+        { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+          .stage = VK_SHADER_STAGE_GEOMETRY_BIT,
+          .pName = "main" },
+    };
+    VkPipelineVertexInputStateCreateInfo vertex_input = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO
+    };
+    VkPipelineInputAssemblyStateCreateInfo input_assembly = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+        .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+        .primitiveRestartEnable = restart
+    };
+    VkPipelineViewportStateCreateInfo viewport = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+        .viewportCount = 1,
+        .scissorCount = 1
+    };
+    VkPipelineRasterizationStateCreateInfo raster = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+        .polygonMode = VK_POLYGON_MODE_FILL,
+        .cullMode = VK_CULL_MODE_NONE,
+        .frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
+        .lineWidth = 1.0f
+    };
+    VkPipelineMultisampleStateCreateInfo multisample = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+        .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT
+    };
+    VkPipelineColorBlendAttachmentState blend_attachment = { .colorWriteMask = 0xf };
+    VkPipelineColorBlendStateCreateInfo blend = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+        .attachmentCount = 1,
+        .pAttachments = &blend_attachment
+    };
+    VkDynamicState dynamic_states[2] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
+    VkPipelineDynamicStateCreateInfo dynamic = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+        .dynamicStateCount = 2,
+        .pDynamicStates = dynamic_states
+    };
+    VkFormat format = VK_FORMAT_R8G8B8A8_UNORM;
+    VkPipelineRenderingCreateInfo rendering = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
+        .colorAttachmentCount = 1,
+        .pColorAttachmentFormats = &format
+    };
+    VkGraphicsPipelineCreateInfo info = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+                                          .pNext = &rendering,
+                                          .stageCount = geometry ? 3 : 2,
+                                          .pStages = stages,
+                                          .pVertexInputState = &vertex_input,
+                                          .pInputAssemblyState = &input_assembly,
+                                          .pViewportState = &viewport,
+                                          .pRasterizationState = &raster,
+                                          .pMultisampleState = &multisample,
+                                          .pColorBlendState = &blend,
+                                          .pDynamicState = &dynamic,
+                                          .layout = layout };
+
+    if (!ok(vkCreateShaderModule(device, &vert_info, NULL, &vert), "vkCreateShaderModule") ||
+        !ok(vkCreateShaderModule(device, &geom_info, NULL, &geom), "vkCreateShaderModule") ||
+        !ok(vkCreateShaderModule(device, &frag_info, NULL, &frag), "vkCreateShaderModule"))
+        return false;
+    stages[0].module = vert;
+    stages[1].module = frag;
+    stages[2].module = geom;
+    return ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, out),
+              "vkCreateGraphicsPipelines");
+}
+
+#define R1_TRIANGLES 1024
+#define R2_TRIANGLES 4096
+/* vksplit.vert takes the corner from the low two bits of the vertex index,
+ * so R2's vertices 256 to 258 are the corners of 0 to 2; an unrolled copy of
+ * them written over G's data in the heap does not look like it. */
+#define R2_FIRST_VERTEX 256
+/* The index buffer of unroll-after-geometry: R1's and R2's indices with a
+ * restart index after every triangle, then the same without them. */
+#define RESTART_R1 0
+#define RESTART_R2 (RESTART_R1 + R1_TRIANGLES * 4)
+#define PLAIN_R1 (RESTART_R2 + R2_TRIANGLES * 4)
+#define PLAIN_R2 (PLAIN_R1 + R1_TRIANGLES * 3)
+#define UNROLL_INDICES (PLAIN_R2 + R2_TRIANGLES * 3)
+
+/* Sets the scissor to x in [x0, x1) and the push constants to the color. */
+static void draw_setup(int x0, int x1, float r, float g, float b)
+{
+    struct push push = { { r, g, b, 1.0f }, 0.5f };
+    VkRect2D scissor = { { x0, 0 }, { (uint32_t)(x1 - x0), H } };
+
+    vkCmdSetScissor(cmd, 0, 1, &scissor);
+    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                       sizeof(push), &push);
+}
+
+/* Records and runs one pass of unroll-after-geometry, with restart or
+ * without, and compares the color buffer. Returns 0 when it passed, 1 when it
+ * failed, 2 when it could not run. */
+static int run_unroll_pass(bool restart, VkPipeline list, VkPipeline geometry, VkBuffer indices,
+                           VkBuffer indirect)
+{
+    static const struct
+    {
+        uint8_t rgba[4];
+        const char *name;
+    } expect[3] = {
+        { { 0, 0, 255, 255 }, "blue" },
+        { { 0, 255, 0, 255 }, "green" },
+        { { 255, 255, 0, 255 }, "yellow" },
+    };
+    VkCommandBufferBeginInfo begin = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                       .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
+    VkSubmitInfo submit = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                            .commandBufferCount = 1,
+                            .pCommandBuffers = &cmd };
+    VkRenderingAttachmentInfo color = {
+        .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+        .imageView = color1_l0,
+        .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+        .storeOp = VK_ATTACHMENT_STORE_OP_STORE,
+        .clearValue = { .color = { .float32 = { 0.0f, 0.0f, 0.0f, 1.0f } } }
+    };
+    VkRenderingInfo rendering = { .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+                                  .renderArea = { { 0, 0 }, { W, H } },
+                                  .layerCount = 1,
+                                  .colorAttachmentCount = 1,
+                                  .pColorAttachments = &color };
+    VkBufferImageCopy copy = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+                               .imageExtent = { W, H, 1 } };
+    VkViewport viewport = { 0.0f, 0.0f, W, H, 0.0f, 1.0f };
+    const char *name = restart ? "unroll-after-geometry" : "unroll-after-geometry-no-restart";
+    uint32_t wrong[3] = { 0 }, i;
+    char first[160] = "";
+
+    memset(readback_map, 0, READBACK_SIZE);
+    if (!ok(vkResetCommandBuffer(cmd, 0), "vkResetCommandBuffer") ||
+        !ok(vkBeginCommandBuffer(cmd, &begin), "vkBeginCommandBuffer"))
+        return 2;
+    image_barrier(color1, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0,
+                  VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED);
+    vkCmdBeginRendering(cmd, &rendering);
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdBindIndexBuffer(cmd, indices, 0, VK_INDEX_TYPE_UINT16);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, list);
+    draw_setup(0, W / 3, 0.0f, 0.0f, 1.0f);
+    if (restart)
+        vkCmdDrawIndexed(cmd, R1_TRIANGLES * 4, 1, RESTART_R1, 0, 0);
+    else
+        vkCmdDrawIndexed(cmd, R1_TRIANGLES * 3, 1, PLAIN_R1, 0, 0);
+    vkCmdEndRendering(cmd);
+    image_barrier(color1, VK_IMAGE_ASPECT_COLOR_BIT, 1,
+                  VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                  VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                  VK_IMAGE_LAYOUT_GENERAL);
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    vkCmdBeginRendering(cmd, &rendering);
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdBindIndexBuffer(cmd, indices, 0, VK_INDEX_TYPE_UINT16);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, list);
+    draw_setup(0, W / 3, 0.0f, 0.0f, 1.0f);
+    vkCmdDraw(cmd, 3, 1, 0, 0);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, geometry);
+    draw_setup(W / 3, 2 * W / 3, 0.0f, 1.0f, 0.0f);
+    vkCmdDrawIndirect(cmd, indirect, 0, 1, 0);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, list);
+    draw_setup(2 * W / 3, W, 1.0f, 1.0f, 0.0f);
+    if (restart)
+        vkCmdDrawIndexed(cmd, R2_TRIANGLES * 4, 1, RESTART_R2, 0, 0);
+    else
+        vkCmdDrawIndexed(cmd, R2_TRIANGLES * 3, 1, PLAIN_R2, 0, 0);
+    vkCmdEndRendering(cmd);
+    image_barrier(color1, VK_IMAGE_ASPECT_COLOR_BIT, 1,
+                  VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
+                  VK_ACCESS_2_TRANSFER_READ_BIT, VK_IMAGE_LAYOUT_GENERAL);
+    vkCmdCopyImageToBuffer(cmd, color1, VK_IMAGE_LAYOUT_GENERAL, readback, 1, &copy);
+    if (!ok(vkEndCommandBuffer(cmd), "vkEndCommandBuffer") ||
+        !ok(vkResetFences(device, 1, &fence), "vkResetFences") ||
+        !ok(vkQueueSubmit(queue, 1, &submit, fence), "vkQueueSubmit") ||
+        !ok(vkWaitForFences(device, 1, &fence, VK_TRUE, FENCE_TIMEOUT_NS), "vkWaitForFences"))
+        return 2;
+
+    for (i = 0; i < W * H; i++)
+    {
+        uint32_t x = i % W, third = x < W / 3 ? 0 : x < 2 * W / 3 ? 1 : 2;
+        const uint8_t *p = readback_map + (size_t)i * 4;
+
+        if (!memcmp(p, expect[third].rgba, 4)) continue;
+        if (!wrong[0] && !wrong[1] && !wrong[2])
+            snprintf(first, sizeof(first), " first at (%u, %u): %u,%u,%u,%u, not %s;", x, i / W,
+                     p[0], p[1], p[2], p[3], expect[third].name);
+        wrong[third]++;
+    }
+    printf("vksplit: %s: wrong pixels %u in R1, %u in G, %u in R2,%s %s\n", name, wrong[0],
+           wrong[1], wrong[2], first, wrong[0] || wrong[1] || wrong[2] ? "FAIL" : "ok");
+    return wrong[0] || wrong[1] || wrong[2] ? 1 : 0;
+}
+
+/* unroll-after-geometry, described at the top. Returns 0 when both passes
+ * passed, 1 when one failed, 2 when one could not run. */
+static int run_unroll_after_geometry(void)
+{
+    static const VkDrawIndirectCommand draw = { 3, 1, 0, 0 };
+    VkPipeline list_restart, list_plain, geometry;
+    VkBuffer indices, indirect;
+    uint16_t *map;
+    void *draw_map;
+    int result, worst;
+    uint32_t t;
+
+    if (!create_unroll_pipeline(false, true, &list_restart) ||
+        !create_unroll_pipeline(false, false, &list_plain) ||
+        !create_unroll_pipeline(true, false, &geometry) ||
+        !create_host_buffer(UNROLL_INDICES * sizeof(uint16_t), VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+                            &indices, (void **)&map) ||
+        !create_host_buffer(sizeof(draw), VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, &indirect,
+                            &draw_map))
+        return 2;
+    memcpy(draw_map, &draw, sizeof(draw));
+    /* Vertices 0, 1 and 2 of vksplit.vert cover the target; the scissor
+     * gives each draw its third. */
+    for (t = 0; t < R1_TRIANGLES + R2_TRIANGLES; t++)
+    {
+        uint16_t *restart = map + RESTART_R1 + t * 4, *plain = map + PLAIN_R1 + t * 3;
+        uint16_t first = t < R1_TRIANGLES ? 0 : R2_FIRST_VERTEX;
+
+        restart[0] = plain[0] = first;
+        restart[1] = plain[1] = first + 1;
+        restart[2] = plain[2] = first + 2;
+        restart[3] = 0xffff;
+    }
+    worst = run_unroll_pass(true, list_restart, geometry, indices, indirect);
+    if (worst == 2) return 2;
+    result = run_unroll_pass(false, list_plain, geometry, indices, indirect);
+    return result > worst ? result : worst;
+}
+
 int main(int argc, char **argv)
 {
     VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
@@ -1245,6 +1553,12 @@ int main(int argc, char **argv)
     if (!not_run)
     {
         result = run_depth_sampled_split();
+        if (result == 1) failed++;
+        if (result == 2) not_run++;
+    }
+    if (!not_run)
+    {
+        result = run_unroll_after_geometry();
         if (result == 1) failed++;
         if (result == 2) not_run++;
     }

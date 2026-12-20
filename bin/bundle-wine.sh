@@ -3177,9 +3177,14 @@ check_vktimestamp_host() {
 # pass whose depth attachment is read-only and sampled while stencil is
 # written keeps every sampled texel, depth and stencil value across the split
 # a vkCmdDrawIndirectCount makes: no application barrier orders the draws
-# after the split with the store before it. Clean runs took 0.3 to 0.5
-# seconds before that scenario, which adds one submit of a 64x64 pass; the
-# program's watchdog ends a run that takes 5 seconds, so the limit is a
+# after the split with the store before it. Also exit unless indexed
+# triangle lists with primitive restart, one in a pass and one after a
+# geometry shader draw in the next pass, give the colors they give without
+# restart: the second list's index unroll must not reset the geometry heap
+# under the geometry shader's output before the draw that reads it. Clean
+# runs took 0.15 to 0.3 seconds on a MESA_DIST and 0.3 to 0.5 seconds in the
+# bundle step before those scenarios, which add three submits; the program's
+# watchdog ends a run that takes 5 seconds, so the limit is a
 # second above the watchdog instead of 3 times the slowest clean run: the
 # program's own line says why it stopped. Skipped like check_vkalias_host on
 # a Mac without a Metal 4 GPU.
@@ -3201,11 +3206,11 @@ check_vksplit_host() {
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vksplit.c did not exit within 6 seconds"
     elif [ "$RUN_STATUS" -eq 1 ]; then
-        echo "Error: a timestamp inside a render pass changed what it drew or what its queries counted on the bundle's KosmicKrisp: $(tail -n 1 "$log")"
+        echo "Error: a timestamp, an indirect-count draw or an unrolled draw inside a render pass changed what it drew or what its queries counted on the bundle's KosmicKrisp: $(tail -n 1 "$log")"
     elif [ "$RUN_STATUS" -ne 0 ]; then
         echo "Error: smoke/vksplit.c could not run a scenario on the bundle's KosmicKrisp, a failed setup, submit or wait included (status $RUN_STATUS): $(tail -n 1 "$log")"
     else
-        echo "    KosmicKrisp: $(grep -c '^vksplit: .*: ok$' "$log") render passes split by timestamps or an indirect-count draw keep their attachments, queries and sampled depth"
+        echo "    KosmicKrisp: $(grep -c '^vksplit: .*: ok$' "$log") render passes split by timestamps or an indirect-count draw keep their attachments, queries and sampled depth, and unrolled draws after a geometry shader draw keep its output"
         return 0
     fi
     cat "$log"
