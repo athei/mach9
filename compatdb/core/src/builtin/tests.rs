@@ -2061,6 +2061,114 @@ fn noassert_is_appended_after_steams_arguments_and_never_twice() {
     assert_eq!(cmdline, None);
 }
 
+/// The version resource of the EA app's executable `exe`, as compatdb.so
+/// reads it from the shipped exe (EA app 13.847.2.6362) in an x64
+/// process.
+fn ea_app_version(exe: &str) -> VersionInfo {
+    VersionInfo {
+        company: "Electronic Arts".into(),
+        product: "EA".into(),
+        original_filename: exe.into(),
+        arch: Some(Arch::X86_64),
+    }
+}
+
+#[test]
+fn the_ea_app_processes_that_load_the_overlay_disable_it() -> TestResult {
+    // The executables of the EA app that name IGO64.dll, spelled out to
+    // guard the list.
+    assert_eq!(
+        EA_OVERLAY_HOSTS,
+        [
+            "EADesktop.exe",
+            "EASteamLauncher.exe",
+            "EAEgsLauncher.exe",
+            "PolicyProxy64.exe"
+        ]
+    );
+    let table = Table::builtin();
+    for exe in EA_OVERLAY_HOSTS {
+        let pin = rule(&table, exe)?;
+        assert_eq!(
+            pin.matchers(),
+            format!("{exe} (Electronic Arts, EA, {exe})"),
+            "{exe}"
+        );
+        let host = table.resolve(exe, &ea_app_version(exe), None);
+        assert_eq!(final_order(&host, "IGO64.dll"), Some(""), "{exe}");
+        // IGO32.dll, which only a 32-bit process can load, keeps the
+        // registry's order.
+        assert_eq!(final_order(&host, "IGO32.dll"), None, "{exe}");
+        // The one entry is the only change.
+        let mut expected = plain();
+        expected.dll_overrides.push(DllOverride::literal("igo64="));
+        expected
+            .dll_overrides_from
+            .push(Origin::BuiltInFor(pin.matchers()));
+        assert_eq!(host, expected, "{exe}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_games_and_the_other_ea_app_processes_keep_the_overlay_dll() {
+    // The override is for the processes that inject the overlay, not for
+    // the games it is injected into, nor for another program of the same
+    // name.
+    let table = Table::builtin();
+    let game = VersionInfo {
+        company: "Electronic Arts".into(),
+        product: "Dragon Age: Inquisition".into(),
+        original_filename: "DragonAgeInquisition.exe".into(),
+        arch: Some(Arch::X86_64),
+    };
+    let service = VersionInfo {
+        product: "EA Background Service".into(),
+        ..ea_app_version("EABackgroundService.exe")
+    };
+    let other = VersionInfo {
+        company: "Some Vendor".into(),
+        ..ea_app_version("EADesktop.exe")
+    };
+    for (exe, version) in [
+        ("DragonAgeInquisition.exe", game),
+        ("EABackgroundService.exe", service),
+        ("EALauncher.exe", ea_app_version("EALauncher.exe")),
+        ("EADesktop.exe", VersionInfo::default()),
+        ("EADesktop.exe", other),
+        ("EADesktop.exe", ea_app_version("EASteamLauncher.exe")),
+    ] {
+        let resolution = table.resolve(exe, &version, None);
+        assert_eq!(final_order(&resolution, "igo64"), None, "{exe}");
+        assert_eq!(
+            resolution,
+            table.resolve("game.exe", &version, None),
+            "{exe}"
+        );
+    }
+}
+
+#[test]
+fn a_launcher_rule_gives_one_ea_app_process_the_overlay_back() {
+    // A rule for the executable folds after the fingerprinted built-in
+    // one; `default` removes the built-in entry, and a later order wins.
+    let version = ea_app_version("EASteamLauncher.exe");
+    let table = with_lines("exe=EASteamLauncher.exe;dll_overrides=igo64=default");
+    let host = table.resolve("EASteamLauncher.exe", &version, None);
+    assert_eq!(final_order(&host, "igo64"), None);
+    let table = with_lines("exe=EASteamLauncher.exe;dll_overrides=igo64=n");
+    let host = table.resolve("EASteamLauncher.exe", &version, None);
+    assert_eq!(final_order(&host, "igo64"), Some("n"));
+    // A launcher's `*` rule folds before it and does not.
+    let table = with_lines("exe=*;dll_overrides=igo64=n");
+    let host = table.resolve("EASteamLauncher.exe", &version, None);
+    assert_eq!(final_order(&host, "igo64"), Some(""));
+    // The other hosts keep the built-in entry.
+    let table = with_lines("exe=EASteamLauncher.exe;dll_overrides=igo64=default");
+    let desktop = table.resolve("EADesktop.exe", &ea_app_version("EADesktop.exe"), None);
+    assert_eq!(final_order(&desktop, "igo64"), Some(""));
+}
+
 #[test]
 fn every_former_name_of_a_builtin_rule_says_what_does_it_now() -> TestResult {
     let names = [

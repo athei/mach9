@@ -89,6 +89,9 @@ pub fn programs() -> Vec<Rule> {
         team_fortress_2(),
         no_mono_prompt(),
     ]
+    .into_iter()
+    .chain(ea_app_no_overlay())
+    .collect()
 }
 
 /// DXMT for D3D10, D3D11 and D3D12 in every process.
@@ -530,6 +533,51 @@ pub fn webview2_no_software_dcomp() -> Rule {
         )],
         ..Rule::default()
     }
+}
+
+/// The executables of the EA app that load its 64-bit overlay,
+/// `IGO64.dll`. Each is an x64 program whose version resource names
+/// `Electronic Arts`, `EA` and its own file name.
+pub const EA_OVERLAY_HOSTS: &[&str] = &[
+    "EADesktop.exe",
+    "EASteamLauncher.exe",
+    "EAEgsLauncher.exe",
+    "PolicyProxy64.exe",
+];
+
+/// No EA app overlay in the app's 64-bit processes, one rule for each of
+/// [`EA_OVERLAY_HOSTS`].
+///
+/// The overlay, `IGO64.dll`, loads into these processes and injects itself
+/// into each x64 game they start, through a thread in the game that
+/// starts at `kernel32!LoadLibraryW`. It finds that address by reading
+/// `kernel32.dll` from disk as a flat file, not as a mapped image, and adding
+/// the export's RVA to the DLL's base in the game. Wine's 64-bit
+/// `kernel32.dll` is ARM64X: the export directory in its file is that of
+/// the ARM64 code, and an x64 process sees the ARM64EC one, which Wine
+/// patches into the header when it maps the DLL. The thread starts at the
+/// ARM64 code of `LoadLibraryW`, which the emulator runs as x86-64 code,
+/// and the game stops with an access violation in `kernel32.dll`.
+///
+/// The `igo64=` override disables the DLL in these processes, so the
+/// overlay never loads and never injects, and games start without it. A
+/// 32-bit process cannot load `IGO64.dll`, and the 32-bit `kernel32.dll` is
+/// a plain i386 DLL whose file and image agree, so the rules leave `IGO32.dll`
+/// alone. A rule for one of these executables with `igo64=default` hands the
+/// DLL back to the registry.
+#[must_use]
+pub fn ea_app_no_overlay() -> Vec<Rule> {
+    EA_OVERLAY_HOSTS
+        .iter()
+        .map(|exe| Rule {
+            exe: Exe::literal(exe),
+            company: Some(Fingerprint::literal("Electronic Arts")),
+            product: Some(Fingerprint::literal("EA")),
+            original_filename: Some(Fingerprint::literal(exe)),
+            dll_overrides: vec![DllOverride::literal("igo64=")],
+            ..Rule::default()
+        })
+        .collect()
 }
 
 /// The video memory GTA IV assumes.

@@ -450,7 +450,9 @@
 //! # Built-in rules
 //!
 //! [`builtin`] holds the rules compiled into `compatdb.so`, one function
-//! each, whose doc says why the rule exists. [`builtin::defaults`] match
+//! each, whose doc says why the rule exists; the rules that set the same for
+//! several executables of one program share a function
+//! ([`builtin::ea_app_no_overlay`]). [`builtin::defaults`] match
 //! every process: a behaviour of this Wine that differs from upstream Wine
 //! and that a rule can switch is off in the code, and one of these turns
 //! it on, so the log of a process shows its whole configuration with the
