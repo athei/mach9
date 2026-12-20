@@ -1310,6 +1310,7 @@ smoke_test() {
     check_egl_host
     check_vkalias_host
     check_vkinvariance_host
+    check_vkmemtypes_host
     check_vkr64view_host
     check_vkatomic64_host
     check_vkatomic64lanes_host
@@ -2930,6 +2931,45 @@ check_vkinvariance_host() {
         exit 1
     fi
     echo "    KosmicKrisp: two vertex shaders with the same position give the same depth, another depth fails the EQUAL test"
+}
+
+# check_vkmemtypes_host: build smoke/vkmemtypes.c for the host and run it on
+# the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless KosmicKrisp reports its one host-visible
+# memory type to an instance without an engine name and to vkd3d-proton's
+# "vkd3d", and to idTech's "idTech" a DEVICE_LOCAL-only type before it on
+# the same heap, which a buffer and an image copy through and an image with
+# HOST_TRANSFER usage cannot take: idTech put every resource into small
+# host-visible blocks while that was the only type, and vkd3d-proton reports
+# a device as UMA only when every type is host visible. Skipped like
+# check_vkalias_host on a Mac without a Metal 4 GPU.
+check_vkmemtypes_host() {
+    local log="$TMP_DIR/vkmemtypes.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host memory type check: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vkmemtypes.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkmemtypes" "$REPO_DIR/smoke/vkmemtypes.c"
+    echo "  Running the host memory type check on lib/external/libvulkan.1.dylib..."
+    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        "$TMP_DIR/vkmemtypes" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vkmemtypes.c did not exit within 10 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: the bundle's KosmicKrisp reported other memory types than expected for an engine, or a copy through its DEVICE_LOCAL-only type read back wrong"
+    elif [ "$RUN_STATUS" -ne 0 ]; then
+        echo "Error: smoke/vkmemtypes.c could not run a step on the bundle's KosmicKrisp, a failed submit or wait included (status $RUN_STATUS)"
+    else
+        echo "    KosmicKrisp: one host-visible memory type, and a DEVICE_LOCAL-only one before it for idTech"
+        return 0
+    fi
+    cat "$log"
+    exit 1
 }
 
 # check_vkr64view_host: build smoke/vkr64view.c for the host and run it on the
