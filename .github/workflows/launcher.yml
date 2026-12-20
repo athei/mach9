@@ -99,7 +99,9 @@ jobs:
           launcher/scripts/fetch-sparkle.sh
           launcher/scripts/test-appcast.sh
 
-      # make-dmg.sh on a stand-in app, with an hdiutil whose detach fails
-      # for 10 s and then one whose detach always fails, and without Finder.
+      # make-dmg.sh on a stand-in app, without Finder: first with an hdiutil
+      # whose first two creates fail and whose detach fails for 10 s, then
+      # with one whose detach always fails, then with one whose create
+      # always fails.
       - name: Test make-dmg.sh
         run: launcher/scripts/test-make-dmg.sh

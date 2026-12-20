@@ -81,6 +81,32 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Run the command after the first two arguments until it succeeds, up to $1
+# attempts, with a growing pause between them, 1 s doubling up to 8 s. The
+# attempts are counted rather than timed, since one attempt can take 20 s on
+# a hosted runner. The output of each failed attempt goes to the log as "$2
+# attempt <n> failed". Returns 1 when no attempt succeeded.
+RETRY_OUT="$TMP_DIR/retry.out"
+retry() {
+  local attempts="$1" what="$2" start=$SECONDS delay=1 attempt=0
+  shift 2
+  while :; do
+    attempt=$((attempt + 1))
+    if "$@" >"$RETRY_OUT" 2>&1; then
+      return 0
+    fi
+    echo "    $what attempt $attempt failed after $((SECONDS - start)) s:"
+    sed 's/^/      /' "$RETRY_OUT"
+    if (( attempt >= attempts )); then
+      return 1
+    fi
+    sleep "$delay"
+    if (( delay < 8 )); then
+      delay=$((delay * 2))
+    fi
+  done
+}
+
 echo "==> Staging $APP_BASENAME"
 mkdir -p "$STAGING/.background"
 ditto "$APP" "$STAGING/$APP_BASENAME"
@@ -93,9 +119,25 @@ echo "==> Rendering background for version $VERSION"
 swift "$LAUNCHER_DIR/scripts/generate-dmg-background.swift" \
   "$STAGING/.background/background.png" "$VERSION"
 
+# hdiutil create -srcfolder attaches a temporary volume, copies the folder
+# onto it and detaches it, and that detach can fail with "Resource busy"
+# while another process still has the new volume open. The create gets
+# CREATE_ATTEMPTS attempts, 23 s of pauses between them, -ov replacing what
+# a failed attempt left. After a failed attempt, the log also gets what
+# hdiutil info lists, to show which images were attached then.
+CREATE_ATTEMPTS=6
+create_image() {
+  local status=0
+  hdiutil create -srcfolder "$STAGING" -volname "$APP_NAME $VERSION" \
+    -fs APFS -format UDRW -ov "$RW_DMG" || status=$?
+  if (( status != 0 )); then
+    echo "hdiutil info after the failed create:"
+    hdiutil info || true
+  fi
+  return "$status"
+}
 echo "==> Creating writable image"
-hdiutil create -srcfolder "$STAGING" -volname "$APP_NAME $VERSION" \
-  -fs APFS -format UDRW -ov -quiet "$RW_DMG"
+retry "$CREATE_ATTEMPTS" create create_image || die "could not create $RW_DMG"
 
 echo "==> Mounting"
 ATTACH_PLIST="$(hdiutil attach -readwrite -noverify -noautoopen -plist "$RW_DMG")"
@@ -136,33 +178,16 @@ EOF
 
 sync
 
-# The volume can stay busy for a while after the styling, so the detach is
-# retried with a growing pause, 1 s doubling up to 8 s, for DETACH_SECONDS.
-# The output of each failed attempt goes to the log. When none succeeds, the
-# log gets what lsof sees open on the volume, and a forced detach is the
+# The volume can stay busy for a while after the styling, so the detach gets
+# DETACH_ATTEMPTS attempts, 31 s of pauses between them. When none succeeds,
+# the log gets what lsof sees open on the volume, and a forced detach is the
 # last attempt.
-DETACH_SECONDS=30
+DETACH_ATTEMPTS=7
 DETACH_ERR="$TMP_DIR/detach.err"
 echo "==> Unmounting"
-detach_start=$SECONDS
-delay=1
-attempt=0
-while :; do
-  attempt=$((attempt + 1))
-  if hdiutil detach "$MOUNT_DIR" >"$DETACH_ERR" 2>&1; then
-    MOUNT_DIR=""
-    break
-  fi
-  echo "    detach attempt $attempt failed after $((SECONDS - detach_start)) s:"
-  sed 's/^/      /' "$DETACH_ERR"
-  if (( SECONDS - detach_start >= DETACH_SECONDS )); then
-    break
-  fi
-  sleep "$delay"
-  if (( delay < 8 )); then
-    delay=$((delay * 2))
-  fi
-done
+if retry "$DETACH_ATTEMPTS" detach hdiutil detach "$MOUNT_DIR"; then
+  MOUNT_DIR=""
+fi
 if [[ -n "$MOUNT_DIR" ]]; then
   # Without root, lsof sees only the processes of the user that runs it, not
   # those of root such as mds, fseventsd or diskarbitrationd. It runs as

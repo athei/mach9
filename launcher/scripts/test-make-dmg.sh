@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 #
-# Test how make-dmg.sh detaches its read-write image when hdiutil detach
-# fails, on a small stand-in app.
+# Test how make-dmg.sh creates and detaches its read-write image when hdiutil
+# create or detach fails, on a small stand-in app.
 #
 # Usage:
 #   launcher/scripts/test-make-dmg.sh [--keep <dir>]
 #
 # It runs make-dmg.sh with a stand-in hdiutil first in PATH, which runs
-# /usr/bin/hdiutil for everything but detach, and checks that
+# /usr/bin/hdiutil for everything but a failing create or detach, and checks
+# that
+#   - with its first two creates failing after 16 s each, each leaving a
+#     file at the image's path, make-dmg.sh retries the create and its log
+#     has each failure's error;
 #   - with every detach failing for its first 10 s, make-dmg.sh retries,
 #     detaches the volume without -force and leaves no image attached,
 #     exits 0, and its DMG holds the app and the marker that keeps
@@ -15,6 +19,9 @@
 #   - with every detach failing, forced or not, it exits non-zero, and its
 #     log has the error of the forced attempt, which is the last one, and
 #     lsof's line for a file the stand-in holds open on the volume;
+#   - with every create failing, it gives up after 6 attempts and exits
+#     non-zero, and its log has the last error, what hdiutil info listed
+#     after each failure, and "could not create";
 #   - the image of each run is detached in the end.
 #
 # A stand-in osascript reads the Finder styling script and does nothing, so
@@ -130,14 +137,19 @@ fail() { echo "FAIL: $*"; FAILED=1; }
 # hdiutil: attach writes the image's path, its last argument, to
 # $MAKE_DMG_TEST_STATE/image and runs the real one with -nobrowse added, so
 # the volume stays out of Finder, which would show it and could hold it
-# busy. detach appends its
-# mount point to $MAKE_DMG_TEST_STATE/mounts and fails with "stand-in
-# detach failure <n>", n counting the detach calls, while
-# MAKE_DMG_TEST_FAIL is "always" or more seconds than have passed since the
-# first detach call. On its first failure with "always" it starts a process
-# that holds the volume's background picture open, for lsof to find, and
-# writes its pid to $MAKE_DMG_TEST_STATE/holder. Every other call runs the
-# real hdiutil.
+# busy. create appends its image path, its last argument, to
+# $MAKE_DMG_TEST_STATE/creates, and while that file has no more than
+# MAKE_DMG_TEST_CREATE_FAILS lines, it writes a stub file at that path, as a
+# failed create can leave one, waits MAKE_DMG_TEST_CREATE_SLEEP seconds, as
+# a create on a hosted runner can take 20 s, and fails with "stand-in create
+# failure <n>", n counting the create calls, printing nothing with -quiet,
+# as hdiutil does. detach appends its mount point to
+# $MAKE_DMG_TEST_STATE/mounts and fails with "stand-in detach failure <n>",
+# n counting the detach calls, while MAKE_DMG_TEST_FAIL is "always" or more
+# seconds than have passed since the first detach call. On its first
+# failure with "always" it starts a process that holds the volume's
+# background picture open, for lsof to find, and writes its pid to
+# $MAKE_DMG_TEST_STATE/holder. Every other call runs the real hdiutil.
 STUBS="$TMP_DIR/bin"
 mkdir -p "$STUBS"
 cat > "$STUBS/hdiutil" <<'EOF'
@@ -146,6 +158,20 @@ set -euo pipefail
 if [[ "${1:-}" == attach ]]; then
   printf '%s\n' "${!#}" > "$MAKE_DMG_TEST_STATE/image"
   exec /usr/bin/hdiutil attach -nobrowse "${@:2}"
+fi
+if [[ "${1:-}" == create ]]; then
+  printf '%s\n' "${!#}" >> "$MAKE_DMG_TEST_STATE/creates"
+  call="$(wc -l < "$MAKE_DMG_TEST_STATE/creates" | tr -d ' ')"
+  if (( call <= MAKE_DMG_TEST_CREATE_FAILS )); then
+    echo "stand-in partial image" > "${!#}"
+    sleep "$MAKE_DMG_TEST_CREATE_SLEEP"
+    # -quiet closes hdiutil's stdout and stderr.
+    for arg in "$@"; do
+      if [[ "$arg" == -quiet ]]; then exec > /dev/null 2>&1; fi
+    done
+    echo "hdiutil: stand-in create failure $call" >&2
+    exit 1
+  fi
 fi
 if [[ "${1:-}" == detach ]]; then
   state="$MAKE_DMG_TEST_STATE"
@@ -181,18 +207,20 @@ $PLIST -c "Add :CFBundleName string $APP_NAME" "$INFO"
 $PLIST -c "Add :CFBundlePackageType string APPL" "$INFO"
 $PLIST -c "Add :CFBundleShortVersionString string $SHORT" "$INFO"
 
-# Run make-dmg.sh, named $1 in the logs, with MAKE_DMG_TEST_FAIL=$2. Sets
-# STATE to the stand-in's state directory, OUT to the DMG, LOG to the log,
-# STATUS to the exit status and MOUNT to the volume's mount point.
+# Run make-dmg.sh, named $1 in the logs, with MAKE_DMG_TEST_FAIL=$2,
+# MAKE_DMG_TEST_CREATE_FAILS=$3 and MAKE_DMG_TEST_CREATE_SLEEP=$4. Sets STATE
+# to the stand-in's state directory, OUT to the DMG, LOG to the log, STATUS
+# to the exit status and MOUNT to the volume's mount point.
 run_make_dmg() {
   local name="$1" start="$SECONDS"
   STATE="$TMP_DIR/state-$name"
   OUT="$TMP_DIR/$name.dmg"
   LOG="$TMP_DIR/$name.log"
-  echo "==> make-dmg.sh with detach failing: $2 ($name)"
+  echo "==> make-dmg.sh with $3 creates failing after $4 s and detach failing: $2 ($name)"
   mkdir -p "$STATE"
   STATUS=0
   PATH="$STUBS:$PATH" MAKE_DMG_TEST_STATE="$STATE" MAKE_DMG_TEST_FAIL="$2" \
+    MAKE_DMG_TEST_CREATE_FAILS="$3" MAKE_DMG_TEST_CREATE_SLEEP="$4" \
     "$MAKE_DMG" --out "$OUT" "$APP" > "$LOG" 2>&1 || STATUS=$?
   echo "    exited $STATUS after $((SECONDS - start)) s"
   MOUNT=""
@@ -243,13 +271,26 @@ check_released() {
   fi
 }
 
-# --- detach fails for 10 s --------------------------------------------------------
+# --- the first two creates fail after 16 s each, detach fails for 10 s ------------
 
-run_make_dmg retry 10
+# The two failed creates take longer than the whole retry would if it were
+# timed rather than counted (30 s), as a create can take 20 s on a hosted
+# runner.
+run_make_dmg retry 10 2 16
 if [[ $STATUS -eq 0 ]]; then
   pass "make-dmg.sh exited 0"
 else
   fail "make-dmg.sh exited $STATUS; log:"
+  show_log
+fi
+# Each failed create is logged with its error on the line after it.
+CREATE_ERRORS="$( (grep -A1 'create attempt [0-9]* failed' "$LOG" || true) \
+  | grep -c '^ *hdiutil: stand-in create failure [12]$' || true)"
+if [[ "$(grep -c 'create attempt [0-9]* failed' "$LOG" || true)" == 2 \
+    && "$CREATE_ERRORS" == 2 ]]; then
+  pass "it retried the create and logged the error of both failed attempts"
+else
+  fail "it did not retry the create with the error of each failed attempt; log:"
   show_log
 fi
 if grep -q "stand-in detach failure 1$" "$LOG" && ! grep -q "open files on" "$LOG"; then
@@ -276,7 +317,7 @@ check_released detached
 
 # --- detach always fails ----------------------------------------------------------
 
-run_make_dmg always always
+run_make_dmg always always 0 0
 if [[ $STATUS -ne 0 ]]; then
   pass "make-dmg.sh exited $STATUS"
 else
@@ -302,6 +343,33 @@ else
   show_log
 fi
 check_released
+
+# --- every create fails -----------------------------------------------------------
+
+run_make_dmg create-fails 0 6 0
+if [[ $STATUS -ne 0 ]]; then
+  pass "make-dmg.sh exited $STATUS"
+else
+  fail "make-dmg.sh exited 0; log:"
+  show_log
+fi
+CREATES=0
+if [[ -f "$STATE/creates" ]]; then CREATES="$(wc -l < "$STATE/creates" | tr -d ' ')"; fi
+# Each failed attempt is followed by what hdiutil info lists, whose first
+# line names the framework.
+INFOS="$(grep -c '^ *framework *:' "$LOG" || true)"
+if [[ "$CREATES" == 6 && "$INFOS" == 6 ]] \
+    && grep -q '^ *hdiutil: stand-in create failure 6$' "$LOG" \
+    && grep -q '^error: could not create ' "$LOG"; then
+  pass "it gave up after 6 creates with the last error, hdiutil info of each and \"could not create\""
+else
+  fail "it did not give up after 6 creates ($CREATES) with the last error, hdiutil info of each ($INFOS) and \"could not create\"; log:"
+  show_log
+fi
+if [[ -f "$STATE/image" ]]; then
+  fail "make-dmg.sh attached the image $(cat "$STATE/image") without a create"
+  release_run "$STATE"
+fi
 
 if [[ $FAILED -ne 0 ]]; then
   echo "==> FAILED"
