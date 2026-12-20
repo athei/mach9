@@ -15,26 +15,29 @@
  * compiled page, x87 code that a fault or a write to its own page interrupts,
  * stores into the code's own page after instructions that must run once, a page
  * its code keeps storing to and whose code then changes, also one below code
- * that compiles before it, a fault in a mov from a memory offset, window-proc
- * callbacks between fetch faults FEX runs again, stores into the code's own
- * page from a block that spills and suspends of a thread in such a block, IRETs
- * to code selectors past the end of their table, which must raise #GP, x87
- * operations that must leave the callee-saved registers alone, x87 integer
- * stores of NaN and out of range values, for i686 an errno write by 64-bit code
- * before a syscall and a fault, loads of SS, on x86_64 also through IRETQ, with
- * the selectors of Windows' GDT, also on new threads, and the processor count
- * GetSystemInfo reports, which must match its active processor mask. FEX has
- * hung on or got most of these wrong; the others guard behaviour that already
- * worked.
+ * that compiles before it, code in a view of a section that the program, or a
+ * child, rewrites through another view, with and without flushes of the
+ * instruction cache, also around WriteProcessMemory, a fault in a mov from a
+ * memory offset, window-proc callbacks between fetch faults FEX runs again,
+ * stores into the code's own page from a block that spills and suspends of a
+ * thread in such a block, IRETs to code selectors past the end of their table,
+ * which must raise #GP, x87 operations that must leave the callee-saved
+ * registers alone, x87 integer stores of NaN and out of range values, for i686
+ * an errno write by 64-bit code before a syscall and a fault, loads of SS, on
+ * x86_64 also through IRETQ, with the selectors of Windows' GDT, also on new
+ * threads, and the processor count GetSystemInfo reports, which must match its
+ * active processor mask. FEX has hung on or got most of these wrong; the others
+ * guard behaviour that already worked.
  *
  * The cases run in order in one process, or just those named on the command
  * line; trapped_write_other, cross_process_smc, cross_process_rx,
- * cross_process_restore, cross_process_restore_twice, cross_process_protect and
- * cross_process_write_race also run the program as a child. Each prints its
- * name first. A failed case prints why and ends the process with 1; the usual
- * failure is a hang, and the last line then names the case. There is no
- * watchdog thread, since a stalled JIT stops that as well, so the caller's time
- * limit ends a hang. The exit code is 0 only when every case passed.
+ * cross_process_restore, cross_process_restore_twice, cross_process_protect,
+ * cross_process_write_race and alias_view_child also run the program as a
+ * child. Each prints its name first. A failed case prints why and ends the
+ * process with 1; the usual failure is a hang, and the last line then names
+ * the case. There is no watchdog thread, since a stalled JIT stops that as
+ * well, so the caller's time limit ends a hang. The exit code is 0 only when
+ * every case passed.
  *
  * Do not use TerminateThread on a thread that has just started, which can leave
  * the guest's loader lock held. */
@@ -85,6 +88,9 @@
  * apart the functions there lie, one for each round */
 #define VALIDATED_BELOW_PAGES 2
 #define VALIDATED_BELOW_STRIDE 16
+/* The alias_view cases: the size of a view and how often each rewrites its code */
+#define ALIAS_SIZE 0x10000
+#define ALIAS_ROUNDS 100
 
 /* cross_process_write_race: the sleds it compiles first, for how long a
  * compile takes, the size of each, the offset of its mov and its addps count,
@@ -852,7 +858,10 @@ static void trapped_write_self_cow(void)
  * protect and its write waits for this process, see
  * cross_process_restore_twice. denied_child opens this process with
  * PROCESS_QUERY_LIMITED_INFORMATION alone, for which the wineserver must
- * refuse the section of the work list. Returns the exit code. */
+ * refuse the section of the work list. section_child opens no process: it
+ * opens this process's named section fex-smoke-section-<pid>, maps a view of
+ * its own and writes mov eax, 3; ret at the offset passed as the address.
+ * Returns the exit code. */
 static int other_child(int argc, char **argv)
 {
     static const BYTE value = 0x5a, code[6] = {0xb8, 0x03, 0x00, 0x00, 0x00, 0xc3};
@@ -884,6 +893,18 @@ static int other_child(int argc, char **argv)
     {
         if (!(process = OpenProcess(PROCESS_VM_OPERATION, FALSE, pid))) return 3;
         return VirtualProtectEx(process, addr, PAGE, PAGE_EXECUTE_READ, &old) ? 0 : 4;
+    }
+    if (!strcmp(argv[1], "section_child"))
+    {
+        /* addr is the offset of the code in the section */
+        HANDLE section;
+        BYTE *view;
+
+        snprintf(name, sizeof(name), "fex-smoke-section-%lu", pid);
+        if (!(section = OpenFileMappingA(FILE_MAP_WRITE, FALSE, name))) return 3;
+        if (!(view = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 0))) return 4;
+        memcpy(view + (ULONG_PTR)addr, code, sizeof(code));
+        return 0;
     }
     /* kernelbase's WriteProcessMemory also queries the page */
     process = OpenProcess(PROCESS_VM_WRITE | PROCESS_VM_OPERATION | PROCESS_QUERY_INFORMATION, FALSE, pid);
@@ -2618,6 +2639,242 @@ static void validated_page_below(void)
     }
 }
 
+static HANDLE new_section(DWORD prot, DWORD size, const char *name)
+{
+    HANDLE section = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, prot, 0, size, name);
+
+    if (!section) FAIL("CreateFileMapping: %lu", GetLastError());
+    return section;
+}
+
+static BYTE *map_view(HANDLE section, DWORD access, DWORD offset, SIZE_T size)
+{
+    BYTE *p = MapViewOfFile(section, access, 0, offset, size);
+
+    if (!p) FAIL("MapViewOfFile: %lu", GetLastError());
+    return p;
+}
+
+static void unmap_view(void *p)
+{
+    if (!UnmapViewOfFile(p)) FAIL("UnmapViewOfFile: %lu", GetLastError());
+}
+
+static void check_call(const char *what, int round, BYTE *code, int want)
+{
+    int r = ((int (*)(void))code)();
+
+    if (r != want || faults) FAIL("%s, round %d: returned %d, wanted %d, %ld faults", what, round, r, want, faults);
+}
+
+/* Code in an executable view of a section that the program rewrites through a
+ * writable view, without FlushInstructionCache, as a JIT that keeps its code
+ * W^X in a double-mapped section does (.NET 7 and later): first through a view
+ * it keeps, then through one it maps for each write. A write through another
+ * view takes no fault on the executable one, so each call must still run the
+ * code last written. */
+static void alias_view_rx(void)
+{
+    HANDLE section = new_section(PAGE_EXECUTE_READWRITE, ALIAS_SIZE, NULL);
+    BYTE *rx = map_view(section, FILE_MAP_READ | FILE_MAP_EXECUTE, 0, ALIAS_SIZE);
+    BYTE *rw = map_view(section, FILE_MAP_WRITE, 0, ALIAS_SIZE);
+    int i;
+
+    set_code(rx, ALIAS_SIZE);
+    for (i = 1; i <= ALIAS_ROUNDS; i++)
+    {
+        put_code(rw + 0x100, i);
+        check_call("view kept", i, rx + 0x100, i);
+    }
+    unmap_view(rw);
+    for (i = 1; i <= ALIAS_ROUNDS; i++)
+    {
+        rw = map_view(section, FILE_MAP_WRITE, 0, ALIAS_SIZE);
+        put_code(rw + 0x100, -i);
+        unmap_view(rw);
+        check_call("view mapped for the write", i, rx + 0x100, -i);
+    }
+    unmap_view(rx);
+    CloseHandle(section);
+}
+
+/* The same in the layout .NET gives its code heap: a section of reserved
+ * pages, mapped executable, a page committed PAGE_EXECUTE_READ through that
+ * view, and a writable view of it mapped after the commit. Then the next page,
+ * committed once code on the first one ran. */
+static void alias_view_reserve(void)
+{
+    HANDLE section = new_section(PAGE_EXECUTE_READWRITE | SEC_RESERVE, 4 * ALIAS_SIZE, NULL);
+    BYTE *rx = map_view(section, FILE_MAP_READ | FILE_MAP_EXECUTE, 0, 4 * ALIAS_SIZE);
+    BYTE *code = rx + ALIAS_SIZE, *rw;
+    int i, page;
+
+    set_code(rx, 4 * ALIAS_SIZE);
+    for (page = 0; page < 2; page++)
+    {
+        if (!VirtualAlloc(code + page * PAGE, PAGE, MEM_COMMIT, PAGE_EXECUTE_READ))
+            FAIL("VirtualAlloc: %lu", GetLastError());
+        rw = map_view(section, FILE_MAP_WRITE, ALIAS_SIZE, ALIAS_SIZE);
+        for (i = 1; i <= ALIAS_ROUNDS; i++)
+        {
+            put_code(rw + page * PAGE, i);
+            check_call(page ? "second page" : "first page", i, code + page * PAGE, i);
+        }
+        unmap_view(rw);
+    }
+    unmap_view(rx);
+    CloseHandle(section);
+}
+
+/* An executable and writable view whose code the program rewrites through
+ * another view and through the view itself. FEX traps writes to the
+ * executable view in its default mode, which the writes through the other
+ * view never hit. */
+static void alias_view_rwx(void)
+{
+    HANDLE section = new_section(PAGE_EXECUTE_READWRITE, ALIAS_SIZE, NULL);
+    BYTE *rwx = map_view(section, FILE_MAP_WRITE | FILE_MAP_EXECUTE, 0, ALIAS_SIZE);
+    BYTE *rw = map_view(section, FILE_MAP_WRITE, 0, ALIAS_SIZE);
+    int i;
+
+    set_code(rwx, ALIAS_SIZE);
+    for (i = 1; i <= ALIAS_ROUNDS; i++)
+    {
+        put_code(rw + 0x100, i);
+        check_call("other view", i, rwx + 0x100, i);
+        put_code(rwx + 0x100, -i);
+        check_call("own view", i, rwx + 0x100, -i);
+    }
+    unmap_view(rw);
+    unmap_view(rwx);
+    CloseHandle(section);
+}
+
+/* An executable view whose writer flushes the instruction cache after each
+ * write through a writable view, as .NET's JIT does. FEX checks the view's
+ * code until the first flush and, as the process's writers flush, no view's
+ * code from then on, when each flush drops the code of the range written. Each
+ * call must run the code last written, the first one before any flush
+ * included. This changes the process for good, so the case runs after every
+ * case that needs a view's code checked. */
+static void alias_view_flush(void)
+{
+    HANDLE section = new_section(PAGE_EXECUTE_READWRITE, ALIAS_SIZE, NULL);
+    BYTE *rx = map_view(section, FILE_MAP_READ | FILE_MAP_EXECUTE, 0, ALIAS_SIZE);
+    BYTE *rw = map_view(section, FILE_MAP_WRITE, 0, ALIAS_SIZE);
+    int i;
+
+    set_code(rx, ALIAS_SIZE);
+    put_code(rw + 0x100, 1);
+    check_call("before the first flush", 1, rx + 0x100, 1);
+    for (i = 2; i <= ALIAS_ROUNDS; i++)
+    {
+        put_code(rw + 0x100, i);
+        if (!FlushInstructionCache(GetCurrentProcess(), rx + 0x100, 6))
+            FAIL("FlushInstructionCache: %lu", GetLastError());
+        check_call("after a flush", i, rx + 0x100, i);
+    }
+    unmap_view(rw);
+    unmap_view(rx);
+    CloseHandle(section);
+}
+
+/* After a flush on one view, a second view's code is no longer checked either:
+ * the process's writers flush. Its code written through another view without
+ * a flush may run old or new then; once its writer flushes, the new code must
+ * run. Runs after alias_view_flush, as it changes the process the same way. */
+static void alias_view_flush_scope(void)
+{
+    HANDLE first = new_section(PAGE_EXECUTE_READWRITE, ALIAS_SIZE, NULL);
+    HANDLE second = new_section(PAGE_EXECUTE_READWRITE, ALIAS_SIZE, NULL);
+    BYTE *rx1 = map_view(first, FILE_MAP_READ | FILE_MAP_EXECUTE, 0, ALIAS_SIZE);
+    BYTE *rw1 = map_view(first, FILE_MAP_WRITE, 0, ALIAS_SIZE);
+    BYTE *rx2 = map_view(second, FILE_MAP_READ | FILE_MAP_EXECUTE, 0, ALIAS_SIZE);
+    BYTE *rw2 = map_view(second, FILE_MAP_WRITE, 0, ALIAS_SIZE);
+    int i, r;
+
+    code_lo = (ULONG_PTR)min(rx1, rx2);
+    code_hi = (ULONG_PTR)max(rx1, rx2) + ALIAS_SIZE;
+    put_code(rw1 + 0x100, 1);
+    if (!FlushInstructionCache(GetCurrentProcess(), rx1 + 0x100, 6))
+        FAIL("FlushInstructionCache: %lu", GetLastError());
+    check_call("flushed view", 1, rx1 + 0x100, 1);
+    put_code(rw2 + 0x100, 0);
+    if (!FlushInstructionCache(GetCurrentProcess(), rx2 + 0x100, 6))
+        FAIL("FlushInstructionCache: %lu", GetLastError());
+    check_call("second view", 0, rx2 + 0x100, 0);
+    for (i = 1; i <= ALIAS_ROUNDS; i++)
+    {
+        put_code(rw2 + 0x100, i);
+        r = ((int (*)(void))(rx2 + 0x100))();
+        if ((r != i && r != i - 1) || faults)
+            FAIL("second view without a flush, round %d: returned %d, wanted %d or %d, %ld faults", i, r, i - 1, i, faults);
+        if (!FlushInstructionCache(GetCurrentProcess(), rx2 + 0x100, 6))
+            FAIL("FlushInstructionCache: %lu", GetLastError());
+        check_call("second view after its flush", i, rx2 + 0x100, i);
+        put_code(rw1 + 0x100, -i);
+        if (!FlushInstructionCache(GetCurrentProcess(), rx1 + 0x100, 6))
+            FAIL("FlushInstructionCache: %lu", GetLastError());
+        check_call("flushed view", i, rx1 + 0x100, -i);
+    }
+    unmap_view(rw2);
+    unmap_view(rx2);
+    unmap_view(rw1);
+    unmap_view(rx1);
+    CloseHandle(second);
+    CloseHandle(first);
+}
+
+/* An executable and writable view written with WriteProcessMemory into this
+ * process, whose flush kernelbase makes, then through another view without a
+ * flush. That flush is not the writer's, so FEX must keep checking the view's
+ * code, and each call must run the code last written. */
+static void alias_view_wpm(void)
+{
+    HANDLE section = new_section(PAGE_EXECUTE_READWRITE, ALIAS_SIZE, NULL);
+    BYTE *rwx = map_view(section, FILE_MAP_WRITE | FILE_MAP_EXECUTE, 0, ALIAS_SIZE);
+    BYTE *rw = map_view(section, FILE_MAP_WRITE, 0, ALIAS_SIZE);
+    BYTE code[6];
+    SIZE_T written;
+    int i;
+
+    set_code(rwx, ALIAS_SIZE);
+    for (i = 1; i <= ALIAS_ROUNDS; i++)
+    {
+        put_code(code, i);
+        if (!WriteProcessMemory(GetCurrentProcess(), rwx + 0x100, code, sizeof(code), &written) || written != sizeof(code))
+            FAIL("WriteProcessMemory: %lu", GetLastError());
+        check_call("WriteProcessMemory", i, rwx + 0x100, i);
+        put_code(rw + 0x100, -i);
+        check_call("other view", i, rwx + 0x100, -i);
+    }
+    unmap_view(rw);
+    unmap_view(rwx);
+    CloseHandle(section);
+}
+
+/* Code in an executable view of a named section that section_child rewrites
+ * through a view of its own */
+static void alias_view_child(void)
+{
+    char name[64];
+    HANDLE section;
+    BYTE *rx, *rw;
+
+    snprintf(name, sizeof(name), "fex-smoke-section-%lu", GetCurrentProcessId());
+    section = new_section(PAGE_EXECUTE_READWRITE, ALIAS_SIZE, name);
+    rx = map_view(section, FILE_MAP_READ | FILE_MAP_EXECUTE, 0, ALIAS_SIZE);
+    rw = map_view(section, FILE_MAP_WRITE, 0, ALIAS_SIZE);
+    set_code(rx, ALIAS_SIZE);
+    put_code(rw + 0x100, 1);
+    check_call("before the child's write", 1, rx + 0x100, 1);
+    run_child("section_child", (void *)0x100);
+    check_call("after the child's write", 1, rx + 0x100, 3);
+    unmap_view(rw);
+    unmap_view(rx);
+    CloseHandle(section);
+}
+
 /* Window-proc callbacks between stores into the code's own page from a block
  * with spill slots. The block's entry lowers the 64-bit sp by its spill area,
  * and FEX runs the store again from the top of its dispatcher loop, which must
@@ -3374,6 +3631,11 @@ static const struct
     CASE(inline_smc_rerun),
     CASE(validated_page),
     CASE(validated_page_below),
+    CASE(alias_view_rx),
+    CASE(alias_view_reserve),
+    CASE(alias_view_rwx),
+    CASE(alias_view_wpm),
+    CASE(alias_view_child),
     CASE(inline_smc_depth),
     CASE(suspend_depth),
     CASE(fault_rip_moffs),
@@ -3386,6 +3648,9 @@ static const struct
 #endif
     CASE(ss_selectors),
     CASE(processor_count),
+    /* Last: after a flush on a view FEX checks no view's code in the process */
+    CASE(alias_view_flush),
+    CASE(alias_view_flush_scope),
 };
 
 static int selected(const char *name, int argc, char **argv)
@@ -3404,7 +3669,7 @@ int main(int argc, char **argv)
 
     if (argc > 1 && (!strcmp(argv[1], "wpm_child") || !strcmp(argv[1], "smc_child") || !strcmp(argv[1], "rx_child")
                      || !strcmp(argv[1], "rw_child") || !strcmp(argv[1], "rw2_child")
-                     || !strcmp(argv[1], "denied_child")))
+                     || !strcmp(argv[1], "denied_child") || !strcmp(argv[1], "section_child")))
         return other_child(argc, argv);
     setvbuf(stdout, NULL, _IONBF, 0);
     srand(GetTickCount());

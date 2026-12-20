@@ -1001,6 +1001,27 @@ between upstream Wine tags. To move FEX to a newer tag:
     and VirtualAllocEx queue nothing. When the list is full, Wine asks
     for the heavy flush, and FEX drops the queued work and flushes all
     code;
+  - the Wine class `MemoryWineSharedWrite` (1100) of
+    `NtQueryVirtualMemory`, which says whether another mapping can write
+    the view at an address of the current process. Wine sets it per view
+    in `virtual_map_section` (`dlls/ntdll/unix/virtual.c`) when the
+    section's file is open for writing, which the server does for every
+    section without a file. FEX's copy of the value is in
+    `Source/Windows/include/winternl.h`. FEX checks the code of such a
+    view instead of write-protecting it (`InvalidationTracker`), until
+    the program flushes the instruction cache on any such view. A Wine
+    without the class answers `STATUS_INVALID_INFO_CLASS` and FEX runs
+    that code unchecked, so code written through another view runs stale
+    again; a renumbered class does the same, or answers another class's
+    question;
+  - the order of kernelbase's `WriteProcessMemory` into the current
+    process: the `NtWriteVirtualMemory`, whose wrapper calls
+    `__wine_notify_memory_write` with the written range, then
+    `NtFlushInstructionCache` of the same range on the same thread. FEX
+    takes a flush of the range it was last notified of as that call's,
+    not as the flush of a view's writer. A flush in between, or one of
+    another range, would make FEX stop checking every view of a process
+    whose writers never flush;
   - the slots of the 64-bit TEB below `WOW64_TLS_MAX_NUMBER` that FEX's
     WOW64 module keeps its state in (`TLS::Slot` in
     `Source/Windows/WOW64/Module.cpp`), which no Wine code may write:
