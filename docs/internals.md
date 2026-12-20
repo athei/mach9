@@ -1319,8 +1319,11 @@ map pass on Zink, depth-only draws with polygon offset on 16-bit and
 `bench/kk.sh` ([Vulkan](#vulkan)), whose method of comparing arms and
 alternating stacks it follows. Zink applies the depth bias of some formats
 in the fragment shader, which costs early depth testing; the difference
-between the offset arms of a format is that cost. The arms, the checks and
-the output are in the header of [`bench/zink.c`](../bench/zink.c).
+between the offset arms of a format is that cost. With `--restart` every
+draw has primitive restart on, which KosmicKrisp unrolls in a compute kernel
+per draw of a list (#356); a run with and one without it on one stack show
+what that costs. The arms, the checks and the output are in the header of
+[`bench/zink.c`](../bench/zink.c).
 
 ## GStreamer
 

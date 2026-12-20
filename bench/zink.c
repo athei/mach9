@@ -8,10 +8,16 @@
  * winemac.drv uses, with a core 4.3 context. Build and run it with zink.sh
  * next to it:
  *
- *     bench/zink.sh [<bundle or MESA_DIST>] [--rounds <n>]
+ *     bench/zink.sh [<bundle or MESA_DIST>] [--rounds <n>] [--restart]
  *
  * The stack defaults to dist/wine. A MESA_DIST of bin/build-mesa.sh compares
  * two Mesa builds without a bundle step.
+ *
+ * --restart turns GL_PRIMITIVE_RESTART_FIXED_INDEX on for the whole pass, as
+ * id Tech 5 draws its GL_TRIANGLES. The meshes have no restart index, so
+ * every arm draws the same, but KosmicKrisp unrolls the indices of each draw
+ * of a list with restart on in a compute kernel (#356); compare a run with
+ * and one without it on one stack for what that costs.
  *
  * | Arm | Depth texture | glPolygonOffset |
  * | --- | --- | --- |
@@ -157,6 +163,7 @@ typedef void *(*get_proc_address_t)(const char *);
 #define GL_FRAMEBUFFER_COMPLETE 0x8CD5
 #define GL_DEPTH_ATTACHMENT 0x8D00
 #define GL_FRAMEBUFFER 0x8D40
+#define GL_PRIMITIVE_RESTART_FIXED_INDEX 0x8D69
 #define GL_SHADER_STORAGE_BUFFER 0x90D2
 #define GL_COMPUTE_SHADER 0x91B9
 
@@ -280,6 +287,7 @@ static unsigned int shadow_program, load_program;
 static int place_location, iterations_location;
 static unsigned int index_count, ground_first;
 static float places[CASTERS][4];
+static bool restart;
 
 static unsigned int compile(unsigned int type, const char *source)
 {
@@ -426,6 +434,7 @@ static void draw_pass(struct arm *arm)
     }
     else
         gl.Disable(GL_POLYGON_OFFSET_FILL);
+    if (restart) gl.Enable(GL_PRIMITIVE_RESTART_FIXED_INDEX);
     gl.UseProgram(shadow_program);
     gl.Uniform4f(place_location, 0.0f, 0.0f, (float)GROUND_Z, 1.0f);
     gl.DrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, (const void *)(ground_first * sizeof(uint16_t)));
@@ -434,6 +443,7 @@ static void draw_pass(struct arm *arm)
         gl.Uniform4f(place_location, places[i][0], places[i][1], places[i][2], places[i][3]);
         gl.DrawElements(GL_TRIANGLES, index_count, GL_UNSIGNED_SHORT, NULL);
     }
+    gl.Disable(GL_PRIMITIVE_RESTART_FIXED_INDEX);
     gl.Disable(GL_POLYGON_OFFSET_FILL);
     gl.Disable(GL_CULL_FACE);
     gl.Disable(GL_DEPTH_TEST);
@@ -659,7 +669,7 @@ static void time_load(void)
 
 static void usage(const char *argv0)
 {
-    printf("usage: %s <libEGL.1.dylib> [--rounds <n>]\n", argv0);
+    printf("usage: %s <libEGL.1.dylib> [--rounds <n>] [--restart]\n", argv0);
 }
 
 int main(int argc, char **argv)
@@ -669,27 +679,40 @@ int main(int argc, char **argv)
     bool failed = false;
     size_t i, j, selected = 0;
     double *diffs[ARM_COUNT / 2];
+    int arg;
 
-    if (argc == 4 && !strcmp(argv[2], "--rounds"))
-    {
-        char *end;
-        unsigned long value = strtoul(argv[3], &end, 10);
-        if (*end || !value || value > 100000)
-        {
-            usage(argv[0]);
-            return 2;
-        }
-        rounds = (unsigned)value;
-    }
-    else if (argc != 2)
+    if (argc < 2)
     {
         usage(argv[0]);
         return 2;
     }
+    for (arg = 2; arg < argc; arg++)
+    {
+        if (!strcmp(argv[arg], "--restart"))
+            restart = true;
+        else if (!strcmp(argv[arg], "--rounds") && arg + 1 < argc)
+        {
+            char *end;
+            unsigned long value = strtoul(argv[++arg], &end, 10);
+            if (*end || !value || value > 100000)
+            {
+                usage(argv[0]);
+                return 2;
+            }
+            rounds = (unsigned)value;
+        }
+        else
+        {
+            usage(argv[0]);
+            return 2;
+        }
+    }
     if (!create_context(argv[1]) || !create_programs() || !create_meshes())
         return 1;
-    printf("zink: %ux%u depth texture, %u casters of %u triangles, glPolygonOffset(%g, %g)\n",
-           TARGET_SIZE, TARGET_SIZE, CASTERS, SPHERE_TRIANGLES, FACTOR, UNITS);
+    printf("zink: %ux%u depth texture, %u casters of %u triangles, glPolygonOffset(%g, %g), "
+           "primitive restart %s\n",
+           TARGET_SIZE, TARGET_SIZE, CASTERS, SPHERE_TRIANGLES, FACTOR, UNITS,
+           restart ? "on" : "off");
     place_casters();
     time_load();
 
