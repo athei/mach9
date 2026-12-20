@@ -47,7 +47,8 @@ fn the_committed_groups_parse_and_name_their_issues() {
             "timestamp",
             "sample-shading",
             "msaa-resolve",
-            "msl-text"
+            "msl-text",
+            "unroll"
         ]
     );
     for group in &groups.groups {

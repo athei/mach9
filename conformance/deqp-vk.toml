@@ -236,3 +236,21 @@ cases = [
     "dEQP-VK.geometry.*",
     "dEQP-VK.tessellation.*",
 ]
+
+# Draws whose indices KosmicKrisp unrolls with compute kernels before the
+# vertex stage: list primitive restart, triangle fans, uint8 indices,
+# adjacency and the provoking vertex (#356). Inside a render pass the
+# kernels run in a command buffer committed before the render encoder, or
+# end the encoder when they cannot. The extended_dynamic_state cases set
+# topology and restart as dynamic state, some with geometry shaders.
+# smoke/vksplit.c draws unrolled lists after a geometry shader draw in one
+# pass.
+[[group]]
+name = "unroll"
+issues = [356]
+cases = [
+    "dEQP-VK.pipeline.monolithic.input_assembly.*",
+    "dEQP-VK.rasterization.provoking_vertex.*",
+    "dEQP-VK.pipeline.monolithic.extended_dynamic_state.*prim_restart*",
+    "dEQP-VK.pipeline.monolithic.extended_dynamic_state.*topology*",
+]

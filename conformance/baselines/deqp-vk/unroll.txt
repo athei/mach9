@@ -1,0 +1,31 @@
+# Expected deqp-vk results of the group unroll: every case that does not pass.
+# Written by `cargo run -p conformance -- deqp-vk record --group unroll`: do not edit.
+# component: mesa=a5f6a8eab1ac740b303ff929df535ad7f4143cb6
+# component: vk-gl-cts=0d18b347943e5e843529a05c95220e27fe30c538
+# component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
+# cases: 324
+
+dEQP-VK.pipeline.monolithic.extended_dynamic_state.cmd_buffer_start.prim_restart_enable_bind_unused_ms not-supported
+dEQP-VK.pipeline.monolithic.extended_dynamic_state.cmd_buffer_start.topology_line_bind_unused_ms not-supported
+dEQP-VK.pipeline.monolithic.extended_dynamic_state.cmd_buffer_start.topology_line_geom_bind_unused_ms not-supported
+dEQP-VK.pipeline.monolithic.extended_dynamic_state.cmd_buffer_start.topology_patch_bind_unused_ms not-supported
+dEQP-VK.pipeline.monolithic.extended_dynamic_state.cmd_buffer_start.topology_patch_geom_bind_unused_ms not-supported
+dEQP-VK.pipeline.monolithic.extended_dynamic_state.cmd_buffer_start.topology_triangle_bind_unused_ms not-supported
+dEQP-VK.pipeline.monolithic.extended_dynamic_state.cmd_buffer_start.topology_triangle_geom_bind_unused_ms not-supported
+dEQP-VK.pipeline.monolithic.input_assembly.misc.* not-supported
+dEQP-VK.pipeline.monolithic.input_assembly.primitive_restart.index_type_uint16.divide_draw_patch_list not-supported
+dEQP-VK.pipeline.monolithic.input_assembly.primitive_restart.index_type_uint16.no_restart_patch_list not-supported
+dEQP-VK.pipeline.monolithic.input_assembly.primitive_restart.index_type_uint16.patch_list not-supported
+dEQP-VK.pipeline.monolithic.input_assembly.primitive_restart.index_type_uint16.restart_all_patch_list not-supported
+dEQP-VK.pipeline.monolithic.input_assembly.primitive_restart.index_type_uint16.second_pass_patch_list not-supported
+dEQP-VK.pipeline.monolithic.input_assembly.primitive_restart.index_type_uint32.divide_draw_patch_list not-supported
+dEQP-VK.pipeline.monolithic.input_assembly.primitive_restart.index_type_uint32.no_restart_patch_list not-supported
+dEQP-VK.pipeline.monolithic.input_assembly.primitive_restart.index_type_uint32.patch_list not-supported
+dEQP-VK.pipeline.monolithic.input_assembly.primitive_restart.index_type_uint32.restart_all_patch_list not-supported
+dEQP-VK.pipeline.monolithic.input_assembly.primitive_restart.index_type_uint32.second_pass_patch_list not-supported
+dEQP-VK.pipeline.monolithic.input_assembly.primitive_restart.index_type_uint8.divide_draw_patch_list not-supported
+dEQP-VK.pipeline.monolithic.input_assembly.primitive_restart.index_type_uint8.no_restart_patch_list not-supported
+dEQP-VK.pipeline.monolithic.input_assembly.primitive_restart.index_type_uint8.patch_list not-supported
+dEQP-VK.pipeline.monolithic.input_assembly.primitive_restart.index_type_uint8.restart_all_patch_list not-supported
+dEQP-VK.pipeline.monolithic.input_assembly.primitive_restart.index_type_uint8.second_pass_patch_list not-supported
+dEQP-VK.rasterization.provoking_vertex.transform_feedback.* not-supported
