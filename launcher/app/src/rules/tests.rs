@@ -783,7 +783,7 @@ fn an_arch_alone_does_not_pin_a_rule() {
 }
 
 /// Wine's own programs have no version resource, so a rule for one, such
-/// as the one that lets wineboot offer to install Mono, has nothing to pin.
+/// as one that keeps wineboot from installing Wine Mono, has nothing to pin.
 #[test]
 fn a_rule_for_a_wine_program_gets_no_pin_warning() {
     let rules = parsed(
@@ -792,7 +792,7 @@ fn a_rule_for_a_wine_program_gets_no_pin_warning() {
                 "mono",
                 &[
                     exe_line("RunDll32.exe"),
-                    list(Key::DllOverrides, &["mscoree=default"]),
+                    list(Key::DllOverrides, &["mscoree="]),
                 ],
             ),
             block("bare", &[exe_line("wineboot.exe")]),

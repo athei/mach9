@@ -765,7 +765,7 @@ impl Rule {
     /// With no entry, `WINEDLLOVERRIDES` and the registry decide, as in
     /// upstream Wine. [`builtin::no_gecko`] and
     /// [`builtin::native_d3dx_and_d3dcompiler`] add entries for every
-    /// process, [`builtin::no_mono_prompt`] one for `rundll32.exe`.
+    /// process.
     #[must_use]
     pub fn dll_overrides(&self) -> &[DllOverride] {
         &self.dll_overrides

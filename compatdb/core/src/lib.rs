@@ -460,8 +460,8 @@
 //! changes it. [`builtin::programs`] each name an executable and pin its
 //! version resource, or name a Steam app id, so none of them catches an
 //! unrelated program of the same name; a test enforces this. A rule for
-//! one of Wine's own programs, which have no version resource, names the
-//! executable alone ([`builtin::no_mono_prompt`]).
+//! one of Wine's own programs, which have no version resource, may name the
+//! executable alone ([`builtin::WINE_PROGRAMS`]).
 //!
 //! # Recipes
 //!
@@ -473,7 +473,7 @@
 //! | Prefer a native .NET | `exe=*;dll_overrides=mscoree=n,b` |
 //! | Re-enable Wine's Gecko for every process | `exe=*;dll_overrides=mshtml=b` |
 //! | Hand Gecko back to the registry and `WINEDLLOVERRIDES` | `exe=*;dll_overrides=mshtml=default` |
-//! | Let wineboot offer to install Mono | `exe=rundll32.exe;dll_overrides=mscoree=default` |
+//! | Keep Wine Mono's support package (the .NET Framework keys and files) out of new prefixes; the runtime still starts | `exe=rundll32.exe;dll_overrides=mscoree=` |
 //! | Make one game DPI-unaware | `exe=Game.exe;dpi_aware=false` |
 //! | Let the registry and the manifest decide DPI awareness | `exe=*;dpi_aware=default` |
 //! | Give one 32-bit game 4 GB | `exe=Game.exe;large_address_aware=true` |

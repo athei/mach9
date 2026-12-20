@@ -103,8 +103,9 @@ pub fn check_winedebug(channels: &str) -> Result<(), String> {
 ///
 /// There is no `WINEDLLOVERRIDES`, so the DLL overrides are those of
 /// compatdb's built-in rules, as in a prefix the launcher runs: mshtml is
-/// disabled in every process and mscoree only in `rundll32.exe`, which
-/// keeps the Gecko and Mono installers from opening a dialog.
+/// disabled in every process, which keeps the Gecko installer from opening
+/// a dialog. The bundle carries Wine Mono, so wineboot installs it into the
+/// prefix without one.
 ///
 /// The selection variables (`WT_ONLY`, `WT_LIST`) are the caller's to add
 /// per process.

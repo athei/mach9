@@ -55,7 +55,7 @@ fn wildcard_env() -> Vec<EnvEntry> {
 
 /// The DLL overrides every process gets from the built-in rules: Gecko is
 /// disabled, and the D3DX and D3DCompiler DLLs load native, then builtin.
-/// Mono is not: only `rundll32.exe` gets `mscoree=`.
+/// No process gets an entry for mscoree, Mono's loader.
 fn wildcard_overrides() -> Vec<DllOverride> {
     vec![DllOverride::literal("mshtml="), d3dx_override()]
 }
@@ -564,10 +564,9 @@ fn every_builtin_rule_has_an_exe_and_none_matches_a_bare_basename() -> TestResul
             rule.matchers()
         );
     }
-    // Each Wine program is a lowercase basename that a built-in rule names.
+    // Each Wine program is a lowercase basename, matched in any case.
     for program in WINE_PROGRAMS {
         assert_eq!(program.to_ascii_lowercase(), *program);
-        assert!(rule(&table, program).is_ok(), "{program}");
         assert!(is_wine_program(&program.to_ascii_uppercase()), "{program}");
     }
     assert!(!is_wine_program("wineboot.exe"));
@@ -1206,7 +1205,7 @@ fn default_hands_a_setting_back_to_upstream_wine() {
 }
 
 #[test]
-fn a_default_dll_override_hands_gecko_back_to_the_registry() -> TestResult {
+fn a_default_dll_override_hands_gecko_back_to_the_registry() {
     // The built-in entry for mshtml comes out, whatever the spelling.
     for text in [
         "exe=*;dll_overrides=mshtml=default",
@@ -1223,26 +1222,23 @@ fn a_default_dll_override_hands_gecko_back_to_the_registry() -> TestResult {
             "{text}"
         );
     }
-    // Only rundll32.exe has a built-in entry for mscoree, and a `*` rule
-    // folds before the rule for it, so this resets nothing there.
+    // No built-in entry names mscoree, so this resets nothing, in
+    // rundll32.exe neither.
     let table = with_lines("exe=*;dll_overrides=mscoree=default");
-    let game = table.resolve("game.exe", &VersionInfo::default(), None);
-    assert_eq!(game.dll_overrides, wildcard_overrides());
-    assert_eq!(
-        game.dll_overrides_reset,
-        [DllOverrideReset {
-            module: "mscoree".into(),
-            by: Origin::Line(1),
-            removed: Vec::new(),
-        }]
-    );
-    let pin = rule(&table, "rundll32.exe")?;
-    let rundll32 = table.resolve("rundll32.exe", &VersionInfo::default(), None);
-    assert_eq!(final_order(&rundll32, "mscoree"), Some(""));
-    assert_eq!(
-        rundll32.dll_overrides_from.last(),
-        Some(&Origin::BuiltInFor(pin.matchers()))
-    );
+    for exe in ["game.exe", "rundll32.exe"] {
+        let resolution = table.resolve(exe, &VersionInfo::default(), None);
+        assert_eq!(resolution.dll_overrides, wildcard_overrides(), "{exe}");
+        assert_eq!(
+            resolution.dll_overrides_reset,
+            [DllOverrideReset {
+                module: "mscoree".into(),
+                by: Origin::Line(1),
+                removed: Vec::new(),
+            }],
+            "{exe}"
+        );
+        assert_eq!(final_order(&resolution, "mscoree"), None, "{exe}");
+    }
     // A module no entry names is reported with nothing removed, and a
     // later entry gives a reset module a load order again.
     let table = with_lines("exe=*;dll_overrides=d3d12=default;dll_overrides=mscoree=b");
@@ -1256,7 +1252,6 @@ fn a_default_dll_override_hands_gecko_back_to_the_registry() -> TestResult {
             removed: Vec::new(),
         }]
     );
-    Ok(())
 }
 
 #[test]
@@ -1322,35 +1317,25 @@ fn every_process_disables_gecko_and_leaves_mono_alone() {
 }
 
 #[test]
-fn rundll32_disables_mono_where_wineboot_registers_it() -> TestResult {
+fn rundll32_keeps_mscoree_so_wineboot_installs_wine_mono() {
     // wineboot runs wine.inf's RegisterDlls in rundll32.exe, whose
-    // DllRegisterServer of mscoree opens the Mono installer. Wine's
-    // rundll32 has no version resource.
+    // DllRegisterServer of mscoree installs the bundle's Wine Mono into the
+    // prefix; with the runtime in the bundle it opens no installer. So no
+    // built-in rule names rundll32.exe, and it gets what every process gets.
     let table = Table::builtin();
-    let pin = rule(&table, "rundll32.exe")?;
-    assert_eq!(pin.dll_overrides, [DllOverride::literal("mscoree=")]);
+    assert!(rule(&table, "rundll32.exe").is_err());
     for exe in ["rundll32.exe", "RUNDLL32.EXE"] {
         let rundll32 = table.resolve(exe, &VersionInfo::default(), None);
-        assert_eq!(final_order(&rundll32, "mscoree"), Some(""), "{exe}");
-        assert_eq!(final_order(&rundll32, "mshtml"), Some(""), "{exe}");
-        assert_eq!(
-            rundll32.dll_overrides_from.last(),
-            Some(&Origin::BuiltInFor(pin.matchers())),
-            "{exe}"
-        );
+        assert_eq!(rundll32, plain(), "{exe}");
+        assert_eq!(final_order(&rundll32, "mscoree"), None, "{exe}");
     }
-    assert!(rule(&table, "wineboot.exe").is_err());
-    // A launcher's `*` rule does not reach it; a launcher rule for
-    // rundll32.exe does.
-    let table = with_lines("exe=*;dll_overrides=mscoree=n,b");
+    // A launcher rule for rundll32.exe, which needs no fingerprint, keeps
+    // the support package out of a prefix, and reaches no other process.
+    let table = with_lines("exe=rundll32.exe;dll_overrides=mscoree=");
     let rundll32 = table.resolve("rundll32.exe", &VersionInfo::default(), None);
     assert_eq!(final_order(&rundll32, "mscoree"), Some(""));
     let game = table.resolve("game.exe", &VersionInfo::default(), None);
-    assert_eq!(final_order(&game, "mscoree"), Some("n,b"));
-    let table = with_lines("exe=rundll32.exe;dll_overrides=mscoree=default");
-    let rundll32 = table.resolve("rundll32.exe", &VersionInfo::default(), None);
-    assert_eq!(final_order(&rundll32, "mscoree"), None);
-    Ok(())
+    assert_eq!(final_order(&game, "mscoree"), None);
 }
 
 #[test]
@@ -2242,7 +2227,7 @@ fn every_former_name_of_a_builtin_rule_says_what_does_it_now() -> TestResult {
     assert!(
         gecko
             .instead_of_turning_off()
-            .contains("`mscoree=default` in a rule for `rundll32.exe`")
+            .ends_with("Mono has no built-in override")
     );
     let fex = former("fex-x87-reduced-precision").ok_or("fex-x87-reduced-precision")?;
     assert!(

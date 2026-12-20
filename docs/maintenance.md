@@ -808,6 +808,17 @@ of the series. On a rebase:
    `release.yml` checks the tip of the Wine branch with this repository's
    crate, so a run between the two pushes fails.
 
+When the new tag moves `WINE_MONO_VERSION` in
+`dlls/mscoree/mscoree_private.h`, the bundle step stops in its preflight:
+pin that Wine Mono release in [`redist.env`](../pins/redist.env) (its
+comment says how) and take
+[`licenses/wine-mono.txt`](../licenses/wine-mono.txt) from its source
+tarball ([Wine Mono](internals.md#wine-mono)). Rebuild that file from the
+new tarball's copies of the files its section headers name, plus any
+licence file the new `COPYING` names, and keep its first line's format
+(`share/wine/mono/wine-mono-<version> is Wine Mono <version> of`), which
+the preflight checks.
+
 ### Mesa and the Vulkan loader
 
 Mesa is our fork at the ref in [`mesa-src.ref`](../pins/mesa-src.ref)

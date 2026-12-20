@@ -751,6 +751,9 @@ notice_texts() {
 #    here stops the bundle.
 #  - glib and proxy-libintl (NOTICE_WRAPS): the tarball, its SHA-256 and the
 #    patches the wrap GStreamer was built with names.
+#  - Wine Mono, which Step 4c installs from its release's binary tarball:
+#    the source tarball of that release and its SHA-256, which redist.env
+#    pins (WINE_MONO_SRC_URL, WINE_MONO_SRC_SHA256).
 #  - Each Homebrew keg Step 3 copied from (NOTICE_KEGS) whose source the
 #    keg's SPDX document puts under a licence that names a GNU GPL, LGPL or
 #    AGPL, as the only licence or as one choice: the tarball, its SHA-256,
@@ -843,6 +846,13 @@ write_source_notice() {
         fi
         notice_texts "$texts"
     done <<< "$NOTICE_WRAPS"
+    notice_line ""
+    notice_line "## Wine Mono"
+    notice_line ""
+    notice_line "- Tarball: $WINE_MONO_SRC_URL"
+    notice_line "- SHA-256: \`$WINE_MONO_SRC_SHA256\`"
+    notice_line "- Installed unchanged from the same release's ${WINE_MONO_URL##*/}"
+    notice_texts "${WINE_MONO_LICENSE#share/licenses/},wine/COPYING.LIB"
     for entry in "${NOTICE_KEGS[@]}"; do
         formula=${entry%%:*}
         keg=${entry#*:}
@@ -1325,10 +1335,12 @@ smoke_test() {
     check_gst_host
 
     # wineboot creates the prefix here, so the limit is generous. Only the
-    # built-in rules keep the Mono and Gecko installers from opening a
-    # dialog, as in a prefix the launcher creates: mscoree is disabled in
-    # rundll32.exe, which registers wine.inf's DLLs, and mshtml in every
-    # process. A boot that hangs until the limit can be such a dialog.
+    # built-in rules and the bundle keep the Mono and Gecko installers from
+    # opening a dialog, as in a prefix the launcher creates: mshtml is
+    # disabled in every process, and mscoree, which rundll32.exe registers
+    # with wine.inf's DLLs, finds the bundle's Wine Mono and installs it
+    # into the prefix instead (check_clrhost_runs runs on it). A boot that
+    # hangs until the limit can be such a dialog.
     time_mark "smoke: prefix boot"
     echo "  Booting a throwaway prefix..."
     log="$TMP_DIR/smoke.log"
@@ -1445,6 +1457,7 @@ smoke_test() {
     check_overlapped_runs "${wine_env[@]}"
     check_tls_runs "${wine_env[@]}"
     check_vcruntime_runs "${wine_env[@]}"
+    check_clrhost_runs "${wine_env[@]}"
     check_d3dkmtprio_runs "${wine_env[@]}"
     check_d3dversion_runs "${wine_env[@]}"
     check_reloc_runs "${wine_env[@]}"
@@ -4126,6 +4139,33 @@ check_vcruntime_runs() {
     done
 }
 
+# check_clrhost_runs <env-command>...: build smoke/clrhost.c for each arch of
+# SMOKE_PE_ARCHS and run it in the booted throwaway prefix, and exit with the
+# log unless it started the .NET Framework runtime of the bundle's Wine Mono
+# through both hosting APIs (smoke/clrhost.c says how and why). Clean runs
+# took at most 0.5 seconds, for i686 under FEX; the limit leaves room for a
+# slower runner, since the runtime loads its corlib in each Start.
+check_clrhost_runs() {
+    local arch exe log want
+    for arch in $SMOKE_PE_ARCHS; do
+        exe="$TMP_DIR/clrhost-$arch.exe"
+        log="$TMP_DIR/clrhost-$arch.log"
+        "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/clrhost.c"
+        time_mark "smoke: clrhost.exe $arch"
+        echo "  Running clrhost.exe for $arch..."
+        run_limited 5 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
+        smoke_check "clrhost.exe for $arch" 5 "$log"
+        want="wine-build smoke test: $arch clr host ok"
+        if ! grep -q "$want" "$log"; then
+            echo "Error: clrhost.exe for $arch did not print '$want'"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+        grep "wine-build smoke test: $arch clr host:" "$log" | sed 's/^/    /'
+    done
+}
+
 # check_d3dkmtprio_runs <env-command>...: build smoke/d3dkmtprio.c for each
 # arch of SMOKE_PE_ARCHS and run it in the booted throwaway prefix, and exit
 # with the log unless gdi32.dll exports D3DKMTSetProcessSchedulingPriorityClass
@@ -6073,6 +6113,43 @@ check_wine_sdk() {
     echo "  Wine SDK: $(cat "$WINE_SDK_DIR/WINE_COMMIT")"
 }
 
+# The version of the Wine Mono release redist.env pins, from the file name in
+# WINE_MONO_URL (wine-mono-<version>-arm64.tar.xz); the directory of the
+# bundle Step 4c unpacks it to, which the release's tarball names; and the
+# text of its licences, in this repository's licenses/.
+WINE_MONO_VERSION=${WINE_MONO_URL##*/wine-mono-}
+WINE_MONO_VERSION=${WINE_MONO_VERSION%-arm64.tar.xz}
+WINE_MONO_DIR="share/wine/mono/wine-mono-$WINE_MONO_VERSION"
+WINE_MONO_LICENSE=share/licenses/wine-mono.txt
+
+# check_wine_mono_pin: exit unless redist.env pins the Wine Mono release, and
+# the source tarball of the same release, whose version is WINE_MONO_VERSION
+# in the Wine source's mscoree: mscoree looks for wine-mono-<that version>
+# alone. licenses/wine-mono.txt has to name it too, since its texts come from
+# that release's source.
+check_wine_mono_pin() {
+    local header="$WINE_SRC/dlls/mscoree/mscoree_private.h" want
+    want=$(sed -n 's/^#define WINE_MONO_VERSION "\(.*\)"$/\1/p' "$header" 2>/dev/null)
+    if [ -z "$want" ]; then
+        echo "Error: $header defines no WINE_MONO_VERSION, the Wine Mono version mscoree looks for"
+        exit 1
+    fi
+    if [ "${WINE_MONO_URL##*/}" != "wine-mono-$want-arm64.tar.xz" ] ||
+       [ "${WINE_MONO_SRC_URL##*/}" != "wine-mono-$want-src.tar.xz" ]; then
+        echo "Error: redist.env pins Wine Mono as $WINE_MONO_URL"
+        echo "and $WINE_MONO_SRC_URL, but the Wine source's mscoree looks for $want"
+        echo "(bump the WINE_MONO_* pins and licenses/wine-mono.txt)"
+        exit 1
+    fi
+    if ! head -n 1 "$REPO_DIR/licenses/wine-mono.txt" 2>/dev/null |
+            grep -qF "$WINE_MONO_DIR is Wine Mono $want "; then
+        echo "Error: licenses/wine-mono.txt does not start with the line that names Wine Mono $want"
+        echo "(take its texts from wine-mono-$want-src.tar.xz)"
+        exit 1
+    fi
+    echo "  Wine Mono: $WINE_MONO_VERSION, the version mscoree looks for"
+}
+
 # check_dxmt_build: exit unless build-dxmt.sh staged all of DXMT from the
 # commit DXMT_REF (dxmt-src.ref unless the environment sets it) names now.
 # The DLLs and winemetal.so share a private call interface, so they must be
@@ -6999,6 +7076,7 @@ check_sdk_floor
 check_deps_formulae
 check_fex_build
 check_wine_sdk
+check_wine_mono_pin
 check_dxmt_build
 check_vkd3d_proton_build
 check_mullion_build
@@ -7532,6 +7610,7 @@ if in_list mtld3d "$D3D9_IMPLS"; then
     MTLD3D_TAR=$(fetch "$MTLD3D_URL" "$MTLD3D_SHA256")
 fi
 ICON_FONT_TTF=$(fetch "$UNO_FLUENT_ICONS_URL" "$UNO_FLUENT_ICONS_SHA256")
+WINE_MONO_TAR=$(fetch "$WINE_MONO_URL" "$WINE_MONO_SHA256")
 
 WINEBUILD="$BUILD_DIR/tools/winebuild/winebuild"
 d3d64="$WINE_DIR/lib/wine/$PE64_DIR"
@@ -7772,13 +7851,13 @@ time_mark "Step 4b: Compat database"
 echo "==> Step 4b: Compat database"
 build_compatdb
 
-# ── Step 4c: Icon font and licences ─────────────────────────────────────
+# ── Step 4c: Icon font, Wine Mono and licences ──────────────────────────
 # Windows' icon fonts, which programs name for their window controls and
 # toolbars, have no copy in Wine. This replacement goes into the data
 # directory: win32u loads every font there and lists it in the Fonts key
 # dwrite reads. wine.inf aliases the Windows names to its family.
-time_mark "Step 4c: Icon font and licences"
-echo "==> Step 4c: Icon font and licences"
+time_mark "Step 4c: Icon font, Wine Mono and licences"
+echo "==> Step 4c: Icon font, Wine Mono and licences"
 ICON_FONT="share/wine/fonts/$(basename "$ICON_FONT_TTF")"
 ICON_FONT_LICENSE="share/licenses/uno-fluent-icons.txt"
 LICENSES_DIR="$WINE_DIR/share/licenses"
@@ -7786,8 +7865,34 @@ mkdir -p "$WINE_DIR/share/wine/fonts" "$LICENSES_DIR"
 cp "$ICON_FONT_TTF" "$WINE_DIR/$ICON_FONT"
 cp "$REPO_DIR/licenses/uno-fluent-icons.txt" "$WINE_DIR/$ICON_FONT_LICENSE"
 
+# Wine Mono, Wine's .NET Framework runtime, as its release tarball has it, in
+# WINE_MONO_DIR under the data directory, where mscoree looks for it
+# (get_mono_path_datadir in dlls/mscoree/metahost.c). The tarball for ARM64
+# hosts holds the runtime of each arch a process can have; mscoree loads
+# bin/libmono-2.0-<arch>.dll, x86_64 in an x86_64 (ARM64EC) process. When
+# wineboot registers mscoree in a prefix, it installs the release's
+# support/winemono-support.msi there, which writes the .NET Framework keys
+# and files installers look for (docs/internals.md, Wine Mono).
+mkdir -p "$WINE_DIR/share/wine/mono"
+tar xf "$WINE_MONO_TAR" -C "$WINE_DIR/share/wine/mono"
+if [ "$(ls -A "$WINE_DIR/share/wine/mono")" != "${WINE_MONO_DIR##*/}" ]; then
+    echo "Error: $(basename "$WINE_MONO_TAR") holds more than ${WINE_MONO_DIR##*/}/:"
+    ls -A "$WINE_DIR/share/wine/mono"
+    exit 1
+fi
+for f in bin/libmono-2.0-x86.dll bin/libmono-2.0-x86_64.dll bin/libmono-2.0-arm64.dll \
+         support/winemono-support.msi; do
+    if [ ! -f "$WINE_DIR/$WINE_MONO_DIR/$f" ]; then
+        echo "Error: $(basename "$WINE_MONO_TAR") has no ${WINE_MONO_DIR##*/}/$f"
+        exit 1
+    fi
+done
+cp "$REPO_DIR/licenses/wine-mono.txt" "$WINE_DIR/$WINE_MONO_LICENSE"
+echo "    $WINE_MONO_DIR: $(find "$WINE_DIR/$WINE_MONO_DIR" -type f | wc -l | tr -d ' ') files"
+
 # The licence texts of everything else the bundle ships, one directory per
-# component in share/licenses (GFXReconstruct's are in Step 3c):
+# component in share/licenses (GFXReconstruct's are in Step 3c, the icon
+# font's and Wine Mono's above):
 #  - wine/: Wine's licence and NOTICES.md, the notices of the code Wine
 #    imported (its libs/ among them), from WINE_SRC, which the build is of.
 #  - fex/, mesa/, vulkan-loader/, vulkan-headers/, gstreamer/, dxmt/,
@@ -7805,8 +7910,8 @@ cp "$REPO_DIR/licenses/uno-fluent-icons.txt" "$WINE_DIR/$ICON_FONT_LICENSE"
 #    and those of Rust's standard library and the crates compatdb.so is
 #    built from (bin/rust-licenses.sh).
 #  - SOURCES.md: the source notice of the components under a GNU licence,
-#    written last from this repository, the Wine source, the dists and the
-#    kegs (write_source_notice).
+#    written last from this repository, the Wine source, the dists, the
+#    Wine Mono pin and the kegs (write_source_notice).
 # LICENSE_WANT collects the texts and directories Step 5 checks.
 #
 # DIST_LICENSES names, by its staged name, every text the build scripts'
@@ -8087,6 +8192,9 @@ WANT=("lib/wine/$UNIX_DIR/compatdb.so"
       "lib/wine/$PE64_DIR/winegstreamer.dll" "lib/wine/i386-windows/winegstreamer.dll"
       "lib/external/$GST_LIBGSTREAMER" "lib/external/gstreamer-1.0"
       "$ICON_FONT" "$ICON_FONT_LICENSE"
+      "$WINE_MONO_DIR/bin/libmono-2.0-x86.dll" "$WINE_MONO_DIR/bin/libmono-2.0-x86_64.dll"
+      "$WINE_MONO_DIR/bin/libmono-2.0-arm64.dll" "$WINE_MONO_DIR/support/winemono-support.msi"
+      "$WINE_MONO_LICENSE"
       "wine.app/Contents/MacOS/wine"
       "wine.app/Contents/Frameworks/winerealloc.dylib"
       "wine.app/Contents/Info.plist"
