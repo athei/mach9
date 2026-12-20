@@ -100,7 +100,7 @@ test_copy_queue_depth_stencil_msaa ok failed=0 sites=0 todo_succeeded=0 skipped=
 test_copy_queue_render_target ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_copy_queue_render_target_msaa ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_copy_rtv_descriptors ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_copy_subresource_depth_stencil_batch fail failed=184 sites=2 todo_succeeded=0 skipped=0
+test_copy_subresource_depth_stencil_batch fail failed=108 sites=2 todo_succeeded=0 skipped=0
 test_copy_texture ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_copy_texture_bc_rgba ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_copy_texture_buffer ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -187,7 +187,7 @@ test_draw_uav_only ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_dstorage_decompression stall failed=2 sites=1 todo_succeeded=0 skipped=0
 test_dual_source_blending_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_dual_source_blending_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_dynamic_depth_bias ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_dynamic_depth_bias stall failed=5 sites=1 todo_succeeded=0 skipped=0
 test_dynamic_depth_stencil_write ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_dynamic_index_strip_cut fail failed=1 sites=1 todo_succeeded=0 skipped=0
 test_early_depth_stencil_tests ok failed=0 sites=0 todo_succeeded=0 skipped=0

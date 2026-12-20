@@ -86,7 +86,7 @@ test_invert_matrix ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_layer ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_linear_brush ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_math ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_max_bitmap_size crash failed=1 sites=1 todo_succeeded=0 skipped=0
+test_max_bitmap_size ok failed=0 sites=0 todo_succeeded=0 skipped=1
 test_mesh ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_mt_factory ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_no_target ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -191,7 +191,7 @@ test_invert_matrix ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_layer ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_linear_brush ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_math ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_max_bitmap_size crash failed=1 sites=1 todo_succeeded=0 skipped=0
+test_max_bitmap_size ok failed=0 sites=0 todo_succeeded=0 skipped=1
 test_mesh ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_mt_factory ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_no_target ok failed=0 sites=0 todo_succeeded=0 skipped=0

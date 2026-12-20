@@ -23,7 +23,6 @@ dxgi/dxgi/d3d10:test_resize_target issue=97
 dxgi/dxgi/d3d12:test_resize_target issue=97
 
 # Worse than on the dxmt tree.
-d2d1/d2d1/test_max_bitmap_size issue=358  # Wine's d2d1 reports 16384 on a feature level 10 device; Mullion refuses the bitmap, the test releases an unset pointer
 d3d11/d3d11/test_shared_resource issue=359  # Mullion shares through file mappings, not D3DKMT
 d3d11/d3d11/test_d3d9_sharing issue=359  # Mullion shares through file mappings, not D3DKMT
 
