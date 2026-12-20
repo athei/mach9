@@ -157,11 +157,18 @@ if [ "$METAL" -eq 1 ]; then
         echo "  Not installed; downloading it"
         xcodebuild -downloadComponent MetalToolchain
     fi
-    if ! xcrun -sdk macosx metal --version >/dev/null 2>&1; then
-        echo "Error: xcrun cannot run the Metal compiler"
-        xcrun -sdk macosx metal --version || true
-        exit 1
-    fi
+    # A downloaded toolchain is a cryptex that macOS mounts a few seconds
+    # after xcodebuild returns.
+    tries=0
+    while ! xcrun -sdk macosx metal --version >/dev/null 2>&1; do
+        tries=$((tries + 1))
+        if [ "$tries" -ge 30 ]; then
+            echo "Error: xcrun cannot run the Metal compiler after 30 s"
+            xcrun -sdk macosx metal --version || true
+            exit 1
+        fi
+        sleep 1
+    done
     show "metal" xcrun -sdk macosx metal --version
     show "path" xcrun -sdk macosx -f metal
 fi
