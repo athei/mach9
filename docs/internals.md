@@ -682,18 +682,31 @@ cargo run -p conformance -- deqp-vk record --group draw    # write its expected 
   directory and every layer disabled (`deqp_env` in
   [`environment.rs`](../conformance/src/environment.rs)).
 - Before any case counts, a probe runs `dEQP-VK.info.device_properties`
-  with the loader's driver messages on. It must pass, the loader must have
-  found its manifests in that directory alone and set up every device with
-  the driver of that stack, and the runner prints the device, the driver
+  and `dEQP-VK.info.device_memory_properties` with the loader's driver
+  messages on; its test log, `probe.qpa`, keeps the memory heaps and types
+  the device reported. Both cases must pass, the loader must have found
+  its manifests in that directory alone and set up every device with the
+  driver of that stack, and the runner prints the device, the driver
   library and its `driverVersion`
   ([`probe.rs`](../conformance/src/deqp/probe.rs)).
 - A group's `kk_debug` sets `MESA_KK_DEBUG` for its `deqp-vk` processes,
-  to run its cases on a KosmicKrisp path the cases do not reach otherwise;
-  every other variable of Mesa stays removed. The groups of each setting run
-  after those without one, in processes of their own, with a probe of their
-  own whose line names the setting, and their logs in `kk_debug-<names>/` of
-  the run's directory; a case of two groups with different settings runs
-  once for each. A KosmicKrisp that does not know a name ignores it.
+  and its `driconf` sets each driconf option it names as a variable of the
+  option's name, which Mesa takes over the option's default and its drirc
+  entries. Both run the group's cases on a KosmicKrisp path the cases do
+  not reach otherwise, such as the DEVICE_LOCAL-only memory type of the
+  `memory-device-local-only` group, which 00-kk-defaults.conf gives only
+  the idTech engine. Every other variable of Mesa stays removed, the
+  caller's driconf options among them (`SCRUBBED` in
+  [`environment.rs`](../conformance/src/environment.rs)). The groups of
+  each setting, `kk_debug` and `driconf` together, run after those without
+  one, in processes of their own, with a probe of their own whose line
+  names the variables, and their logs in a directory of the run's
+  directory named for the setting:
+  `kk_debug-<names>`, `<option>=<value>` for each option, joined by `+`
+  (`Setting::dir_name` in
+  [`groups.rs`](../conformance/src/deqp/groups.rs)). A case of two groups
+  with different settings runs once for each. A KosmicKrisp that does not
+  know a debug name or an option ignores it.
 - The cases run in batches, one `deqp-vk` process each, several at a time
   (`--jobs`, `--batch`). A process that dies or stalls in a case gives
   that case `crash` or `stall` and the batch goes on in a new process.
@@ -763,7 +776,7 @@ cargo run -p conformance -- deqp-vk record --group draw    # write its expected 
   interrupt ends, or whose output stops the run as an error, keeps its
   partial log, at most one per job. The canary's test log after a lost
   device, `batch-<n>.<attempt>.canary.<round>.qpa`, stays only when the
-  canary did not pass. Find a case's logs, those of `kk_debug-<names>/`
+  canary did not pass. Find a case's logs, those of a setting's directory
   included, with
   `grep -rlxF --include='*.qpa' '#beginTestCaseResult <case>' runs/<run id>`.
 - Interrupts:

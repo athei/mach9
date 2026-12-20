@@ -22,9 +22,17 @@
 #                           processes, a comma-separated list of
 #                           KosmicKrisp's debug names; unset by default. A
 #                           KosmicKrisp without a name ignores it
+# driconf  = { kk_x = true }
+#                           optional: driconf options of the group's deqp-vk
+#                           processes, each set as a variable of its name,
+#                           which Mesa takes over the option's default and
+#                           its drirc entries; a string of letters, digits,
+#                           `_`, `.` and `-`, a boolean or an integer. A Mesa
+#                           without the option ignores it
 #
-# A case may match several groups; it runs once for each kk_debug setting of
-# those groups, and the groups of one setting run in processes of their own.
+# A case may match several groups; it runs once for each setting, kk_debug
+# and driconf together, of those groups, and the groups of one setting run in
+# processes of their own.
 
 [[group]]
 name = "draw"
@@ -274,3 +282,57 @@ cases = ["dEQP-VK.pipeline.monolithic.creation_cache_control.*"]
 name = "scratch"
 issues = [370]
 cases = ["dEQP-VK.glsl.indexing.tmp_array.*"]
+
+# The memory types and heaps KosmicKrisp reports, the memory requirements
+# that name them, and allocations, maps, binds and host pointer imports of
+# each type. The binding cases leave out the aliasing ones, which are in
+# aliasing. host_image_copy takes the cases that check the properties of host
+# image copies, identicalMemoryTypeRequirements among them, and the memory
+# of host transfer images; its per-format draw, dispatch and copy subtrees
+# allocate as the simple cases do. memory-device-local-only runs the same
+# cases with the DEVICE_LOCAL-only type that 00-kk-defaults.conf gives the
+# idTech engine (#391), which no case's engine name matches.
+[[group]]
+name = "memory"
+issues = [391]
+cases = [
+    "dEQP-VK.memory.allocation.*",
+    "dEQP-VK.memory.requirements.*",
+    "dEQP-VK.memory.mapping.*",
+    "dEQP-VK.memory.binding.*regular.*",
+    "dEQP-VK.memory.external_memory_host.*",
+    "dEQP-VK.api.info.get_physical_device_properties2.memory_properties.*",
+    "dEQP-VK.api.buffer_memory_requirements.*",
+    "dEQP-VK.image.host_image_copy.properties.*",
+    "dEQP-VK.image.host_image_copy.query.*",
+    "dEQP-VK.image.host_image_copy.identical_memory_layout.*",
+    "dEQP-VK.image.host_image_copy.simple.*",
+    "dEQP-VK.image.host_image_copy.array.*",
+    "dEQP-VK.image.host_image_copy.padding.*",
+    "dEQP-VK.image.host_image_copy.depth_stencil.*",
+    "dEQP-VK.image.host_image_copy.large_images.*",
+    "dEQP-VK.image.host_image_copy.capture_replay.*",
+]
+
+[[group]]
+name = "memory-device-local-only"
+issues = [391]
+driconf = { kk_expose_device_local_only_memory_type = true }
+cases = [
+    "dEQP-VK.memory.allocation.*",
+    "dEQP-VK.memory.requirements.*",
+    "dEQP-VK.memory.mapping.*",
+    "dEQP-VK.memory.binding.*regular.*",
+    "dEQP-VK.memory.external_memory_host.*",
+    "dEQP-VK.api.info.get_physical_device_properties2.memory_properties.*",
+    "dEQP-VK.api.buffer_memory_requirements.*",
+    "dEQP-VK.image.host_image_copy.properties.*",
+    "dEQP-VK.image.host_image_copy.query.*",
+    "dEQP-VK.image.host_image_copy.identical_memory_layout.*",
+    "dEQP-VK.image.host_image_copy.simple.*",
+    "dEQP-VK.image.host_image_copy.array.*",
+    "dEQP-VK.image.host_image_copy.padding.*",
+    "dEQP-VK.image.host_image_copy.depth_stencil.*",
+    "dEQP-VK.image.host_image_copy.large_images.*",
+    "dEQP-VK.image.host_image_copy.capture_replay.*",
+]

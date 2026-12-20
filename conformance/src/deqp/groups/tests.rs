@@ -50,7 +50,9 @@ fn the_committed_groups_parse_and_name_their_issues() {
             "msl-text",
             "unroll",
             "compile-required",
-            "scratch"
+            "scratch",
+            "memory",
+            "memory-device-local-only"
         ]
     );
     for group in &groups.groups {
@@ -167,12 +169,14 @@ fn kk_debug_is_a_list_of_debug_names() {
     };
     assert_eq!(
         parse("\"force_icb\"").unwrap().groups[0]
+            .setting
             .kk_debug
             .as_deref(),
         Some("force_icb")
     );
     assert_eq!(
         parse("\"force_icb,msl\"").unwrap().groups[0]
+            .setting
             .kk_debug
             .as_deref(),
         Some("force_icb,msl")
@@ -194,7 +198,99 @@ fn kk_debug_is_a_list_of_debug_names() {
         );
     }
     let groups = Groups::parse("[[group]]\nname = \"g\"\ncases = [\"dEQP-VK.*\"]\n").unwrap();
-    assert_eq!(groups.groups[0].kk_debug, None);
+    assert_eq!(groups.groups[0].setting, Setting::default());
+    assert!(groups.groups[0].setting.is_default());
+}
+
+#[test]
+fn driconf_maps_option_names_to_values() {
+    let parse = |value: &str| {
+        Groups::parse(&format!(
+            "[[group]]\nname = \"g\"\ncases = [\"dEQP-VK.*\"]\ndriconf = {value}\n"
+        ))
+    };
+    let groups = parse("{ kk_b = true, kk_a = \"0x8086\", kk_c = -1, kk_d = \"1.5\" }").unwrap();
+    let setting = &groups.groups[0].setting;
+    assert_eq!(setting.kk_debug, None);
+    assert!(!setting.is_default());
+    assert_eq!(
+        setting.driconf.iter().collect::<Vec<_>>(),
+        [
+            (&String::from("kk_a"), &String::from("0x8086")),
+            (&String::from("kk_b"), &String::from("true")),
+            (&String::from("kk_c"), &String::from("-1")),
+            (&String::from("kk_d"), &String::from("1.5")),
+        ]
+    );
+    // A table of its own works as the inline one does.
+    let groups = Groups::parse(
+        "[[group]]\nname = \"g\"\ncases = [\"dEQP-VK.*\"]\n[group.driconf]\nkk_a = false\n",
+    )
+    .unwrap();
+    assert_eq!(
+        groups.groups[0]
+            .setting
+            .driconf
+            .get("kk_a")
+            .map(String::as_str),
+        Some("false")
+    );
+    for (bad, error) in [
+        ("{ Kk_a = true }", "is not a name of lowercase letters"),
+        ("{ 1kk = true }", "is not a name of lowercase letters"),
+        ("{ \"kk a\" = true }", "is not a name of lowercase letters"),
+        (
+            "{ \"MESA_KK_DEBUG\" = \"msl\" }",
+            "is not a name of lowercase letters",
+        ),
+        ("{ kk_a = \"\" }", "takes a string of letters"),
+        ("{ kk_a = \"a b\" }", "takes a string of letters"),
+        ("{ kk_a = \"a+b\" }", "takes a string of letters"),
+        ("{ kk_a = \"a=b\" }", "takes a string of letters"),
+        ("{ kk_a = 1.5 }", "takes a string of letters"),
+        ("{ kk_a = [1] }", "takes a string of letters"),
+        ("{}", "`driconf` is empty"),
+        ("\"kk_a=true\"", "`driconf` must be a table"),
+    ] {
+        let e = parse(bad).err().unwrap();
+        assert!(e.contains(error), "{bad}: {e}");
+    }
+}
+
+#[test]
+fn a_setting_names_its_variables_and_its_directory() {
+    assert_eq!(Setting::default().env(), []);
+    assert_eq!(Setting::default().describe(), "");
+    assert_eq!(Setting::default().dir_name(), None);
+    let icb = Setting {
+        kk_debug: Some(String::from("force_icb,msl")),
+        driconf: BTreeMap::new(),
+    };
+    assert_eq!(icb.describe(), "MESA_KK_DEBUG=force_icb,msl");
+    assert_eq!(icb.dir_name().as_deref(), Some("kk_debug-force_icb+msl"));
+    let both = Setting {
+        kk_debug: Some(String::from("force_icb")),
+        driconf: BTreeMap::from([
+            (String::from("kk_b"), String::from("1")),
+            (String::from("kk_a"), String::from("true")),
+        ]),
+    };
+    assert_eq!(
+        both.env(),
+        [
+            (String::from("MESA_KK_DEBUG"), String::from("force_icb")),
+            (String::from("kk_a"), String::from("true")),
+            (String::from("kk_b"), String::from("1")),
+        ]
+    );
+    assert_eq!(
+        both.describe(),
+        "MESA_KK_DEBUG=force_icb, kk_a=true, kk_b=1"
+    );
+    assert_eq!(
+        both.dir_name().as_deref(),
+        Some("kk_debug-force_icb+kk_a=true+kk_b=1")
+    );
 }
 
 #[test]
@@ -205,8 +301,51 @@ fn draw_icb_runs_the_cases_of_draw_with_force_icb() {
     assert_eq!(icb.cases, draw.cases);
     assert_eq!(icb.exclude, draw.exclude);
     assert_eq!(icb.fraction, draw.fraction);
-    assert_eq!(draw.kk_debug, None);
-    assert_eq!(icb.kk_debug.as_deref(), Some("force_icb"));
+    assert!(draw.setting.is_default());
+    assert_eq!(icb.setting.kk_debug.as_deref(), Some("force_icb"));
+    assert!(icb.setting.driconf.is_empty());
+}
+
+#[test]
+fn memory_device_local_only_runs_the_cases_of_memory_with_the_option() {
+    let groups = Groups::builtin().unwrap();
+    let memory = groups.select(&[String::from("memory")]).unwrap()[0];
+    let dlo = groups
+        .select(&[String::from("memory-device-local-only")])
+        .unwrap()[0];
+    assert_eq!(dlo.cases, memory.cases);
+    assert_eq!(dlo.exclude, memory.exclude);
+    assert_eq!(dlo.fraction, memory.fraction);
+    assert!(memory.setting.is_default());
+    assert_eq!(dlo.setting.kk_debug, None);
+    assert_eq!(
+        dlo.setting.driconf.iter().collect::<Vec<_>>(),
+        [(
+            &String::from("kk_expose_device_local_only_memory_type"),
+            &String::from("true")
+        )]
+    );
+    for case in [
+        "dEQP-VK.memory.allocation.basic.percent_1.forward.count_12",
+        "dEQP-VK.memory.requirements.memory_property_flags.check_all",
+        "dEQP-VK.memory.mapping.suballocation.full.variable.implicit_unmap",
+        "dEQP-VK.api.info.get_physical_device_properties2.memory_properties.basic",
+        "dEQP-VK.api.buffer_memory_requirements.create_no_flags.ext_mem_flags_excluded.method1.\
+         other_usage_bits",
+        "dEQP-VK.image.host_image_copy.properties.properties",
+        "dEQP-VK.image.host_image_copy.identical_memory_layout.linear.b8g8r8a8_sint",
+        "dEQP-VK.memory.external_memory_host.simple_allocation.minImportedHostPointerAlignment_x1",
+    ] {
+        assert!(memory.matches(case), "{case}");
+    }
+    assert!(
+        memory.matches("dEQP-VK.memory.binding.maintenance6.priority.regular.dedicated.buffer_33")
+    );
+    assert!(!memory.matches("dEQP-VK.memory.binding.priority.aliasing.suballocated.buffer_33"));
+    assert!(!memory.matches(
+        "dEQP-VK.image.host_image_copy.draw_r16_unorm_r16_unorm.barrier_transition_host_copy.\
+         image_to_memory.general_general.color_attachment_optimal.linear.0_16_64.16x16"
+    ));
 }
 
 #[test]

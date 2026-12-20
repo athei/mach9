@@ -15,19 +15,70 @@ fn plans_of(groups: &Groups) -> Vec<Planned<'_>> {
         .collect()
 }
 
+/// The settings of `plans` that run, by their directories, the default
+/// setting's, the run's own directory, as `""`.
+fn dirs(plans: &[Planned<'_>]) -> Vec<String> {
+    settings(plans)
+        .iter()
+        .map(|s| s.dir_name().unwrap_or_default())
+        .collect()
+}
+
 #[test]
-fn each_kk_debug_setting_runs_once_unset_first() {
+fn each_setting_runs_once_the_default_first() {
     let groups = Groups::parse(
         "[[group]]\nname = \"f\"\ncases = [\"dEQP-VK.*\"]\nkk_debug = \"force_icb\"\n\
          [[group]]\nname = \"g\"\ncases = [\"dEQP-VK.*\"]\n\
          [[group]]\nname = \"h\"\ncases = [\"dEQP-VK.*\"]\nkk_debug = \"force_icb\"\n\
-         [[group]]\nname = \"i\"\ncases = [\"dEQP-VK.*\"]\nkk_debug = \"msl\"\n",
+         [[group]]\nname = \"i\"\ncases = [\"dEQP-VK.*\"]\nkk_debug = \"msl\"\n\
+         [[group]]\nname = \"j\"\ncases = [\"dEQP-VK.*\"]\ndriconf = { kk_a = true }\n\
+         [[group]]\nname = \"k\"\ncases = [\"dEQP-VK.*\"]\nkk_debug = \"msl\"\n\
+         driconf = { kk_a = true }\n\
+         [[group]]\nname = \"l\"\ncases = [\"dEQP-VK.*\"]\ndriconf = { kk_a = \"true\" }\n",
     )
     .unwrap();
     let plans = plans_of(&groups);
-    assert_eq!(settings(&plans), [None, Some("force_icb"), Some("msl")]);
+    assert_eq!(
+        dirs(&plans),
+        [
+            "",
+            "kk_debug-force_icb",
+            "kk_debug-msl",
+            "kk_a=true",
+            "kk_debug-msl+kk_a=true",
+        ]
+    );
     let groups = Groups::parse("[[group]]\nname = \"g\"\ncases = [\"dEQP-VK.*\"]\n").unwrap();
-    assert_eq!(settings(&plans_of(&groups)), [None]);
+    assert_eq!(dirs(&plans_of(&groups)), [""]);
+}
+
+#[test]
+fn the_probe_passes_with_both_cases_passed_once_in_any_order() {
+    let result = |case: &str, status| (case.to_owned(), status);
+    let probe = result(PROBE_CASE, Status::Pass);
+    let memory = result(MEMORY_CASE, Status::Pass);
+    assert!(probe_passed(&[probe.clone(), memory.clone()]));
+    // deqp-vk's order: device_memory_properties comes first in its tree.
+    assert!(probe_passed(&[memory.clone(), probe.clone()]));
+    // A case missing.
+    assert!(!probe_passed(std::slice::from_ref(&probe)));
+    assert!(!probe_passed(std::slice::from_ref(&memory)));
+    assert!(!probe_passed(&[]));
+    // A case twice.
+    assert!(!probe_passed(&[probe.clone(), probe.clone()]));
+    assert!(!probe_passed(&[
+        probe.clone(),
+        memory.clone(),
+        memory.clone()
+    ]));
+    // A case that did not pass.
+    assert!(!probe_passed(&[
+        probe.clone(),
+        result(MEMORY_CASE, Status::Fail)
+    ]));
+    assert!(!probe_passed(&[result(PROBE_CASE, Status::Crash), memory]));
+    // Another case in place of one.
+    assert!(!probe_passed(&[probe, result("dEQP-VK.a", Status::Pass)]));
 }
 
 #[test]
@@ -42,12 +93,12 @@ fn a_setting_whose_groups_have_no_case_left_does_not_run() {
     let mut plans = plans_of(&groups);
     plans[0].cases.clear();
     plans[2].cases.clear();
-    assert_eq!(settings(&plans), [None]);
+    assert_eq!(dirs(&plans), [""]);
     // One force_icb group kept its cases, the group without a setting none.
     let mut plans = plans_of(&groups);
     plans[0].cases.clear();
     plans[1].cases.clear();
-    assert_eq!(settings(&plans), [Some("force_icb")]);
+    assert_eq!(dirs(&plans), ["kk_debug-force_icb"]);
 }
 
 #[test]

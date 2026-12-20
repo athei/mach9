@@ -19,13 +19,16 @@
 #   *.crowd    loses the device the first time it runs, and passes every
 #              other time: a crash no other case explains
 #   *.icb      passes with MESA_KK_DEBUG=force_icb, fails otherwise
+#   *.dlo      passes with the driconf variable
+#              kk_expose_device_local_only_memory_type=true, fails otherwise
 #   *.hang     prints nothing more for 30 seconds
 #   *.silent   ends the process at once, with nothing printed
 #   *.vuid     passes and prints a message of the validation layers
 #
-# The probe's case prints the loader's driver messages for $VK_DRIVER_FILES,
-# or $STUB_ICD_DIR when set, and $STUB_DRIVER, and writes a test log with a
-# driverVersion.
+# The probe's first case prints the loader's driver messages for
+# $VK_DRIVER_FILES, or $STUB_ICD_DIR when set, and $STUB_DRIVER, and writes a
+# test log with a driverVersion; its second adds a memoryTypeCount, 2 with
+# kk_expose_device_local_only_memory_type=true and 1 otherwise.
 #
 # $STUB_EXIT makes every process but the probe's end badly after its last
 # case, as in the teardown of its device: `crash` dies by SIGSEGV, `once`
@@ -99,6 +102,12 @@ while read -r case; do
             printf '\tdriverVersion = 109457507\n' > "$qpa"
             echo "  Pass (Pass)"
             ;;
+        dEQP-VK.info.device_memory_properties)
+            types=1
+            [ "$kk_expose_device_local_only_memory_type" = true ] && types=2
+            printf '\tmemoryTypeCount = %s\n' "$types" >> "$qpa"
+            echo "  Pass (Pass)"
+            ;;
         dEQP-VK.api.smoke.triangle)
             if [ -n "$STUB_CANARY_FAILS" ]; then
                 echo "  Fail (no triangle)"
@@ -153,6 +162,13 @@ while read -r case; do
                 echo "  Pass (Pass)"
             else
                 echo "  Fail (no MESA_KK_DEBUG=force_icb)"
+            fi
+            ;;
+        *.dlo)
+            if [ "$kk_expose_device_local_only_memory_type" = true ]; then
+                echo "  Pass (Pass)"
+            else
+                echo "  Fail (no DEVICE_LOCAL-only type)"
             fi
             ;;
         *.hang)

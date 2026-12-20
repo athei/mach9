@@ -286,6 +286,41 @@ fn a_group_with_kk_debug_runs_its_cases_with_it_and_the_others_without() {
 }
 
 #[test]
+fn a_group_with_driconf_runs_its_cases_with_the_options_set() {
+    let root = scratch("driconf");
+    let groups = "[[group]]\nname = \"g\"\ncases = [\"dEQP-VK.g.*\"]\n[[group]]\nname = \
+                  \"d\"\ncases = [\"dEQP-VK.g.*\"]\ndriconf = { \
+                  kk_expose_device_local_only_memory_type = true }\n";
+    let cases = ["dEQP-VK.g.a.dlo", "dEQP-VK.g.b.pass"];
+    let recorded = try_execute_groups(&root, Mode::Record, &cases, PLAIN, groups).unwrap();
+    assert!(
+        matches!(recorded, Conclusion::Record { unstable: 0 }),
+        "{recorded:?}"
+    );
+    let load = |group: &str| {
+        Expected::load(&root.join(format!("expected/{group}.txt")), group)
+            .unwrap()
+            .unwrap()
+    };
+    let (plain, option) = (load("g"), load("d"));
+    assert_eq!(plain.status(cases[0]), Status::Fail);
+    assert_eq!(option.status(cases[0]), Status::Pass);
+    assert_eq!(plain.status(cases[1]), Status::Pass);
+    assert_eq!(option.status(cases[1]), Status::Pass);
+    let run = try_execute_groups(&root, Mode::Run, &cases, PLAIN, groups).unwrap();
+    assert!(matches!(run, Conclusion::Run(Verdict::Match)), "{run:?}");
+    for run in fs::read_dir(root.join("deqp-state/runs")).unwrap() {
+        let dir = run.unwrap().path();
+        let option = dir.join("kk_expose_device_local_only_memory_type=true");
+        assert!(option.join("first").is_dir(), "{}", dir.display());
+        // The probe's test log keeps the memory types of each setting.
+        let probe = |dir: &Path| fs::read_to_string(dir.join("probe.qpa")).unwrap();
+        assert!(probe(&dir).contains("\tmemoryTypeCount = 1\n"));
+        assert!(probe(&option).contains("\tmemoryTypeCount = 2\n"));
+    }
+}
+
+#[test]
 fn a_case_that_lost_the_device_next_to_another_counts_alone() {
     let root = scratch("isolated");
     let cases = [

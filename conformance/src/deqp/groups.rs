@@ -3,7 +3,7 @@
 //!
 //! [`Groups::builtin`] reads the copy compiled into the binary.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use toml_edit::{DocumentMut, Item, Table, Value};
 
@@ -28,9 +28,78 @@ pub struct Group {
     pub exclude: Vec<String>,
     /// Every how many matching cases one runs; 1 for all of them.
     pub fraction: usize,
-    /// `MESA_KK_DEBUG` of the group's `deqp-vk` processes, a comma-separated
-    /// list of KosmicKrisp debug names; `None` keeps it unset.
+    /// What the group sets in the environment of its `deqp-vk` processes.
+    pub setting: Setting,
+}
+
+/// The variables a group sets for its `deqp-vk` processes, on top of those
+/// every process gets ([`crate::environment::deqp_env`]). The groups of one
+/// setting run in processes of their own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Setting {
+    /// `MESA_KK_DEBUG`, a comma-separated list of KosmicKrisp debug names;
+    /// `None` keeps it unset.
     pub kk_debug: Option<String>,
+    /// Driconf options by name, each set as a variable of its own name:
+    /// Mesa's driconf takes a variable named like an option over the
+    /// option's default and over its drirc entries.
+    pub driconf: BTreeMap<String, String>,
+}
+
+impl Setting {
+    /// Whether the setting sets nothing, as for a group without
+    /// `kk_debug` and `driconf`.
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        self.kk_debug.is_none() && self.driconf.is_empty()
+    }
+
+    /// The variables, `MESA_KK_DEBUG` first, then the driconf options by
+    /// name.
+    #[must_use]
+    pub fn env(&self) -> Vec<(String, String)> {
+        self.kk_debug
+            .iter()
+            .map(|flags| (String::from("MESA_KK_DEBUG"), flags.clone()))
+            .chain(
+                self.driconf
+                    .iter()
+                    .map(|(name, value)| (name.clone(), value.clone())),
+            )
+            .collect()
+    }
+
+    /// The variables as `NAME=value`, separated by `, `; empty for the
+    /// default setting.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        self.env()
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// The directory of the setting's logs in a run's directory, `None` for
+    /// the default setting, which logs into the run's directory itself:
+    /// `kk_debug-<names>` with the debug names joined by `+`, and
+    /// `<option>=<value>` for each driconf option, joined by `+`. Debug
+    /// names hold no `=` and values no `+`, so two settings never share a
+    /// directory.
+    #[must_use]
+    pub fn dir_name(&self) -> Option<String> {
+        let parts: Vec<String> = self
+            .kk_debug
+            .iter()
+            .map(|flags| format!("kk_debug-{}", flags.replace(',', "+")))
+            .chain(
+                self.driconf
+                    .iter()
+                    .map(|(name, value)| format!("{name}={value}")),
+            )
+            .collect();
+        (!parts.is_empty()).then(|| parts.join("+"))
+    }
 }
 
 impl Groups {
@@ -53,8 +122,11 @@ impl Groups {
     /// name `triage`, a group named twice, a group without patterns, a
     /// pattern of `cases` or `exclude` that does not start with `dEQP-VK.`
     /// or holds whitespace, an issue that is not a positive number, a
-    /// fraction below 1 and a `kk_debug` that is not a comma-separated list
-    /// of names of lowercase letters, digits and `_`.
+    /// fraction below 1, a `kk_debug` that is not a comma-separated list
+    /// of names of lowercase letters, digits and `_`, and a `driconf` that
+    /// is not a table of option names of lowercase letters, digits and `_`
+    /// to a string of letters, digits, `_`, `.` and `-`, a boolean or an
+    /// integer.
     pub fn parse(text: &str) -> Result<Self, String> {
         let doc: DocumentMut = text.parse().map_err(|e| format!("deqp-vk.toml: {e}"))?;
         if let Some((key, _)) = doc.as_table().iter().find(|(key, _)| *key != "group") {
@@ -175,7 +247,10 @@ fn parse_group(table: &Table) -> Result<Group, String> {
         ));
     }
     if let Some((key, _)) = table.iter().find(|(key, _)| {
-        !["name", "issues", "cases", "exclude", "fraction", "kk_debug"].contains(key)
+        ![
+            "name", "issues", "cases", "exclude", "fraction", "kk_debug", "driconf",
+        ]
+        .contains(key)
     }) {
         return Err(format!("{context}: unknown key `{key}`"));
     }
@@ -228,14 +303,66 @@ fn parse_group(table: &Table) -> Result<Group, String> {
         ),
         None => None,
     };
+    let driconf = match table.get("driconf") {
+        Some(item) => parse_driconf(item, &context)?,
+        None => BTreeMap::new(),
+    };
     Ok(Group {
         name,
         issues,
         cases,
         exclude,
         fraction,
-        kk_debug,
+        setting: Setting { kk_debug, driconf },
     })
+}
+
+/// The group's `driconf`, an inline table or a table of option names to
+/// values: a string of letters, digits, `_`, `.` and `-`, a boolean or an
+/// integer, each kept as its text, which driconf parses by the option's
+/// type. A name is a lowercase letter followed by lowercase letters,
+/// digits and `_`, as Mesa names its options, so it never takes the name
+/// of a variable the runner sets.
+fn parse_driconf(item: &Item, context: &str) -> Result<BTreeMap<String, String>, String> {
+    let table = item
+        .as_table_like()
+        .ok_or_else(|| format!("{context}: `driconf` must be a table of option names to values"))?;
+    let mut options = BTreeMap::new();
+    for (name, value) in table.iter() {
+        let good_name = name.starts_with(|c: char| c.is_ascii_lowercase())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+        if !good_name {
+            return Err(format!(
+                "{context}: the driconf option `{name}` is not a name of lowercase letters, \
+                 digits and `_`"
+            ));
+        }
+        let text = match value.as_value() {
+            Some(Value::String(s)) => Some(s.value().clone()),
+            Some(Value::Boolean(b)) => Some(b.value().to_string()),
+            Some(Value::Integer(n)) => Some(n.value().to_string()),
+            _ => None,
+        }
+        .filter(|text| {
+            !text.is_empty()
+                && text
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+        })
+        .ok_or_else(|| {
+            format!(
+                "{context}: the driconf option `{name}` takes a string of letters, digits, `_`, \
+                 `.` and `-`, a boolean or an integer"
+            )
+        })?;
+        options.insert(name.to_owned(), text);
+    }
+    if options.is_empty() {
+        return Err(format!("{context}: `driconf` is empty"));
+    }
+    Ok(options)
 }
 
 /// Whether `value` is one or more names of lowercase letters, digits and

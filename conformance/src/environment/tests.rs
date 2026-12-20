@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use super::*;
 
@@ -52,8 +52,22 @@ fn the_caller_s_wine_and_graphics_variables_are_removed() {
         "NIR_DEBUG",
         "DYLD_FALLBACK_LIBRARY_PATH",
         "DYLD_INSERT_LIBRARIES",
+        "kk_expose_device_local_only_memory_type",
+        "vs_position_always_invariant",
+        "force_vk_vendor",
+        "vk_wsi_force_bgra8_unorm_first",
+        "vk_x11_strict_image_count",
+        "adaptive_sync",
     ];
-    let kept = ["PATH", "HOME", "TMPDIR", "LANG", "VULKAN_SDK", "XWINE"];
+    let kept = [
+        "PATH",
+        "HOME",
+        "TMPDIR",
+        "LANG",
+        "VULKAN_SDK",
+        "XWINE",
+        "KK_X",
+    ];
     let names: Vec<&str> = removed.iter().chain(&kept).copied().collect();
     let env = wine_env(
         caller(&names),
@@ -194,12 +208,13 @@ fn deqp_processes_get_only_the_named_driver() {
             "VK_DRIVER_FILES",
             "VK_INSTANCE_LAYERS",
             "MESA_KK_DEBUG",
+            "kk_expose_device_local_only_memory_type",
             "DYLD_LIBRARY_PATH",
             "PATH",
         ]),
         &PathBuf::from("/m/share/vulkan/icd.d"),
         &PathBuf::from("/s/work"),
-        None,
+        &Setting::default(),
     );
     for (name, expected) in [
         ("VK_DRIVER_FILES", "/m/share/vulkan/icd.d"),
@@ -214,6 +229,7 @@ fn deqp_processes_get_only_the_named_driver() {
         "VK_ADD_DRIVER_FILES",
         "VK_INSTANCE_LAYERS",
         "MESA_KK_DEBUG",
+        "kk_expose_device_local_only_memory_type",
         "DYLD_LIBRARY_PATH",
     ] {
         assert_eq!(value(&env, name), None, "{name}");
@@ -227,7 +243,10 @@ fn a_group_s_kk_debug_replaces_the_caller_s() {
         caller(&["MESA_KK_DEBUG", "MESA_KK_EXPERIMENTAL", "PATH"]),
         &PathBuf::from("/m/share/vulkan/icd.d"),
         &PathBuf::from("/s/work"),
-        Some("force_icb,msl"),
+        &Setting {
+            kk_debug: Some(String::from("force_icb,msl")),
+            driconf: BTreeMap::new(),
+        },
     );
     assert_eq!(
         value(&env, "MESA_KK_DEBUG"),
@@ -236,6 +255,28 @@ fn a_group_s_kk_debug_replaces_the_caller_s() {
     assert_eq!(value(&env, "MESA_KK_EXPERIMENTAL"), None);
     assert_eq!(value(&env, "PATH"), Some(OsStr::new("caller")));
     assert_eq!(env.len(), 5);
+}
+
+#[test]
+fn a_group_s_driconf_options_replace_the_caller_s() {
+    let env = deqp_env(
+        caller(&["kk_a", "kk_b", "force_x", "PATH"]),
+        &PathBuf::from("/m/share/vulkan/icd.d"),
+        &PathBuf::from("/s/work"),
+        &Setting {
+            kk_debug: None,
+            driconf: BTreeMap::from([
+                (String::from("kk_a"), String::from("true")),
+                (String::from("force_x"), String::from("1")),
+            ]),
+        },
+    );
+    assert_eq!(value(&env, "kk_a"), Some(OsStr::new("true")));
+    assert_eq!(value(&env, "force_x"), Some(OsStr::new("1")));
+    assert_eq!(value(&env, "kk_b"), None);
+    assert_eq!(value(&env, "MESA_KK_DEBUG"), None);
+    assert_eq!(value(&env, "PATH"), Some(OsStr::new("caller")));
+    assert_eq!(env.len(), 6);
 }
 
 #[test]

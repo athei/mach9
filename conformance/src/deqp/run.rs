@@ -49,7 +49,7 @@ use std::{
 use crate::{
     deqp::{
         expected::{self, Expected, Status},
-        groups::{Group, Groups, glob},
+        groups::{Group, Groups, Setting, glob},
         log, probe,
         triage::{TRIAGE_FILE, Triage},
     },
@@ -76,6 +76,11 @@ const SAMPLE_TOOL: &str = "/usr/bin/sample";
 /// The case the probe runs: it creates an instance and a device and logs
 /// the device's properties.
 pub const PROBE_CASE: &str = "dEQP-VK.info.device_properties";
+
+/// The case the probe runs after [`PROBE_CASE`]: it logs the memory heaps
+/// and types the device reports, so the probe's test log, which every run
+/// keeps, shows the ones each setting's processes saw.
+pub const MEMORY_CASE: &str = "dEQP-VK.info.device_memory_properties";
 
 /// The case that shows the device works: it draws a triangle and waits for
 /// the submission.
@@ -309,18 +314,17 @@ pub fn execute(
     let started = Instant::now();
     let mut total = 0;
     let mut conclusion: Option<Conclusion> = None;
-    // The groups of one `kk_debug` setting run as a run of their own, so a
-    // case of two groups with different settings runs once in each, and no
-    // process mixes the settings.
+    // The groups of one setting run as a run of their own, so a case of two
+    // groups with different settings runs once in each, and no process mixes
+    // the settings.
     for setting in settings(&plans) {
         let plans: Vec<&Planned<'_>> = plans
             .iter()
-            .filter(|plan| plan.group.kk_debug.as_deref() == setting)
+            .filter(|plan| plan.group.setting == *setting)
             .collect();
-        let dir = setting.map_or_else(
-            || run_dir.clone(),
-            |flags| run_dir.join(format!("kk_debug-{}", flags.replace(',', "+"))),
-        );
+        let dir = setting
+            .dir_name()
+            .map_or_else(|| run_dir.clone(), |name| run_dir.join(name));
         fs::create_dir_all(&dir).map_err(|e| setup_io(&dir, &e))?;
         let mut env =
             environment::deqp_env(caller_env.iter().cloned(), &vulkan.icd_dir, &work, setting);
@@ -333,7 +337,7 @@ pub fn execute(
             vulkan: &vulkan,
             env: &env,
             expected: &expected,
-            kk_debug: setting,
+            setting,
             work: &work,
             run_dir: &dir,
             options,
@@ -415,18 +419,19 @@ fn plan<'g>(
     Ok(plans)
 }
 
-/// The `kk_debug` settings of the plans that have a case, each once, unset
-/// first. A setting whose groups `--cases` left without a case has nothing
-/// to run, and so needs no probe.
-fn settings<'p>(plans: &'p [Planned<'_>]) -> Vec<Option<&'p str>> {
-    let mut settings: Vec<Option<&str>> = Vec::new();
+/// The settings of the plans that have a case, each once, the default
+/// first and the others in the order of their first group. A setting whose
+/// groups `--cases` left without a case has nothing to run, and so needs no
+/// probe.
+fn settings<'g>(plans: &[Planned<'g>]) -> Vec<&'g Setting> {
+    let mut settings: Vec<&Setting> = Vec::new();
     for plan in plans {
-        let setting = plan.group.kk_debug.as_deref();
+        let setting = &plan.group.setting;
         if !plan.cases.is_empty() && !settings.contains(&setting) {
             settings.push(setting);
         }
     }
-    settings.sort_by_key(Option::is_some);
+    settings.sort_by_key(|setting| !setting.is_default());
     settings
 }
 
@@ -551,6 +556,20 @@ fn keeps_log(
         || results.iter().any(|(case, status)| {
             !matches!(status, Status::Pass | Status::NotSupported)
                 || expected.get(case.as_str()).copied().flatten() != Some(*status)
+        })
+}
+
+/// Whether the probe's process reported [`PROBE_CASE`] and [`MEMORY_CASE`]
+/// once each, both passed, and nothing else. deqp-vk runs a case list in the
+/// order of its test tree, not of the list, so the order does not count.
+fn probe_passed(results: &[(String, Status)]) -> bool {
+    results.len() == 2
+        && [PROBE_CASE, MEMORY_CASE].iter().all(|case| {
+            results
+                .iter()
+                .filter(|(name, status)| name == case && *status == Status::Pass)
+                .count()
+                == 1
         })
 }
 
@@ -802,8 +821,8 @@ struct Runner<'a> {
     env: &'a [(OsString, OsString)],
     /// The status each case is expected to end with ([`expectations`]).
     expected: &'a HashMap<&'a str, Option<Status>>,
-    /// The `MESA_KK_DEBUG` of `env`, if any.
-    kk_debug: Option<&'a str>,
+    /// The groups' setting, whose variables `env` holds.
+    setting: &'a Setting,
     work: &'a Path,
     run_dir: &'a Path,
     options: &'a Options,
@@ -845,12 +864,13 @@ impl Runner<'_> {
         args
     }
 
-    /// Run the probe: [`PROBE_CASE`] with the loader's driver messages on,
-    /// which must pass and show that the loader found the driver in the
-    /// named manifest directory and no other.
+    /// Run the probe: [`PROBE_CASE`] and [`MEMORY_CASE`] with the loader's
+    /// driver messages on, which must pass and show that the loader found
+    /// the driver in the named manifest directory and no other.
     fn probe(&self) -> Result<(), Failure> {
         let caselist = self.run_dir.join("probe.txt");
-        fs::write(&caselist, format!("{PROBE_CASE}\n")).map_err(|e| setup_io(&caselist, &e))?;
+        fs::write(&caselist, format!("{PROBE_CASE}\n{MEMORY_CASE}\n"))
+            .map_err(|e| setup_io(&caselist, &e))?;
         let qpa = self.run_dir.join("probe.qpa");
         let args = self.args(&caselist, &qpa);
         let mut env = self.env.to_vec();
@@ -872,9 +892,9 @@ impl Runner<'_> {
             )));
         }
         let output = log::parse(&text);
-        if output.results != [(PROBE_CASE.to_owned(), Status::Pass)] {
+        if !probe_passed(&output.results) {
             return Err(Failure::Setup(format!(
-                "deqp-vk probe: {PROBE_CASE} did not pass on {}; {see}",
+                "deqp-vk probe: {PROBE_CASE} and {MEMORY_CASE} did not both pass on {}; {see}",
                 self.vulkan.icd_dir.display()
             )));
         }
@@ -911,9 +931,11 @@ impl Runner<'_> {
                 qpa.display()
             ))
         })?;
-        let debug = self
-            .kk_debug
-            .map_or_else(String::new, |flags| format!(", with MESA_KK_DEBUG={flags}"));
+        let debug = if self.setting.is_default() {
+            String::new()
+        } else {
+            format!(", with {}", self.setting.describe())
+        };
         println!(
             "conformance: deqp-vk runs on {device} with {driver}, driverVersion {version}, \
              through {} and {}{debug}",
@@ -1285,9 +1307,11 @@ impl Runner<'_> {
                  cases ran under the validation layers; {see}"
             )));
         }
-        let setting = self
-            .kk_debug
-            .map_or_else(String::new, |flags| format!(" (MESA_KK_DEBUG={flags})"));
+        let setting = if self.setting.is_default() {
+            String::new()
+        } else {
+            format!(" ({})", self.setting.describe())
+        };
         let found = scan.messages.into_iter().map(|message| {
             let case = message.case.clone().unwrap_or_else(|| STARTUP.to_owned());
             Occurrence {

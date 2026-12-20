@@ -9,6 +9,8 @@ use std::{
 
 use compatdb_core::{Dxgi, ENV_VAR, Exe, Rule, Table};
 
+use crate::deqp::groups::Setting;
+
 /// The name prefixes of the caller's variables that are removed.
 ///
 /// `WINE` covers every `WINETEST_*`, so `WINETEST_DEBUG`,
@@ -18,10 +20,36 @@ use compatdb_core::{Dxgi, ENV_VAR, Exe, Rule, Table};
 /// mtld3d's options, its log directory among them. `GALLIUM_`, `LIBGL_`,
 /// `EGL_`, `NIR_` and `MVK_` change Mesa and `MoltenVK`; `DYLD_` changes
 /// which libraries load, and cargo sets `DYLD_FALLBACK_LIBRARY_PATH` for
-/// the processes it runs.
-pub const SCRUBBED: [&str; 19] = [
-    "WINE", "FEX_", "VK_", "VKD3D_", "MESA_", "MTL_", "MTLD3D_", "METAL_", "DXMT_", "MULLION_",
-    "GST_", "ZINK_", "WT_", "GALLIUM_", "LIBGL_", "EGL_", "MVK_", "NIR_", "DYLD_",
+/// the processes it runs. The lowercase entries are KosmicKrisp's driconf
+/// options, which Mesa takes from variables of their names
+/// (`kk_drirc_gen.py`): `kk_` its own options, `vs_position_always_invariant`,
+/// and `force_vk_`, `vk_` and `adaptive_sync` the options Mesa's Vulkan
+/// runtime and WSI add, such as `force_vk_vendor` and `vk_wsi_*`.
+pub const SCRUBBED: [&str; 24] = [
+    "WINE",
+    "FEX_",
+    "VK_",
+    "VKD3D_",
+    "MESA_",
+    "MTL_",
+    "MTLD3D_",
+    "METAL_",
+    "DXMT_",
+    "MULLION_",
+    "GST_",
+    "ZINK_",
+    "WT_",
+    "GALLIUM_",
+    "LIBGL_",
+    "EGL_",
+    "MVK_",
+    "NIR_",
+    "DYLD_",
+    "kk_",
+    "vs_position_always_invariant",
+    "force_vk_",
+    "vk_",
+    "adaptive_sync",
 ];
 
 /// The `WINEDEBUG` of every Wine process, in `run` and `record` alike.
@@ -126,7 +154,8 @@ pub fn dxgi_rule(dxgi: Dxgi) -> (OsString, OsString) {
 }
 
 /// The environment of every `deqp-vk` process of the deqp-vk suite: the
-/// caller's variables without the [`SCRUBBED`] ones, then:
+/// caller's variables without the [`SCRUBBED`] ones and those `setting`
+/// sets, then:
 ///
 /// - `VK_DRIVER_FILES` the manifest directory `icd_dir`, so the loader
 ///   loads that driver and no other;
@@ -134,18 +163,23 @@ pub fn dxgi_rule(dxgi: Dxgi) -> (OsString, OsString) {
 ///   loads;
 /// - `MESA_SHADER_CACHE_DIR` a directory in the runner's `work` directory,
 ///   so the cases' shaders do not fill the cache the user's games share;
-/// - `MESA_KK_DEBUG` the `kk_debug` of a group that sets one
-///   ([`crate::deqp::groups::Group::kk_debug`]).
+/// - the variables of the groups' `setting`: `MESA_KK_DEBUG` and the
+///   driconf options ([`Setting::env`]).
 #[must_use]
 pub fn deqp_env(
     caller: impl IntoIterator<Item = (OsString, OsString)>,
     icd_dir: &Path,
     work: &Path,
-    kk_debug: Option<&str>,
+    setting: &Setting,
 ) -> Vec<(OsString, OsString)> {
     let mut env: Vec<(OsString, OsString)> = caller
         .into_iter()
-        .filter(|(name, _)| !is_scrubbed(name))
+        .filter(|(name, _)| {
+            !is_scrubbed(name)
+                && name
+                    .to_str()
+                    .is_none_or(|n| !setting.driconf.contains_key(n))
+        })
         .collect();
     let cache = work.join("mesa-shader-cache");
     for (name, value) in [
@@ -155,8 +189,8 @@ pub fn deqp_env(
     ] {
         env.push((OsString::from(name), value.to_owned()));
     }
-    if let Some(flags) = kk_debug {
-        env.push((OsString::from("MESA_KK_DEBUG"), OsString::from(flags)));
+    for (name, value) in setting.env() {
+        env.push((OsString::from(name), OsString::from(value)));
     }
     env
 }
