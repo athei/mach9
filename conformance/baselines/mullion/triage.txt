@@ -29,7 +29,6 @@ vkd3d-proton/d3d12/test_shader_waveop_maximal_convergence issue=422  # same chec
 
 # vkd3d-proton, worse than on vkd3d-proton.
 vkd3d-proton/d3d12/test_suballocate_small_textures_size issue=374  # 1650 failures at line 2301: arrays padded to Metal's 16 KiB array alignment; the same contexts fail on the default tree
-vkd3d-proton/d3d12/test_clear_unordered_access_view_buffer issue=369  # test reads past its 1 MiB readback; fixed in a later vkd3d-proton test commit than the pinned build
 vkd3d-proton/d3d12/test_device_configuration issue=361  # a return code or cap
 vkd3d-proton/d3d12/test_fence_pending_signal_cpu_rewind_shared issue=367  # shared fence rewind
 vkd3d-proton/d3d12/test_unused_attachments_mix_and_match issue=378  # stall
