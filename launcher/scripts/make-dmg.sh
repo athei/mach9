@@ -72,10 +72,15 @@ TMP_DIR="$(mktemp -d -t make-dmg)"
 STAGING="$TMP_DIR/staging"
 RW_DMG="$TMP_DIR/rw.dmg"
 MOUNT_DIR=""
+# The image's disk, /dev/diskN, while it is attached. Every detach names the
+# disk rather than the mount point: a detach can unmount the volume and then
+# fail to eject the disk with "Resource busy", and a detach of the mount
+# point that is gone then fails with "No such file or directory".
+DISK=""
 
 cleanup() {
-  if [[ -n "$MOUNT_DIR" && -d "$MOUNT_DIR" ]]; then
-    hdiutil detach "$MOUNT_DIR" -force >/dev/null 2>&1 || true
+  if [[ -n "$DISK" ]]; then
+    hdiutil detach "$DISK" -force >/dev/null 2>&1 || true
   fi
   rm -rf "$TMP_DIR"
 }
@@ -141,6 +146,25 @@ retry "$CREATE_ATTEMPTS" create create_image || die "could not create $RW_DMG"
 
 echo "==> Mounting"
 ATTACH_PLIST="$(hdiutil attach -readwrite -noverify -noautoopen -plist "$RW_DMG")"
+# The plist lists the image's whole disk, its partition, the APFS container
+# that macOS synthesizes on it and the container's volume, in no fixed
+# order. The image's disk is the whole disk (/dev/diskN, no slice) that is
+# not the container, whose content-hint is the APFS container type
+# EF57347C-0000-11AA-AA11-00306543ECAC.
+DISK="$(printf '%s' "$ATTACH_PLIST" | awk '
+  /<key>content-hint<\/key>/ { getline; hint = $0 }
+  /<key>dev-entry<\/key>/ { getline; dev = $0 }
+  /<\/dict>/ {
+    sub(/.*<string>/, "", dev); sub(/<\/string>.*/, "", dev)
+    if (!found && dev ~ /^\/dev\/disk[0-9]+$/ \
+        && hint !~ /EF57347C-0000-11AA-AA11-00306543ECAC/) {
+      print dev
+      found = 1
+    }
+    hint = ""; dev = ""
+  }
+')"
+[[ "$DISK" =~ ^/dev/disk[0-9]+$ ]] || die "could not determine the image's disk"
 MOUNT_DIR="$(printf '%s' "$ATTACH_PLIST" \
   | grep -A1 '<key>mount-point</key>' \
   | sed -n 's:.*<string>\(.*\)</string>.*:\1:p' \
@@ -180,42 +204,46 @@ sync
 
 # The volume can stay busy for a while after the styling, so the detach gets
 # DETACH_ATTEMPTS attempts, 31 s of pauses between them. When none succeeds,
-# the log gets what lsof sees open on the volume, and a forced detach is the
-# last attempt.
+# the log gets what lsof sees open on the volume while it is still mounted,
+# and a forced detach is the last attempt.
 DETACH_ATTEMPTS=7
 DETACH_ERR="$TMP_DIR/detach.err"
 echo "==> Unmounting"
-if retry "$DETACH_ATTEMPTS" detach hdiutil detach "$MOUNT_DIR"; then
-  MOUNT_DIR=""
+if retry "$DETACH_ATTEMPTS" detach hdiutil detach "$DISK"; then
+  DISK=""
 fi
-if [[ -n "$MOUNT_DIR" ]]; then
-  # Without root, lsof sees only the processes of the user that runs it, not
-  # those of root such as mds, fseventsd or diskarbitrationd. It runs as
-  # root when sudo needs no password, as on the hosted runners. lsof exits 1
-  # when it finds no open file.
-  OPEN_FILES="$TMP_DIR/open-files"
-  if sudo -n true 2>/dev/null; then
-    LSOF=(sudo -n lsof)
-    LSOF_AS="as root"
+if [[ -n "$DISK" ]]; then
+  if [[ -d "$MOUNT_DIR" ]]; then
+    # Without root, lsof sees only the processes of the user that runs it,
+    # not those of root such as mds, fseventsd or diskarbitrationd. It runs
+    # as root when sudo needs no password, as on the hosted runners. lsof
+    # exits 1 when it finds no open file.
+    OPEN_FILES="$TMP_DIR/open-files"
+    if sudo -n true 2>/dev/null; then
+      LSOF=(sudo -n lsof)
+      LSOF_AS="as root"
+    else
+      LSOF=(lsof)
+      LSOF_AS="as $(id -un), which sees only that user's processes"
+    fi
+    # The output file is the invoking user's, so the redirect stays outside
+    # sudo.
+    "${LSOF[@]}" +D "$MOUNT_DIR" >"$OPEN_FILES" 2>&1 || true
+    echo "    open files on $MOUNT_DIR (lsof +D $LSOF_AS):"
+    if [[ -s "$OPEN_FILES" ]]; then
+      sed 's/^/      /' "$OPEN_FILES"
+    else
+      echo "      none"
+    fi
   else
-    LSOF=(lsof)
-    LSOF_AS="as $(id -un), which sees only that user's processes"
+    echo "    $MOUNT_DIR is no longer mounted, but $DISK is still attached"
   fi
-  # The output file is the invoking user's, so the redirect stays outside
-  # sudo.
-  "${LSOF[@]}" +D "$MOUNT_DIR" >"$OPEN_FILES" 2>&1 || true
-  echo "    open files on $MOUNT_DIR (lsof +D $LSOF_AS):"
-  if [[ -s "$OPEN_FILES" ]]; then
-    sed 's/^/      /' "$OPEN_FILES"
-  else
-    echo "      none"
-  fi
-  if ! hdiutil detach "$MOUNT_DIR" -force >"$DETACH_ERR" 2>&1; then
+  if ! hdiutil detach "$DISK" -force >"$DETACH_ERR" 2>&1; then
     echo "    forced detach failed:"
     sed 's/^/      /' "$DETACH_ERR"
-    die "could not detach $MOUNT_DIR"
+    die "could not detach $DISK ($MOUNT_DIR)"
   fi
-  MOUNT_DIR=""
+  DISK=""
 fi
 
 echo "==> Compressing ($FORMAT)"

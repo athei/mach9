@@ -16,6 +16,9 @@
 #     detaches the volume without -force and leaves no image attached,
 #     exits 0, and its DMG holds the app and the marker that keeps
 #     Spotlight off the volume;
+#   - with the first detach unmounting the volume but failing to eject the
+#     disk, and the image's disk listed last in the attach output, the next
+#     detach detaches the disk and it exits 0;
 #   - with every detach failing, forced or not, it exits non-zero, and its
 #     log has the error of the forced attempt, which is the last one, and
 #     lsof's line for a file the stand-in holds open on the volume;
@@ -28,10 +31,10 @@
 # the test needs no Automation permission for Finder and opens no window,
 # and the stand-in hdiutil attaches with -nobrowse, so Finder does not show
 # the volume.
-# The second run leaves its image attached, since its hdiutil refuses every
-# detach; the test stops the process holding the file and detaches the
-# image with /usr/bin/hdiutil, also when it fails or is interrupted, trying
-# the forced detach up to 10 times.
+# The run whose detach always fails leaves its image attached, since its
+# hdiutil refuses every detach; the test stops the process holding the file
+# and detaches the image with /usr/bin/hdiutil, also when it fails or is
+# interrupted, trying the forced detach up to 10 times.
 #
 # --keep <dir> copies the log of each make-dmg.sh run into <dir>.
 #
@@ -59,16 +62,27 @@ SHORT=0.0.1
 
 TMP_DIR="$(mktemp -d -t test-make-dmg)"
 
-# The disk, /dev/diskN, of the image that the run whose stand-in state is in
-# $1 attached, while hdiutil lists that image as attached; otherwise
-# nothing. It goes by the image's path, since a disk number can be reused.
+# The disk, /dev/diskN, of the image at the path $1 while hdiutil lists it as
+# attached; otherwise nothing. It goes by the image's path, since a disk
+# number can be reused. As in make-dmg.sh, the disk is the device without a
+# slice whose hint, the second column, is not the APFS container type.
+image_disk() {
+  "$REAL_HDIUTIL" info 2>/dev/null | awk -F '\t' -v image="$1" '
+    /^=+$/ { ours = 0 }
+    /^image-path / { sub(/^image-path *: /, ""); ours = ($0 == image) }
+    ours && !found && $1 ~ /^\/dev\/disk[0-9]+$/ \
+        && $2 != "EF57347C-0000-11AA-AA11-00306543ECAC" {
+      print $1
+      found = 1
+    }
+  '
+}
+
+# The disk of the image that the run whose stand-in state is in $1 attached,
+# as image_disk gives it.
 run_disk() {
   if [[ -f "$1/image" ]]; then
-    "$REAL_HDIUTIL" info 2>/dev/null | awk -v image="$(cat "$1/image")" '
-      /^=+$/ { ours = 0 }
-      /^image-path / { sub(/^image-path *: /, ""); ours = ($0 == image) }
-      ours && !found && /^\/dev\/disk/ { print $1; found = 1 }
-    '
+    image_disk "$(cat "$1/image")"
   fi
 }
 
@@ -121,8 +135,10 @@ cleanup() {
       fi
     fi
   done
-  if [[ -d "$TMP_DIR/mnt" ]]; then
-    "$REAL_HDIUTIL" detach "$TMP_DIR/mnt" -force >/dev/null 2>&1 || true
+  # The DMG the first run made, while it is attached for its check.
+  disk="$(image_disk "$TMP_DIR/retry.dmg")"
+  if [[ -n "$disk" ]]; then
+    "$REAL_HDIUTIL" detach "$disk" -force >/dev/null 2>&1 || true
   fi
   rm -rf "$TMP_DIR"
 }
@@ -137,19 +153,25 @@ fail() { echo "FAIL: $*"; FAILED=1; }
 # hdiutil: attach writes the image's path, its last argument, to
 # $MAKE_DMG_TEST_STATE/image and runs the real one with -nobrowse added, so
 # the volume stays out of Finder, which would show it and could hold it
-# busy. create appends its image path, its last argument, to
+# busy, keeping its output in $MAKE_DMG_TEST_STATE/attach.out. create
+# appends its image path, its last argument, to
 # $MAKE_DMG_TEST_STATE/creates, and while that file has no more than
 # MAKE_DMG_TEST_CREATE_FAILS lines, it writes a stub file at that path, as a
 # failed create can leave one, waits MAKE_DMG_TEST_CREATE_SLEEP seconds, as
 # a create on a hosted runner can take 20 s, and fails with "stand-in create
 # failure <n>", n counting the create calls, printing nothing with -quiet,
-# as hdiutil does. detach appends its mount point to
-# $MAKE_DMG_TEST_STATE/mounts and fails with "stand-in detach failure <n>",
-# n counting the detach calls, while MAKE_DMG_TEST_FAIL is "always" or more
-# seconds than have passed since the first detach call. On its first
-# failure with "always" it starts a process that holds the volume's
-# background picture open, for lsof to find, and writes its pid to
-# $MAKE_DMG_TEST_STATE/holder. Every other call runs the real hdiutil.
+# as hdiutil does. detach appends the volume's mount point, from the attach
+# output, to $MAKE_DMG_TEST_STATE/mounts and fails with "stand-in detach
+# failure <n>", n counting the detach calls, while MAKE_DMG_TEST_FAIL is
+# "always" or more seconds than have passed since the first detach call. On
+# its first failure with "always" it starts a process that holds the
+# volume's background picture open, for lsof to find, and writes its pid to
+# $MAKE_DMG_TEST_STATE/holder. With "half", the first detach unmounts the
+# volume and fails with "couldn't eject ... - Resource busy", leaving the
+# disk attached, as a real detach did on a hosted runner, and attach moves
+# the first entry of its output, usually the image's disk, to the end, since
+# hdiutil lists the entries in no fixed order. Every other call runs the
+# real hdiutil.
 STUBS="$TMP_DIR/bin"
 mkdir -p "$STUBS"
 cat > "$STUBS/hdiutil" <<'EOF'
@@ -157,7 +179,14 @@ cat > "$STUBS/hdiutil" <<'EOF'
 set -euo pipefail
 if [[ "${1:-}" == attach ]]; then
   printf '%s\n' "${!#}" > "$MAKE_DMG_TEST_STATE/image"
-  exec /usr/bin/hdiutil attach -nobrowse "${@:2}"
+  if [[ "$MAKE_DMG_TEST_FAIL" == half ]]; then
+    order=(perl -0pe 's{(<array>\s*)(<dict>.*?</dict>\s*)(.*?)(</array>)}{$1$3$2$4}s')
+  else
+    order=(cat)
+  fi
+  /usr/bin/hdiutil attach -nobrowse "${@:2}" | "${order[@]}" \
+    | tee "$MAKE_DMG_TEST_STATE/attach.out"
+  exit 0
 fi
 if [[ "${1:-}" == create ]]; then
   printf '%s\n' "${!#}" >> "$MAKE_DMG_TEST_STATE/creates"
@@ -177,12 +206,20 @@ if [[ "${1:-}" == detach ]]; then
   state="$MAKE_DMG_TEST_STATE"
   now="$(date +%s)"
   if [[ ! -f "$state/first" ]]; then echo "$now" > "$state/first"; fi
-  printf '%s\n' "$2" >> "$state/mounts"
+  mount="$(grep -A1 '<key>mount-point</key>' "$state/attach.out" \
+    | sed -n 's:.*<string>\(.*\)</string>.*:\1:p' | head -1)"
+  printf '%s\n' "$mount" >> "$state/mounts"
   call="$(wc -l < "$state/mounts" | tr -d ' ')"
-  if [[ "$MAKE_DMG_TEST_FAIL" == always ]] \
+  if [[ "$MAKE_DMG_TEST_FAIL" == half ]]; then
+    if (( call == 1 )); then
+      /usr/sbin/diskutil unmount "$mount" > /dev/null
+      echo "hdiutil: couldn't eject \"${2#/dev/}\" - Resource busy" >&2
+      exit 16
+    fi
+  elif [[ "$MAKE_DMG_TEST_FAIL" == always ]] \
       || (( now - $(cat "$state/first") < MAKE_DMG_TEST_FAIL )); then
     if [[ "$MAKE_DMG_TEST_FAIL" == always && ! -f "$state/holder" ]]; then
-      sleep 600 < "$2/.background/background.png" > /dev/null 2>&1 &
+      sleep 600 < "$mount/.background/background.png" > /dev/null 2>&1 &
       echo "$!" > "$state/holder"
     fi
     echo "hdiutil: stand-in detach failure $call" >&2
@@ -240,14 +277,16 @@ show_log() {
 # before release_run, since its forced detach would hide an image that
 # make-dmg.sh left attached.
 check_released() {
-  local disk
+  local disk tries=1
   if [[ "${1:-}" == detached ]]; then
     disk="$(run_disk "$STATE")"
-    # hdiutil info can list the image for a moment after a detach.
-    if [[ -n "$disk" ]]; then
+    # hdiutil info can list the image for a moment after a detach, longer
+    # on a slow runner, so it is asked up to 5 times, 1 s apart.
+    while [[ -n "$disk" ]] && (( tries < 5 )); do
       sleep 1
+      tries=$((tries + 1))
       disk="$(run_disk "$STATE")"
-    fi
+    done
     if [[ -n "$disk" ]]; then
       fail "make-dmg.sh left the image $(cat "$STATE/image") attached as $disk"
       release_run "$STATE"
@@ -308,10 +347,37 @@ if [[ -f "$OUT" ]]; then
   else
     fail "the DMG holds"$'\n'"$(ls -a "$TMP_DIR/mnt")"
   fi
-  "$REAL_HDIUTIL" detach "$TMP_DIR/mnt" > /dev/null
-  rmdir "$TMP_DIR/mnt"
+  # By its disk, as make-dmg.sh detaches, since a detach can unmount the
+  # volume and still fail to eject the disk.
+  RESULT_DISK="$(image_disk "$OUT")"
+  if ! "$REAL_HDIUTIL" detach "$RESULT_DISK" > /dev/null 2>&1; then
+    "$REAL_HDIUTIL" detach "$RESULT_DISK" -force > /dev/null 2>&1 || true
+  fi
+  if [[ -n "$(image_disk "$OUT")" ]]; then
+    fail "could not detach the DMG $OUT, attached as $RESULT_DISK"
+  fi
+  rmdir "$TMP_DIR/mnt" 2>/dev/null || true
 else
   fail "no DMG at $OUT"
+fi
+check_released detached
+
+# --- the first detach unmounts the volume but leaves the disk attached ------------
+
+run_make_dmg half half 0 0
+if [[ $STATUS -eq 0 ]]; then
+  pass "make-dmg.sh exited 0"
+else
+  fail "make-dmg.sh exited $STATUS; log:"
+  show_log
+fi
+if [[ "$(grep -c 'detach attempt [0-9]* failed' "$LOG" || true)" == 1 ]] \
+    && grep -q "couldn't eject .* - Resource busy" "$LOG" \
+    && ! grep -q "forced detach" "$LOG"; then
+  pass "after the half-finished detach, the next one detached the disk without -force"
+else
+  fail "it did not detach the disk the half-finished detach left attached; log:"
+  show_log
 fi
 check_released detached
 

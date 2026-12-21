@@ -101,7 +101,8 @@ jobs:
 
       # make-dmg.sh on a stand-in app, without Finder: first with an hdiutil
       # whose first two creates fail and whose detach fails for 10 s, then
-      # with one whose detach always fails, then with one whose create
-      # always fails.
+      # with one whose first detach unmounts the volume but leaves the disk
+      # attached, then with one whose detach always fails, then with one
+      # whose create always fails.
       - name: Test make-dmg.sh
         run: launcher/scripts/test-make-dmg.sh
