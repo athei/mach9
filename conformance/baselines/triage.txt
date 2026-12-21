@@ -43,11 +43,19 @@ dxgi/dxgi/test_inexact_modes issue=113  # AppKit moves the restored window below
 dxgi/dxgi/d3d10:test_resize_target issue=97
 dxgi/dxgi/d3d12:test_resize_target issue=97
 vkd3d-proton/d3d12/test_copy_subresource_depth_stencil_batch issue=404 flaky  # depth and stencil checks fail on other texels each run
+vkd3d-proton/d3d12/test_custom_border_color_srgb issue=422  # same check and count on the mullion tree
+vkd3d-proton/d3d12/test_depth_bias_formats issue=422  # same check and count on the mullion tree
 vkd3d-proton/d3d12/test_dynamic_depth_bias issue=403 flaky  # KosmicKrisp GPU hang: ok, or failed=5 and a stall
+vkd3d-proton/d3d12/test_execute_indirect_state issue=422  # same check and count on the mullion tree
 vkd3d-proton/d3d12/test_fence_signal_ordering_raced_signal issue=407 flaky  # skips a varying number of iterations ("Unexpected fence_alt == 1 observed")
 vkd3d-proton/d3d12/test_fence_signal_ordering_raced_signal_shared issue=407 flaky  # skips a varying number of iterations ("Unexpected fence_alt == 1 observed")
 vkd3d-proton/d3d12/test_multisample_resolve issue=408 flaky  # ok, fail failed=1 or fail failed=2 between runs
+vkd3d-proton/d3d12/test_precise_mad_dxbc  # vkd3d-proton fuses precise mads (dxil-spirv, dxbc-spirv emit Fma); upstream's test exempts vkd3d-proton, which a Windows build cannot detect
+vkd3d-proton/d3d12/test_precise_mad_dxil  # vkd3d-proton fuses precise mads (dxil-spirv, dxbc-spirv emit Fma); upstream's test exempts vkd3d-proton, which a Windows build cannot detect
+vkd3d-proton/d3d12/test_query_heap_cpu_resolve_occlusion issue=392 flaky  # ok or a stall after failed=30
 vkd3d-proton/d3d12/test_render_pass_suspend_resume_opts_enabled issue=409 flaky  # usually failed=5 and a stall, sometimes ok in about 1 s
 vkd3d-proton/d3d12/test_render_pass_suspend_resume_opts_inline_clears issue=409 flaky  # usually failed=5 and a stall, sometimes ok in about 1 s
 vkd3d-proton/d3d12/test_resolve_query_data_in_reordered_command_list issue=405 flaky  # ok, fail failed=1 or a stall on one build
+vkd3d-proton/d3d12/test_sample_instructions issue=422  # same check and count on the mullion tree
+vkd3d-proton/d3d12/test_shader_waveop_maximal_convergence issue=422  # same check and count on the mullion tree
 vkd3d-proton/d3d12/test_unused_attachments_mix_and_match issue=406 flaky  # fails a varying number of checks

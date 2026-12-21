@@ -54,7 +54,7 @@ test_create_texture3d ok failed=0 sites=0 todo_succeeded=3 skipped=0
 test_create_unordered_access_view ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_cs_uav_store ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_cube_maps ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_d3d9_sharing crash failed=1 sites=1 todo_succeeded=1 skipped=0
+test_d3d9_sharing ok failed=0 sites=0 todo_succeeded=4 skipped=0
 test_ddy ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_deferred_context_map ok failed=0 sites=0 todo_succeeded=2 skipped=0
 test_deferred_context_queries ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -135,7 +135,7 @@ test_scissor ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shader_input_registers_limits ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shader_interstage_interface ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shader_stage_input_output_matching ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_shared_resource fail failed=8 sites=1 todo_succeeded=62 skipped=0
+test_shared_resource ok failed=0 sites=0 todo_succeeded=62 skipped=0
 test_sm4_breakc_instruction ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_sm4_continuec_instruction ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_sm4_discard_instruction ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -225,7 +225,7 @@ test_create_texture3d ok failed=0 sites=0 todo_succeeded=3 skipped=0
 test_create_unordered_access_view ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_cs_uav_store ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_cube_maps ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_d3d9_sharing crash failed=1 sites=1 todo_succeeded=1 skipped=0
+test_d3d9_sharing ok failed=0 sites=0 todo_succeeded=4 skipped=0
 test_ddy ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_deferred_context_map ok failed=0 sites=0 todo_succeeded=2 skipped=0
 test_deferred_context_queries ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -306,7 +306,7 @@ test_scissor ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shader_input_registers_limits ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shader_interstage_interface ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shader_stage_input_output_matching ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_shared_resource fail failed=8 sites=1 todo_succeeded=62 skipped=0
+test_shared_resource ok failed=0 sites=0 todo_succeeded=62 skipped=0
 test_sm4_breakc_instruction ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_sm4_continuec_instruction ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_sm4_discard_instruction ok failed=0 sites=0 todo_succeeded=0 skipped=0
