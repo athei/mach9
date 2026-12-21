@@ -18,17 +18,18 @@
  * that compiles before it, code in a view of a section that the program, or a
  * child, rewrites through another view, with and without flushes of the
  * instruction cache, also around WriteProcessMemory, the time a compile takes
- * for a long function against several short ones, a fault in a mov from a
- * memory offset, window-proc callbacks between fetch faults FEX runs again,
- * stores into the code's own page from a block that spills and suspends of a
- * thread in such a block, IRETs to code selectors past the end of their table,
- * which must raise #GP, x87 operations that must leave the callee-saved
- * registers alone, x87 integer stores of NaN and out of range values, for i686
- * an errno write by 64-bit code before a syscall and a fault, loads of SS, on
- * x86_64 also through IRETQ, with the selectors of Windows' GDT, also on new
- * threads, and the processor count GetSystemInfo reports, which must match its
- * active processor mask. FEX has hung on or got most of these wrong; the others
- * guard behaviour that already worked.
+ * for a long function against several short ones, the time stores take beside
+ * code and calls take after file reads, a fault in a mov from a memory offset,
+ * window-proc callbacks between fetch faults FEX runs again, stores into the
+ * code's own page from a block that spills and suspends of a thread in such a
+ * block, IRETs to code selectors past the end of their table, which must raise
+ * #GP, x87 operations that must leave the callee-saved registers alone, x87
+ * integer stores of NaN and out of range values, for i686 an errno write by
+ * 64-bit code before a syscall and a fault, loads of SS, on x86_64 also through
+ * IRETQ, with the selectors of Windows' GDT, also on new threads, and the
+ * processor count GetSystemInfo reports, which must match its active processor
+ * mask. FEX has hung on or got most of these wrong; the others guard behaviour
+ * that already worked.
  *
  * The cases run in order in one process, or just those named on the command
  * line; trapped_write_other, cross_process_smc, cross_process_rx,
@@ -102,6 +103,18 @@
 #define COST_STRIDE 0x10000
 #define COST_ROUNDS 10
 #define COST_MAX_RATIO 2.5
+/* store_cost: the calls of a round, more than the 129 stores FEX traps before
+ * it leaves a page writable, the rounds, and the ratio that fails */
+#define STORE_CALLS 2000
+#define STORE_ROUNDS 5
+#define STORE_MAX_RATIO 50.0
+/* read_cost: the functions, the instructions of each, how far apart they lie,
+ * the rounds, and the ratio that fails */
+#define READ_FUNCS 500
+#define READ_INSTS 50
+#define READ_STRIDE 256
+#define READ_COST_ROUNDS 10
+#define READ_MAX_RATIO 10.0
 
 /* cross_process_write_race: the sleds it compiles first, for how long a
  * compile takes, the size of each, the offset of its mov and its addps count,
@@ -2566,6 +2579,18 @@ static void inline_smc_rerun(void)
     }
 }
 
+/* mov <counter>, %eax; inc %eax; mov %eax, <counter>; ret */
+static void put_counter(BYTE *p, const void *counter)
+{
+    static const BYTE load[] = {0xa1}, store[] = {INC_EAX, 0xa3};
+
+    memcpy(p, load, sizeof(load));
+    memcpy(p += sizeof(load), &counter, ADDR_BYTES);
+    memcpy(p += ADDR_BYTES, store, sizeof(store));
+    memcpy(p += sizeof(store), &counter, ADDR_BYTES);
+    p[ADDR_BYTES] = 0xc3;
+}
+
 /* A counter on a writable code page that the code there increments on every
  * call, as the hooks of a patch DLL do with their variables, then writes to the
  * code of that page: a store into the immediate of the next instruction and
@@ -2575,20 +2600,15 @@ static void inline_smc_rerun(void)
  * code, and run each store once. */
 static void validated_page(void)
 {
-    /* At 0x000: mov <page + 0x800>, %eax; inc %eax; mov %eax, <page + 0x800>; ret */
-    static const BYTE load[] = {0xa1}, store[] = {INC_EAX, 0xa3};
-    /* At 0x100: mov %eax, <the immediate of the next mov>; mov $0, %eax; ret.
+    /* At 0x000: the counter of put_counter, at 0x800.
+     * At 0x100: mov %eax, <the immediate of the next mov>; mov $0, %eax; ret.
      * At 0x200: mov $value, %eax; ret, which this function writes. */
-    BYTE *page = new_pages(PAGE, PAGE_EXECUTE_READWRITE), *p = page;
-    ULONG_PTR ctr = (ULONG_PTR)page + 0x800, imm = (ULONG_PTR)page + 0x100 + 1 + ADDR_BYTES + 1, ax;
+    BYTE *page = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
+    ULONG_PTR imm = (ULONG_PTR)page + 0x100 + 1 + ADDR_BYTES + 1, ax;
     DWORD stored;
     unsigned int i;
 
-    memcpy(p, load, sizeof(load));
-    memcpy(p += sizeof(load), &ctr, ADDR_BYTES);
-    memcpy(p += ADDR_BYTES, store, sizeof(store));
-    memcpy(p += sizeof(store), &ctr, ADDR_BYTES);
-    p[ADDR_BYTES] = 0xc3;
+    put_counter(page, page + 0x800);
     page[0x100] = 0xa3;
     memcpy(page + 0x101, &imm, ADDR_BYTES);
     put_code(page + 0x100 + 1 + ADDR_BYTES, 0);
@@ -2983,6 +3003,112 @@ static void compile_cost(void)
     unmap_view(rx);
     CloseHandle(section);
     if (!VirtualFree(private, 0, MEM_RELEASE)) FAIL("VirtualFree: %lu", GetLastError());
+}
+
+/* the fastest of STORE_ROUNDS rounds of STORE_CALLS calls of a counter, in
+ * seconds, after as many calls that are not timed */
+static double counter_time(BYTE *fn, const DWORD *counter)
+{
+    double best = 1e9, elapsed;
+    LARGE_INTEGER start;
+    unsigned int round, i;
+    ULONG_PTR ax;
+
+    for (round = 0; round <= STORE_ROUNDS; round++)
+    {
+        QueryPerformanceCounter(&start);
+        for (i = 0; i < STORE_CALLS; i++) asm volatile("call *%[fn]" : "=a"(ax) : [fn] "r"(fn) : "memory", "cc");
+        elapsed = seconds_since(start);
+        if (round && elapsed < best) best = elapsed;
+    }
+    if (*counter != STORE_ROUNDS * STORE_CALLS + STORE_CALLS)
+        FAIL("the counter is %lu after %d calls", *counter, STORE_ROUNDS * STORE_CALLS + STORE_CALLS);
+    return best;
+}
+
+/* A counter on the page of the code that increments it, as a patch DLL's hook
+ * has it, against one on a data page. FEX write-protects a page it compiled
+ * code from, so each store there costs a fault, an invalidation and a compile,
+ * until FEX leaves the page writable and lets its code check itself. A FEX that
+ * goes on trapping the page takes tens of microseconds for every store.
+ * Measured like compile_cost: stores beside code take 0.7 to 2.2 times as long
+ * as on a data page, 2000 of them 0.005 to 0.015 ms, and 7800 to 22000 times as
+ * long, 55 to 111 ms, when the page stays trapped. The limit of 50 is over 20
+ * times the highest ratio of the one and under a hundredth of the lowest of the
+ * other. */
+static void store_cost(void)
+{
+    BYTE *shared = new_pages(PAGE, PAGE_EXECUTE_READWRITE), *code = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
+    BYTE *data = new_pages(PAGE, PAGE_READWRITE);
+    double beside, apart;
+
+    put_counter(shared, shared + 0x800);
+    put_counter(code, data);
+    set_code(shared, PAGE);
+    beside = counter_time(shared, (DWORD *)(shared + 0x800));
+    apart = counter_time(code, (DWORD *)data);
+    printf("wine-build smoke test: %s stored %d times beside code in %.3f ms, on a data page in %.3f ms: ratio %.2f\n",
+           ARCH, STORE_CALLS, beside * 1e3, apart * 1e3, beside / apart);
+    if (beside > STORE_MAX_RATIO * apart)
+        FAIL("stores beside code keep faulting, ratio %.2f, limit %.1f", beside / apart, STORE_MAX_RATIO);
+    if (!VirtualFree(shared, 0, MEM_RELEASE) || !VirtualFree(code, 0, MEM_RELEASE) || !VirtualFree(data, 0, MEM_RELEASE))
+        FAIL("VirtualFree: %lu", GetLastError());
+}
+
+/* calls each of the READ_FUNCS functions once and returns the time, in seconds */
+static double call_all(BYTE *code, DWORD want)
+{
+    LARGE_INTEGER start;
+    unsigned int i;
+    DWORD sum = 0;
+    double elapsed;
+
+    QueryPerformanceCounter(&start);
+    for (i = 0; i < READ_FUNCS; i++) sum += ((DWORD (*)(void))(code + i * READ_STRIDE))();
+    elapsed = seconds_since(start);
+    if (sum != want || faults) FAIL("the functions returned %#lx in all, wanted %#lx, %ld faults", sum, want, faults);
+    return elapsed;
+}
+
+/* Calls of compiled code after file reads that write no code, against calls
+ * before them: a read of no bytes into a NULL buffer and one into a buffer on
+ * the stack. FEX drops the code of the range a read wrote and takes a NULL
+ * address to mean all code, as FlushInstructionCache does, so a FEX that treats
+ * the first read like any other compiles everything again after each one.
+ * Measured like compile_cost: the calls take 0.88 to 1.1 times as long after the
+ * reads, 0.03 to 0.12 ms, and 48 to 147 times as long, 4.5 to 27 ms, when the
+ * code went. The limit of 10 is 9 times the highest ratio of the one and under a
+ * quarter of the lowest of the other. */
+static void read_cost(void)
+{
+    BYTE *code = new_pages(READ_FUNCS * READ_STRIDE, PAGE_READWRITE);
+    double plain = 1e9, after = 1e9, elapsed;
+    char path[MAX_PATH], buf[512];
+    unsigned int i;
+    HANDLE file;
+    DWORD size, want = 0;
+
+    for (i = 0; i < READ_FUNCS; i++) want += put_adds(code + i * READ_STRIDE, READ_INSTS);
+    protect(code, READ_FUNCS * READ_STRIDE, PAGE_EXECUTE_READ);
+    set_code(code, READ_FUNCS * READ_STRIDE);
+    if (!GetModuleFileNameA(NULL, path, sizeof(path))) FAIL("GetModuleFileName: %lu", GetLastError());
+    file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE) FAIL("CreateFile: %lu", GetLastError());
+
+    call_all(code, want);
+    for (i = 0; i < READ_COST_ROUNDS; i++)
+    {
+        if ((elapsed = call_all(code, want)) < plain) plain = elapsed;
+        if (!ReadFile(file, NULL, 0, &size, NULL) || size) FAIL("ReadFile of no bytes: %lu", GetLastError());
+        if (!ReadFile(file, buf, sizeof(buf), &size, NULL) || !size) FAIL("ReadFile: %lu", GetLastError());
+        if ((elapsed = call_all(code, want)) < after) after = elapsed;
+    }
+    printf("wine-build smoke test: %s called %d functions in %.3f ms, after two file reads in %.3f ms: ratio %.2f\n",
+           ARCH, READ_FUNCS, plain * 1e3, after * 1e3, after / plain);
+    if (after > READ_MAX_RATIO * plain)
+        FAIL("a file read into no code dropped compiled code, ratio %.2f, limit %.1f", after / plain, READ_MAX_RATIO);
+    CloseHandle(file);
+    if (!VirtualFree(code, 0, MEM_RELEASE)) FAIL("VirtualFree: %lu", GetLastError());
 }
 
 /* Window-proc callbacks between stores into the code's own page from a block
@@ -3747,6 +3873,8 @@ static const struct
     CASE(alias_view_wpm),
     CASE(alias_view_child),
     CASE(compile_cost),
+    CASE(store_cost),
+    CASE(read_cost),
     CASE(inline_smc_depth),
     CASE(suspend_depth),
     CASE(fault_rip_moffs),

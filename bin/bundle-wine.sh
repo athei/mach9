@@ -3875,8 +3875,8 @@ run_fex() {
     fi
     grep "$want" "$log" | sed 's/^/    /'
     # The race cases' counts, so that a passing run shows how often they raced,
-    # and the compile times of compile_cost with their ratio
-    grep -e "landed in the call" -e "ran inside a call" -e "began in the call" -e "as one function" "$log" \
+    # and the times of the cost cases with their ratios
+    grep -e "landed in the call" -e "ran inside a call" -e "began in the call" -e " ms.*: ratio " "$log" \
         | tr -d '\r' | sed 's/^/    /'
 }
 
@@ -4017,16 +4017,17 @@ check_terminate_runs() {
 
 # check_ntdll_runs <env-command>...: build smoke/ntdll.c for each arch of
 # SMOKE_PE_ARCHS and run it in the booted throwaway prefix, and exit with the
-# log unless every case passed: LDT selector queries, and on aarch64 and x86_64
+# log unless every case passed: LDT selector queries, the time a native block
+# takes to grow in many steps against few, and on aarch64 and x86_64
 # WriteProcessMemory(), through the pseudo handle and a real one, and ReadFile()
 # into a page of the process that native code ran on after it was made writable
 # and executable, the reads while another thread runs that code, and on aarch64
 # NtWriteVirtualMemory() from a source overlapping from above and from below
 # into a range that runs from a writable page into such a page (smoke/ntdll.c
-# says how). A failed case prints why and ends the program. It has no waits and
-# makes a few hundred system calls, so the limit only catches a hang of Wine
-# itself; it is that of check_exceptflags_runs, whose alarm counts whole seconds
-# the same way.
+# says how). A failed case prints why and ends the program. It has no waits, and
+# clean runs took about 0.1 seconds on a current Mac. One whose block is copied
+# on every step took 0.6 seconds, and up to 2.1 on a busy Mac, so the limit of 5
+# seconds lets such a run print its ratio on a hosted runner too.
 check_ntdll_runs() {
     local arch exe log want last
     for arch in $SMOKE_PE_ARCHS; do
@@ -4035,9 +4036,9 @@ check_ntdll_runs() {
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/ntdll.c"
         time_mark "smoke: ntdll.exe $arch"
         echo "  Running ntdll.exe for $arch..."
-        run_limited 2 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
+        run_limited 5 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
         last=$(grep "wine-build smoke test: $arch case " "$log" | tail -n 1 | tr -d '\r' | sed 's/.* case //')
-        smoke_check "ntdll.exe for $arch, in case '$last'," 2 "$log"
+        smoke_check "ntdll.exe for $arch, in case '$last'," 5 "$log"
         want="wine-build smoke test: $arch ntdll cases passed"
         if ! grep -q "$want" "$log"; then
             echo "Error: ntdll.exe for $arch did not print '$want'"
@@ -4045,7 +4046,7 @@ check_ntdll_runs() {
             smoke_stop
             exit 1
         fi
-        grep "$want" "$log" | sed 's/^/    /'
+        grep -e "$want" -e "grew a native block" "$log" | tr -d '\r' | sed 's/^/    /'
     done
 }
 
@@ -4119,7 +4120,7 @@ check_tls_runs() {
 # the log unless vcruntime140.dll in that arch's system directory has a
 # version resource with the file version of msvcp140.dll there
 # (smoke/vcruntime.c says why). Clean runs took 0.2 seconds; it has no
-# waits, so the limit is that of check_ntdll_runs.
+# waits, so the limit is that of check_exceptflags_runs.
 check_vcruntime_runs() {
     local arch exe log want
     for arch in $SMOKE_PE_ARCHS; do
@@ -4613,7 +4614,7 @@ check_steamclient_runs() {
 # memmove or memset, calls of the compiler's own, having no exit thunk
 # (smoke/ecimport.c says how).
 # The program makes three calls and has no waits; the limit is that of
-# check_ntdll_runs.
+# check_exceptflags_runs.
 check_ecimport_runs() {
     local exe="$TMP_DIR/ecimport-x86_64.exe" log="$TMP_DIR/ecimport-x86_64.log"
     local want="wine-build smoke test: x86_64 ecimport check ok"

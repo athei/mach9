@@ -1,6 +1,6 @@
 /* The program bundle-wine.sh builds for each PE architecture and runs under
- * the bundled wine to check system calls whose result on an arm64 host has to
- * match Windows although the host works differently:
+ * the bundled wine to check system calls whose result, or cost, on an arm64
+ * host has to match Windows although the host works differently:
  *
  *   selectors  every LDT selector below 0x100 through
  *              RtlWow64GetThreadSelectorEntry() (aarch64, x86_64) or
@@ -10,6 +10,21 @@
  *              STATUS_NO_LDT, and STATUS_INFO_LENGTH_MISMATCH, and leaves the
  *              returned length alone, as Wine's ntdll:wow64 test_selectors
  *              checks. ntdll answered STATUS_NOT_IMPLEMENTED (mach9 #198).
+ *   grow       a palette grown from 4 to 8 MB with ResizePalette(), in
+ *              GROW_MANY steps and in GROW_FEW. win32u's unix side keeps the
+ *              entries in a block it grows with realloc() to the size asked
+ *              for, so this times realloc() in native code, not the program's
+ *              own heap, which never reaches it. In a process with 4K pages
+ *              the kernel refuses to grow a block of over 2 MB in place, and
+ *              libmalloc then copies it on every step, unless wine.app's
+ *              winerealloc.dylib makes it grow by half. Metal's shader cache
+ *              grows its index that way. Measured on an M5 Max, one copy, 8 at
+ *              once, and 8 beside 18 busy loops, the fastest of GROW_ROUNDS
+ *              each: with the library many steps take 1.9 to 4.2 times as long
+ *              as few, 4.6 to 12 ms against 1.8 to 3.4 ms, without it 36 to 109
+ *              times, 74 to 221 ms. GROW_MAX_RATIO is nearly 3 times the
+ *              highest ratio of the one and a third of the lowest of the
+ *              other.
  *   own-write  WriteProcessMemory(GetCurrentProcess()) into a page that is
  *              writable and executable and whose native code ran after the
  *              protect, three times. On aarch64 it is code of its own, changed
@@ -45,7 +60,7 @@
  *              #196).
  *
  * An i686 program reaches no native code through its pointers, so only
- * selectors is built there.
+ * selectors and grow are built there.
  *
  * The cases run in order, or just those named on the command line. Each
  * prints its name first. A failed case prints why and ends the process with
@@ -73,6 +88,12 @@
 #define READ_ROUNDS 2000
 #define SPLIT_SIZE 32
 #define SPLIT_SHIFT 8
+/* grow: the size the block ends with, the steps, the rounds and the ratio that fails */
+#define GROW_SIZE (8 << 20)
+#define GROW_FEW 2
+#define GROW_MANY 128
+#define GROW_ROUNDS 5
+#define GROW_MAX_RATIO 12.0
 
 static const char *current = "startup";
 
@@ -434,6 +455,54 @@ static void own_read(void)
 }
 #endif
 
+static HPALETTE (WINAPI *pCreatePalette)(const LOGPALETTE *);
+static BOOL (WINAPI *pResizePalette)(HPALETTE, UINT);
+static BOOL (WINAPI *pDeleteObject)(HGDIOBJ);
+
+/* the time to grow a palette from GROW_SIZE / 2 to GROW_SIZE in <steps> equal steps, in milliseconds */
+static double grow_ms(int steps)
+{
+    LOGPALETTE one = { 0x300, 1 };
+    LARGE_INTEGER start, end, freq;
+    const UINT half = GROW_SIZE / 2 / sizeof(PALETTEENTRY);
+    HPALETTE palette;
+    int i;
+
+    if (!(palette = pCreatePalette(&one))) FAIL("CreatePalette: error %lu", GetLastError());
+    if (!pResizePalette(palette, half)) FAIL("ResizePalette to %u entries failed", half);
+    QueryPerformanceCounter(&start);
+    for (i = 1; i <= steps; i++)
+        if (!pResizePalette(palette, half + half / steps * i)) FAIL("ResizePalette, step %d of %d failed", i, steps);
+    QueryPerformanceCounter(&end);
+    QueryPerformanceFrequency(&freq);
+    pDeleteObject(palette);
+    return (end.QuadPart - start.QuadPart) * 1000.0 / freq.QuadPart;
+}
+
+static void grow(void)
+{
+    HMODULE gdi32 = LoadLibraryA("gdi32.dll");
+    double few = 1e9, many = 1e9, ms;
+    int round;
+
+    if (!gdi32) FAIL("LoadLibrary gdi32.dll: error %lu", GetLastError());
+    pCreatePalette = (void *)GetProcAddress(gdi32, "CreatePalette");
+    pResizePalette = (void *)GetProcAddress(gdi32, "ResizePalette");
+    pDeleteObject = (void *)GetProcAddress(gdi32, "DeleteObject");
+    if (!pCreatePalette || !pResizePalette || !pDeleteObject) FAIL("gdi32 has no palette functions");
+
+    for (round = 0; round < GROW_ROUNDS; round++)
+    {
+        if ((ms = grow_ms(GROW_FEW)) < few) few = ms;
+        if ((ms = grow_ms(GROW_MANY)) < many) many = ms;
+    }
+    printf("wine-build smoke test: %s grew a native block by %d MB in %.2f ms in %d steps, in %.2f ms in %d: ratio %.2f\n",
+           ARCH, GROW_SIZE / 2 >> 20, many, GROW_MANY, few, GROW_FEW, many / few);
+    if (many > GROW_MAX_RATIO * few)
+        FAIL("growing a native block costs a copy per step, ratio %.2f, limit %.1f", many / few, GROW_MAX_RATIO);
+    FreeLibrary(gdi32);
+}
+
 static const struct
 {
     const char *name;
@@ -441,6 +510,7 @@ static const struct
 } cases[] =
 {
     { "selectors", selectors },
+    { "grow", grow },
 #ifndef __i386__
     { "own-write", own_write },
     { "own-write-handle", own_write_handle },
