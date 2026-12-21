@@ -138,7 +138,8 @@ if [ ! -x "$LLVM_CONFIG" ]; then
     echo "Error: no llvm-config at $LLVM_CONFIG"
     exit 1
 fi
-# Mesa's GLSL compiler needs a newer bison than macOS's 2.3; Wine's configure
+# Mesa's GLSL compiler, and the SPIR-V compiler's inline assembly grammar the
+# stage 1 tools build, need a newer bison than macOS's 2.3; Wine's configure
 # takes the same one (DEPS_FORMULAE).
 BISON="$DEPS_PREFIX/opt/bison/bin/bison"
 if [ ! -x "$BISON" ]; then
@@ -343,7 +344,9 @@ mesa_setup() {
 # The compilers of both native files, Apple's, go through ccache with
 # WINE_BUILD_CCACHE (profile.sh), named by its path, since stage 2 runs with
 # Homebrew off PATH. The native file is part of each setup key, so setting
-# or unsetting it configures both trees again.
+# or unsetting it configures both trees again. bison and flex are named, as
+# in stage 2, so the SPIR-V compiler's grammar is not built with a bison of
+# PATH, such as macOS's.
 if [ -n "$WINE_CCACHE" ]; then
     NATIVE_CC="['$WINE_CCACHE', '/usr/bin/clang']"
     NATIVE_CXX="['$WINE_CCACHE', '/usr/bin/clang++']"
@@ -359,6 +362,8 @@ cpp = $NATIVE_CXX
 objc = $NATIVE_CC
 objcpp = $NATIVE_CXX
 llvm-config = '$LLVM_CONFIG'
+bison = '$BISON'
+flex = '$FLEX'
 EOF
 (
     unset MACOSX_DEPLOYMENT_TARGET
