@@ -1,5 +1,6 @@
 /* The program bundle-wine.sh builds for each x86 PE architecture and runs under
- * FEX, to check the EFLAGS around exception dispatch. x64 Windows runs the
+ * FEX, to check the EFLAGS around exception dispatch, and for x86_64 what the
+ * x64 dispatcher passes to a hook installed before it. x64 Windows runs the
  * dispatcher and the handlers with TF, DF and AC clear, hands them a context
  * with the EFLAGS of the faulting code, and a handler that continues that
  * context gets them all back. An x86_64 program runs as ARM64EC, where FEX and
@@ -26,6 +27,12 @@
  *                 RtlUnwind resumes (0)
  *   stale         (x86_64) after that unwind, NtContinue to the unwound
  *                 faulting RIP and RSP with DF clear keeps DF clear
+ *   hook-*        (x86_64) a hook set in the pointer KiUserExceptionDispatcher
+ *                 calls before any handler, found as protection code finds
+ *                 it, for a faulting store: the hook is called once, with the
+ *                 store's exception record in RCX and its context in RDX, puts
+ *                 the pointer back, and resumes past the store with NtContinue
+ *                 before the vectored handler that would otherwise do so
  * The exit code is 0 only when every check passed. */
 
 #include <stdint.h>
@@ -373,6 +380,107 @@ static void test_seh(void)
     stale_enter(&ctx, (void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtContinue"));
     check("stale", !!(stale_flags & DF), 0);
 }
+
+static void check_hex(const char *name, unsigned long long got, unsigned long long want)
+{
+    checks++;
+    if (got != want) fails++;
+    printf("wine-build smoke test: %s %s %-14s got %#llx want %#llx\n", ARCH, got == want ? "PASS" : "FAIL", name, got,
+           want);
+}
+
+/* hook_store(p) stores to p, which faults; hook_store_end is the instruction
+ * after the store. */
+__asm__(".text\n"
+        ".globl hook_store\n"
+        "hook_store:\n"
+        "  movb $1,(%rcx)\n"
+        ".globl hook_store_end\n"
+        "hook_store_end:\n"
+        "  ret\n");
+extern void hook_store(uint8_t *target);
+extern char hook_store_end[];
+
+typedef LONG(WINAPI *nt_continue_fn)(CONTEXT *ctx, BOOLEAN alertable);
+static nt_continue_fn p_NtContinue;
+static void **prepare_ptr;
+static void *prepare_old;
+static volatile LONG hook_calls, hook_restored, hook_veh_hits, hook_continue;
+static volatile DWORD hook_code;
+static volatile reg hook_addr, hook_rip;
+
+static BOOL set_prepare(void *value)
+{
+    DWORD old;
+
+    if (!VirtualProtect(prepare_ptr, sizeof(*prepare_ptr), PAGE_READWRITE, &old)) return FALSE;
+    *prepare_ptr = value;
+    return VirtualProtect(prepare_ptr, sizeof(*prepare_ptr), old, &old);
+}
+
+static void WINAPI prepare_hook(EXCEPTION_RECORD *rec, CONTEXT *ctx)
+{
+    hook_restored = set_prepare(prepare_old);
+    hook_calls++;
+    hook_code = rec->ExceptionCode;
+    hook_addr = (reg)rec->ExceptionAddress;
+    hook_rip = ctx->Rip;
+    if (ctx->Rip != (reg)hook_store) return;
+    ctx->Rip = (reg)hook_store_end;
+    hook_continue = p_NtContinue(ctx, FALSE);
+}
+
+static LONG CALLBACK prepare_veh(EXCEPTION_POINTERS *ep)
+{
+    /* the record, not Rip: a hook whose NtContinue returned has moved Rip */
+    if (ep->ExceptionRecord->ExceptionAddress != (void *)hook_store) return EXCEPTION_CONTINUE_SEARCH;
+    hook_veh_hits++;
+    ep->ContextRecord->Rip = (reg)hook_store_end;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+/* x64 KiUserExceptionDispatcher starts with cld; mov rax,[rip+disp32] and,
+ * when the pointer it loads is set, calls it with the exception record in RCX
+ * and the context in RDX before any handler runs. Protection code finds that
+ * pointer through these bytes and sets it to see its own exceptions first. */
+static void test_prepare_hook(void)
+{
+    HMODULE ntdll = GetModuleHandleA("ntdll.dll");
+    const uint8_t *kd = (const uint8_t *)GetProcAddress(ntdll, "KiUserExceptionDispatcher");
+    void *h;
+    DWORD old;
+    BOOL set;
+
+    p_NtContinue = (nt_continue_fn)GetProcAddress(ntdll, "NtContinue");
+    if (!kd || memcmp(kd, "\xfc\x48\x8b\x05", 4))
+    {
+        checks++;
+        fails++;
+        printf("wine-build smoke test: %s FAIL hook-find       KiUserExceptionDispatcher at %p starts %02x %02x %02x %02x"
+               " want fc 48 8b 05 (cld; mov rax,[rip+disp32])\n",
+               ARCH, (void *)kd, kd ? kd[0] : 0, kd ? kd[1] : 0, kd ? kd[2] : 0, kd ? kd[3] : 0);
+        return;
+    }
+    prepare_ptr = (void **)(kd + 8 + *(const int32_t *)(kd + 4));
+    prepare_old = *prepare_ptr;
+
+    h = AddVectoredExceptionHandler(1, prepare_veh);
+    VirtualProtect(page, 0x1000, PAGE_NOACCESS, &old);
+    set = set_prepare((void *)prepare_hook);
+    if (set) hook_store(page + 0x800);
+    VirtualProtect(page, 0x1000, PAGE_READWRITE, &old);
+    RemoveVectoredExceptionHandler(h);
+    if (!hook_calls) set_prepare(prepare_old);
+
+    check("hook-set", set, 1);
+    check("hook-calls", hook_calls, 1);
+    check_hex("hook-rec-code", hook_code, EXCEPTION_ACCESS_VIOLATION);
+    check_hex("hook-rec-addr", hook_addr, (reg)hook_store);
+    check_hex("hook-ctx-rip", hook_rip, (reg)hook_store);
+    check("hook-restored", hook_restored && *prepare_ptr == prepare_old, 1);
+    check_hex("hook-continue", (ULONG)hook_continue, 0);
+    check("hook-veh", hook_veh_hits, 0);
+}
 #endif
 
 int main(void)
@@ -388,10 +496,11 @@ int main(void)
     test_veh();
 #ifdef __x86_64__
     test_seh();
+    test_prepare_hook();
 #endif
     if (fails)
     {
-        printf("wine-build smoke test: %s %d of %d exception flag checks failed\n", ARCH, fails, checks);
+        printf("wine-build smoke test: %s %d of %d exception checks failed\n", ARCH, fails, checks);
         return 1;
     }
     printf("wine-build smoke test: %s exception flags kept\n", ARCH);
