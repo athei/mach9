@@ -1196,8 +1196,9 @@ Mullion is [athei/mullion](https://github.com/athei/mullion) at the ref in
 [`mullion-src.ref`](../pins/mullion-src.ref): an upstream Mullion release
 plus our commits. Mullion is a fork of DXMT that translates D3D10, D3D11
 and D3D12 to Metal. It is the `mullion` tree, which a rule selects with
-`dxgi=mullion`; no built-in rule does. How it is built is the header of
-[`build-mullion.sh`](../bin/build-mullion.sh).
+`dxgi=mullion`; the built-in rules do so for one program only
+([Direct3D backends](compatdb.md#direct3d-backends)). How it is built is
+the header of [`build-mullion.sh`](../bin/build-mullion.sh).
 
 - The tree has Mullion's `dxgi.dll`, `d3d10core.dll`, `d3d11.dll` and
   `winemetal.dll` for both arches, and, 64-bit only, its `d3d12.dll`,

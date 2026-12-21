@@ -46,7 +46,15 @@
 - D3D10, D3D11 and D3D12 form one family because they create their device
   or swapchain through one `dxgi.dll` and only work with their own
   implementation's copy.
-- No built-in rule selects `mullion`; a rule names it per program.
+- `mullion` is never the default; a rule names it per program. The one
+  built-in rule that does is
+  [`builtin::world_of_warcraft_x64`][wow-x64], for the x64 World of
+  Warcraft client. A rule for every process, which a top-level `dxgi` in a
+  Mach9.app config becomes, does not move that client off Mullion; a rule
+  that names the program does ([Mach9.app settings](app.md#settings)).
+- A tree the bundle lacks is not replaced by another one: the process gets
+  no Direct3D of that family, and its line in the log says that the tree is
+  missing. Every bundle `bundle-wine.sh` makes has all of them.
 - A game that can use both D3D12 and D3D11 and prefers D3D12 gets
   vkd3d-proton instead of DXMT's D3D11, unless a [recipe][recipes] hides
   D3D12 from it. Under that rule `d3d12.dll` fails to load with error
@@ -285,6 +293,7 @@ proves it.
 [d3d9]: https://mach9.app/compatdb_core/struct.Rule.html#method.d3d9
 [d3d8]: https://mach9.app/compatdb_core/struct.Rule.html#method.d3d8
 [d3d8-mtld3d]: https://mach9.app/compatdb_core/builtin/fn.d3d8_mtld3d.html
+[wow-x64]: https://mach9.app/compatdb_core/builtin/fn.world_of_warcraft_x64.html
 [env]: https://mach9.app/compatdb_core/struct.Rule.html#method.env
 [nvext]: https://mach9.app/compatdb_core/struct.Rule.html#method.nvext
 [emulate-modeset]: https://mach9.app/compatdb_core/struct.Rule.html#method.emulate_modeset

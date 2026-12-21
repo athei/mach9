@@ -74,6 +74,19 @@ Open Config Folder shows `~/Library/Application Support/app.mach9/`:
 
 Comments in `gamelauncher.toml` and in each game file explain every option.
 
+A setting at the top level of these files is for every process of a launch,
+and a built-in rule for one program wins over it. So a top-level `dxgi` does
+not move the x64 World of Warcraft client off [Mullion](internals.md#mullion),
+which a [built-in rule](compatdb.md#direct3d-backends) gives it. A block that
+names the program does:
+
+```toml
+[process."wow"]
+exe = "Wow.exe"
+company = "Blizzard Entertainment"
+dxgi = "dxmt"
+```
+
 To reset the prefix, quit all games and delete `prefix/`. The next launch
 creates a new one. Games installed outside it keep working.
 

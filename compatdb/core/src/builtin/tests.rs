@@ -1129,6 +1129,103 @@ fn a_rule_from_wine_compatdb_leaves_world_of_warcraft_to_its_flag() {
     );
 }
 
+/// [`wow_version`] in a process of `arch`. The x64 client 1.60.1.70938 has
+/// the same three strings as the 32-bit ones.
+fn wow_version_of(arch: Arch) -> VersionInfo {
+    VersionInfo {
+        arch: Some(arch),
+        ..wow_version()
+    }
+}
+
+/// Where the built-in rule for the x64 World of Warcraft client says its
+/// values come from.
+fn wow_x64() -> Origin {
+    Origin::BuiltInFor(
+        "WoW.exe [x86_64] (Blizzard Entertainment, World of Warcraft, WoW.exe)".into(),
+    )
+}
+
+#[test]
+fn only_the_x64_world_of_warcraft_client_gets_mullion() {
+    let table = Table::builtin();
+    // Every client gets the value of the rule without an arch.
+    let mut client = plain();
+    set_by(
+        &mut client,
+        Scalar::LargeAddressAware,
+        ScalarValue::Bool(true),
+        &wow(),
+    );
+    let mut x64 = client.clone();
+    set_by(
+        &mut x64,
+        Scalar::Dxgi,
+        ScalarValue::Dxgi(Dxgi::Mullion),
+        &wow_x64(),
+    );
+    // The x64 client spells its file Wow.exe.
+    for exe in ["Wow.exe", "WoW.exe"] {
+        assert_eq!(
+            table.resolve(exe, &wow_version_of(Arch::X86_64), None),
+            x64,
+            "{exe}"
+        );
+    }
+    // A client of another arch, or of one that is not known, keeps the
+    // default tree.
+    for arch in [Arch::I386, Arch::Aarch64] {
+        assert_eq!(
+            table.resolve("WoW.exe", &wow_version_of(arch), None),
+            client,
+            "{arch}"
+        );
+    }
+    assert_eq!(table.resolve("WoW.exe", &wow_version(), None), client);
+    // Another x64 program keeps it too: one of another name, one of the
+    // same name without the version resource, and one from another company.
+    let bare = VersionInfo {
+        arch: Some(Arch::X86_64),
+        ..VersionInfo::default()
+    };
+    let other = VersionInfo {
+        company: "Some Vendor".into(),
+        ..wow_version_of(Arch::X86_64)
+    };
+    for (exe, version) in [
+        ("game.exe", bare.clone()),
+        ("WowError.exe", wow_version_of(Arch::X86_64)),
+        ("WoW.exe", bare),
+        ("WoW.exe", other),
+    ] {
+        assert_eq!(table.resolve(exe, &version, None), plain(), "{exe}");
+    }
+}
+
+#[test]
+fn a_rule_from_wine_compatdb_moves_the_x64_world_of_warcraft_client_off_mullion() {
+    // A rule naming the executable, with or without a fingerprint, folds
+    // after the built-in one and wins; a `*` rule folds before it.
+    for (text, dxgi, from) in [
+        ("exe=Wow.exe;dxgi=dxmt", Dxgi::Dxmt, Origin::Line(1)),
+        (
+            "exe=Wow.exe;company=Blizzard;arch=x86_64;dxgi=wined3d",
+            Dxgi::Wined3d,
+            Origin::Line(1),
+        ),
+        ("exe=*;dxgi=dxmt", Dxgi::Mullion, wow_x64()),
+    ] {
+        let table = with_lines(text);
+        let client = table.resolve("Wow.exe", &wow_version_of(Arch::X86_64), None);
+        assert_eq!(client.dxgi(), Some(dxgi), "{text}");
+        assert_eq!(
+            client.scalar(Scalar::Dxgi).set_by.as_ref(),
+            Some(&from),
+            "{text}"
+        );
+    }
+}
+
 #[test]
 fn within_wine_compatdb_a_more_specific_rule_still_wins() {
     // Whatever the line order, the rule of WINE_COMPATDB for the game
