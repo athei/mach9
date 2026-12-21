@@ -3874,8 +3874,10 @@ run_fex() {
         exit 1
     fi
     grep "$want" "$log" | sed 's/^/    /'
-    # The race cases' counts, so that a passing run shows how often they raced
-    grep -e "landed in the call" -e "ran inside a call" -e "began in the call" "$log" | tr -d '\r' | sed 's/^/    /'
+    # The race cases' counts, so that a passing run shows how often they raced,
+    # and the compile times of compile_cost with their ratio
+    grep -e "landed in the call" -e "ran inside a call" -e "began in the call" -e "as one function" "$log" \
+        | tr -d '\r' | sed 's/^/    /'
 }
 
 # check_exceptflags_runs <env-command>...: build smoke/exceptflags.c for x86_64

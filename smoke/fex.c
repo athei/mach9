@@ -17,7 +17,8 @@
  * its code keeps storing to and whose code then changes, also one below code
  * that compiles before it, code in a view of a section that the program, or a
  * child, rewrites through another view, with and without flushes of the
- * instruction cache, also around WriteProcessMemory, a fault in a mov from a
+ * instruction cache, also around WriteProcessMemory, the time a compile takes
+ * for a long function against several short ones, a fault in a mov from a
  * memory offset, window-proc callbacks between fetch faults FEX runs again,
  * stores into the code's own page from a block that spills and suspends of a
  * thread in such a block, IRETs to code selectors past the end of their table,
@@ -69,7 +70,7 @@
 #define UD EXCEPTION_ILLEGAL_INSTRUCTION
 #define FETCH EXCEPTION_EXECUTE_FAULT
 
-/* How long the races run. Every cycle of the first takes about 25 ms under
+/* How long the races run. Every cycle of the first takes about 3 ms under
  * FEX_SMCCHECKS=full. */
 #define DECOMMIT_CYCLES 100
 #define STALE_CALLS 100
@@ -91,15 +92,25 @@
 /* The alias_view cases: the size of a view and how often each rewrites its code */
 #define ALIAS_SIZE 0x10000
 #define ALIAS_ROUNDS 100
+/* compile_cost: the instructions it compiles as one function and as COST_PARTS
+ * functions, fewer than the 5000 FEX compiles at once (MaxInst), as FEX would
+ * split a longer function and hide the growth, how far apart the short
+ * functions and the rounds lie, the rounds, and the ratio that fails */
+#define COST_INSTS 4800
+#define COST_PARTS 8
+#define COST_PART_STRIDE PAGE
+#define COST_STRIDE 0x10000
+#define COST_ROUNDS 10
+#define COST_MAX_RATIO 2.5
 
 /* cross_process_write_race: the sleds it compiles first, for how long a
  * compile takes, the size of each, the offset of its mov and its addps count,
- * lower under FEX_SMCCHECKS=full, which takes about 80 times as long to
- * compile each. A compile of either takes 0.5 ms or more on a current Mac, and
- * the child's write about 0.15 ms. With FEX_DISKCACHE=1 it races on after
- * WRITE_RACE_ROUNDS until a write has landed in a call, for at most
- * WRITE_RACE_MAX_ROUNDS rounds and WRITE_RACE_SECONDS: on a hosted runner the
- * child's protect and write can take most of a compile. */
+ * lower under FEX_SMCCHECKS=full, which takes about 6 times as long to
+ * compile each instruction. A compile of either takes 0.5 ms or more on a
+ * current Mac, and the child's write about 0.15 ms. With FEX_DISKCACHE=1 it
+ * races on after WRITE_RACE_ROUNDS until a write has landed in a call, for at
+ * most WRITE_RACE_MAX_ROUNDS rounds and WRITE_RACE_SECONDS: on a hosted runner
+ * the child's protect and write can take most of a compile. */
 #define WRITE_RACE_SLEDS 3
 #define WRITE_RACE_SIZE (4 * PAGE)
 #define WRITE_RACE_MOV (8 * 15)
@@ -2875,6 +2886,105 @@ static void alias_view_child(void)
     CloseHandle(section);
 }
 
+/* mov eax, a random value, then a random mix of add eax and sub eax with random
+ * values, and ret, <insts> instructions in all. Returns what the code returns.
+ * The mix makes the code new to FEX's disk cache, which finds 64-bit code again
+ * when only its 32-bit immediates differ. */
+static DWORD put_adds(BYTE *p, unsigned int insts)
+{
+    DWORD value, sum = 0;
+    unsigned int i, sub;
+
+    for (i = 0; i < insts - 1; i++, p += 5)
+    {
+        value = (DWORD)rand() << 16 ^ (DWORD)rand();
+        sub = i && rand() & 0x100;
+        p[0] = !i ? 0xb8 : sub ? 0x2d : 0x05;
+        memcpy(p + 1, &value, 4);
+        sum += sub ? 0 - value : value;
+    }
+    *p = 0xc3;
+    return sum;
+}
+
+/* Times the first call of COST_INSTS instructions as one function, and of as
+ * many as COST_PARTS functions, and fails when the one takes much longer: the
+ * time FEX takes to compile code must not grow faster than the code. The code
+ * is written through <writable>, <code> itself for private memory. Each round
+ * has random code of its own at addresses that never ran, so that none finds a
+ * translation, and the fastest round counts. Both sides compile the same number
+ * of instructions, so a slow or busy machine slows both alike. */
+static void compile_growth(const char *what, BYTE *code, BYTE *writable)
+{
+    static DWORD want[COST_ROUNDS][1 + COST_PARTS];
+    double whole = 1e9, parts = 1e9, elapsed;
+    unsigned int round, i;
+    DWORD got[1 + COST_PARTS];
+    LARGE_INTEGER start;
+    BYTE *p;
+
+    for (round = 0; round < COST_ROUNDS; round++)
+    {
+        p = writable + round * COST_STRIDE;
+        want[round][0] = put_adds(p, COST_INSTS);
+        for (i = 0; i < COST_PARTS; i++)
+            want[round][1 + i] = put_adds(p + COST_STRIDE / 2 + i * COST_PART_STRIDE, COST_INSTS / COST_PARTS);
+    }
+    if (code == writable) protect(code, COST_ROUNDS * COST_STRIDE, PAGE_EXECUTE_READ);
+    set_code(code, COST_ROUNDS * COST_STRIDE);
+
+    for (round = 0; round < COST_ROUNDS; round++)
+    {
+        p = code + round * COST_STRIDE;
+        QueryPerformanceCounter(&start);
+        got[0] = ((DWORD (*)(void))p)();
+        elapsed = seconds_since(start);
+        if (elapsed < whole) whole = elapsed;
+        QueryPerformanceCounter(&start);
+        for (i = 0; i < COST_PARTS; i++)
+            got[1 + i] = ((DWORD (*)(void))(p + COST_STRIDE / 2 + i * COST_PART_STRIDE))();
+        elapsed = seconds_since(start);
+        if (elapsed < parts) parts = elapsed;
+        for (i = 0; i <= COST_PARTS; i++)
+            if (got[i] != want[round][i] || faults)
+                FAIL("%s, round %u, function %u: returned %#lx, wanted %#lx, %ld faults", what, round, i, got[i],
+                     want[round][i], faults);
+    }
+    printf("wine-build smoke test: %s compiled %d instructions of a %s in %.2f ms as one function, in %.2f ms as %d: ratio %.2f\n",
+           ARCH, COST_INSTS, what, whole * 1e3, parts * 1e3, COST_PARTS, whole / parts);
+    if (whole > COST_MAX_RATIO * parts)
+        FAIL("%s: compile time grows faster than the code, ratio %.2f, limit %.1f", what, whole / parts, COST_MAX_RATIO);
+}
+
+/* First calls of code in private executable memory, whose blocks don't check
+ * their instructions, and of code in an executable view of a section with a
+ * writable view and no flush, whose blocks do. Such a block has an exit for
+ * each instruction, and a FEX that walks the list of blocks to append each
+ * exit takes a time that grows with the square of the block's length: a game's
+ * packed loader then starts in minutes, not seconds. Under FEX_SMCCHECKS=full
+ * all code checks its instructions.
+ * Measured on an M5 Max, both architectures, default mode and
+ * FEX_SMCCHECKS=full, one copy, 8 at once, and 8 beside 18 busy loops: with
+ * linear cost the one function takes 0.87 to 1.09 times as long as the eight,
+ * 3.3 to 4.9 ms with checks and 0.8 to 1.1 ms without. With the walk it takes
+ * 6.8 to 9 times as long, 37 to 53 ms against 5.3 to 6.6 ms. The limit of 2.5
+ * is over twice the highest ratio of the one and under half the lowest of the
+ * other. */
+static void compile_cost(void)
+{
+    HANDLE section = new_section(PAGE_EXECUTE_READWRITE, COST_ROUNDS * COST_STRIDE, NULL);
+    BYTE *rx = map_view(section, FILE_MAP_READ | FILE_MAP_EXECUTE, 0, COST_ROUNDS * COST_STRIDE);
+    BYTE *rw = map_view(section, FILE_MAP_WRITE, 0, COST_ROUNDS * COST_STRIDE);
+    BYTE *private = new_pages(COST_ROUNDS * COST_STRIDE, PAGE_READWRITE);
+
+    compile_growth("private page range", private, private);
+    compile_growth("section view", rx, rw);
+    unmap_view(rw);
+    unmap_view(rx);
+    CloseHandle(section);
+    if (!VirtualFree(private, 0, MEM_RELEASE)) FAIL("VirtualFree: %lu", GetLastError());
+}
+
 /* Window-proc callbacks between stores into the code's own page from a block
  * with spill slots. The block's entry lowers the 64-bit sp by its spill area,
  * and FEX runs the store again from the top of its dispatcher loop, which must
@@ -3636,6 +3746,7 @@ static const struct
     CASE(alias_view_rwx),
     CASE(alias_view_wpm),
     CASE(alias_view_child),
+    CASE(compile_cost),
     CASE(inline_smc_depth),
     CASE(suspend_depth),
     CASE(fault_rip_moffs),
