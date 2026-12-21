@@ -478,6 +478,24 @@ cargo run -p conformance -- record d3d11     # write the baselines again
   header differs from the baseline's, except in a component the baseline
   does not name, which is new, such as `mullion` (`conflicts` in
   [`header.rs`](../conformance/src/header.rs)).
+- `run` and `record` do not start a test whose baseline line is `stall`:
+  such a test costs the idle limit on every run and nearly always stalls
+  again (`stalled_keys` in [`runner.rs`](../conformance/src/runner.rs)).
+  - The baseline line stands for its result: `run` counts it as a match,
+    and `record` writes the line again unchanged.
+  - Its progress line ends in `(baseline, not run)`, and the totals name
+    the number of such keys per suite.
+  - `--stalled` runs them as well, for a change that is expected to fix
+    one. `--only` runs the keys it names either way.
+  - A unit that runs as a whole (`*`) always runs: its one key stands for
+    every test function of the unit, so skipping it would drop them all.
+  - A key that stalls for the first time runs as any other, and so does a
+    new key, but for one case of the [Mullion suite](#mullion-suite):
+    `record` runs them twice.
+  - `record` of every test replaces `baseline-raw/<suite>/`, so a skipped
+    key has no raw log there.
+  - A resume file holds whether `--stalled` was given, so an invocation
+    with it does not continue the state of one without it.
 - A key's line holds its status and the counts of its failure, todo
   success and skip lines, read from the test's stdout alone; Wine's debug
   channels and `compatdb:` write to stderr, and the raw log holds both
@@ -705,7 +723,8 @@ cargo run -p conformance -- compare --dxgi dxmt mullion vkd3d-proton
 - A test that passes prints only its `begin` and `end` lines, so one
   that runs longer than `--idle-limit` (45 s) without a failure counts as
   a stall. Its run times are not measured yet; raise `--idle-limit` for a
-  test that needs it.
+  test that needs it, with `--stalled` or `--only` once its baseline is
+  `stall`.
 
 #### Mullion suite
 
@@ -756,6 +775,12 @@ cargo run -p conformance -- run --dxgi mullion all          # the Wine suites an
     `native` has its `native-metal3` result already, and a stall leaves
     no test with a `native` result but no `native-metal3` one.
     `native-metal3` runs only the tests that load D3D12.
+- A key whose baseline is `stall` is not handed to run.py
+  ([conformance runner](#conformance-runner)). A test whose key stalls in
+  one family runs alone as the other family, when the baseline has a key
+  of it there that is not `stall`, and not at all otherwise. So a
+  `native_metal3` key that would be new for a test whose `native` key is
+  `stall` is neither run nor reported; `--stalled` runs it.
 - run.py writes into the user's `~/Library/Caches`: its cache of results
   and the most memory each test took (`Mullion/test-peaks.json`), which it
   waits for before it starts a test.

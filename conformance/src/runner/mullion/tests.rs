@@ -326,7 +326,8 @@ fn a_first_pass_runs_the_tests_in_wine_or_those_selected() {
             })
             .collect()
     };
-    let all = first_runs(&tests, None).unwrap();
+    let none = BTreeSet::new();
+    let all = first_runs(&tests, None, &none, &none).unwrap();
     assert_eq!(
         names(&all),
         [(
@@ -342,7 +343,7 @@ fn a_first_pass_runs_the_tests_in_wine_or_those_selected() {
     .into_iter()
     .map(|(unit, key)| (unit.to_owned(), Key::Function(key.to_owned())))
     .collect();
-    let selected = first_runs(&tests, Some(&only)).unwrap();
+    let selected = first_runs(&tests, Some(&only), &none, &none).unwrap();
     assert_eq!(
         names(&selected),
         [
@@ -361,11 +362,109 @@ fn a_first_pass_runs_the_tests_in_wine_or_those_selected() {
         Key::Function(String::from("host_airconv")),
     )]
     .into();
-    let error = first_runs(&tests, Some(&host)).err().unwrap_or_default();
+    let error = first_runs(&tests, Some(&host), &none, &none)
+        .err()
+        .unwrap_or_default();
     assert!(
         error.contains("no host_airconv that runs in Wine"),
         "{error}"
     );
+}
+
+/// `(unit, key)` slots of a first pass, each a family and a test name.
+fn slots(keys: &[(&str, &str)]) -> BTreeSet<(String, Key)> {
+    keys.iter()
+        .map(|(family, name)| (unit_of(family), Key::Function((*name).to_owned())))
+        .collect()
+}
+
+/// A test whose baseline stalls in a family is not handed to run.py in it:
+/// it runs alone as the other family when the baseline has a key there and
+/// that key did not stall, and not at all otherwise. A selection runs what
+/// it names whatever stalled.
+#[test]
+fn a_first_pass_hands_run_py_no_stalled_key() {
+    let tests = [
+        listed("plain", 600, "/t/plain.exe"),
+        listed("d3d11_only", 600, "/t/d3d11_only.exe"),
+        listed("native_stalls", 600, "/t/native_stalls.exe"),
+        listed("metal3_stalls", 600, "/t/metal3_stalls.exe"),
+        listed("both_stall", 600, "/t/both_stall.exe"),
+        listed("host_tool", 30, "/t/host_tool"),
+    ];
+    let recorded = slots(&[
+        (EVERY, "plain"),
+        (METAL3, "plain"),
+        (EVERY, "d3d11_only"),
+        (EVERY, "native_stalls"),
+        (METAL3, "native_stalls"),
+        (EVERY, "metal3_stalls"),
+        (METAL3, "metal3_stalls"),
+        (EVERY, "both_stall"),
+        (METAL3, "both_stall"),
+    ]);
+    let stalled = slots(&[
+        (EVERY, "d3d11_only"),
+        (EVERY, "native_stalls"),
+        (METAL3, "metal3_stalls"),
+        (EVERY, "both_stall"),
+        (METAL3, "both_stall"),
+    ]);
+    let runs = first_runs(&tests, None, &stalled, &recorded).unwrap();
+    let names = |list: &[&str]| list.iter().map(|name| (*name).to_owned()).collect();
+    assert_eq!(
+        runs_of(&runs),
+        [
+            (None, names(&["plain"])),
+            (Some(EVERY), names(&["metal3_stalls"])),
+            (Some(METAL3), names(&["native_stalls"])),
+        ]
+    );
+
+    let none = BTreeSet::new();
+    let unchanged = first_runs(&tests, None, &none, &recorded).unwrap();
+    assert_eq!(runs_of(&unchanged).len(), 1);
+    assert_eq!(unchanged[0].1.len(), 5);
+
+    let only = slots(&[(EVERY, "both_stall")]);
+    let selected = first_runs(&tests, Some(&only), &stalled, &recorded).unwrap();
+    assert_eq!(runs_of(&selected), [(Some(EVERY), names(&["both_stall"]))]);
+
+    let every_stalled = slots(&[(EVERY, "plain"), (METAL3, "plain")]);
+    let alone = [listed("plain", 600, "/t/plain.exe")];
+    let skipped = first_runs(&alone, None, &every_stalled, &recorded).unwrap();
+    assert_eq!(runs_of(&skipped), []);
+}
+
+/// A stalled key is taken from the baseline only for a test of the tree
+/// that runs in Wine, on the pass's leg.
+#[test]
+fn a_stalled_key_of_a_test_the_tree_lacks_is_not_skipped() {
+    let stall = Outcome {
+        status: Status::Stall,
+        failed: 0,
+        sites: 0,
+        todo_succeeded: 0,
+        skipped: 0,
+        unexplained: 0,
+    };
+    let id = |leg, unit: &str, name: &str| TestId {
+        leg,
+        unit: unit.to_owned(),
+        key: Key::Function(name.to_owned()),
+    };
+    let kept = id(PeDir::Aarch64, "native_metal3", "d3d12_clear");
+    let stalled: BTreeMap<TestId, Outcome> = [
+        (kept.clone(), stall),
+        (id(PeDir::Aarch64, "native", "d3d12_gone"), stall),
+        (id(PeDir::Aarch64, "native", "host_airconv"), stall),
+        (id(PeDir::X86_64, "native", "d3d12_clear"), stall),
+    ]
+    .into();
+    let got: Vec<&TestId> = stalled_tests(&stalled, &tests(), PeDir::Aarch64)
+        .into_keys()
+        .collect();
+    assert_eq!(got, [&kept]);
 }
 
 #[test]

@@ -16,6 +16,8 @@
 //! - `record` runs again each key whose result differs from the old
 //!   baseline, writes the unstable keys with the worse of their two
 //!   results ([`record`]) and writes `<baselines>/<exe>.txt`.
+//! - Neither runs a key whose baseline is `stall` unless asked to: its
+//!   baseline line stands for its result ([`stalled_keys`]).
 //!
 //! The decisions are the pure functions [`run_again`], [`decide_run`] and
 //! [`decide_record`]; the resume records split by pass in
@@ -87,6 +89,9 @@ pub struct Options {
     pub leg: Option<PeDir>,
     /// The `--only` text: `<unit>/<key>[,...]`.
     pub only: Option<String>,
+    /// `--stalled`: run the keys whose baseline is `stall` as well
+    /// ([`stalled_keys`]).
+    pub stalled: bool,
     pub bundle: PathBuf,
     pub state: PathBuf,
     /// The directory of the baselines and the triage file.
@@ -216,6 +221,58 @@ pub fn traced_scope(scope: String, winedebug: Option<&str>) -> String {
         None => scope,
         Some(channels) => format!("{scope} winedebug={channels}"),
     }
+}
+
+/// The resume scope of a plan whose scope text is `scope`, with `--stalled`
+/// marked.
+///
+/// An invocation that skips the keys whose baseline is `stall` and one that
+/// runs them never continue each other's state: a mullion test that ran as
+/// one family to skip the other would count as finished.
+#[must_use]
+pub fn stalled_scope(scope: String, stalled: bool) -> String {
+    if stalled {
+        format!("{scope} stalled")
+    } else {
+        scope
+    }
+}
+
+/// The keys of `plan` whose first pass takes the baseline `old` in place of
+/// a run, each with its baseline outcome: those of the plan's legs whose
+/// baseline status is [`Status::Stall`].
+///
+/// Such a test costs the idle limit on every run, and nearly always stalls
+/// again, so its baseline line stands for its result: `run` finds it
+/// matching and `record` writes the line again. None is skipped under
+/// `--stalled` (`run_stalled`), with `--only`, whose keys are named to run,
+/// and with a baseline of another tree than `dxgi`
+/// ([`Baseline::check_dxgi`]), which `record` of every test takes. A unit
+/// that runs as a whole (`*`) always runs: its one key stands for every
+/// test function of the unit, so skipping it would drop them all.
+#[must_use]
+pub fn stalled_keys(
+    old: Option<&Baseline>,
+    plan: &Plan<'_>,
+    dxgi: Option<Dxgi>,
+    run_stalled: bool,
+) -> BTreeMap<TestId, Outcome> {
+    let Some(old) = old else {
+        return BTreeMap::new();
+    };
+    if run_stalled || plan.only.is_some() || old.dxgi != baseline::other_tree(dxgi) {
+        return BTreeMap::new();
+    }
+    old.entries
+        .iter()
+        .filter(|(id, outcome)| {
+            outcome.status == Status::Stall
+                && id.key != Key::Whole
+                && plan.legs.contains(&id.leg)
+                && plan.scope.contains(id)
+        })
+        .map(|(id, outcome)| (id.clone(), *outcome))
+        .collect()
 }
 
 /// The resume scope of a plan whose scope text is `scope`, with the tree of
@@ -1032,6 +1089,7 @@ impl Prepared<'_> {
             env: &env,
             winedebug,
             dxgi: options.dxgi,
+            stalled: options.stalled,
             layer_env: layer_env.as_deref(),
             limits: options.limits,
             session,
@@ -1039,6 +1097,7 @@ impl Prepared<'_> {
             stop,
             timings: Vec::new(),
             resumed: 0,
+            skipped: Vec::new(),
             started: Instant::now(),
             finished: Vec::new(),
             pending: Vec::new(),
@@ -1355,6 +1414,8 @@ struct Runner<'a> {
     /// The tree of `--dxgi`, part of the resume scope and of where `record`
     /// keeps the raw logs.
     dxgi: Option<Dxgi>,
+    /// `--stalled`, part of the resume scope ([`stalled_keys`]).
+    stalled: bool,
     /// `--validation`: the variables of [`validation::env`], which every
     /// test process gets on top of `env`; part of the resume scope.
     layer_env: Option<&'a [(OsString, OsString)]>,
@@ -1368,6 +1429,9 @@ struct Runner<'a> {
     timings: Vec<(Duration, String, Status)>,
     /// The tests taken from resume files.
     resumed: usize,
+    /// Per executable, the keys its first pass took from the baseline
+    /// ([`stalled_keys`]).
+    skipped: Vec<(String, usize)>,
     started: Instant,
     /// The resume files of the executables that are done, removed once
     /// every executable is and the session has ended.
@@ -1409,7 +1473,7 @@ impl Runner<'_> {
             results: first,
             order,
             mut runs,
-        } = self.first_pass(plan, &mut legs)?;
+        } = self.first_pass(plan, &mut legs, Some(baseline))?;
         let report = diff::diff(exe, Some(baseline), header, &first, &plan.scope, triage);
         let again = run_again_in_order(&report, &order);
         if !again.is_empty() {
@@ -1450,7 +1514,7 @@ impl Runner<'_> {
             results: first,
             order,
             mut runs,
-        } = self.first_pass(plan, &mut legs)?;
+        } = self.first_pass(plan, &mut legs, old)?;
         let again = to_confirm_in_order(old, &first, &order);
         if !again.is_empty() {
             check_window_server()?;
@@ -1489,9 +1553,12 @@ impl Runner<'_> {
                     exe: exe.clone(),
                     leg,
                     digest,
-                    scope: validated_scope(
-                        dxgi_scope(traced_scope(plan.scope_text(), self.winedebug), self.dxgi),
-                        self.layer_env.is_some(),
+                    scope: stalled_scope(
+                        validated_scope(
+                            dxgi_scope(traced_scope(plan.scope_text(), self.winedebug), self.dxgi),
+                            self.layer_env.is_some(),
+                        ),
+                        self.stalled,
                     ),
                     header: header.clone(),
                 };
@@ -1523,15 +1590,23 @@ impl Runner<'_> {
     }
 
     /// Run every key of `plan` once, leg by leg, taking the resumed ones
-    /// from the leg's state; Mullion's tests in batches of its `run.py`
+    /// from the leg's state and those [`stalled_keys`] names from the
+    /// baseline `old`; Mullion's tests in batches of its `run.py`
     /// ([`Self::mullion_first_pass`]).
-    fn first_pass(&mut self, plan: &Plan<'_>, legs: &mut [LegRun]) -> Result<FirstPass, Failure> {
+    fn first_pass(
+        &mut self,
+        plan: &Plan<'_>,
+        legs: &mut [LegRun],
+        old: Option<&Baseline>,
+    ) -> Result<FirstPass, Failure> {
+        let stalled = stalled_keys(old, plan, self.dxgi, self.stalled);
         if plan.exe.program == Program::Mullion {
-            return self.mullion_first_pass(plan, legs);
+            return self.mullion_first_pass(plan, legs, old, &stalled);
         }
         let mut results = BTreeMap::new();
         let mut order = Vec::new();
         let mut runs = Runs::new();
+        let mut skipped = 0;
         for leg_run in legs {
             let leg = leg_run.leg;
             for unit in plan
@@ -1547,6 +1622,17 @@ impl Runner<'_> {
                     Selection::Wrapped(_) => self.listed_keys(plan, leg, &unit.name)?,
                 };
                 for key in keys {
+                    let id = TestId {
+                        leg,
+                        unit: unit.name.clone(),
+                        key: key.clone(),
+                    };
+                    if let Some(outcome) = stalled.get(&id) {
+                        print_skipped(&plan.exe.name, &id, outcome);
+                        skipped += 1;
+                        results.insert(id, *outcome);
+                        continue;
+                    }
                     let slot = (unit.name.clone(), key.clone());
                     let ran = if let Some(ran) = leg_run.first.get(&slot) {
                         self.resumed += 1;
@@ -1560,17 +1646,13 @@ impl Runner<'_> {
                         append(&mut leg_run.resume, Pass::First, &unit.name, &key, &ran)?;
                         ran
                     };
-                    let id = TestId {
-                        leg,
-                        unit: unit.name.clone(),
-                        key,
-                    };
                     order.push(id.clone());
                     add_run(&mut runs, &id, ran.run);
                     results.insert(id, ran.outcome);
                 }
             }
         }
+        self.skipped.push((plan.exe.name.clone(), skipped));
         Ok(FirstPass {
             results,
             order,
@@ -1923,7 +2005,8 @@ impl Runner<'_> {
         Ok(())
     }
 
-    /// The totals of the invocation and its slowest tests.
+    /// The totals of the invocation, the keys it took from the baselines and
+    /// its slowest tests.
     fn totals(&self) -> String {
         let mut counts = String::new();
         for status in Status::ALL {
@@ -1936,6 +2019,7 @@ impl Runner<'_> {
             self.resumed,
             self.started.elapsed().as_secs_f64()
         );
+        text.push_str(&skipped_summary(&self.skipped));
         let mut slowest: Vec<&(Duration, String, Status)> = self.timings.iter().collect();
         slowest.sort_by_key(|timing| std::cmp::Reverse(timing.0));
         if !slowest.is_empty() {
@@ -1946,6 +2030,27 @@ impl Runner<'_> {
         }
         text
     }
+}
+
+/// Print the progress line of `id` of `exe`, which the first pass took from
+/// the baseline with `outcome` ([`stalled_keys`]).
+fn print_skipped(exe: &str, id: &TestId, outcome: &Outcome) {
+    println!("{exe} {id} {outcome} (baseline, not run)");
+}
+
+/// The summary's line per executable whose first pass took keys from the
+/// baseline ([`stalled_keys`]), with `skipped` the count of each.
+#[must_use]
+pub fn skipped_summary(skipped: &[(String, usize)]) -> String {
+    let mut text = String::new();
+    for (exe, count) in skipped.iter().filter(|(_, count)| *count > 0) {
+        let _ = writeln!(
+            text,
+            "conformance: {exe}: {count} keys not run: their baseline is stall; --stalled runs \
+             them"
+        );
+    }
+    text
 }
 
 /// Stop before the next unit or second pass when WindowServer's Mach ports
