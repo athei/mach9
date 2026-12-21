@@ -1648,6 +1648,7 @@ fn the_rules_for_one_program_match_the_real_binaries_resources() {
         "WoW.exe",
         "Bitwarden.exe",
         "msedgewebview2.exe",
+        "OctoLauncher.exe",
     ] {
         assert_eq!(
             table.resolve(exe, &VersionInfo::default(), None),
@@ -1926,6 +1927,93 @@ fn two_rules_for_the_webview2_runtime_both_append() {
     let table = Table::of_builtin(vec![sandbox, webview2_no_software_dcomp()]);
     let resolution = table.resolve("msedgewebview2.exe", &webview2_version(Arch::X86_64), None);
     assert_eq!(resolution.arguments, ["--no-sandbox", WEBVIEW2_SWITCH]);
+}
+
+/// The version resource of the launcher `OctoLauncher.exe` 1.6.0, as
+/// compatdb.so reads it from the shipped exe, in a process of `arch`. It
+/// names no original file name.
+fn octolauncher_version(arch: Arch) -> VersionInfo {
+    VersionInfo {
+        company: "OctoWoW".into(),
+        product: "OctoLauncher".into(),
+        original_filename: String::new(),
+        arch: Some(arch),
+    }
+}
+
+#[test]
+fn the_octowow_launcher_composites_in_its_browser_process() {
+    let table = Table::builtin();
+    let mut expected = plain();
+    expected.arguments = vec![Argument::literal("--in-process-gpu")];
+    expected.arguments_from = vec![Origin::BuiltInFor(
+        "OctoLauncher.exe (OctoWoW, OctoLauncher)".into(),
+    )];
+    // The rule pins no arch: the x64 build and any other get it.
+    for arch in [Arch::X86_64, Arch::Aarch64, Arch::I386] {
+        assert_eq!(
+            table.resolve("OctoLauncher.exe", &octolauncher_version(arch), None),
+            expected,
+            "{arch}"
+        );
+    }
+    let unknown = VersionInfo {
+        arch: None,
+        ..octolauncher_version(Arch::X86_64)
+    };
+    assert_eq!(table.resolve("OctoLauncher.exe", &unknown, None), expected);
+    // Another program of that name, or one of OctoWoW's with another
+    // product, gets only the `*` rules.
+    let other = VersionInfo {
+        arch: Some(Arch::X86_64),
+        ..VersionInfo::default()
+    };
+    assert_eq!(table.resolve("OctoLauncher.exe", &other, None), plain());
+    let product = VersionInfo {
+        product: "OctoWoW".into(),
+        ..octolauncher_version(Arch::X86_64)
+    };
+    assert_eq!(table.resolve("OctoLauncher.exe", &product, None), plain());
+}
+
+#[test]
+fn the_octowow_launcher_switch_reaches_each_process_but_the_crashpad_handler_once() {
+    let table = Table::builtin();
+    let resolution = table.resolve(
+        "OctoLauncher.exe",
+        &octolauncher_version(Arch::X86_64),
+        None,
+    );
+    let exe = "\"C:\\users\\user\\AppData\\Local\\Programs\\OctoLauncher\\OctoLauncher.exe\"";
+    let (cmdline, appended) =
+        crate::runtime::append_cmdline_each(&utf16(exe), &resolution.arguments);
+    assert_eq!(appended, [true]);
+    assert_eq!(
+        cmdline.map(|c| String::from_utf16_lossy(&c)),
+        Some(format!("{exe} --in-process-gpu"))
+    );
+    // A child the browser starts with the switch does not get it again, and
+    // one started without it gets it appended.
+    let child = "OctoLauncher.exe --type=renderer --in-process-gpu";
+    let (cmdline, appended) =
+        crate::runtime::append_cmdline_each(&utf16(child), &resolution.arguments);
+    assert_eq!((cmdline, appended), (None, vec![false]));
+    let child = "OctoLauncher.exe --type=utility --utility-sub-type=network.mojom.NetworkService";
+    let (cmdline, appended) =
+        crate::runtime::append_cmdline_each(&utf16(child), &resolution.arguments);
+    assert_eq!(appended, [true]);
+    assert_eq!(
+        cmdline.map(|c| String::from_utf16_lossy(&c)),
+        Some(format!("{child} --in-process-gpu"))
+    );
+    // The crashpad handler exits at a switch it does not know and gets none.
+    let handler = format!(
+        "{exe} --type=crashpad-handler \
+         --user-data-dir=C:\\users\\user\\AppData\\Roaming\\OctoLauncher /prefetch:4"
+    );
+    let (cmdline, appended) =
+        crate::runtime::append_cmdline_each(&utf16(&handler), &resolution.arguments);
+    assert_eq!((cmdline, appended), (None, vec![false]));
 }
 
 /// The version resource of Age of Empires II HD's `AoK HD.exe`, as
