@@ -3410,19 +3410,27 @@ check_vkhidden_host() {
 # the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
 # smoke/vkalias.c, each in a process of its own. Exit unless a compute
 # dispatch that does not end loses the device 9 to 20 s after its submit,
-# with KosmicKrisp's message once; and unless a submit that waits 12 s for
+# with KosmicKrisp's message once, which has to count one outstanding
+# command buffer and name no wait; and unless a submit that waits 12 s for
 # a host signal, run once the first process is gone, completes without
-# losing the device. A Metal 4 queue lets such a dispatch run on with no
-# error, and a wait on the signals after it never returned (#336). Metal
-# cannot cancel the dispatch, so the hang process ends without
-# vkDestroyDevice, and its exit ends the GPU work; the held case's 12 s
-# hold-back keeps its command buffer from queueing behind it. The cases
-# take about 10 and 12 s; each limit is about 3 times that, a little above
-# the program's own watchdog. Skipped like check_vkalias_host on a Mac
-# without a Metal 4 GPU.
+# losing the device, with one warning about the wait for its signal and one
+# about the held-back submit's wait for the host signal, each of which has
+# to give a pending value below the waited one, no outstanding command
+# buffer and no wait of the queue. A Metal 4 queue lets such a dispatch
+# run on with no error, and a wait on the signals after it never
+# returned (#336). Metal cannot cancel the dispatch, so the hang process
+# ends without vkDestroyDevice, and its exit ends the GPU work; the held
+# case's 12 s hold-back keeps its command buffer from queueing behind
+# it. The cases take about 10 and 12 s; each limit is about 3 times
+# that, a little above the program's own watchdog. Skipped like
+# check_vkalias_host on a Mac without a Metal 4 GPU.
 check_vkhang_host() {
     local log="$TMP_DIR/vkhang-hang.log" held_log="$TMP_DIR/vkhang-held.log"
     local headers="$MESA_BUILD_DIR/vulkan-headers-install/include" count
+    local lost="A command buffer did not complete within 10 s;"
+    local waits="A wait for a semaphore has lasted 10 s:" waits_count
+    local held="A wait for a semaphore signal to be submitted has lasted 10 s:"
+    local idle="value 1 (signaled 0, pending 0), command buffers outstanding: 0, waits since the last commit: none"
     if [ "$METAL4" -eq 0 ]; then
         echo "  Skipping the host GPU hang check: it needs a KosmicKrisp device."
         return 0
@@ -3435,7 +3443,7 @@ check_vkhang_host() {
     echo "  Running the host GPU hang check on lib/external/libvulkan.1.dylib (about 23 s)..."
     run_limited 33 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
         "$TMP_DIR/vkhang" "$EXT_DIR/libvulkan.1.dylib" hang
-    count=$(grep -c "A command buffer did not complete within 10 s;" "$log" || true)
+    count=$(grep -c "$lost" "$log" || true)
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkhang.c hang did not exit within 33 seconds"
     elif [ "$RUN_STATUS" -eq 1 ]; then
@@ -3446,18 +3454,30 @@ check_vkhang_host() {
         echo "Error: smoke/vkhang.c could not run its hang case on the bundle's KosmicKrisp, a missing feature, a failed setup or submit or its watchdog included (status $RUN_STATUS)"
     elif [ "$count" -ne 1 ]; then
         echo "Error: the bundle's KosmicKrisp printed its message about a command buffer that did not complete $count times, not once"
+    elif ! grep "$lost" "$log" | grep "command buffers outstanding: 1, waits: none" >/dev/null; then
+        echo "Error: the bundle's KosmicKrisp did not say that the command buffer that did not complete was the only one and waited for nothing"
     else
         run_limited 40 "$held_log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
             "$TMP_DIR/vkhang" "$EXT_DIR/libvulkan.1.dylib" held
         log=$held_log
+        waits_count=$(grep -c "$waits" "$log" || true)
+        count=$(grep -c "$held" "$log" || true)
         if [ "$RUN_STATUS" -eq 142 ]; then
             echo "Error: smoke/vkhang.c held did not exit within 40 seconds"
         elif [ "$RUN_STATUS" -eq 3 ]; then
             echo "Error: the bundle's KosmicKrisp lost the device, or did not complete the work, on a submit that waited 12 s for a host signal"
         elif [ "$RUN_STATUS" -ne 0 ]; then
             echo "Error: smoke/vkhang.c could not run its held case on the bundle's KosmicKrisp, a missing feature, a failed setup or submit or its watchdog included (status $RUN_STATUS)"
+        elif [ "$waits_count" -ne 1 ]; then
+            echo "Error: the bundle's KosmicKrisp printed its warning about a wait of 10 s for a semaphore $waits_count times, not once"
+        elif ! grep "$waits" "$log" | grep -F "$idle" >/dev/null; then
+            echo "Error: the bundle's KosmicKrisp did not say that nothing submitted signals the value of the wait of 10 s"
+        elif [ "$count" -ne 1 ]; then
+            echo "Error: the bundle's KosmicKrisp printed its warning about a submit held back for 10 s $count times, not once"
+        elif ! grep "$held" "$log" | grep -F "$idle" >/dev/null; then
+            echo "Error: the bundle's KosmicKrisp did not say that nothing signaled the value the held-back submit waits for"
         else
-            echo "    KosmicKrisp: a compute dispatch that does not end loses the device after 10 s, a submit held 12 s for a host signal does not"
+            echo "    KosmicKrisp: a compute dispatch that does not end loses the device after 10 s, a submit held 12 s for a host signal does not, and both say what the wait is for"
             return 0
         fi
     fi

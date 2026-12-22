@@ -8,18 +8,23 @@
  *
  *   hang   one invocation loops on a word nothing writes. The wait for the
  *          submit's signal has to return VK_ERROR_DEVICE_LOST 9 to 20 s
- *          after the submit; it gives up at 20 s. Metal cannot cancel the
- *          dispatch and vkDestroyDevice would wait for it, so the process
- *          then ends with _exit, without vkDestroyDevice or destructors,
- *          and its exit ends the GPU work. The dispatch also ends by itself
- *          after a bounded number of iterations, about a minute on an M5
- *          Max.
+ *          after the submit; it gives up at 20 s. KosmicKrisp's error line
+ *          counts one outstanding command buffer, without waits. Metal
+ *          cannot cancel the dispatch and vkDestroyDevice would wait for
+ *          it, so the process then ends with _exit, without vkDestroyDevice
+ *          or destructors, and its exit ends the GPU work. The dispatch also
+ *          ends by itself after a bounded number of iterations, about a
+ *          minute on an M5 Max.
  *   held   a submit waits on a timeline value that the host signals 12 s
  *          later from another thread, while the main thread waits for the
  *          submit's own signal. The runtime holds the submit back until the
  *          value is signaled, so nothing committed is old: the wait has to
  *          return VK_SUCCESS after the host signal, the device must not be
- *          lost, and vkDestroyDevice then returns.
+ *          lost, and vkDestroyDevice then returns. KosmicKrisp warns at 10 s
+ *          that the waited value is not pending, with no command buffer
+ *          outstanding.
+ *
+ * bundle-wine.sh checks those lines, which go to the standard error.
  *
  * Run the held case once the GPU is idle: KosmicKrisp counts the time a
  * command buffer waits behind other work on the GPU, the dispatch of a hang
