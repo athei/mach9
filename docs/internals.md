@@ -883,12 +883,13 @@ fail or stall. That is why the recorded run leaves it off:
   heap and not the texture itself.
 - Released heap: shader validation keeps an unretained pointer to each
   resident heap in the `MTL4CommandBuffer`, also after the buffer is begun
-  again, and a later commit uses a heap that was released since. The test
-  ends as a `stall`, with this line in its log:
+  again, and a later commit uses a heap that was released since. The log
+  has this line:
   `-[MTLGPUDebugHeap enumerateBufferIndices:]: message sent to deallocated instance`.
-  `d3d12_adapters` meets it in both families: its DXGI step draws through
-  zink on KosmicKrisp, which reuses its command buffers. Mullion reuses its
-  own on Metal 4, so 22 more keys of `native` meet it.
+  Mullion reuses its command buffers on Metal 4: 25 keys of `native` meet
+  the bug there and end as a `crash`. `d3d12_adapters` meets it in both
+  families, as its DXGI step draws through zink on KosmicKrisp, which
+  reuses its command buffers too. It ends as a `stall` in `opengl32.dll`.
 
 | Bug | `full` | `no-global-memory` |
 |-----|--------|--------------------|
