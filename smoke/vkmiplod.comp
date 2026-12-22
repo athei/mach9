@@ -1,0 +1,45 @@
+#version 460
+#extension GL_NV_compute_shader_derivatives : require
+
+// The samples and LOD queries of smoke/vkmiplod.c, which has the samplers.
+// vkmiplod.comp.h is this shader's SPIR-V:
+// glslangValidator -V --target-env vulkan1.3 --vn vkmiplod_comp -o vkmiplod.comp.h vkmiplod.comp
+
+layout(local_size_x = 2, local_size_y = 2) in;
+layout(derivative_group_quadsNV) in;
+
+layout(set = 0, binding = 0) uniform sampler2D images[4];
+layout(set = 0, binding = 1, std430) buffer Output
+{
+    // the mip each sampler reads at LODs 0, 1/64, 2/64 and so on
+    vec4 mips[448];
+    // what each sampler's query answers at LODs 0, 2 and 4
+    vec2 queries[3][4];
+};
+
+void main()
+{
+    vec2 answers[3][4];
+
+    for (uint q = 0; q < 3; q++)
+    {
+        // texels between two invocations, over the image's side
+        vec2 uv = vec2(gl_LocalInvocationID.xy) * exp2(2.0 * q) / 64.0;
+
+        answers[q][0] = textureQueryLod(images[0], uv);
+        answers[q][1] = textureQueryLod(images[1], uv);
+        answers[q][2] = textureQueryLod(images[2], uv);
+        answers[q][3] = textureQueryLod(images[3], uv);
+    }
+    if (gl_LocalInvocationIndex != 0) return;
+    queries = answers;
+    for (uint i = 0; i < 448; i++)
+    {
+        float lod = i / 64.0;
+
+        mips[i] = vec4(textureLod(images[0], vec2(0.5), lod).r,
+                       textureLod(images[1], vec2(0.5), lod).r,
+                       textureLod(images[2], vec2(0.5), lod).r,
+                       textureLod(images[3], vec2(0.5), lod).r);
+    }
+}

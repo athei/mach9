@@ -1321,6 +1321,7 @@ smoke_test() {
     check_vkalias_host
     check_vkinvariance_host
     check_vkwaveloop_host
+    check_vkmiplod_host
     check_vkmemtypes_host
     check_vkr64view_host
     check_vkaspectcopy_host
@@ -3052,6 +3053,43 @@ check_vkwaveloop_host() {
         echo "Error: smoke/vkwaveloop.c could not run on the bundle's KosmicKrisp, a missing feature, a failed setup, submit or wait or its watchdog included (status $RUN_STATUS)"
     else
         echo "    KosmicKrisp: subgroup operations before a break cover the invocations that leave the loop with it"
+        return 0
+    fi
+    cat "$log"
+    exit 1
+}
+
+# check_vkmiplod_host: build smoke/vkmiplod.c for the host and run it on the
+# bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless a sampler with a nearest mip filter takes the
+# upper of two equally near mips, as D3D does and Metal does not, with a LOD
+# bias and with LOD clamps too, and a LOD query in a compute shader answers
+# with that mip and the LOD without KosmicKrisp's step. The program's 5-second
+# watchdog ends a hang before the limit. Skipped like check_vkalias_host on a
+# Mac without a Metal 4 GPU.
+check_vkmiplod_host() {
+    local log="$TMP_DIR/vkmiplod.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host check of the mip a sample reads: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vkmiplod.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkmiplod" "$REPO_DIR/smoke/vkmiplod.c"
+    echo "  Running the host check of the mip a sample reads on lib/external/libvulkan.1.dylib..."
+    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        "$TMP_DIR/vkmiplod" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vkmiplod.c did not exit within 10 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: a sample read, or a LOD query answered with, another mip than the upper of two equally near ones on the bundle's KosmicKrisp"
+    elif [ "$RUN_STATUS" -ne 0 ]; then
+        echo "Error: smoke/vkmiplod.c could not run on the bundle's KosmicKrisp, a missing feature, a failed setup, submit or wait or its watchdog included (status $RUN_STATUS)"
+    else
+        echo "    KosmicKrisp: samples read the upper of two equally near mips, and LOD queries agree"
         return 0
     fi
     cat "$log"
