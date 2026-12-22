@@ -463,7 +463,7 @@ fn a_stalled_key_of_a_test_the_tree_lacks_is_not_skipped() {
         (id(PeDir::X86_64, "native", "d3d12_clear"), stall),
     ]
     .into();
-    let got: Vec<&TestId> = stalled_tests(&stalled, &tests(), PeDir::Aarch64)
+    let got: Vec<&TestId> = skipped_tests(&stalled, &tests(), PeDir::Aarch64)
         .into_keys()
         .collect();
     assert_eq!(got, [&kept]);

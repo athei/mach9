@@ -1,5 +1,6 @@
 //! The human-owned notes on tests, `conformance/baselines/triage.txt`: per
-//! test an issue number and whether its results flake.
+//! test an issue number, whether its results flake and whether it is
+//! slow.
 //!
 //! A line names a test of every leg and its notes; `#` starts a comment, a
 //! whole line or the rest of one:
@@ -7,11 +8,14 @@
 //! ```text
 //! d3d11/d3d11/test_swapchain_flip issue=12 flaky  # races the present thread
 //! ddraw/visual/* issue=40
+//! mullion/native/d3d12_attachments_dxil issue=414 slow
 //! ```
 //!
 //! The diff reports a flaky test's changes without gating on them, except
-//! a new crash or stall. A unit test fails on a line that names a test no
-//! committed baseline has.
+//! a new crash or stall. `run` and `record` take a slow test's baseline
+//! line as its result instead of running it
+//! ([`crate::runner::skipped_keys`]). A unit test fails on a line that names
+//! a test no committed baseline has.
 
 use std::{collections::BTreeMap, fmt, fs, path::Path};
 
@@ -70,6 +74,8 @@ pub struct Note {
     pub issue: Option<u32>,
     /// Whether its results change between runs of one build.
     pub flaky: bool,
+    /// Whether it takes too long for a run that does not ask for it.
+    pub slow: bool,
     /// The 1-based line of the triage file that holds it.
     pub line: usize,
 }
@@ -91,8 +97,8 @@ impl Triage {
     /// # Errors
     ///
     /// Returns `<file>:<line>: <message>` for a bad test ([`TestPath::parse`]),
-    /// a test named twice, a token other than `issue=<n>` and `flaky`, and
-    /// either of them twice on one line.
+    /// a test named twice, a token other than `issue=<n>`, `flaky` and
+    /// `slow`, and any of them twice on one line.
     pub fn parse(text: &str, file: &str) -> Result<Self, String> {
         let mut notes: BTreeMap<TestPath, Note> = BTreeMap::new();
         for (index, line) in text.lines().enumerate() {
@@ -107,6 +113,7 @@ impl Triage {
             let mut note = Note {
                 issue: None,
                 flaky: false,
+                slow: false,
                 line: number,
             };
             for token in tokens {
@@ -115,6 +122,11 @@ impl Triage {
                         return Err(at(String::from("`flaky` twice")));
                     }
                     note.flaky = true;
+                } else if token == "slow" {
+                    if note.slow {
+                        return Err(at(String::from("`slow` twice")));
+                    }
+                    note.slow = true;
                 } else if let Some(issue) = token.strip_prefix("issue=") {
                     let issue = issue
                         .parse::<u32>()
@@ -126,7 +138,7 @@ impl Triage {
                     }
                 } else {
                     return Err(at(format!(
-                        "unknown token {token:?}; a test takes `issue=<n>` and `flaky`"
+                        "unknown token {token:?}; a test takes `issue=<n>`, `flaky` and `slow`"
                     )));
                 }
             }
@@ -151,12 +163,22 @@ impl Triage {
     /// Whether the triage marks `key` of `unit` of `exe` flaky.
     #[must_use]
     pub fn is_flaky(&self, exe: &str, unit: &str, key: &Key) -> bool {
+        self.note(exe, unit, key).is_some_and(|note| note.flaky)
+    }
+
+    /// Whether the triage marks `key` of `unit` of `exe` slow.
+    #[must_use]
+    pub fn is_slow(&self, exe: &str, unit: &str, key: &Key) -> bool {
+        self.note(exe, unit, key).is_some_and(|note| note.slow)
+    }
+
+    fn note(&self, exe: &str, unit: &str, key: &Key) -> Option<&Note> {
         let test = TestPath {
             exe: exe.to_owned(),
             unit: unit.to_owned(),
             key: key.clone(),
         };
-        self.notes.get(&test).is_some_and(|note| note.flaky)
+        self.notes.get(&test)
     }
 }
 

@@ -479,15 +479,23 @@ cargo run -p conformance -- record d3d11     # write the baselines again
   header differs from the baseline's, except in a component the baseline
   does not name, which is new, such as `mullion` (`conflicts` in
   [`header.rs`](../conformance/src/header.rs)).
-- `run` and `record` do not start a test whose baseline line is `stall`:
-  such a test costs the idle limit on every run and nearly always stalls
-  again (`stalled_keys` in [`runner.rs`](../conformance/src/runner.rs)).
+- `run` and `record` do not start a test whose baseline line is `stall`,
+  nor one that `triage.txt` marks `slow`: a stalled test costs the idle
+  limit on every run and nearly always stalls again, and a slow one takes
+  too long for every run (`skipped_keys` in
+  [`runner.rs`](../conformance/src/runner.rs)).
   - The baseline line stands for its result: `run` counts it as a match,
     and `record` writes the line again unchanged.
-  - Its progress line ends in `(baseline, not run)`, and the totals name
-    the number of such keys per suite.
-  - `--stalled` runs them as well, for a change that is expected to fix
-    one. `--only` runs the keys it names either way.
+  - Its progress line ends in `(baseline, not run)`, and the totals name,
+    per suite, the number of stalled and of slow keys, each with the option
+    that runs them.
+  - `--stalled` runs the stalled ones as well, for a change that is
+    expected to fix one, and `--slow` the slow ones. A key marked `slow`
+    counts as slow whatever its baseline status. `--only` runs the keys
+    it names either way.
+  - A `slow` key without a baseline line runs.
+  - After a change to Mullion or its shader path, run the slow keys of the
+    Mullion suite with `--slow` or `--only`: `record` keeps their old lines.
   - A unit that runs as a whole (`*`) always runs: its one key stands for
     every test function of the unit, so skipping it would drop them all.
   - A key that stalls for the first time runs as any other, and so does a
@@ -495,8 +503,8 @@ cargo run -p conformance -- record d3d11     # write the baselines again
     `record` runs them twice.
   - `record` of every test replaces `baseline-raw/<suite>/`, so a skipped
     key has no raw log there.
-  - A resume file holds whether `--stalled` was given, so an invocation
-    with it does not continue the state of one without it.
+  - A resume file holds whether `--stalled` and `--slow` were given, so
+    an invocation with one does not continue the state of one without it.
 - A key's line holds its status and the counts of its failure, todo
   success and skip lines, read from the test's stdout alone; Wine's debug
   channels and `compatdb:` write to stderr, and the raw log holds both
@@ -507,7 +515,7 @@ cargo run -p conformance -- record d3d11     # write the baselines again
   lines can miss the pipe. More of them is a regression, as more failures
   are.
 - People keep [`triage.txt`](../conformance/baselines/triage.txt) in the
-  same directory: per test an issue and whether it is flaky.
+  same directory: per test an issue and whether it is flaky or slow.
 - `--dxgi <impl>` (`dxmt`, `wined3d` or `mullion`) runs the suites on
   another DXGI-family tree. Every Wine process gets `WINE_COMPATDB` with
   the rule `exe=*;dxgi=<impl>` (`dxgi_rule` in
@@ -781,12 +789,13 @@ cargo run -p conformance -- run --dxgi mullion mullion --only native/d3d12_gathe
   `MTL_DEBUG_LAYER=1` for run.py, and a test whose log has a failed
   assertion of it fails. They run without Metal's
   [shader validation](#mullion-suite-under-shader-validation).
-- A key whose baseline is `stall` is not handed to run.py
-  ([conformance runner](#conformance-runner)). A test whose key stalls in
-  one family runs alone as the other family, when the baseline has a key
-  of it there that is not `stall`, and not at all otherwise. So a
-  `native_metal3` key that would be new for a test whose `native` key is
-  `stall` is neither run nor reported; `--stalled` runs it.
+- A key whose baseline is `stall`, or that is marked `slow`, is not handed
+  to run.py ([conformance runner](#conformance-runner)). A test with such
+  a key in one family runs alone as the other family, when the baseline
+  has a key of it there that is not skipped too, and not at all otherwise.
+  So a `native_metal3` key that would be new for a test whose `native` key
+  is skipped is neither run nor reported; the option that runs the skipped
+  key runs it too.
 - run.py writes into the user's `~/Library/Caches`: its cache of results
   and the most memory each test took (`Mullion/test-peaks.json`), which it
   waits for before it starts a test.

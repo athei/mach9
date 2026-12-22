@@ -16,8 +16,9 @@
 //! - `record` runs again each key whose result differs from the old
 //!   baseline, writes the unstable keys with the worse of their two
 //!   results ([`record`]) and writes `<baselines>/<exe>.txt`.
-//! - Neither runs a key whose baseline is `stall` unless asked to: its
-//!   baseline line stands for its result ([`stalled_keys`]).
+//! - Neither runs a key whose baseline is `stall`, or that the triage
+//!   marks `slow`, unless asked to: its baseline line stands for its
+//!   result ([`skipped_keys`]).
 //!
 //! The decisions are the pure functions [`run_again`], [`decide_run`] and
 //! [`decide_record`]; the resume records split by pass in
@@ -90,9 +91,8 @@ pub struct Options {
     pub leg: Option<PeDir>,
     /// The `--only` text: `<unit>/<key>[,...]`.
     pub only: Option<String>,
-    /// `--stalled`: run the keys whose baseline is `stall` as well
-    /// ([`stalled_keys`]).
-    pub stalled: bool,
+    /// `--stalled` and `--slow` ([`skipped_keys`]).
+    pub also_run: AlsoRun,
     pub bundle: PathBuf,
     pub state: PathBuf,
     /// The directory of the baselines and the triage file.
@@ -270,55 +270,99 @@ pub fn traced_scope(scope: String, winedebug: Option<&str>) -> String {
     }
 }
 
-/// The resume scope of a plan whose scope text is `scope`, with `--stalled`
-/// marked.
-///
-/// An invocation that skips the keys whose baseline is `stall` and one that
-/// runs them never continue each other's state: a mullion test that ran as
-/// one family to skip the other would count as finished.
-#[must_use]
-pub fn stalled_scope(scope: String, stalled: bool) -> String {
-    if stalled {
-        format!("{scope} stalled")
-    } else {
-        scope
+/// Which of the keys a first pass takes from the baseline an invocation
+/// runs all the same ([`skipped_keys`]).
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct AlsoRun {
+    /// `--stalled`: the keys whose baseline is `stall`.
+    pub stalled: bool,
+    /// `--slow`: the keys the triage marks `slow`.
+    pub slow: bool,
+}
+
+/// Why a first pass takes a key's baseline line in place of a run.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Skip {
+    Stall,
+    Slow,
+}
+
+/// How many keys of each kind the first pass of an executable took from
+/// its baseline.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct SkipCounts {
+    pub stalled: usize,
+    pub slow: usize,
+}
+
+impl SkipCounts {
+    const fn add(&mut self, skip: Skip) {
+        match skip {
+            Skip::Stall => self.stalled += 1,
+            Skip::Slow => self.slow += 1,
+        }
     }
 }
 
-/// The keys of `plan` whose first pass takes the baseline `old` in place of
-/// a run, each with its baseline outcome: those of the plan's legs whose
-/// baseline status is [`Status::Stall`].
+/// The resume scope of a plan whose scope text is `scope`, with `--stalled`
+/// and `--slow` marked.
 ///
-/// Such a test costs the idle limit on every run, and nearly always stalls
-/// again, so its baseline line stands for its result: `run` finds it
-/// matching and `record` writes the line again. None is skipped under
-/// `--stalled` (`run_stalled`), with `--only`, whose keys are named to run,
-/// and with a baseline of another tree than `dxgi`
-/// ([`Baseline::check_dxgi`]), which `record` of every test takes. A unit
-/// that runs as a whole (`*`) always runs: its one key stands for every
-/// test function of the unit, so skipping it would drop them all.
+/// An invocation that skips keys and one that runs them never continue each
+/// other's state: a mullion test that ran as one family to skip the other
+/// would count as finished.
 #[must_use]
-pub fn stalled_keys(
+pub fn skipped_scope(mut scope: String, also: AlsoRun) -> String {
+    if also.stalled {
+        scope.push_str(" stalled");
+    }
+    if also.slow {
+        scope.push_str(" slow");
+    }
+    scope
+}
+
+/// The keys a first pass of `plan` takes from the baseline `old` without a
+/// run, each with why and its baseline outcome.
+///
+/// They are those of the plan's legs that `triage` marks `slow`, and those
+/// whose baseline status is [`Status::Stall`].
+///
+/// A stalled test costs the idle limit on every run, and nearly always
+/// stalls again, and a slow one is too long for every run, so the baseline
+/// line stands for its result: `run` finds it matching and `record` writes
+/// the line again. `also` runs the keys of its kinds. A key marked `slow`
+/// is of that kind whatever its status. None is skipped with `--only`,
+/// whose keys are named to run, and with a baseline of another tree than
+/// `dxgi` ([`Baseline::check_dxgi`]), which `record` of every test takes.
+/// A unit that runs as a whole (`*`) always runs: its one key stands for
+/// every test function of the unit, so skipping it would drop them all.
+#[must_use]
+pub fn skipped_keys(
     old: Option<&Baseline>,
     plan: &Plan<'_>,
     dxgi: Option<Dxgi>,
-    run_stalled: bool,
-) -> BTreeMap<TestId, Outcome> {
+    also: AlsoRun,
+    triage: &Triage,
+) -> BTreeMap<TestId, (Skip, Outcome)> {
     let Some(old) = old else {
         return BTreeMap::new();
     };
-    if run_stalled || plan.only.is_some() || old.dxgi != baseline::other_tree(dxgi) {
+    if plan.only.is_some() || old.dxgi != baseline::other_tree(dxgi) {
         return BTreeMap::new();
     }
     old.entries
         .iter()
-        .filter(|(id, outcome)| {
-            outcome.status == Status::Stall
-                && id.key != Key::Whole
-                && plan.legs.contains(&id.leg)
-                && plan.scope.contains(id)
+        .filter(|(id, _)| {
+            id.key != Key::Whole && plan.legs.contains(&id.leg) && plan.scope.contains(id)
         })
-        .map(|(id, outcome)| (id.clone(), *outcome))
+        .filter_map(|(id, outcome)| {
+            let skip = if triage.is_slow(&plan.exe.name, &id.unit, &id.key) {
+                (!also.slow).then_some(Skip::Slow)
+            } else {
+                (outcome.status == Status::Stall && !also.stalled).then_some(Skip::Stall)
+            };
+            skip.map(|skip| (id.clone(), (skip, *outcome)))
+        })
         .collect()
 }
 
@@ -1146,7 +1190,7 @@ impl Prepared<'_> {
             env: &env,
             winedebug,
             dxgi: options.dxgi,
-            stalled: options.stalled,
+            also_run: options.also_run,
             shader_validation: options.shader_validation,
             layer_env: layer_env.as_deref(),
             limits: options.limits,
@@ -1173,7 +1217,13 @@ impl Prepared<'_> {
                 ),
                 (Conclusion::Record { unstable }, old) => Conclusion::Record {
                     unstable: unstable
-                        + runner.record_exe(plan, header, old.as_ref(), &options.baselines)?,
+                        + runner.record_exe(
+                            plan,
+                            header,
+                            old.as_ref(),
+                            &options.baselines,
+                            &self.triage,
+                        )?,
                 },
                 (Conclusion::Run(_), None) => {
                     return Err(Failure::Setup(format!("no baseline of {}", plan.exe.name)));
@@ -1472,8 +1522,9 @@ struct Runner<'a> {
     /// The tree of `--dxgi`, part of the resume scope and of where `record`
     /// keeps the raw logs.
     dxgi: Option<Dxgi>,
-    /// `--stalled`, part of the resume scope ([`stalled_keys`]).
-    stalled: bool,
+    /// `--stalled` and `--slow`, part of the resume scope
+    /// ([`skipped_keys`]).
+    also_run: AlsoRun,
     /// `--shader-validation`, which the mullion suite reads; part of the
     /// resume scope.
     shader_validation: Option<ShaderValidation>,
@@ -1491,8 +1542,8 @@ struct Runner<'a> {
     /// The tests taken from resume files.
     resumed: usize,
     /// Per executable, the keys its first pass took from the baseline
-    /// ([`stalled_keys`]).
-    skipped: Vec<(String, usize)>,
+    /// ([`skipped_keys`]).
+    skipped: Vec<(String, SkipCounts)>,
     started: Instant,
     /// The resume files of the executables that are done, removed once
     /// every executable is and the session has ended.
@@ -1534,7 +1585,7 @@ impl Runner<'_> {
             results: first,
             order,
             mut runs,
-        } = self.first_pass(plan, &mut legs, Some(baseline))?;
+        } = self.first_pass(plan, &mut legs, Some(baseline), triage)?;
         let report = diff::diff(exe, Some(baseline), header, &first, &plan.scope, triage);
         let again = run_again_in_order(&report, &order);
         if !again.is_empty() {
@@ -1568,6 +1619,7 @@ impl Runner<'_> {
         header: &Header,
         old: Option<&Baseline>,
         baselines: &Path,
+        triage: &Triage,
     ) -> Result<usize, Failure> {
         let exe = &plan.exe.name;
         let mut legs = self.open_legs(plan, Mode::Record, header)?;
@@ -1575,7 +1627,7 @@ impl Runner<'_> {
             results: first,
             order,
             mut runs,
-        } = self.first_pass(plan, &mut legs, old)?;
+        } = self.first_pass(plan, &mut legs, old, triage)?;
         let again = to_confirm_in_order(old, &first, &order);
         if !again.is_empty() {
             check_window_server()?;
@@ -1601,7 +1653,7 @@ impl Runner<'_> {
     fn resume_scope(&self, plan: &Plan<'_>) -> String {
         let scope = dxgi_scope(traced_scope(plan.scope_text(), self.winedebug), self.dxgi);
         let scope = validated_scope(scope, self.layer_env.is_some());
-        shader_scope(stalled_scope(scope, self.stalled), self.shader_validation)
+        shader_scope(skipped_scope(scope, self.also_run), self.shader_validation)
     }
 
     /// Open the resume file of each leg of `plan`.
@@ -1653,7 +1705,7 @@ impl Runner<'_> {
     }
 
     /// Run every key of `plan` once, leg by leg, taking the resumed ones
-    /// from the leg's state and those [`stalled_keys`] names from the
+    /// from the leg's state and those [`skipped_keys`] names from the
     /// baseline `old`; Mullion's tests in batches of its `run.py`
     /// ([`Self::mullion_first_pass`]).
     fn first_pass(
@@ -1661,15 +1713,16 @@ impl Runner<'_> {
         plan: &Plan<'_>,
         legs: &mut [LegRun],
         old: Option<&Baseline>,
+        triage: &Triage,
     ) -> Result<FirstPass, Failure> {
-        let stalled = stalled_keys(old, plan, self.dxgi, self.stalled);
+        let skips = skipped_keys(old, plan, self.dxgi, self.also_run, triage);
         if plan.exe.program == Program::Mullion {
-            return self.mullion_first_pass(plan, legs, old, &stalled);
+            return self.mullion_first_pass(plan, legs, old, &skips);
         }
         let mut results = BTreeMap::new();
         let mut order = Vec::new();
         let mut runs = Runs::new();
-        let mut skipped = 0;
+        let mut skipped = SkipCounts::default();
         for leg_run in legs {
             let leg = leg_run.leg;
             for unit in plan
@@ -1690,9 +1743,9 @@ impl Runner<'_> {
                         unit: unit.name.clone(),
                         key: key.clone(),
                     };
-                    if let Some(outcome) = stalled.get(&id) {
+                    if let Some((skip, outcome)) = skips.get(&id) {
                         print_skipped(&plan.exe.name, &id, outcome);
-                        skipped += 1;
+                        skipped.add(*skip);
                         results.insert(id, *outcome);
                         continue;
                     }
@@ -2096,22 +2149,29 @@ impl Runner<'_> {
 }
 
 /// Print the progress line of `id` of `exe`, which the first pass took from
-/// the baseline with `outcome` ([`stalled_keys`]).
+/// the baseline with `outcome` ([`skipped_keys`]).
 fn print_skipped(exe: &str, id: &TestId, outcome: &Outcome) {
     println!("{exe} {id} {outcome} (baseline, not run)");
 }
 
-/// The summary's line per executable whose first pass took keys from the
-/// baseline ([`stalled_keys`]), with `skipped` the count of each.
+/// The summary's lines per executable whose first pass took keys from the
+/// baseline ([`skipped_keys`]), one for each kind it took, with `skipped`
+/// the counts of each.
 #[must_use]
-pub fn skipped_summary(skipped: &[(String, usize)]) -> String {
+pub fn skipped_summary(skipped: &[(String, SkipCounts)]) -> String {
     let mut text = String::new();
-    for (exe, count) in skipped.iter().filter(|(_, count)| *count > 0) {
-        let _ = writeln!(
-            text,
-            "conformance: {exe}: {count} keys not run: their baseline is stall; --stalled runs \
-             them"
-        );
+    for (exe, counts) in skipped {
+        for (count, why, option) in [
+            (counts.stalled, "their baseline is stall", "--stalled"),
+            (counts.slow, "the triage marks them slow", "--slow"),
+        ] {
+            if count > 0 {
+                let _ = writeln!(
+                    text,
+                    "conformance: {exe}: {count} keys not run: {why}; {option} runs them"
+                );
+            }
+        }
     }
     text
 }

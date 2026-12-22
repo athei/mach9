@@ -5,6 +5,9 @@
 #   issue=<n>  the mach9 issue that tracks the test
 #   flaky      its results change between runs of one build: the diff
 #              reports its changes but fails only on a new crash or stall
+#   slow       run and record take its baseline line as its result
+#              instead of running it; --slow runs it, and so does --only.
+#              A test without a baseline line runs
 # The test is that of every leg; <key> is * for a unit that runs as a
 # whole. `#` starts a comment, on a line of its own or after the notes:
 #
@@ -39,10 +42,10 @@ vkd3d-proton/d3d12/test_update_tile_mappings issue=388  # Metal 3D sparse tiles 
 # The mullion suite, under Metal's API validation.
 mullion/native/d3d12_archive_memory_dxil issue=453 flaky  # the memory it measures changes by tens of MB between runs
 mullion/native_metal3/d3d12_archive_memory_dxil issue=453 flaky  # the memory it measures changes by tens of MB between runs
-mullion/native/d3d12_attachments_dxbc issue=414  # passes, in up to 281 s: Metal compiles its pipeline variants one after another
-mullion/native/d3d12_attachments_dxil issue=414  # passes, in up to 464 s: Metal compiles its pipeline variants one after another
-mullion/native_metal3/d3d12_attachments_dxbc issue=414  # passes, in up to 662 s: Metal compiles its pipeline variants one after another
-mullion/native_metal3/d3d12_attachments_dxil issue=414  # passes, in up to 855 s: Metal compiles its pipeline variants one after another
+mullion/native/d3d12_attachments_dxbc issue=414 slow  # passes, in up to 281 s: Metal compiles its pipeline variants one after another
+mullion/native/d3d12_attachments_dxil issue=414 slow  # passes, in up to 464 s: Metal compiles its pipeline variants one after another
+mullion/native_metal3/d3d12_attachments_dxbc issue=414 slow  # passes, in up to 662 s: Metal compiles its pipeline variants one after another
+mullion/native_metal3/d3d12_attachments_dxil issue=414 slow  # passes, in up to 855 s: Metal compiles its pipeline variants one after another
 # once mullion aarch64 mullion/native/d3d12_persistent_dxil: failed=1 "the dispatch took 2.208 s, more than 1 s" in its first dispatch of a full record; its second run passed with 0.014 s VERSION=wine-12.0-rc3-113-ga25001c6138 mesa=353b75a027ca4c5624f618e4db4c1d0f812ab265 vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b dxmt=d505458e0aafbe106a2dd7a3880b9b020844995b vkd3d-proton=91190923cf40c06cf7cbecff1553f6b3da6d14b5 mullion=fb5e73f06c0b1373e9d299052bc9caffd5eff988 fex=0d4222b68e057d3e0c94de7035224ddeb782cfa0
 mullion/native/d3d12_blending_dxbc issue=414 flaky  # 384 wrong results, or a failed submit after the compiler service crash
 mullion/native_metal3/d3d12_blending_dxbc issue=414 flaky  # 384 wrong results, or a failed submit after the compiler service crash

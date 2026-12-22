@@ -41,8 +41,8 @@ use std::{
 };
 
 use super::{
-    FirstPass, LegRun, Plan, PrefixUse, Ran, Runner, Runs, add_run, append, append_log,
-    check_expect, check_window_server, print_skipped, setup_io,
+    FirstPass, LegRun, Plan, PrefixUse, Ran, Runner, Runs, Skip, SkipCounts, add_run, append,
+    append_log, check_expect, check_window_server, print_skipped, setup_io,
 };
 use crate::{
     baseline::Baseline,
@@ -293,14 +293,14 @@ pub type FamilyRun<'t> = (Option<&'static str>, Vec<&'t Listed>);
 /// The runs of run.py a first pass needs.
 ///
 /// Without `only` it is one over every test of `tests` that runs in Wine,
-/// as every family, but for a test with a key in `stalled`, which the pass
-/// takes from the baseline ([`super::stalled_keys`]). Such a test runs
-/// alone as each family whose key is not in `stalled` and is in
+/// as every family, but for a test with a key in `skipped`, which the pass
+/// takes from the baseline ([`super::skipped_keys`]). Such a test runs
+/// alone as each family whose key is not in `skipped` and is in
 /// `recorded`, the keys of the baseline, and not at all when no family is
 /// left: run.py runs only the tests that load Direct3D 12 as [`METAL3`],
 /// and another test run as that family alone would be a new key that did
 /// not run. With `only`, there is one run per family whose unit `only`
-/// selects keys of, over those tests, and `stalled` is not read: `--only`
+/// selects keys of, over those tests, and `skipped` is not read: `--only`
 /// runs the keys it names. The tests are in the order of `tests`, and no
 /// run is empty.
 ///
@@ -310,7 +310,7 @@ pub type FamilyRun<'t> = (Option<&'static str>, Vec<&'t Listed>);
 pub fn first_runs<'t>(
     tests: &'t [Listed],
     only: Option<&BTreeSet<(String, Key)>>,
-    stalled: &BTreeSet<(String, Key)>,
+    skipped: &BTreeSet<(String, Key)>,
     recorded: &BTreeSet<(String, Key)>,
 ) -> Result<Vec<FamilyRun<'t>>, String> {
     let in_wine = || tests.iter().filter(|test| test.runs_in_wine());
@@ -320,13 +320,13 @@ pub fn first_runs<'t>(
         let skips = |test: &Listed| {
             FAMILIES
                 .iter()
-                .any(|family| stalled.contains(&slot(family, test)))
+                .any(|family| skipped.contains(&slot(family, test)))
         };
         let mut runs = vec![(None, in_wine().filter(|test| !skips(test)).collect())];
         for family in FAMILIES {
             let alone = in_wine().filter(|test| {
                 let key = slot(family, test);
-                skips(test) && !stalled.contains(&key) && recorded.contains(&key)
+                skips(test) && !skipped.contains(&key) && recorded.contains(&key)
             });
             runs.push((Some(family), alone.collect()));
         }
@@ -353,18 +353,18 @@ pub fn first_runs<'t>(
         .collect())
 }
 
-/// The keys of `stalled` ([`super::stalled_keys`]) on `leg` whose test is
-/// one of `tests` that runs in Wine, each with its baseline outcome.
+/// The keys of `skipped` ([`super::skipped_keys`]) on `leg` whose test is
+/// one of `tests` that runs in Wine, each with its value there.
 ///
-/// A stalled key of a test the tree no longer has is left out, so the pass
+/// A skipped key of a test the tree no longer has is left out, so the pass
 /// has no result of it and the diff finds it dropped, as without the skip.
 #[must_use]
-pub fn stalled_tests<'s>(
-    stalled: &'s BTreeMap<TestId, Outcome>,
+pub fn skipped_tests<'s, T>(
+    skipped: &'s BTreeMap<TestId, T>,
     tests: &[Listed],
     leg: PeDir,
-) -> BTreeMap<&'s TestId, &'s Outcome> {
-    stalled
+) -> BTreeMap<&'s TestId, &'s T> {
+    skipped
         .iter()
         .filter(|(id, _)| {
             id.leg == leg
@@ -689,14 +689,14 @@ impl<'a> Runner<'a> {
 
     /// The first pass of the mullion suite: the tests [`first_runs`] names
     /// that the leg's state has no outcome of, in batches, and the keys of
-    /// `stalled` with their outcome in the baseline `old`, which run.py
+    /// `skips` with their outcome in the baseline `old`, which run.py
     /// does not run.
     pub(super) fn mullion_first_pass(
         &mut self,
         plan: &Plan<'_>,
         legs: &mut [LegRun],
         old: Option<&Baseline>,
-        stalled: &BTreeMap<TestId, Outcome>,
+        skips: &BTreeMap<TestId, (Skip, Outcome)>,
     ) -> Result<FirstPass, Failure> {
         let tests = self.mullion_tests()?;
         let [leg_run] = legs else {
@@ -712,17 +712,19 @@ impl<'a> Runner<'a> {
             fresh: true,
             number: 0,
         };
-        let stalled = stalled_tests(stalled, &tests.tests, leg);
+        let skips = skipped_tests(skips, &tests.tests, leg);
         let slot = |id: &TestId| (id.unit.clone(), id.key.clone());
-        let skipped: BTreeSet<(String, Key)> = stalled.keys().map(|id| slot(id)).collect();
+        let skipped: BTreeSet<(String, Key)> = skips.keys().map(|id| slot(id)).collect();
         let recorded: BTreeSet<(String, Key)> = old
             .into_iter()
             .flat_map(|old| old.entries.keys())
             .filter(|id| id.leg == leg)
             .map(slot)
             .collect();
-        for (id, outcome) in &stalled {
+        let mut counts = SkipCounts::default();
+        for (id, (skip, outcome)) in &skips {
             print_skipped(&plan.exe.name, id, outcome);
+            counts.add(*skip);
         }
         for (family, chosen) in first_runs(&tests.tests, plan.only.as_ref(), &skipped, &recorded)
             .map_err(Failure::Setup)?
@@ -770,10 +772,10 @@ impl<'a> Runner<'a> {
             add_run(&mut runs, &id, ran.run.clone());
             results.insert(id, ran.outcome);
         }
-        for (id, outcome) in stalled {
+        for (id, (_, outcome)) in skips {
             results.insert(id.clone(), *outcome);
         }
-        self.skipped.push((plan.exe.name.clone(), skipped.len()));
+        self.skipped.push((plan.exe.name.clone(), counts));
         Ok(FirstPass {
             results,
             order,

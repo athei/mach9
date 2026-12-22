@@ -4,6 +4,9 @@
 #   issue=<n>  the mach9 issue that tracks the test
 #   flaky      its results change between runs of one build: the diff
 #              reports its changes but fails only on a new crash or stall
+#   slow       run and record take its baseline line as its result
+#              instead of running it; --slow runs it, and so does --only.
+#              A test without a baseline line runs
 # The test is that of every leg; <key> is * for a unit that runs as a
 # whole. `#` starts a comment, on a line of its own or after the notes:
 #

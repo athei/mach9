@@ -8,6 +8,7 @@ ddraw/visual/* issue=40
 
 dxgi/dxgi/d3d12:test_colour_space_support flaky
 d3d8/device/test_filter  # only a note
+mullion/native/d3d12_attachments_dxil issue=414 slow
 ";
 
 fn path(text: &str) -> TestPath {
@@ -15,14 +16,15 @@ fn path(text: &str) -> TestPath {
 }
 
 #[test]
-fn notes_carry_an_issue_and_a_flaky_mark() {
+fn notes_carry_an_issue_and_marks() {
     let triage = Triage::parse(TEXT, "triage.txt").unwrap();
-    assert_eq!(triage.notes.len(), 4);
+    assert_eq!(triage.notes.len(), 5);
     assert_eq!(
         triage.notes[&path("d3d11/d3d11/test_swapchain_flip")],
         Note {
             issue: Some(12),
             flaky: true,
+            slow: false,
             line: 2
         }
     );
@@ -31,6 +33,7 @@ fn notes_carry_an_issue_and_a_flaky_mark() {
         Note {
             issue: Some(40),
             flaky: false,
+            slow: false,
             line: 3
         }
     );
@@ -39,9 +42,23 @@ fn notes_carry_an_issue_and_a_flaky_mark() {
         Note {
             issue: None,
             flaky: false,
+            slow: false,
             line: 6
         }
     );
+    assert_eq!(
+        triage.notes[&path("mullion/native/d3d12_attachments_dxil")],
+        Note {
+            issue: Some(414),
+            flaky: false,
+            slow: true,
+            line: 7
+        }
+    );
+    let attachments = Key::Function(String::from("d3d12_attachments_dxil"));
+    assert!(triage.is_slow("mullion", "native", &attachments));
+    assert!(!triage.is_slow("mullion", "native_metal3", &attachments));
+    assert!(!triage.is_flaky("mullion", "native", &attachments));
     let flip = Key::Function(String::from("test_swapchain_flip"));
     assert!(triage.is_flaky("d3d11", "d3d11", &flip));
     assert!(!triage.is_flaky("d3d10core", "d3d11", &flip));
@@ -73,6 +90,7 @@ fn each_mistake_is_an_error_with_its_line() {
         ("d3d11/d3d11/a issue=#12", "\"\" is not an issue number"),
         ("d3d11/d3d11/a issue=", "\"\" is not an issue number"),
         ("d3d11/d3d11/a flaky flaky", "`flaky` twice"),
+        ("d3d11/d3d11/a slow issue=1 slow", "`slow` twice"),
         ("d3d11/d3d11/a issue=1 issue=2", "two issues"),
         ("d3d11/d3d11/a Flaky", "unknown token \"Flaky\""),
         ("d3d11/d3d11/a 12", "unknown token \"12\""),

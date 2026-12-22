@@ -17,7 +17,7 @@ use conformance::{
     interrupt, layout,
     model::{Config, PeDir},
     resume::Mode,
-    runner::{self, Options, mullion::ShaderValidation},
+    runner::{self, AlsoRun, Options, mullion::ShaderValidation},
     session::Failure,
     validation, wine_src,
 };
@@ -180,6 +180,13 @@ struct RunArgs {
     /// either way.
     #[arg(long)]
     stalled: bool,
+    /// Also run the keys the triage file marks `slow`, whatever their
+    /// baseline status. Without it a run takes their baseline line as their
+    /// result and a record keeps it; `--only` runs the keys it names either
+    /// way. A slow key without a baseline line and a unit that runs as a
+    /// whole run either way.
+    #[arg(long)]
+    slow: bool,
     /// The bundle; by default `<root>/dist/wine`, where `<root>` is
     /// `WINE_BUILD_ROOT` or the directory that holds this checkout.
     #[arg(long, value_name = "DIR")]
@@ -457,7 +464,10 @@ fn run(config: &Config, mode: Mode, args: RunArgs) -> ExitCode {
         suites: args.suites,
         leg: args.leg.map(PeDir::from),
         only: args.only,
-        stalled: args.stalled,
+        also_run: AlsoRun {
+            stalled: args.stalled,
+            slow: args.slow,
+        },
         bundle: args.bundle.unwrap_or_else(|| layout::default_bundle(&root)),
         state: args
             .state_dir

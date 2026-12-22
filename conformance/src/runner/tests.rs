@@ -891,15 +891,13 @@ fn a_traced_scope_differs_from_the_untraced_one() {
 }
 
 #[test]
-fn a_scope_that_runs_stalled_keys_differs_from_one_that_skips_them() {
-    assert_eq!(
-        stalled_scope(String::from("legs=x only=all"), false),
-        "legs=x only=all"
-    );
-    assert_eq!(
-        stalled_scope(String::from("legs=x only=all"), true),
-        "legs=x only=all stalled"
-    );
+fn a_scope_that_runs_skipped_keys_differs_from_one_that_skips_them() {
+    let scope =
+        |stalled, slow| skipped_scope(String::from("legs=x only=all"), AlsoRun { stalled, slow });
+    assert_eq!(scope(false, false), "legs=x only=all");
+    assert_eq!(scope(true, false), "legs=x only=all stalled");
+    assert_eq!(scope(false, true), "legs=x only=all slow");
+    assert_eq!(scope(true, true), "legs=x only=all stalled slow");
 }
 
 #[test]
@@ -965,6 +963,71 @@ fn stalled_baseline() -> Baseline {
     }
 }
 
+/// What [`skipped_keys`] takes from `old` for `plan`, with the triage text
+/// `notes`.
+fn skipped(
+    old: &Baseline,
+    plan: &Plan<'_>,
+    stalled: bool,
+    slow: bool,
+    notes: &str,
+) -> Vec<(TestId, Skip, Outcome)> {
+    let also = AlsoRun { stalled, slow };
+    skipped_keys(Some(old), plan, None, also, &triage(notes))
+        .into_iter()
+        .map(|(id, (skip, outcome))| (id, skip, outcome))
+        .collect()
+}
+
+/// A passing key, a stalled key, a new key and a whole unit, each marked
+/// slow.
+const SLOW: &str = "\
+both/both/test_a slow
+both/both/test_b slow
+both/both/test_new slow
+both/other/* slow
+";
+
+/// A key the triage marks `slow` is taken from the baseline whatever its
+/// status, until `--slow` runs it; `--stalled` does not. A key without a
+/// baseline line and a whole unit run.
+#[test]
+fn a_first_pass_skips_the_function_keys_the_triage_marks_slow() {
+    let config = one_leg_config();
+    let old = stalled_baseline();
+    let all = plan(&config, &suites(&["both"]), None, None).unwrap();
+    let test_a = |leg| both_id(leg, "both", function("test_a"));
+    let slow = [
+        (test_a(PeDir::I386), Skip::Slow, STALL),
+        (
+            both_id(PeDir::I386, "both", function("test_b")),
+            Skip::Slow,
+            OK,
+        ),
+        (test_a(PeDir::X86_64), Skip::Slow, STALL),
+    ];
+    assert_eq!(skipped(&old, &all[0], false, false, SLOW), slow);
+    assert_eq!(skipped(&old, &all[0], true, false, SLOW), slow);
+    assert_eq!(skipped(&old, &all[0], false, true, SLOW), []);
+    assert_eq!(skipped(&old, &all[0], true, true, SLOW), []);
+
+    assert_eq!(
+        skipped(&old, &all[0], false, true, "both/both/test_b slow\n"),
+        [
+            (test_a(PeDir::I386), Skip::Stall, STALL),
+            (test_a(PeDir::X86_64), Skip::Stall, STALL),
+        ]
+    );
+}
+
+#[test]
+fn a_selection_runs_the_slow_keys_it_names() {
+    let config = one_leg_config();
+    let old = stalled_baseline();
+    let only = plan(&config, &suites(&["both"]), None, Some("both/test_b")).unwrap();
+    assert_eq!(skipped(&old, &only[0], false, false, SLOW), []);
+}
+
 /// The first pass takes the function keys whose baseline is `stall` from
 /// the baseline, on the plan's legs; a passing key, a new key and a whole
 /// unit run. `--stalled`, `--only`, a baseline of another tree and no
@@ -974,35 +1037,49 @@ fn a_first_pass_skips_the_function_keys_whose_baseline_stalls() {
     let config = one_leg_config();
     let old = stalled_baseline();
     let all = plan(&config, &suites(&["both"]), None, None).unwrap();
-    let skipped = stalled_keys(Some(&old), &all[0], None, false);
+    let none = triage("");
+    let keys = |old, plan, dxgi, stalled| {
+        let also = AlsoRun {
+            stalled,
+            slow: false,
+        };
+        skipped_keys(old, plan, dxgi, also, &none)
+    };
+    let skipped = keys(Some(&old), &all[0], None, false);
     assert_eq!(
         skipped,
-        map(&[
-            (&both_id(PeDir::I386, "both", function("test_a")), STALL),
-            (&both_id(PeDir::X86_64, "both", function("test_a")), STALL),
+        BTreeMap::from([
+            (
+                both_id(PeDir::I386, "both", function("test_a")),
+                (Skip::Stall, STALL)
+            ),
+            (
+                both_id(PeDir::X86_64, "both", function("test_a")),
+                (Skip::Stall, STALL)
+            ),
         ])
     );
-    assert_eq!(
-        stalled_keys(Some(&old), &all[0], Some(Dxgi::Dxmt), false),
-        skipped
-    );
+    assert_eq!(keys(Some(&old), &all[0], Some(Dxgi::Dxmt), false), skipped);
 
     let leg = plan(&config, &suites(&["both"]), Some(PeDir::I386), None).unwrap();
     assert_eq!(
-        stalled_keys(Some(&old), &leg[0], None, false),
-        map(&[(&both_id(PeDir::I386, "both", function("test_a")), STALL)])
+        keys(Some(&old), &leg[0], None, false),
+        BTreeMap::from([(
+            both_id(PeDir::I386, "both", function("test_a")),
+            (Skip::Stall, STALL)
+        )])
     );
 
-    assert!(stalled_keys(Some(&old), &all[0], None, true).is_empty());
-    assert!(stalled_keys(None, &all[0], None, false).is_empty());
+    assert!(keys(Some(&old), &all[0], None, true).is_empty());
+    assert!(keys(None, &all[0], None, false).is_empty());
     let only = plan(&config, &suites(&["both"]), None, Some("both/test_a")).unwrap();
-    assert!(stalled_keys(Some(&old), &only[0], None, false).is_empty());
-    assert!(stalled_keys(Some(&old), &all[0], Some(Dxgi::Mullion), false).is_empty());
+    assert!(keys(Some(&old), &only[0], None, false).is_empty());
+    assert!(keys(Some(&old), &all[0], Some(Dxgi::Mullion), false).is_empty());
     let other_tree = Baseline {
         dxgi: Some(Dxgi::Mullion),
         ..stalled_baseline()
     };
-    assert!(stalled_keys(Some(&other_tree), &all[0], None, false).is_empty());
+    assert!(keys(Some(&other_tree), &all[0], None, false).is_empty());
 }
 
 /// A skipped key's baseline outcome as its first result matches in `run`
@@ -1014,10 +1091,14 @@ fn a_skipped_key_matches_and_keeps_its_baseline_line() {
     let config = one_leg_config();
     let old = stalled_baseline();
     let plans = plan(&config, &suites(&["both"]), None, None).unwrap();
-    let mut first = stalled_keys(Some(&old), &plans[0], None, false);
+    let triage = triage("");
+    let mut first: BTreeMap<TestId, Outcome> =
+        skipped_keys(Some(&old), &plans[0], None, AlsoRun::default(), &triage)
+            .into_iter()
+            .map(|(id, (_, outcome))| (id, outcome))
+            .collect();
     first.insert(both_id(PeDir::I386, "both", function("test_b")), OK);
     first.insert(both_id(PeDir::X86_64, "other", Key::Whole), STALL);
-    let triage = triage("");
 
     let decided = decide_run(
         "both",
@@ -1073,16 +1154,20 @@ fn a_skipped_key_matches_and_keeps_its_baseline_line() {
 
 #[test]
 fn the_summary_counts_the_skipped_keys_per_suite() {
+    let counts = |stalled, slow| SkipCounts { stalled, slow };
     let skipped = [
-        (String::from("mullion"), 26),
-        (String::from("d3d11"), 0),
-        (String::from("vkd3d-proton"), 1),
+        (String::from("mullion"), counts(26, 4)),
+        (String::from("d3d11"), counts(0, 0)),
+        (String::from("vkd3d-proton"), counts(1, 0)),
+        (String::from("dxgi"), counts(0, 2)),
     ];
     assert_eq!(
         skipped_summary(&skipped),
         "conformance: mullion: 26 keys not run: their baseline is stall; --stalled runs them\n\
+         conformance: mullion: 4 keys not run: the triage marks them slow; --slow runs them\n\
          conformance: vkd3d-proton: 1 keys not run: their baseline is stall; --stalled runs \
-         them\n"
+         them\n\
+         conformance: dxgi: 2 keys not run: the triage marks them slow; --slow runs them\n"
     );
     assert_eq!(skipped_summary(&[]), "");
 }
@@ -1600,7 +1685,7 @@ fn tree_options(dir: &Path, dxgi: Option<Dxgi>) -> Options {
         suites: suites(&["d3d12"]),
         leg: None,
         only: None,
-        stalled: false,
+        also_run: AlsoRun::default(),
         bundle: dir.join("bundle"),
         state: dir.join("state"),
         baselines: baseline::dxgi_dir(&dir.join("baselines"), dxgi),
