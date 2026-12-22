@@ -4777,7 +4777,8 @@ hostmode_start() {
     HOSTMODE_PID=$!
     exec 7>"$fifo"
     for _ in $(seq 150); do
-        grep -qE '^hostmode: (set |not set: |no other mode)' "$HOSTMODE_LOG" && break
+        complete_lines "$HOSTMODE_LOG" 2>/dev/null \
+            | grep -qE '^hostmode: (set |not set: |no other mode)' && break
         kill -0 "$HOSTMODE_PID" 2>/dev/null || break
         sleep 0.1
     done
@@ -5049,7 +5050,7 @@ registrymode_line() {
     local prefix="wine-build smoke test: aarch64 registry mode: $1 current " line="" running=1
     for _ in $(seq 200); do
         kill -0 "$REGISTRYMODE_PID" 2>/dev/null || running=0
-        line=$(grep -m1 "^$prefix" "$REGISTRYMODE_LOG" 2>/dev/null | tr -d '\r') || true
+        line=$(complete_lines "$REGISTRYMODE_LOG" 2>/dev/null | grep -m1 "^$prefix" | tr -d '\r') || true
         [ -z "$line" ] && [ "$running" -eq 1 ] || break
         sleep 0.1
     done

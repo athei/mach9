@@ -2,6 +2,16 @@
 # Checks of the logs of smoke test runs that bundle-wine.sh sources, kept
 # apart so that bin/ci/test-smoke-logs.sh can run them on sample logs.
 
+# complete_lines <log>: print the lines of the log that end with a newline, for
+# a check that polls the log of a program that still runs: grep also matches a
+# last line the program has not finished writing.
+complete_lines() {
+    local line
+    while IFS= read -r line; do
+        printf '%s\n' "$line"
+    done < "$1"
+}
+
 # loaddll_line <dll>: print the extended regular expression of the +loaddll
 # line of Wine's loader that says <dll> loaded, under any directory.
 loaddll_line() {

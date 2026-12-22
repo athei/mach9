@@ -11,6 +11,9 @@
 # of the tree or with another tree's, one without the +loaddll line of
 # d3d12.dll, d3d12core.dll or winemetal.dll, and one with the +loaddll line
 # of winevulkan.dll or vulkan-1.dll.
+#
+# complete_lines must leave out a last line without a newline, and give it
+# once the rest is written.
 
 set -euo pipefail
 
@@ -78,6 +81,23 @@ check "refuses winevulkan.dll" 1 "a +loaddll line of winevulkan.dll, which only 
   "$COMPATDB" "$METAL" "$D3D12" "$CORE" "$(loaded winevulkan.dll)"
 check "refuses vulkan-1.dll" 1 "a +loaddll line of vulkan-1.dll" \
   "$COMPATDB" "$METAL" "$D3D12" "$CORE" "$(loaded vulkan-1.dll)"
+
+# A line written in two parts, as a running program's unbuffered output can be.
+LOG="$TMP_DIR/two-parts.log"
+printf 'first\r\nchange 1: current 1x1@60, registry' > "$LOG"
+output=$(complete_lines "$LOG")
+if [[ "$output" == $'first\r' ]]; then
+  pass "leaves out an unfinished line"
+else
+  fail "leaves out an unfinished line: printed '$output'"
+fi
+printf ' 2x2@60\r\n' >> "$LOG"
+output=$(complete_lines "$LOG")
+if [[ "$output" == $'first\r\nchange 1: current 1x1@60, registry 2x2@60\r' ]]; then
+  pass "gives the line once it is finished"
+else
+  fail "gives the line once it is finished: printed '$output'"
+fi
 
 if [[ $FAILED -ne 0 ]]; then
   echo "FAILED"
