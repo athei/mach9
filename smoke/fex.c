@@ -94,6 +94,8 @@
 /* The alias_view cases: the size of a view and how often each rewrites its code */
 #define ALIAS_SIZE 0x10000
 #define ALIAS_ROUNDS 100
+/* For how long alias_view_copy_protect repeats a protect of a page that is written */
+#define ALIAS_RACE_MS 100
 /* compile_cost: the instructions it compiles as one function and as COST_PARTS
  * functions, fewer than the 5000 FEX compiles at once (MaxInst), as FEX would
  * split a longer function and hide the growth, how far apart the short
@@ -3094,12 +3096,48 @@ static void alias_view_overlap(void)
     unmap_view(rx1);
 }
 
+static volatile LONG lost_writes;
+
+static DWORD WINAPI copy_page_writer(void *arg)
+{
+    volatile LONG *p = arg;
+    LONG n = 0;
+    int i;
+
+    while (!stop)
+    {
+        *p = ++n;
+        for (i = 0; i < 20 && *p == n; i++);
+        if (i < 20) lost_writes++;
+    }
+    return 0;
+}
+
+/* Repeats a protect to a copy-on-write protection the page already has, while
+ * another thread writes the page: no write may get lost. */
+static void copy_protect_race(const char *what, BYTE *page, DWORD prot)
+{
+    volatile LONG *p = (volatile LONG *)(page + 0x200);
+    DWORD start;
+    HANDLE thread;
+
+    *p = 0;
+    lost_writes = stop = 0;
+    thread = CreateThread(NULL, 0, copy_page_writer, (void *)p, 0, NULL);
+    if (!thread) FAIL("CreateThread: %lu", GetLastError());
+    while (!*p) YieldProcessor();
+    for (start = GetTickCount(); GetTickCount() - start < ALIAS_RACE_MS;) protect(page, PAGE, prot);
+    stop = 1;
+    WaitForSingleObject(thread, INFINITE);
+    CloseHandle(thread);
+    if (lost_writes) FAIL("%s: a repeated protect lost %ld writes of another thread", what, lost_writes);
+}
+
 /* The only other view of a closed section is executable or readable, not
  * writable. Setting it to a copy-on-write protection, as WriteProcessMemory
- * does, still lets it be written, on Windows into a private copy of the page.
- * Wherever a write went, a call must run the code its view holds. The case
- * checks what it is for only while the writes reach the section, so it prints
- * a line when they do not. */
+ * does, lets it be written, into a private copy of the page: the section, and
+ * the code a call through the first view runs, must stay as they are. Setting
+ * the protection again must keep what other threads write to the page. */
 static void alias_view_copy_protect(void)
 {
     static const struct
@@ -3116,7 +3154,7 @@ static void alias_view_copy_protect(void)
     HANDLE section;
     SIZE_T written;
     unsigned int n;
-    int i, holds = 0;
+    int i;
 
     for (n = 0; n < ARRAYSIZE(writers); n++)
     {
@@ -3134,12 +3172,11 @@ static void alias_view_copy_protect(void)
             else if (!WriteProcessMemory(GetCurrentProcess(), other + 0x100, code, sizeof(code), &written)
                      || written != sizeof(code))
                 FAIL("%s: %lu", writers[n].what, GetLastError());
-            memcpy(&holds, rx + 0x101, sizeof(holds));
-            check_call(writers[n].what, i, rx + 0x100, holds);
+            if (memcmp(other + 0x100, code, sizeof(code))) FAIL("%s: the view does not hold write %d", writers[n].what, i);
+            if (!memcmp(rx + 0x100, code, sizeof(code))) FAIL("%s: write %d reached the section", writers[n].what, i);
+            check_call(writers[n].what, i, rx + 0x100, 0);
         }
-        if (holds != ALIAS_ROUNDS)
-            printf("wine-build smoke test: %s alias_view_copy_protect: %s did not write the section\n", ARCH,
-                   writers[n].what);
+        if (writers[n].prot) copy_protect_race(writers[n].what, other, writers[n].prot);
         unmap_view(other);
         unmap_view(rx);
     }
