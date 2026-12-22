@@ -1,15 +1,16 @@
 /* The host program bundle-wine.sh builds to capture the window of a Wine
- * program by its window number, for smoke/otherwindow.c's opengl case:
+ * program by its window number, for the opengl and gdi cases of
+ * smoke/otherwindow.c and for smoke/colorkey.c:
  *
  *   wincapture <png> <quit file> <command>...
  *
  * It runs the command with its standard output on a pipe and copies each
- * line to its own. At the line that ends with "opengl drawing", it finds
+ * line to its own. At the line that ends with " drawing", it finds
  * the on-screen window of layer 0 that the command's process owns, the
  * program's toplevel, captures it with screencapture(1) into <png> and
  * prints the color of two points of the capture at 60% of its height: at a
- * quarter of its width, in the left child window, and at three quarters, in
- * the right one, as "wincapture: left <r> <g> <b>" and "wincapture: right
+ * quarter of its width, in the left half, and at three quarters, in the
+ * right one, as "wincapture: left <r> <g> <b>" and "wincapture: right
  * <r> <g> <b>". Then it creates the quit file, which ends the program, and
  * exits with the command's exit status once the command ends.
  *
@@ -151,7 +152,7 @@ int main(int argc, char **argv)
         fflush(stdout);
         len = strlen(line);
         while (len && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = 0;
-        if (len >= 14 && !strcmp(line + len - 14, "opengl drawing"))
+        if (len >= 8 && !strcmp(line + len - 8, " drawing"))
         {
             capture(pid, argv[1]);
             if ((fd = open(argv[2], O_WRONLY | O_CREAT, 0644)) >= 0) close(fd);

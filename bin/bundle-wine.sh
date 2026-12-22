@@ -1473,6 +1473,7 @@ smoke_test() {
     check_modeset_runs "${wine_env[@]}"
     check_registrymode_runs "${wine_env[@]}"
     check_modeclip_runs "${wine_env[@]}"
+    check_colorkey_run "${wine_env[@]}"
     smoke_stop
     echo "  Programs for $SMOKE_PE_ARCHS run and load their Direct3D trees."
 }
@@ -2620,11 +2621,13 @@ check_dxmt_log() {
 # see metal4_probe) the tree and KosmicKrisp have no device for it, so
 # these runs are left out there. A clean run takes about 3 seconds, three
 # Wine processes; the limit of 30 seconds leaves room for a loaded machine.
-# On the default tree, before those runs, each arch runs the program's
-# opengl case (run_otherwindow_opengl), which no dxgi tree changes, on Zink
-# with the built-in rules when the Mac has Zink (ZINK_GL), and on Apple's
-# OpenGL with an opengl=cgl rule when it has an accelerated renderer
-# (ACCEL_GL); the step says which runs it leaves out.
+# On the default tree, before those runs, each arch runs the program's gdi
+# case (run_otherwindow_gdi), which needs no GPU and runs once more with an
+# x86_64 process and an i686 one, and its opengl case
+# (run_otherwindow_opengl), which no dxgi tree changes either, on Zink with
+# the built-in rules when the Mac has Zink (ZINK_GL), and on Apple's OpenGL
+# with an opengl=cgl rule when it has an accelerated renderer (ACCEL_GL); the
+# step says which runs it leaves out.
 check_otherwindow_runs() {
     local impl="$1" arch exe log want
     shift
@@ -2643,6 +2646,7 @@ check_otherwindow_runs() {
             echo "  accelerated renderer."
         fi
         for arch in x86_64 i686; do
+            run_otherwindow_gdi "$arch" "$arch" "$@"
             if [ "$ZINK_GL" -eq 1 ]; then
                 run_otherwindow_opengl "$arch" default zink "$@"
             fi
@@ -2650,6 +2654,7 @@ check_otherwindow_runs() {
                 run_otherwindow_opengl "$arch" cgl Apple "$@" WINE_COMPATDB="exe=otherwindow-$arch.exe;opengl=cgl"
             fi
         done
+        run_otherwindow_gdi x86_64 i686 "$@"
     fi
     if [ "$METAL4" -eq 0 ]; then
         echo "  Skipping the otherwindow.exe runs on $impl: $impl and KosmicKrisp need a Metal 4 GPU."
@@ -2733,7 +2738,7 @@ check_sharedres_runs() {
 # seconds, three Wine processes and the capture; the limit of 30 seconds
 # leaves room for a loaded machine, as for the other otherwindow.exe runs.
 run_otherwindow_opengl() {
-    local arch="$1" name="$2" renderer="$3" what log quit line want side color r g b own other1 other2
+    local arch="$1" name="$2" renderer="$3" what log quit line want
     shift 3
     what="otherwindow.exe opengl for $arch ($name)"
     log="$TMP_DIR/otherwindow-opengl-$arch-$name.log"
@@ -2762,15 +2767,67 @@ run_otherwindow_opengl() {
             exit 1
         fi
     done
+    check_window_halves "$what" "$log"
+    grep -e "wine-build smoke test: $arch " -e "^wincapture: " "$log" | sed 's/^/    /'
+}
+
+# run_otherwindow_gdi <arch> <drawer-arch> <env-command>...: run the gdi case
+# of otherwindow.exe for <arch> under <env-command>, in which a second
+# process, of <drawer-arch>, draws green into the left half of the toplevel
+# of the first, and blue into a child window of its own in the right half,
+# with one BitBlt per frame, as Chromium's software compositor does. The
+# first process checks each frame with GetPixel, and wincapture whether the
+# last one shows on the screen (check_window_halves). It fails unless
+# - a frame that is lost, as the first process handles no messages for a
+#   second, has the toplevel asked to paint, and so does one drawn through a
+#   DC from before a resize,
+# - frames arrive after resizes, also during frames, and follow the child
+#   when the first process moves the container it is in,
+# - a GetDC waits once, not each time, for a window whose thread handles no
+#   messages, and not at all for a toplevel with per-pixel alpha.
+# Before win32u gave the second process the toplevel's surface, winemac
+# dropped its drawing. A clean run takes about 5 seconds, two Wine processes,
+# two waits of a second and the capture; the limit of 30 seconds leaves room
+# for a loaded machine.
+run_otherwindow_gdi() {
+    local arch="$1" drawer="$2" what log quit png
+    shift 2
+    what="otherwindow.exe gdi for $arch, drawn from $drawer"
+    log="$TMP_DIR/otherwindow-gdi-$arch-$drawer.log"
+    quit="$TMP_DIR/otherwindow-gdi-$arch-$drawer.quit"
+    png="$TMP_DIR/otherwindow-gdi-$arch-$drawer.png"
+    drawer="$TMP_DIR/otherwindow-$drawer.exe"
+    rm -f "$quit"
+    time_mark "smoke: $what"
+    echo "  Running $what..."
+    run_limited 30 "$log" "$TMP_DIR/wincapture" "$png" "$quit" \
+        "$@" "$WINE_DIR/bin/wine" "$TMP_DIR/otherwindow-$arch.exe" gdi "Z:${quit//\//\\}" "Z:${drawer//\//\\}"
+    smoke_check "$what" 30 "$log"
+    if ! grep -q "wine-build smoke test: $arch other window gdi ok" "$log"; then
+        echo "Error: $what did not print 'other window gdi ok'"
+        cat "$log"
+        smoke_stop
+        exit 1
+    fi
+    check_window_halves "$what" "$log"
+    grep -e "wine-build smoke test: $arch " -e "^wincapture: " "$log" | sed 's/^/    /'
+}
+
+# check_window_halves <what> <log>: exit unless the capture smoke/wincapture.c
+# took of the toplevel in the run <what> shows green in the left half and
+# blue in the right one. Without the Screen Recording permission there is no
+# capture, and the step says so.
+check_window_halves() {
+    local what="$1" log="$2" line side color r g b own other1 other2
     if grep -qx "wincapture: no screen capture access" "$log"; then
-        echo "    Not checked whether the children show their colors: no Screen Recording"
+        echo "    Not checked whether the window shows its colors: no Screen Recording"
         echo "    permission for the app that runs this step."
         return 0
     fi
     for side in left right; do
         line=$(grep "^wincapture: $side " "$log") || line=""
         read -r r g b <<<"${line#wincapture: $side }"
-        # green and blue as Apple's OpenGL and Zink show them, which the
+        # green and blue as GDI, Apple's OpenGL and Zink show them, which the
         # toplevel's background is not
         if [ "$side" = left ]; then
             color=green own=$g other1=$r other2=$b
@@ -2778,13 +2835,12 @@ run_otherwindow_opengl() {
             color=blue own=$b other1=$r other2=$g
         fi
         if [ -z "$line" ] || [ "$own" -lt 200 ] || [ "$other1" -gt 160 ] || [ "$other2" -gt 160 ]; then
-            echo "Error: $what: the $side child is not $color in the capture: ${line:-no color}"
+            echo "Error: $what: the $side half is not $color in the capture: ${line:-no color}"
             cat "$log"
             smoke_stop
             exit 1
         fi
     done
-    grep -e "wine-build smoke test: $arch " -e "^wincapture: " "$log" | sed 's/^/    /'
 }
 
 # check_egl_host: build smoke/egl.c for the host and run it on the bundle's
@@ -5236,6 +5292,57 @@ check_modeclip_runs() {
         grep -E '^wine-build smoke test: aarch64 mode clip: (half pixel mode [0-9]+x[0-9]+ on|no mode of)' "$log" \
             | sed 's/^wine-build smoke test: aarch64 mode clip: /    /'
     done
+    smoke_stop
+}
+
+# check_colorkey_run <env-command>...: build smoke/colorkey.c for aarch64 and
+# run it in the booted throwaway prefix with win32u's EmulateModeset on, the
+# built-in emulate_modeset rule's value, through smoke/wincapture.c, which
+# check_otherwindow_runs built. The program shows a layered window in an
+# emulated 640x480 mode, so win32u scales it, with a red left half, a blue
+# right half and red as the color key. Exit with the log unless the capture
+# shows nothing in the left half and blue in the right one: win32u used to
+# pass the key of a scaled window on with red and blue swapped. Without the
+# Screen Recording permission there is no capture, and the step says so. The
+# architecture does not matter: the code is on the unix side. explorer.exe
+# computes the desktop's modes when it starts, so the session is ended before
+# and after the run. A clean run takes about 2 seconds, more when it starts
+# explorer.exe; the limit of 20 leaves room for a loaded machine.
+check_colorkey_run() {
+    local exe="$TMP_DIR/colorkey-aarch64.exe" log="$TMP_DIR/colorkey.log" quit="$TMP_DIR/colorkey.quit"
+    local left right r g b
+    "$MINGW_DIR/bin/aarch64-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/colorkey.c" -lgdi32
+    smoke_stop
+    rm -f "$quit"
+    time_mark "smoke: colorkey.exe"
+    echo "  Running colorkey.exe..."
+    run_limited 20 "$log" "$TMP_DIR/wincapture" "$TMP_DIR/colorkey.png" "$quit" \
+        "$@" "$WINE_DIR/bin/wine" "$exe" "Z:${quit//\//\\}"
+    smoke_check "colorkey.exe" 20 "$log"
+    if ! grep -q "wine-build smoke test: aarch64 colorkey ok" "$log"; then
+        echo "Error: colorkey.exe did not print 'colorkey ok'"
+        cat "$log"
+        smoke_stop
+        exit 1
+    fi
+    if grep -qx "wincapture: no screen capture access" "$log"; then
+        echo "    Not checked which half of the window is transparent: no Screen Recording"
+        echo "    permission for the app that runs this step."
+        smoke_stop
+        return 0
+    fi
+    left=$(grep "^wincapture: left " "$log") || left=""
+    right=$(grep "^wincapture: right " "$log") || right=""
+    read -r r g b <<<"${right#wincapture: right }"
+    if [ "$left" != "wincapture: left 0 0 0" ] || [ -z "$right" ] \
+        || [ "$b" -lt 200 ] || [ "$r" -gt 160 ] || [ "$g" -gt 160 ]; then
+        echo "Error: colorkey.exe: the capture does not show a transparent left half and a blue"
+        echo "right one: ${left:-no color}, ${right:-no color}"
+        cat "$log"
+        smoke_stop
+        exit 1
+    fi
+    grep "^wincapture: " "$log" | sed 's/^/    /'
     smoke_stop
 }
 

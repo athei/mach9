@@ -31,6 +31,46 @@
  * all three processes ran through; the colors are wincapture's to check. A
  * step of the first process that fails stops the drawers before it exits.
  *
+ * Run as "otherwindow.exe gdi <quit file> [drawer]", it checks GDI drawing
+ * into a window of another process, as Chromium's software compositor does
+ * it: its GPU process gets a DC of the browser's toplevel for each frame,
+ * copies the frame with one BitBlt and releases the DC. The first process
+ * shows a toplevel with a red background. Each time it asks for a frame, the
+ * second copies green into the left half of the toplevel, below a strip it
+ * leaves alone, and sets one pixel through a DC it never releases. From the
+ * second frame on it also copies blue into a child window of its own, in a
+ * container window of the first process that takes the right half. The first
+ * process reads each frame back with GetPixel, where the strip must still be
+ * red, and so does the second. The drawer is the program itself or, for one
+ * of another arch, the exe in the third argument.
+ *
+ * A GetDC waits for the window's surface for a short time only, so a frame
+ * can get lost while the first process does not handle messages. Then win32u
+ * has to ask the toplevel to paint, and only then does the first process ask
+ * for the frame again, as a compositor draws a frame only when something
+ * changed: a frame that is lost without a WM_PAINT fails. Nothing else in
+ * the test makes the toplevel paint while it waits for a frame. For the
+ * first frame the first process does not handle messages for a second. The
+ * second has no child window yet, since painting one would already ask for
+ * the surface. Later the first process resizes the toplevel between frames,
+ * and then while frames are drawn, after which one has to arrive.
+ *
+ * Two steps have the second process wait without handling messages, so that
+ * nothing but its drawing calls can notice a change. In one the first
+ * process moves the container, and the next frame has to follow the child.
+ * In the other it resizes the toplevel, without a repaint, while the second
+ * has a DC of it. What the second then draws through that DC is lost, for
+ * which ReleaseDC has to ask the toplevel to paint.
+ *
+ * Then the toplevel gets per-pixel alpha, so that it has no surface to
+ * share. The second process gets its DC a few times while the first does not
+ * handle messages, which must not wait for an answer each time. Nor must it
+ * for two windows of a thread that never handles any. After the toplevel is
+ * an ordinary window again a last frame has to arrive. The first process
+ * prints "gdi drawing", waits for the quit file as above, so that wincapture
+ * can check what the screen shows, and prints "other window gdi ok". Before
+ * win32u gave such a DC the window's surface, winemac dropped the drawing.
+ *
  * The few Vulkan declarations it needs are written out here, since
  * llvm-mingw has no Vulkan headers. Their layout is that of vulkan_core.h
  * and vulkan_win32.h. */
@@ -96,6 +136,8 @@ typedef void (VKAPI *PFN_vkDestroySurfaceKHR)(VkInstance, VkSurfaceKHR, const vo
 
 static const char toplevel_class[] = "otherwindow_toplevel";
 static const char child_class[] = "otherwindow_child";
+/* the windows whose thread handles no messages */
+static const char stuck_class[] = "otherwindow_stuck";
 
 static void report(const char *what, long code)
 {
@@ -103,14 +145,14 @@ static void report(const char *what, long code)
     fflush(stdout);
 }
 
-/* The event that stops the drawers of the opengl case, once run_opengl
- * started them: a failure sets it, so they end with the first process. */
-static HANDLE opengl_quit;
+/* The event that stops the drawers of the opengl and gdi cases, once the
+ * first process started them: a failure sets it, so they end with it. */
+static HANDLE drawers_quit;
 
 static void fail(const char *what, long code)
 {
     report(what, code);
-    if (opengl_quit) SetEvent(opengl_quit);
+    if (drawers_quit) SetEvent(drawers_quit);
     ExitProcess(1);
 }
 
@@ -124,15 +166,14 @@ static void register_class(const char *name)
     if (!RegisterClassA(&wc)) fail("RegisterClass", GetLastError());
 }
 
-/* Start this program with the arguments, with the handles in its command
- * line inherited and its output going where this process's goes. */
-static HANDLE start_self(const char *args)
+/* Start the exe with the arguments, with the handles in its command line
+ * inherited and its output going where this process's goes. */
+static HANDLE start_exe(const char *path, const char *args)
 {
     STARTUPINFOA si = {0};
     PROCESS_INFORMATION pi;
-    char path[MAX_PATH], cmdline[MAX_PATH + 128];
+    char cmdline[MAX_PATH + 128];
 
-    GetModuleFileNameA(NULL, path, sizeof(path));
     snprintf(cmdline, sizeof(cmdline), "\"%s\" %s", path, args);
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESTDHANDLES;
@@ -146,6 +187,14 @@ static HANDLE start_self(const char *args)
         fail("CreateProcess", GetLastError());
     CloseHandle(pi.hThread);
     return pi.hProcess;
+}
+
+static HANDLE start_self(const char *args)
+{
+    char path[MAX_PATH];
+
+    GetModuleFileNameA(NULL, path, sizeof(path));
+    return start_exe(path, args);
 }
 
 static void pump_messages(void)
@@ -319,9 +368,22 @@ static void draw_opengl(HWND hwnd, HANDLE quit, HANDLE drawn, const GLfloat colo
     ReleaseDC(hwnd, hdc);
 }
 
-/* Milliseconds the opengl case waits for each step, below the 30 s that
+/* Milliseconds the opengl and gdi cases wait for each step, below the 30 s
  * bundle-wine.sh gives the run, so a step that stalls names itself. */
-#define OPENGL_WAIT 10000
+#define STEP_WAIT 10000
+
+/* Handle messages until wincapture created the quit file. */
+static void wait_quit_file(const char *quit_file)
+{
+    DWORD start = GetTickCount();
+
+    while (GetFileAttributesA(quit_file) == INVALID_FILE_ATTRIBUTES)
+    {
+        if (GetTickCount() - start >= STEP_WAIT) fail("timed out waiting for the quit file", WAIT_TIMEOUT);
+        MsgWaitForMultipleObjects(0, NULL, FALSE, 50, QS_ALLINPUT);
+        pump_messages();
+    }
+}
 
 /* The opengl case of the first process, see the header. */
 static int run_opengl(const char *quit_file)
@@ -329,7 +391,7 @@ static int run_opengl(const char *quit_file)
     char args[160];
     HANDLE ready, quit, drawn[2], child_process, render_process, processes[2];
     HWND toplevel, right;
-    DWORD start, code;
+    DWORD code;
 
     register_class(toplevel_class);
     if (!(toplevel = CreateWindowExA(0, toplevel_class, "otherwindow opengl", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
@@ -337,39 +399,499 @@ static int run_opengl(const char *quit_file)
         fail("CreateWindowEx of the toplevel", GetLastError());
 
     ready = create_inherited_event();
-    quit = opengl_quit = create_inherited_event();
+    quit = drawers_quit = create_inherited_event();
     drawn[0] = create_inherited_event();
     drawn[1] = create_inherited_event();
     snprintf(args, sizeof(args), "glchild %#lx %#lx %#lx %#lx", (unsigned long)(UINT_PTR)toplevel,
              (unsigned long)(UINT_PTR)ready, (unsigned long)(UINT_PTR)quit, (unsigned long)(UINT_PTR)drawn[0]);
     child_process = start_self(args);
-    wait_pumping(ready, OPENGL_WAIT);
+    wait_pumping(ready, STEP_WAIT);
     /* the second process draws into the left child itself */
     if (!(right = GetDlgItem(toplevel, 2))) fail("GetDlgItem of the right child", GetLastError());
 
     snprintf(args, sizeof(args), "glrender %#lx %#lx %#lx", (unsigned long)(UINT_PTR)right,
              (unsigned long)(UINT_PTR)quit, (unsigned long)(UINT_PTR)drawn[1]);
     render_process = start_self(args);
-    wait_all_pumping(drawn, 2, OPENGL_WAIT);
+    wait_all_pumping(drawn, 2, STEP_WAIT);
     printf(PREFIX "opengl drawing\n");
     fflush(stdout);
 
-    start = GetTickCount();
-    while (GetFileAttributesA(quit_file) == INVALID_FILE_ATTRIBUTES)
-    {
-        if (GetTickCount() - start >= OPENGL_WAIT) fail("timed out waiting for the quit file", WAIT_TIMEOUT);
-        MsgWaitForMultipleObjects(0, NULL, FALSE, 50, QS_ALLINPUT);
-        pump_messages();
-    }
+    wait_quit_file(quit_file);
     SetEvent(quit);
     processes[0] = render_process;
     processes[1] = child_process;
-    wait_all_pumping(processes, 2, OPENGL_WAIT);
+    wait_all_pumping(processes, 2, STEP_WAIT);
     GetExitCodeProcess(render_process, &code);
     if (code) fail("the renderer", code);
     GetExitCodeProcess(child_process, &code);
     if (code) fail("the child's process", code);
     printf(PREFIX "other window opengl ok\n");
+    return 0;
+}
+
+/* The height of the strip of the toplevel that only the first process of the
+ * gdi case paints, and its color. */
+#define STRIP_HEIGHT 40
+#define STRIP_COLOR RGB(255, 0, 0)
+
+/* The colors of a frame of the gdi case. One channel tells a frame from those
+ * before it. */
+#define LEFT_COLOR(frame) RGB((frame) % 16, 255, 0)
+#define RIGHT_COLOR(frame) RGB((frame) % 16, 0, 255)
+#define MARK_COLOR(frame) RGB(0, 255, (frame) % 16)
+#define MARK_POS 8, STRIP_HEIGHT + 8
+
+/* Fill the rect of the window as a software compositor presents a frame. */
+static void blit_frame(HWND hwnd, int x, int y, int width, int height, COLORREF color)
+{
+    BITMAPINFO info = {{0}};
+    DWORD *bits;
+    HBITMAP bitmap;
+    HDC hdc, mem;
+    int i;
+
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    mem = CreateCompatibleDC(NULL);
+    if (!(bitmap = CreateDIBSection(mem, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0)))
+        fail("CreateDIBSection", GetLastError());
+    SelectObject(mem, bitmap);
+    for (i = 0; i < width * height; i++)
+        bits[i] = GetRValue(color) << 16 | GetGValue(color) << 8 | GetBValue(color);
+    if (!(hdc = GetDC(hwnd))) fail("GetDC", GetLastError());
+    if (!BitBlt(hdc, x, y, width, height, mem, 0, 0, SRCCOPY)) fail("BitBlt", GetLastError());
+    ReleaseDC(hwnd, hdc);
+    DeleteDC(mem);
+    DeleteObject(bitmap);
+}
+
+static COLORREF window_pixel(HWND hwnd, int x, int y)
+{
+    HDC hdc = GetDC(hwnd);
+    COLORREF color = GetPixel(hdc, x, y);
+
+    ReleaseDC(hwnd, hdc);
+    return color;
+}
+
+/* What the second process does the next time draw is set, which the first
+ * leaves in a property of the toplevel. */
+static const char step_prop[] = "otherwindow step";
+enum step
+{
+    STEP_FRAME,    /* draw a frame */
+    STEP_CHILD,    /* create the child window in the container */
+    STEP_RESIZING, /* draw a frame while the toplevel is resized */
+    STEP_QUIET,    /* handle no messages until the next step */
+    STEP_HOLD,     /* the same, and get a DC of the toplevel */
+    STEP_RELEASE,  /* the same, and draw through that DC and release it */
+    STEP_LISTEN,   /* handle messages again */
+    STEP_REFUSED,  /* get DCs of the toplevel, which shares no surface */
+    STEP_STUCK,    /* get DCs of the windows whose thread handles no messages */
+};
+
+static void check_dc_time(DWORD start, DWORD limit, const char *what)
+{
+    DWORD elapsed = GetTickCount() - start;
+
+    if (elapsed >= limit) fail(what, elapsed);
+}
+
+/* Get the DC of a toplevel that shares no surface, while its process does not
+ * handle messages. Each wait takes 100 ms. */
+static void check_refused_dc(HWND toplevel)
+{
+    DWORD start = GetTickCount();
+    int i;
+
+    for (i = 0; i < 10; i++) ReleaseDC(toplevel, GetDC(toplevel));
+    check_dc_time(start, 500, "milliseconds for 10 GetDC of a toplevel that refused");
+}
+
+/* Get the DCs of the two stuck windows in turn: each may wait once. */
+static void check_stuck_dc(void)
+{
+    HWND first = FindWindowA(stuck_class, NULL), second = FindWindowExA(NULL, first, stuck_class, NULL);
+    DWORD start = GetTickCount();
+    int i;
+
+    if (!first || !second) fail("FindWindow of the stuck windows", GetLastError());
+    for (i = 0; i < 10; i++)
+    {
+        ReleaseDC(first, GetDC(first));
+        ReleaseDC(second, GetDC(second));
+    }
+    check_dc_time(start, 1000, "milliseconds for 10 GetDC of each of two stuck windows");
+}
+
+/* Draw a frame, and a pixel of it through the DC that is held. */
+static void draw_gdi_frame(HWND toplevel, HWND child, HDC held, unsigned int frame, BOOL resizing)
+{
+    COLORREF strip;
+    RECT rect;
+    int half;
+
+    if (!GetClientRect(toplevel, &rect)) fail("GetClientRect of the toplevel", GetLastError());
+    half = rect.right / 2;
+    blit_frame(toplevel, 0, STRIP_HEIGHT, half, rect.bottom - STRIP_HEIGHT, LEFT_COLOR(frame));
+    if (child) blit_frame(child, 0, 0, rect.right - half, rect.bottom - STRIP_HEIGHT, RIGHT_COLOR(frame));
+    SetPixel(held, MARK_POS, MARK_COLOR(frame));
+    strip = window_pixel(toplevel, half, STRIP_HEIGHT / 2);
+    /* no color in a lost frame, which the first process finds out itself, and
+     * any color before it painted what a resize exposed */
+    if (strip != STRIP_COLOR && strip != CLR_INVALID && !resizing)
+        fail("the strip as the drawer reads it", strip);
+}
+
+static HWND create_child(HWND toplevel)
+{
+    HWND child = CreateWindowExA(WS_EX_NOPARENTNOTIFY, child_class, NULL, WS_CHILD | WS_VISIBLE, 0, 0, 1, 1,
+                                 GetWindow(toplevel, GW_CHILD), NULL, GetModuleHandleA(NULL), NULL);
+
+    if (!child) fail("CreateWindowEx of the child", GetLastError());
+    return child;
+}
+
+/* The second process of the gdi case: do a step each time draw is set. */
+static int draw_gdi(HWND toplevel, HANDLE quit, HANDLE draw, HANDLE drawn)
+{
+    HANDLE handles[2] = {quit, draw};
+    unsigned int frame = 0;
+    HDC held = NULL, hdc = NULL;
+    HWND child = NULL;
+    BOOL quiet = FALSE;
+    DWORD ret;
+
+    drawers_quit = quit;
+    register_class(child_class);
+    SetEvent(drawn);
+    for (;;)
+    {
+        enum step step;
+
+        if (quiet) ret = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+        else ret = MsgWaitForMultipleObjects(2, handles, FALSE, INFINITE, QS_ALLINPUT);
+        if (ret == WAIT_OBJECT_0) return 0;
+        if (!quiet) pump_messages();
+        if (ret != WAIT_OBJECT_0 + 1) continue;
+        ResetEvent(draw);
+        step = (enum step)(UINT_PTR)GetPropA(toplevel, step_prop);
+        quiet = step == STEP_QUIET || step == STEP_HOLD || step == STEP_RELEASE;
+        switch (step)
+        {
+        case STEP_FRAME:
+        case STEP_RESIZING:
+            if (!held && !(held = GetDC(toplevel))) fail("GetDC", GetLastError());
+            draw_gdi_frame(toplevel, child, held, ++frame, step == STEP_RESIZING);
+            break;
+        case STEP_CHILD:
+            child = create_child(toplevel);
+            break;
+        case STEP_QUIET:
+        case STEP_LISTEN:
+            break;
+        case STEP_HOLD:
+            if (!(hdc = GetDC(toplevel))) fail("GetDC", GetLastError());
+            break;
+        case STEP_RELEASE:
+            if (!PatBlt(hdc, 0, STRIP_HEIGHT, 100, 100, WHITENESS)) fail("PatBlt", GetLastError());
+            ReleaseDC(toplevel, hdc);
+            break;
+        case STEP_REFUSED:
+            check_refused_dc(toplevel);
+            break;
+        case STEP_STUCK:
+            check_stuck_dc();
+            break;
+        }
+        SetEvent(drawn);
+    }
+}
+
+static BOOL check_pixel(HWND toplevel, int x, int y, COLORREF expect, unsigned int frame, const char *what)
+{
+    COLORREF color = window_pixel(toplevel, x, y);
+
+    if (color == expect) return TRUE;
+    printf(PREFIX "gdi frame %u: %s at %d,%d is 0x%06lx, not 0x%06lx\n", frame, what, x, y, color, expect);
+    return FALSE;
+}
+
+static BOOL check_frame(HWND toplevel, unsigned int frame)
+{
+    HWND container = GetWindow(toplevel, GW_CHILD);
+    RECT rect, child;
+
+    GetClientRect(toplevel, &rect);
+    GetWindowRect(container, &child);
+    MapWindowPoints(NULL, toplevel, (POINT *)&child, 2);
+    return check_pixel(toplevel, rect.right / 4, STRIP_HEIGHT / 2, STRIP_COLOR, frame, "the strip") &&
+           check_pixel(toplevel, rect.right / 4, rect.bottom - 10, LEFT_COLOR(frame), frame, "the left half") &&
+           (!container ||
+            (check_pixel(toplevel, child.left + 4, child.bottom - 10, RIGHT_COLOR(frame), frame, "the child") &&
+             check_pixel(toplevel, child.right - 4, child.bottom - 10, RIGHT_COLOR(frame), frame, "the child"))) &&
+           check_pixel(toplevel, MARK_POS, MARK_COLOR(frame), frame, "the pixel set through the held DC");
+}
+
+/* the WM_PAINTs of the toplevel, and the frames asked for */
+static unsigned int paints, frames;
+
+static LRESULT CALLBACK gdi_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    if (msg == WM_PAINT && !(GetWindowLongA(hwnd, GWL_STYLE) & WS_CHILD)) paints++;
+    return DefWindowProcA(hwnd, msg, wparam, lparam);
+}
+
+static void set_step(HWND toplevel, enum step step)
+{
+    if (!SetPropA(toplevel, step_prop, (HANDLE)(UINT_PTR)step)) fail("SetProp", GetLastError());
+}
+
+/* Set draw and wait for drawn, after not handling messages for some
+ * milliseconds. */
+static void request_drawing(HANDLE draw, HANDLE drawn, DWORD busy)
+{
+    SetEvent(draw);
+    Sleep(busy);
+    wait_pumping(drawn, STEP_WAIT);
+    ResetEvent(drawn);
+    pump_messages();
+}
+
+/* Have the drawer draw a frame, and again while the frame got lost and the
+ * toplevel was asked to paint. */
+static void draw_frame(HWND toplevel, HANDLE draw, HANDLE drawn, DWORD busy)
+{
+    int tries;
+
+    for (tries = 0; tries < 20; tries++, busy = 0)
+    {
+        paints = 0;
+        request_drawing(draw, drawn, busy);
+        if (check_frame(toplevel, ++frames)) return;
+        if (!paints) fail("a frame was lost without a WM_PAINT", frames);
+        printf(PREFIX "gdi frame %u was lost, the toplevel was asked to paint\n", frames);
+    }
+    fail("no frame arrived", frames);
+}
+
+/* Resize the toplevel while the drawer draws a frame. The resize makes it paint
+ * as well, so only the next frame tells whether the drawing goes on. */
+static void resize_during_frame(HWND toplevel, HANDLE draw, HANDLE drawn, int width, int height)
+{
+    frames++;
+    SetEvent(draw);
+    SetWindowPos(toplevel, NULL, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    wait_pumping(drawn, STEP_WAIT);
+    ResetEvent(drawn);
+    pump_messages();
+}
+
+/* Have the drawer do a step that draws no frame. */
+static void run_step(HWND toplevel, HANDLE draw, HANDLE drawn, enum step step, DWORD busy)
+{
+    set_step(toplevel, step);
+    request_drawing(draw, drawn, busy);
+    set_step(toplevel, STEP_FRAME);
+}
+
+static void paint_toplevel(HWND toplevel)
+{
+    pump_messages();
+    RedrawWindow(toplevel, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    pump_messages();
+}
+
+/* Set the size of the toplevel and have everything painted and the child of
+ * the drawer in its right half, so that no WM_PAINT is left to come. */
+static void place_windows(HWND toplevel, int width, int height)
+{
+    HWND container = GetWindow(toplevel, GW_CHILD), child = GetWindow(container, GW_CHILD);
+    RECT rect;
+
+    pump_messages();
+    SetWindowPos(toplevel, NULL, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    GetClientRect(toplevel, &rect);
+    if (container && !SetWindowPos(container, NULL, rect.right / 2, STRIP_HEIGHT, rect.right - rect.right / 2,
+                                   rect.bottom - STRIP_HEIGHT, SWP_NOZORDER | SWP_NOACTIVATE))
+        fail("SetWindowPos of the container", GetLastError());
+    if (child && !SetWindowPos(child, NULL, 0, 0, rect.right - rect.right / 2, rect.bottom - STRIP_HEIGHT,
+                               SWP_NOZORDER | SWP_NOACTIVATE))
+        fail("SetWindowPos of the child", GetLastError());
+    paint_toplevel(toplevel);
+}
+
+/* Move the container 50 pixels to the left, which the drawer does not notice. */
+static void check_moved_container(HWND toplevel, HANDLE draw, HANDLE drawn)
+{
+    HWND container = GetWindow(toplevel, GW_CHILD);
+    RECT rect;
+
+    run_step(toplevel, draw, drawn, STEP_QUIET, 0);
+    GetClientRect(toplevel, &rect);
+    if (!SetWindowPos(container, NULL, rect.right / 2 - 50, STRIP_HEIGHT, 0, 0,
+                      SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE))
+        fail("SetWindowPos of the container", GetLastError());
+    paint_toplevel(toplevel);
+    draw_frame(toplevel, draw, drawn, 0);
+}
+
+/* Resize the toplevel past the size its surface is rounded to while the drawer
+ * has a DC of it. */
+static void check_lost_release(HWND toplevel, HANDLE draw, HANDLE drawn)
+{
+    DWORD start;
+
+    run_step(toplevel, draw, drawn, STEP_HOLD, 0);
+    SetWindowPos(toplevel, NULL, 0, 0, 640, 480, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
+    pump_messages();
+    paints = 0;
+    run_step(toplevel, draw, drawn, STEP_RELEASE, 0);
+    for (start = GetTickCount(); !paints && GetTickCount() - start < 2000;)
+    {
+        MsgWaitForMultipleObjects(0, NULL, FALSE, 50, QS_ALLINPUT);
+        pump_messages();
+    }
+    if (!paints) fail("a drawing was lost in ReleaseDC without a WM_PAINT", 0);
+    run_step(toplevel, draw, drawn, STEP_LISTEN, 0);
+}
+
+/* Create two toplevels and handle no messages until quit is set. */
+static DWORD WINAPI stuck_thread(void *arg)
+{
+    HANDLE *events = arg;
+    HWND windows[2];
+    int i;
+
+    for (i = 0; i < 2; i++)
+        if (!(windows[i] = CreateWindowExA(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, stuck_class, NULL,
+                                           WS_POPUP | WS_VISIBLE, i * 120, 50, 100, 40, NULL, NULL,
+                                           GetModuleHandleA(NULL), NULL)))
+            fail("CreateWindowEx of a stuck window", GetLastError());
+    SetEvent(events[0]);
+    WaitForSingleObject(events[1], INFINITE);
+    for (i = 0; i < 2; i++) DestroyWindow(windows[i]);
+    return 0;
+}
+
+static void check_stuck_windows(HWND toplevel, HANDLE draw, HANDLE drawn)
+{
+    HANDLE events[2] = {CreateEventA(NULL, TRUE, FALSE, NULL), CreateEventA(NULL, TRUE, FALSE, NULL)}, thread;
+
+    register_class(stuck_class);
+    if (!(thread = CreateThread(NULL, 0, stuck_thread, events, 0, NULL))) fail("CreateThread", GetLastError());
+    wait_pumping(events[0], STEP_WAIT);
+    run_step(toplevel, draw, drawn, STEP_STUCK, 0);
+    SetEvent(events[1]);
+    wait_pumping(thread, STEP_WAIT);
+}
+
+/* Give the toplevel per-pixel alpha, with which it has no surface to share. */
+static void make_layered(HWND toplevel)
+{
+    BLENDFUNCTION blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    BITMAPINFO info = {{0}};
+    HDC mem = CreateCompatibleDC(NULL);
+    POINT origin = {0, 0};
+    HBITMAP bitmap;
+    DWORD *bits;
+    RECT rect;
+    SIZE size;
+    int i;
+
+    GetWindowRect(toplevel, &rect);
+    size.cx = rect.right - rect.left;
+    size.cy = rect.bottom - rect.top;
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = size.cx;
+    info.bmiHeader.biHeight = -size.cy;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    if (!(bitmap = CreateDIBSection(mem, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0)))
+        fail("CreateDIBSection", GetLastError());
+    for (i = 0; i < size.cx * size.cy; i++) bits[i] = 0x80800000;
+    SelectObject(mem, bitmap);
+    SetWindowLongA(toplevel, GWL_EXSTYLE, GetWindowLongA(toplevel, GWL_EXSTYLE) | WS_EX_LAYERED);
+    if (!UpdateLayeredWindow(toplevel, NULL, NULL, &size, mem, &origin, 0, &blend, ULW_ALPHA))
+        fail("UpdateLayeredWindow", GetLastError());
+    DeleteDC(mem);
+    DeleteObject(bitmap);
+    pump_messages();
+}
+
+/* The gdi case of the first process, see the header. */
+static int run_gdi(const char *quit_file, const char *drawer)
+{
+    char args[160];
+    HANDLE quit, draw, drawn, draw_process;
+    WNDCLASSA wc = {0};
+    HWND toplevel;
+    DWORD code, start;
+    int i;
+
+    wc.lpfnWndProc = gdi_proc;
+    wc.hInstance = GetModuleHandleA(NULL);
+    wc.lpszClassName = toplevel_class;
+    wc.hbrBackground = CreateSolidBrush(STRIP_COLOR);
+    if (!RegisterClassA(&wc)) fail("RegisterClass", GetLastError());
+    if (!(toplevel = CreateWindowExA(0, toplevel_class, "otherwindow gdi", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                                     100, 100, 400, 300, NULL, NULL, GetModuleHandleA(NULL), NULL)))
+        fail("CreateWindowEx of the toplevel", GetLastError());
+    UpdateWindow(toplevel);
+    pump_messages();
+
+    quit = drawers_quit = create_inherited_event();
+    draw = create_inherited_event();
+    drawn = create_inherited_event();
+    snprintf(args, sizeof(args), "gdidraw %#lx %#lx %#lx %#lx", (unsigned long)(UINT_PTR)toplevel,
+             (unsigned long)(UINT_PTR)quit, (unsigned long)(UINT_PTR)draw, (unsigned long)(UINT_PTR)drawn);
+    draw_process = drawer ? start_exe(drawer, args) : start_self(args);
+
+    wait_pumping(drawn, STEP_WAIT);
+    ResetEvent(drawn);
+
+    place_windows(toplevel, 400, 300);
+    draw_frame(toplevel, draw, drawn, 1000);
+    if (!CreateWindowExA(0, toplevel_class, NULL, WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, 0, 0, 1, 1,
+                         toplevel, NULL, GetModuleHandleA(NULL), NULL))
+        fail("CreateWindowEx of the container", GetLastError());
+    run_step(toplevel, draw, drawn, STEP_CHILD, 0);
+    place_windows(toplevel, 400, 300);
+    for (i = 0; i < 4; i++) draw_frame(toplevel, draw, drawn, 0);
+    check_moved_container(toplevel, draw, drawn);
+    check_lost_release(toplevel, draw, drawn);
+    place_windows(toplevel, 640, 480);
+    for (i = 0; i < 4; i++) draw_frame(toplevel, draw, drawn, 0);
+    set_step(toplevel, STEP_RESIZING);
+    for (i = 0; i < 20; i++) resize_during_frame(toplevel, draw, drawn, 400 + i % 4 * 150, 300 + i % 3 * 150);
+    set_step(toplevel, STEP_FRAME);
+    place_windows(toplevel, 800, 620);
+    draw_frame(toplevel, draw, drawn, 0);
+
+    make_layered(toplevel);
+    run_step(toplevel, draw, drawn, STEP_REFUSED, 1000);
+    check_stuck_windows(toplevel, draw, drawn);
+    SetWindowLongA(toplevel, GWL_EXSTYLE, GetWindowLongA(toplevel, GWL_EXSTYLE) & ~WS_EX_LAYERED);
+    place_windows(toplevel, 800, 620);
+    draw_frame(toplevel, draw, drawn, 0);
+
+    /* the last frame has to reach the screen without another one after it */
+    for (start = GetTickCount(); GetTickCount() - start < 300;)
+    {
+        MsgWaitForMultipleObjects(0, NULL, FALSE, 50, QS_ALLINPUT);
+        pump_messages();
+    }
+    printf(PREFIX "gdi drawing\n");
+    fflush(stdout);
+    wait_quit_file(quit_file);
+    SetEvent(quit);
+    wait_pumping(draw_process, STEP_WAIT);
+    GetExitCodeProcess(draw_process, &code);
+    if (code) fail("the drawer", code);
+    printf(PREFIX "other window gdi ok\n");
     return 0;
 }
 
@@ -383,6 +905,10 @@ int main(int argc, char **argv)
     int ok;
 
     if (argc == 3 && !strcmp(argv[1], "opengl")) return run_opengl(argv[2]);
+    if ((argc == 3 || argc == 4) && !strcmp(argv[1], "gdi")) return run_gdi(argv[2], argc == 4 ? argv[3] : NULL);
+    if (argc == 6 && !strcmp(argv[1], "gdidraw"))
+        return draw_gdi((HWND)(UINT_PTR)strtoull(argv[2], NULL, 0), (HANDLE)(UINT_PTR)strtoull(argv[3], NULL, 0),
+                        (HANDLE)(UINT_PTR)strtoull(argv[4], NULL, 0), (HANDLE)(UINT_PTR)strtoull(argv[5], NULL, 0));
     if (argc == 6 && !strcmp(argv[1], "glchild"))
     {
         HWND left;
