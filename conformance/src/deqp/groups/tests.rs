@@ -51,6 +51,7 @@ fn the_committed_groups_parse_and_name_their_issues() {
             "unroll",
             "compile-required",
             "scratch",
+            "sparse-read",
             "memory",
             "memory-device-local-only",
             "image-copy"

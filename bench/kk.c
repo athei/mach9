@@ -153,8 +153,9 @@
  *   check of timestamps accepts a last timestamp equal to the first here.
  * - A timestamp at ALL_COMMANDS in a render pass ends KosmicKrisp's render
  *   encoder, which stores the target, the 4-sample one too although the pass
- *   does not store it, and the next draw starts another encoder that loads
- *   it. No timestamp follows the last draw, so each one splits the pass.
+ *   does not store it, and resolves the 4-sample one; the next draw starts
+ *   another encoder that loads the target. No timestamp follows the last
+ *   draw, so each one splits the pass.
  *   After the arms, the program prints per sample count the difference of
  *   the medians of the two timestamps-in-pass arms over PASS_DRAWS - 1: the
  *   GPU time of one timestamp in a render pass. The check counts the samples

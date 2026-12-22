@@ -22,10 +22,10 @@
  * and copies the color buffer (the resolve target for 4 samples) to the host.
  * The single-sample color and depth-stencil images, which the 4-sample
  * scenarios resolve into, are cleared to zero before the render pass, so a
- * resolve that does not happen fails the scenario. KosmicKrisp stores the
- * attachments without resolving them at each split and resolves in the last
- * render encoder of the pass, one of its own when the last timestamp ended
- * the one before.
+ * resolve that does not happen fails the scenario. KosmicKrisp stores and
+ * resolves the attachments at each split: Metal takes no other store action
+ * for an attachment with a resolve texture, and its API validation, which
+ * check_vksplit_host runs this under too, ends the program on one.
  * Along y = H/2 the pixels at x = W/8, 3W/8, 5W/8 and 7W/8 have to be green,
  * green (draw B fails the depth test there), blue and red. The occlusion
  * query has to count 3/4 of W x H samples per view, the invocations query

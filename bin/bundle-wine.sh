@@ -1333,6 +1333,7 @@ smoke_test() {
     check_vkhidden_host
     check_vkhang_host
     check_vkscratch_host
+    check_vksparse_host
     check_gst_host
 
     # wineboot creates the prefix here, so the limit is generous. Only the
@@ -3329,7 +3330,10 @@ check_vktimestamp_host() {
 # triangle lists with primitive restart, one in a pass and one after a
 # geometry shader draw in the next pass, give the colors they give without
 # restart: the second list's index unroll must not reset the geometry heap
-# under the geometry shader's output before the draw that reads it. Clean
+# under the geometry shader's output before the draw that reads it. A second
+# run is under Metal's API validation, which ends the program on a call
+# Metal does not allow, such as a store action without a resolve for an
+# attachment that has a resolve texture (#394). Clean
 # runs took 0.15 to 0.3 seconds on a MESA_DIST and 0.3 to 0.5 seconds in the
 # bundle step before those scenarios, which add three submits; the program's
 # watchdog ends a run that takes 5 seconds, so the limit is a
@@ -3337,7 +3341,7 @@ check_vktimestamp_host() {
 # program's own line says why it stopped. Skipped like check_vkalias_host on
 # a Mac without a Metal 4 GPU.
 check_vksplit_host() {
-    local log="$TMP_DIR/vksplit.log"
+    local log="$TMP_DIR/vksplit.log" validation_log="$TMP_DIR/vksplit-validation.log"
     local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
     if [ "$METAL4" -eq 0 ]; then
         echo "  Skipping the host check of render passes split by a timestamp: it needs a KosmicKrisp device."
@@ -3358,8 +3362,19 @@ check_vksplit_host() {
     elif [ "$RUN_STATUS" -ne 0 ]; then
         echo "Error: smoke/vksplit.c could not run a scenario on the bundle's KosmicKrisp, a failed setup, submit or wait included (status $RUN_STATUS): $(tail -n 1 "$log")"
     else
-        echo "    KosmicKrisp: $(grep -c '^vksplit: .*: ok$' "$log") render passes split by timestamps or an indirect-count draw keep their attachments, queries and sampled depth, and unrolled draws after a geometry shader draw keep its output"
-        return 0
+        run_limited 6 "$validation_log" env -i PATH=/usr/bin:/bin MTL_DEBUG_LAYER=1 \
+            VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+            "$TMP_DIR/vksplit" "$EXT_DIR/libvulkan.1.dylib"
+        if [ "$RUN_STATUS" -ne 0 ]; then
+            log=$validation_log
+            echo "Error: smoke/vksplit.c passes on the bundle's KosmicKrisp, but not under Metal's API validation (status $RUN_STATUS)"
+        elif ! grep -q "Metal API Validation Enabled" "$validation_log"; then
+            log=$validation_log
+            echo "Error: Metal's API validation was not on in the second run of smoke/vksplit.c"
+        else
+            echo "    KosmicKrisp: $(grep -c '^vksplit: .*: ok$' "$log") render passes split by timestamps or an indirect-count draw keep their attachments, queries and sampled depth, and unrolled draws after a geometry shader draw keep its output, also under Metal's API validation"
+            return 0
+        fi
     fi
     cat "$log"
     exit 1
@@ -3637,6 +3652,45 @@ check_vkscratch_host() {
         exit 1
     done
     echo "    KosmicKrisp: a fragment and a compute shader that read a never-written element of a private array end, their scratch arrays initialized"
+}
+
+# check_vksparse_host: build smoke/vksparse.c for the host and run it on the
+# bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless a compute shader that reads a sparse image in
+# a branch and uses the texel and the residency code after it compiles and
+# gives both, for a tile with memory and one without, on a device with
+# nullDescriptor and on one without. With it on, KosmicKrisp puts every read
+# into a branch of its own, and it wrote MSL that Metal rejects for that, so
+# the pipeline was not created (#439). A clean run takes well under a second;
+# the program's watchdog ends a run after 5 seconds, so the limit is a second
+# above it. Skipped like check_vkalias_host on a Mac without a Metal 4 GPU.
+check_vksparse_host() {
+    local log="$TMP_DIR/vksparse.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host sparse read check: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vksparse.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vksparse" "$REPO_DIR/smoke/vksparse.c"
+    echo "  Running the host sparse read check on lib/external/libvulkan.1.dylib..."
+    run_limited 6 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        "$TMP_DIR/vksparse" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 0 ]; then
+        echo "    KosmicKrisp: a shader uses the texel and the residency code of a sparse read after the branch that made it"
+        return 0
+    elif [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vksparse.c did not exit within 6 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: the bundle's KosmicKrisp refused a shader with sparse reads, or gave it a wrong texel or residency code"
+    else
+        echo "Error: smoke/vksparse.c could not run on the bundle's KosmicKrisp, a failed setup, submit or wait or its watchdog included (status $RUN_STATUS)"
+    fi
+    cat "$log"
+    exit 1
 }
 
 # check_gl_host <program> <what> [validation]: build smoke/<program>.c for the

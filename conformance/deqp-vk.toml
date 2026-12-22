@@ -210,8 +210,8 @@ cases = [
 ]
 
 # Multisampled color attachments resolved by the render pass, which
-# KosmicKrisp resolves only in the last render encoder of the pass and
-# stores without resolving at each split before it (#270).
+# KosmicKrisp stores and resolves in every render encoder a split ends
+# (#270, #394).
 # m10_feedback_loop puts barriers inside passes, which split them; its
 # samples_4 cases are multisampled. Of local_read only feedback_loop_msaa is
 # multisampled; the other cases split single-sample passes through
@@ -219,7 +219,7 @@ cases = [
 # multiview passes.
 [[group]]
 name = "msaa-resolve"
-issues = [270]
+issues = [270, 394]
 cases = [
     "dEQP-VK.renderpasses.renderpass2.suballocation.multisample_resolve.*",
     "dEQP-VK.renderpasses.dynamic_rendering.primary_cmd_buff.local_read.*",
@@ -282,6 +282,20 @@ cases = ["dEQP-VK.pipeline.monolithic.creation_cache_control.*"]
 name = "scratch"
 issues = [370]
 cases = ["dEQP-VK.glsl.indexing.tmp_array.*"]
+
+# Sparse reads, which return a texel and a residency code (#439): fetches,
+# samples, gathers and depth comparisons. No case enables nullDescriptor,
+# with which KosmicKrisp puts each read into a branch of its own;
+# smoke/vksparse.c does. sparse_resources.shader_intrinsics is not here, see
+# #463: 128 of its storage image cases always fail on KosmicKrisp, and a few
+# others fail at random, so its results cannot be a baseline.
+[[group]]
+name = "sparse-read"
+issues = [439]
+cases = [
+    "dEQP-VK.glsl.texture_functions.*sparse*",
+    "dEQP-VK.glsl.texture_gather.*sparse*",
+]
 
 # The memory types and heaps KosmicKrisp reports, the memory requirements
 # that name them, and allocations, maps, binds and host pointer imports of

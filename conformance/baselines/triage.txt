@@ -71,8 +71,5 @@ vkd3d-proton/d3d12/test_render_pass_suspend_resume_opts_inline_clears issue=392 
 vkd3d-proton/d3d12/test_resolve_query_data_in_reordered_command_list issue=392 flaky  # ok, fail failed=1 or a stall on one build
 vkd3d-proton/d3d12/test_sample_instructions issue=422  # same check and count on the mullion tree
 vkd3d-proton/d3d12/test_shader_waveop_maximal_convergence issue=422  # same check and count on the mullion tree
-vkd3d-proton/d3d12/test_sparse_default_mapping issue=439  # the compute shader does not compile
-vkd3d-proton/d3d12/test_texture_feedback_instructions_dxil issue=439  # the pixel shader does not compile
-vkd3d-proton/d3d12/test_texture_feedback_instructions_sm51 issue=439  # the pixel shader does not compile
 vkd3d-proton/d3d12/test_unused_attachments_mix_and_match issue=406 flaky  # fails a varying number of checks
 vkd3d-proton/d3d12/test_virtual_queries issue=443  # overlapping occlusion queries miss draws
