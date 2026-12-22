@@ -44,9 +44,8 @@ dxgi/dxgi/test_inexact_modes issue=113  # AppKit moves the restored window below
 dxgi/dxgi/d3d10:test_resize_target issue=97
 dxgi/dxgi/d3d12:test_resize_target issue=97
 vkd3d-proton/d3d12/test_copy_subresource_depth_stencil_batch issue=404 flaky  # lost clears on other texels each run
-vkd3d-proton/d3d12/test_custom_border_color_srgb issue=422  # same check and count on the mullion tree
-vkd3d-proton/d3d12/test_depth_bias_formats issue=422  # same check and count on the mullion tree
-vkd3d-proton/d3d12/test_execute_indirect_state issue=422  # same check and count on the mullion tree
+vkd3d-proton/d3d12/test_custom_border_color_srgb  # accepted: wants a custom border color swizzled by the view, an order D3D leaves undefined; both drivers return it unswizzled
+vkd3d-proton/d3d12/test_depth_bias_formats issue=422  # D24 is stored as a 32-bit float, and Metal counts the bias in float units; the failing case has depth clip off
 vkd3d-proton/d3d12/test_fence_signal_ordering_raced_signal flaky  # accepted: skips a varying number of iterations, which the test calls possible in a valid implementation
 vkd3d-proton/d3d12/test_fence_signal_ordering_raced_signal_shared flaky  # accepted: skips a varying number of iterations, which the test calls possible in a valid implementation
 vkd3d-proton/d3d12/test_fence_wait_robustness_shared  # accepted: KosmicKrisp cannot export semaphores, so shared fences are not supported; the test then reads a null fence
@@ -62,8 +61,6 @@ vkd3d-proton/d3d12/test_quad_tessellation_wrong_input_count_dxbc issue=434  # Ko
 vkd3d-proton/d3d12/test_quad_tessellation_wrong_input_count_dxil issue=434  # KosmicKrisp GPU hang; the check at line 364 is #442
 vkd3d-proton/d3d12/test_quad_tessellation_wrong_pso_topology_dxbc issue=434  # KosmicKrisp GPU hang; the check at line 364 is #442
 vkd3d-proton/d3d12/test_quad_tessellation_wrong_pso_topology_dxil issue=434  # KosmicKrisp GPU hang; the check at line 364 is #442
-vkd3d-proton/d3d12/test_sample_instructions issue=422  # same check and count on the mullion tree
-vkd3d-proton/d3d12/test_shader_waveop_maximal_convergence issue=422  # same check and count on the mullion tree
 vkd3d-proton/d3d12/test_structured_buffer_addressing_wrap  # accepted: with strides 16 and 32 KosmicKrisp wraps index * stride at 32 bits before the bounds check, as Nvidia's and Intel's Windows drivers do; upstream's test allows it for vkd3d-proton, which a Windows build cannot detect
 vkd3d-proton/d3d12/test_unused_attachments_mix_and_match issue=406 flaky  # fails a varying number of checks
 vkd3d-proton/d3d12/test_virtual_queries issue=443  # overlapping occlusion queries miss draws
