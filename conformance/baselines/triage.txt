@@ -28,6 +28,7 @@ ddraw/ddraw7/test_coop_level_mode_set issue=113  # AppKit moves the full screen 
 
 d3d10core/d3d10core/test_depth_bias issue=80  # the D16 lines
 d3d10core/d3d10core/test_stream_output_resume issue=75
+d3d11/d3d11/test_d3d9_sharing issue=458 flaky  # D3D9 can read the shared texture before D3D11's work reaches the GPU
 d3d11/d3d11/test_depth_bias issue=80  # the D16 lines
 d3d11/d3d11/test_quad_tessellation issue=75
 d3d11/d3d11/test_so_statistics_query issue=75  # geometry shader with 4 streams

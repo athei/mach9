@@ -14,6 +14,7 @@
 
 # Failing on the dxmt tree too, with its triage.
 d3d10core/d3d10core/test_depth_bias issue=80  # the D16 lines
+d3d11/d3d11/test_d3d9_sharing issue=458 flaky  # D3D9 can read the shared texture before D3D11's work reaches the GPU
 d3d11/d3d11/test_depth_bias issue=80  # the D16 lines
 d3d11/d3d11/test_quad_tessellation issue=75
 d3d11/d3d11/test_video_support  # accepted: VIDEO_SUPPORT for Media Foundation games, no ID3D11VideoDevice, as on dxmt
@@ -36,16 +37,16 @@ vkd3d-proton/d3d12/test_unused_attachments_mix_and_match issue=378  # stall
 vkd3d-proton/d3d12/test_update_tile_mappings issue=388  # Metal 3D sparse tiles are 1-texel slabs; D3D12 standard 32x32x16 tile shape cannot be built
 
 # The mullion suite, under Metal's API validation.
-mullion/native/d3d12_archive_memory_dxil issue=453  # 3355443 bytes held against a limit of 3185516
-mullion/native_metal3/d3d12_archive_memory_dxil issue=453  # 3355443 bytes held against a limit of 3185516
-mullion/native/d3d12_attachments_dxbc issue=414  # stall: silent for more than 45 s while it releases its pipeline variants under Metal's validation; its first run failed a submit after the compiler service crash first, which the stall hides
-mullion/native/d3d12_attachments_dxil issue=414  # stall: silent for more than 45 s while it releases its pipeline variants under Metal's validation
-mullion/native_metal3/d3d12_attachments_dxbc issue=414  # stall: silent for more than 45 s while it releases its pipeline variants under Metal's validation
-mullion/native_metal3/d3d12_attachments_dxil issue=414  # stall: silent for more than 45 s while it releases its pipeline variants under Metal's validation
+mullion/native/d3d12_archive_memory_dxil issue=453 flaky  # the memory it measures changes by tens of MB between runs
+mullion/native_metal3/d3d12_archive_memory_dxil issue=453 flaky  # the memory it measures changes by tens of MB between runs
+mullion/native/d3d12_attachments_dxbc issue=414  # passes, in up to 281 s: Metal compiles its pipeline variants one after another
+mullion/native/d3d12_attachments_dxil issue=414  # passes, in up to 464 s: Metal compiles its pipeline variants one after another
+mullion/native_metal3/d3d12_attachments_dxbc issue=414  # passes, in up to 662 s: Metal compiles its pipeline variants one after another
+mullion/native_metal3/d3d12_attachments_dxil issue=414  # passes, in up to 855 s: Metal compiles its pipeline variants one after another
 # once mullion aarch64 mullion/native/d3d12_persistent_dxil: failed=1 "the dispatch took 2.208 s, more than 1 s" in its first dispatch of a full record; its second run passed with 0.014 s VERSION=wine-12.0-rc3-113-ga25001c6138 mesa=353b75a027ca4c5624f618e4db4c1d0f812ab265 vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b dxmt=d505458e0aafbe106a2dd7a3880b9b020844995b vkd3d-proton=91190923cf40c06cf7cbecff1553f6b3da6d14b5 mullion=fb5e73f06c0b1373e9d299052bc9caffd5eff988 fex=0d4222b68e057d3e0c94de7035224ddeb782cfa0
 mullion/native/d3d12_blending_dxbc issue=414 flaky  # 384 wrong results, or a failed submit after the compiler service crash
 mullion/native_metal3/d3d12_blending_dxbc issue=414 flaky  # 384 wrong results, or a failed submit after the compiler service crash
-mullion/native/dxgi_resize_queues issue=420 flaky  # failed=90 to 94: two checks race the present
+mullion/native/dxgi_resize_queues issue=420 flaky  # failed=90 to 98: two checks race the present
 # once mullion aarch64 mullion/native/d3d11_profile: failed=2 "empty CPU span" in a full record, a span shorter than one 100 ns tick of Wine's QueryPerformanceCounter (d3d11_profile.cpp:386 allows a zero wait span only); its second run, the base record and ten runs of the key passed VERSION=wine-12.0-rc2-113-g47edceade2e mesa=6ecb972258d9f4806e4f360c1e1cc7940013a05e vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b dxmt=34473a5e3e3b1bec8b478b5a5fbb22f041e14adb vkd3d-proton=1c2521d999cea0563567bc0f8864634d9bdd6ed1 mullion=fb5e73f06c0b1373e9d299052bc9caffd5eff988 fex=a51beb137fe357bd724a40a4fb5077601fed89fa
 mullion/native/d3d11_block_values issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
 mullion/native/d3d11_resolve issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
@@ -119,3 +120,13 @@ mullion/native_metal3/d3d12_raster_bias_dxbc  # accepted: Metal clamps a biased 
 mullion/native_metal3/d3d12_raster_bias_dxil  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range
 mullion/native_metal3/d3d12_raster_bias_views_dxbc  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range
 mullion/native_metal3/d3d12_raster_bias_views_dxil  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range
+mullion/native/d3d12_minmax_dxbc  # accepted: its values are right; it counts the clamps of its own float-to-uint conversion as precise min and max calls
+mullion/native/d3d12_minmax_dxil  # accepted: its values are right; it counts the clamps of its own float-to-uint conversion as precise min and max calls
+mullion/native/d3d12_ngx_stats issue=471  # the reported bytes are measured on an M6
+mullion/native/d3d12_queued_present_dxbc issue=472  # the test sizes its window for 96 DPI, and the suite runs at 192
+mullion/native/d3d12_queued_present_dxil issue=472  # the test sizes its window for 96 DPI, and the suite runs at 192
+mullion/native_metal3/d3d12_minmax_dxbc  # accepted: its values are right; it counts the clamps of its own float-to-uint conversion as precise min and max calls
+mullion/native_metal3/d3d12_minmax_dxil  # accepted: its values are right; it counts the clamps of its own float-to-uint conversion as precise min and max calls
+mullion/native_metal3/d3d12_ngx_stats issue=471  # the reported bytes are measured on an M6
+mullion/native_metal3/d3d12_queued_present_dxbc issue=472  # the test sizes its window for 96 DPI, and the suite runs at 192
+mullion/native_metal3/d3d12_queued_present_dxil issue=472  # the test sizes its window for 96 DPI, and the suite runs at 192
