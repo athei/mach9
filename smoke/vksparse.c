@@ -15,6 +15,12 @@
  * "resident", for one of the second, red 0 and "not resident", and for the
  * comparison 1 (0.25 < 0.5) or 0 (0.75 < 0.5) and "resident".
  *
+ * The bind that gives the image its memory does so for a second storage image
+ * and a sparse buffer too, as vkd3d-proton does for D3D12 tile mappings of
+ * several resources in a row. KosmicKrisp has a read-only texture along with
+ * each storage image. Metal stalls for 4 s, longer than WAIT_NS, when that is
+ * mapped between the two images or between an image and the buffer.
+ *
  * Prints a line per device and exits with 0 when both gave these values, 1
  * when one gave another value or refused the shader, 2 when a case could not
  * run. A watchdog ends a run that has not finished within WATCHDOG_SECONDS
@@ -258,24 +264,45 @@ static bool create_view(VkImage image, VkFormat format, VkImageAspectFlags aspec
     return ok(vkCreateImageView(device, &info, NULL, view), "vkCreateImageView");
 }
 
-/* A sparse image of two tiles side by side, memory bound to the first. */
+/* A sparse image of two tiles side by side, memory bound to the first. The
+ * same call binds memory to another such image and to a sparse buffer. */
 static bool create_sparse_image(VkFence fence, VkImage *image)
 {
-    VkSparseImageMemoryBind bind = { .subresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0 },
-                                     .extent = tile };
-    VkSparseImageMemoryBindInfo image_bind = { .bindCount = 1, .pBinds = &bind };
+    VkSparseImageMemoryBind binds[2];
+    VkSparseImageMemoryBindInfo image_binds[2];
+    VkBufferCreateInfo buffer_info = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                                       .flags = VK_BUFFER_CREATE_SPARSE_BINDING_BIT,
+                                       .size = 1,
+                                       .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                       .sharingMode = VK_SHARING_MODE_EXCLUSIVE };
+    VkSparseMemoryBind memory_bind = { 0 };
+    VkSparseBufferMemoryBindInfo buffer_bind = { .bindCount = 1, .pBinds = &memory_bind };
     VkBindSparseInfo info = { .sType = VK_STRUCTURE_TYPE_BIND_SPARSE_INFO,
-                              .imageBindCount = 1,
-                              .pImageBinds = &image_bind };
+                              .bufferBindCount = 1,
+                              .pBufferBinds = &buffer_bind,
+                              .imageBindCount = 2,
+                              .pImageBinds = image_binds };
     VkMemoryRequirements req;
+    uint32_t i;
 
-    if (!create_image(VK_IMAGE_CREATE_SPARSE_BINDING_BIT | VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT,
-                      FORMAT, 2 * tile.width, tile.height, USAGE, image))
+    for (i = 0; i < 2; i++)
+    {
+        binds[i] = (VkSparseImageMemoryBind){ .subresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0 },
+                                              .extent = tile };
+        image_binds[i] = (VkSparseImageMemoryBindInfo){ .bindCount = 1, .pBinds = &binds[i] };
+        if (!create_image(VK_IMAGE_CREATE_SPARSE_BINDING_BIT | VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT,
+                          FORMAT, 2 * tile.width, tile.height, USAGE, &image_binds[i].image))
+            return false;
+        vkGetImageMemoryRequirements(device, image_binds[i].image, &req);
+        /* The alignment of a sparse image is the size of its tiles. */
+        if (!allocate(&req, req.alignment, 0, &binds[i].memory)) return false;
+    }
+    *image = image_binds[0].image;
+    if (!ok(vkCreateBuffer(device, &buffer_info, NULL, &buffer_bind.buffer), "vkCreateBuffer"))
         return false;
-    vkGetImageMemoryRequirements(device, *image, &req);
-    image_bind.image = *image;
-    /* The alignment of a sparse image is the size of its tiles. */
-    return allocate(&req, req.alignment, 0, &bind.memory) &&
+    vkGetBufferMemoryRequirements(device, buffer_bind.buffer, &req);
+    memory_bind.size = req.size;
+    return allocate(&req, req.size, 0, &memory_bind.memory) &&
            ok(vkQueueBindSparse(queue, 1, &info, fence), "vkQueueBindSparse") &&
            ok(vkWaitForFences(device, 1, &fence, VK_TRUE, WAIT_NS), "vkWaitForFences of the bind") &&
            ok(vkResetFences(device, 1, &fence), "vkResetFences");

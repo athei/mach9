@@ -3785,7 +3785,10 @@ check_vkscratch_host() {
 # gives both, for a tile with memory and one without, on a device with
 # nullDescriptor and on one without. With it on, KosmicKrisp puts every read
 # into a branch of its own, and it wrote MSL that Metal rejects for that, so
-# the pipeline was not created (#439). A clean run takes well under a second;
+# the pipeline was not created (#439). The program binds the memory of two
+# storage images and a buffer in one call, whose fence has to signal within 3
+# seconds: Metal stalls for 4 when KosmicKrisp maps them in the wrong order,
+# and the program exits with 2. A clean run takes well under a second;
 # the program's watchdog ends a run after 5 seconds, so the limit is a second
 # above it. Skipped like check_vkalias_host on a Mac without a Metal 4 GPU.
 check_vksparse_host() {
@@ -3811,7 +3814,7 @@ check_vksparse_host() {
     elif [ "$RUN_STATUS" -eq 1 ]; then
         echo "Error: the bundle's KosmicKrisp refused a shader with sparse reads, or gave it a wrong texel or residency code"
     else
-        echo "Error: smoke/vksparse.c could not run on the bundle's KosmicKrisp, a failed setup, submit or wait or its watchdog included (status $RUN_STATUS)"
+        echo "Error: smoke/vksparse.c could not run on the bundle's KosmicKrisp (status $RUN_STATUS): a failed setup, submit or wait, or its watchdog. A failed wait for the bind means that the driver maps sparse images and buffers in an order that stalls Metal for 4 seconds"
     fi
     cat "$log"
     exit 1
