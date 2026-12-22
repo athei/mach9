@@ -11,10 +11,7 @@
  * draws a depth and a stencil of its own to every sample of two images of
  * 16x16 texels and two layers, records its regions in one vkCmdCopyImage,
  * reads every sample of both images back with a compute shader and compares
- * them with what the regions should have left. The host waits for the draws
- * ahead of a region of both aspects: that one is Metal's copy, which can start
- * before the render passes ahead of it are done whatever the barrier (#473).
- * The cases:
+ * them with what the regions should have left. The cases:
  *
  *   depth       the depth of some texels to other texels of another layer
  *   stencil     the same for the stencil
@@ -26,6 +23,11 @@
  *   layers      both layers at once, the depth of the whole image and the
  *               stencil of a part of it
  *   both        both aspects in one region
+ *   passes      both aspects of a layer right after many render passes that
+ *               each load it, clear one texel and store it. A copy that does
+ *               not wait for them misses the texels of the last ones.
+ *   passes-one  the same, but the depth to one layer and the stencil to the
+ *               other
  *
  * Prints a line per case and sample count. Exits with 2 as soon as a case
  * cannot run, a failed setup, submit or wait included, or when the watchdog
@@ -52,6 +54,7 @@
 #define IMAGES 2
 #define MAX_SAMPLES 8
 #define MAX_REGIONS 3
+#define PASSES 64
 #define FORMAT VK_FORMAT_D32_SFLOAT_S8_UINT
 #define WAIT_NS 3000000000ull
 /* Above the wait, so work that does not end is reported as such. */
@@ -93,6 +96,7 @@
     X(vkQueueSubmit)                                                                               \
     X(vkCmdBeginRendering)                                                                         \
     X(vkCmdEndRendering)                                                                           \
+    X(vkCmdClearAttachments)                                                                       \
     X(vkCmdBindPipeline)                                                                           \
     X(vkCmdBindDescriptorSets)                                                                     \
     X(vkCmdPushConstants)                                                                          \
@@ -132,6 +136,8 @@ struct copy_case
     bool same_image;
     uint32_t region_count;
     struct region regions[MAX_REGIONS];
+    /* Whether the render passes of record_passes come before the copy. */
+    bool passes;
 };
 
 static const struct copy_case cases[] = {
@@ -159,6 +165,12 @@ static const struct copy_case cases[] = {
       2,
       { { D, 0, 0, 0, 0, 0, 0, SIZE, SIZE, LAYERS }, { S, 0, 1, 2, 0, 5, 6, 7, 9, LAYERS } } },
     { "both", false, 1, { { D | S, 0, 1, 2, 1, 6, 5, 4, 4, 1 } } },
+    { "passes", false, 1, { { D | S, 0, 0, 0, 1, 0, 0, SIZE, SIZE, 1 } }, true },
+    { "passes-one",
+      false,
+      2,
+      { { D, 0, 0, 0, 0, 0, 0, SIZE, SIZE, 1 }, { S, 0, 0, 0, 1, 0, 0, SIZE, SIZE, 1 } },
+      true },
 };
 
 /* What a sample count needs. */
@@ -540,6 +552,22 @@ static void fill(struct samples *samples)
                 }
 }
 
+/* What pass <i> of record_passes clears its texel to. */
+static struct sample pass_sample(uint32_t i)
+{
+    return (struct sample){ .depth = 1 - (float)i / 1024, .stencil = 255 - i };
+}
+
+/* What record_passes leaves in <samples>. */
+static void apply_passes(struct samples *samples)
+{
+    uint32_t i, s;
+
+    for (i = 0; i < PASSES; i++)
+        for (s = 0; s < MAX_SAMPLES; s++)
+            samples->image[0][0][i / SIZE][i % SIZE][s] = pass_sample(i);
+}
+
 /* What <c> leaves in <expected>, which holds the values of <initial>. */
 static void apply(const struct copy_case *c, const struct samples *initial,
                   struct samples *expected)
@@ -574,6 +602,22 @@ static void barrier(VkCommandBuffer cmd, VkPipelineStageFlags src, VkAccessFlags
     vkCmdPipelineBarrier(cmd, src, dst, 0, 1, &memory, 0, NULL, 0, NULL);
 }
 
+static void begin_rendering(VkCommandBuffer cmd, VkImageView view, VkAttachmentLoadOp load)
+{
+    VkRenderingAttachmentInfo attachment = { .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                                             .imageView = view,
+                                             .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                             .loadOp = load,
+                                             .storeOp = VK_ATTACHMENT_STORE_OP_STORE };
+    VkRenderingInfo info = { .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+                             .renderArea = { .extent = { SIZE, SIZE } },
+                             .layerCount = 1,
+                             .pDepthAttachment = &attachment,
+                             .pStencilAttachment = &attachment };
+
+    vkCmdBeginRendering(cmd, &info);
+}
+
 static void record_fill(VkCommandBuffer cmd, const struct target *target)
 {
     VkImageMemoryBarrier to_general[IMAGES];
@@ -597,26 +641,39 @@ static void record_fill(VkCommandBuffer cmd, const struct target *target)
     for (i = 0; i < IMAGES; i++)
         for (l = 0; l < LAYERS; l++)
         {
-            VkRenderingAttachmentInfo attachment = {
-                .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-                .imageView = target->layers[i][l],
-                .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
-                .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
-                .storeOp = VK_ATTACHMENT_STORE_OP_STORE
-            };
-            VkRenderingInfo info = { .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
-                                     .renderArea = { .extent = { SIZE, SIZE } },
-                                     .layerCount = 1,
-                                     .pDepthAttachment = &attachment,
-                                     .pStencilAttachment = &attachment };
             uint32_t push[2] = { i, l };
 
-            vkCmdBeginRendering(cmd, &info);
+            begin_rendering(cmd, target->layers[i][l], VK_ATTACHMENT_LOAD_OP_DONT_CARE);
             vkCmdPushConstants(cmd, fill_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push),
                                push);
             vkCmdDraw(cmd, 3, 1, 0, 0);
             vkCmdEndRendering(cmd);
         }
+}
+
+/* Render passes over the first layer of the first image, one per texel. */
+static void record_passes(VkCommandBuffer cmd, const struct target *target)
+{
+    const VkPipelineStageFlags tests =
+        VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+    uint32_t i;
+
+    for (i = 0; i < PASSES; i++)
+    {
+        const struct sample sample = pass_sample(i);
+        VkClearAttachment clear = {
+            .aspectMask = D | S,
+            .clearValue = { .depthStencil = { sample.depth, sample.stencil } }
+        };
+        VkClearRect rect = { { { (int32_t)(i % SIZE), (int32_t)(i / SIZE) }, { 1, 1 } }, 0, 1 };
+
+        barrier(cmd, tests, VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, tests,
+                VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+                    VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+        begin_rendering(cmd, target->layers[0][0], VK_ATTACHMENT_LOAD_OP_LOAD);
+        vkCmdClearAttachments(cmd, 1, &clear, 1, &rect);
+        vkCmdEndRendering(cmd);
+    }
 }
 
 static void record_copy(VkCommandBuffer cmd, const struct target *target,
@@ -683,25 +740,16 @@ static bool submit_and_wait(VkCommandBuffer cmd)
            ok(vkWaitForFences(device, 1, &fence, VK_TRUE, WAIT_NS), "vkWaitForFences");
 }
 
-static bool copies_both_aspects(const struct copy_case *c)
-{
-    uint32_t i;
-
-    for (i = 0; i < c->region_count; i++)
-        if (c->regions[i].aspects == (D | S)) return true;
-    return false;
-}
-
 static bool run_copies(const struct target *target, const struct copy_case *c)
 {
     VkCommandBuffer cmd;
 
     if (!begin_commands(&cmd)) return false;
     record_fill(cmd, target);
+    if (c->passes) record_passes(cmd, target);
     barrier(cmd, VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
             VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
             VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
-    if (copies_both_aspects(c) && (!submit_and_wait(cmd) || !begin_commands(&cmd))) return false;
     record_copy(cmd, target, c);
     barrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
@@ -752,7 +800,7 @@ int main(int argc, char **argv)
                               .apiVersion = VK_API_VERSION_1_3 };
     VkInstanceCreateInfo info = { .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
                                   .pApplicationInfo = &app };
-    static struct samples initial, expected;
+    static struct samples initial, drawn, expected;
     PFN_vkGetInstanceProcAddr get_instance_proc;
     PFN_vkCreateInstance create_instance;
     uint32_t samples;
@@ -810,8 +858,10 @@ int main(int argc, char **argv)
         if (!create_target(&target)) return 2;
         for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
         {
-            expected = initial;
-            apply(&cases[i], &initial, &expected);
+            drawn = initial;
+            if (cases[i].passes) apply_passes(&drawn);
+            expected = drawn;
+            apply(&cases[i], &drawn, &expected);
             memset(readback_map, 0xff, sizeof(*readback_map));
             if (!run_copies(&target, &cases[i])) return 2;
             if (!compare(&cases[i], samples, &expected)) failed++;

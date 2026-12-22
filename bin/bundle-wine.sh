@@ -3124,7 +3124,8 @@ check_vkaspectcopy_host() {
 # it on the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
 # smoke/vkalias.c. Exit unless check_vkaspectcopy_host's copies also hold for
 # every sample of multisampled images, which Metal cannot copy through a buffer
-# (#459). A clean run takes well under a second; the program's 5-second
+# (#459), and copies of such images wait for the render passes before them
+# (#473). A clean run takes well under a second; the program's 5-second
 # watchdog ends a hang before the limit. Skipped like check_vkalias_host on a
 # Mac without a Metal 4 GPU.
 check_vkmsaspectcopy_host() {
@@ -3145,11 +3146,11 @@ check_vkmsaspectcopy_host() {
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkmsaspectcopy.c did not exit within 10 seconds"
     elif [ "$RUN_STATUS" -eq 1 ]; then
-        echo "Error: a copy of only the depth or only the stencil between multisampled images left wrong values on the bundle's KosmicKrisp"
+        echo "Error: a copy between multisampled depth and stencil images left wrong values on the bundle's KosmicKrisp"
     elif [ "$RUN_STATUS" -ne 0 ]; then
         echo "Error: smoke/vkmsaspectcopy.c could not run a case on the bundle's KosmicKrisp, a failed submit or wait or its watchdog included (status $RUN_STATUS)"
     else
-        echo "    KosmicKrisp: $(grep -c '^vkmsaspectcopy: .*: ok$' "$log") multisampled image copy cases keep the depth or stencil they do not copy"
+        echo "    KosmicKrisp: $(grep -c '^vkmsaspectcopy: .*: ok$' "$log") multisampled image copy cases leave the right depth and stencil"
         return 0
     fi
     cat "$log"
