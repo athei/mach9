@@ -1,0 +1,43 @@
+#version 450
+// The dispatch of smoke/vkupdate.c: walks linked lists as vkd3d-proton's
+// cs_resolve_query.comp does, with a limit. vkCmdUpdateBuffer writes lists of
+// one entry, so a walk takes no step; the zeros from before the update link
+// every entry to entry 0, and entry 0 to itself. Each walk writes its step
+// count, so a count of ~0 is one from before the dispatch.
+// vkupdate.comp.h is its SPIR-V:
+// glslangValidator -V --target-env vulkan1.3 --vn vkupdate_comp -o vkupdate.comp.h vkupdate.comp
+layout(local_size_x = 64) in;
+
+struct entry
+{
+    uint dst_index, src_index, next;
+};
+
+layout(std430, set = 0, binding = 0) buffer Data
+{
+    entry list[8];
+    uvec2 results[8];
+    uvec2 gathered[8];
+    uint steps[8];
+} data;
+
+void main()
+{
+    uint id = gl_LocalInvocationIndex;
+    uint steps = 0;
+    entry e;
+    uvec2 sum;
+
+    if (id >= 8)
+        return;
+    e = data.list[id];
+    sum = data.results[e.src_index];
+    while (e.next != ~0u && steps < 100000)
+    {
+        e = data.list[e.next];
+        sum += data.results[e.src_index];
+        steps++;
+    }
+    data.gathered[e.dst_index] = sum;
+    data.steps[id] = steps;
+}

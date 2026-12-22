@@ -1334,6 +1334,7 @@ smoke_test() {
     check_vkhang_host
     check_vkscratch_host
     check_vksparse_host
+    check_vkupdate_host
     check_gst_host
 
     # wineboot creates the prefix here, so the limit is generous. Only the
@@ -3688,6 +3689,44 @@ check_vksparse_host() {
         echo "Error: the bundle's KosmicKrisp refused a shader with sparse reads, or gave it a wrong texel or residency code"
     else
         echo "Error: smoke/vksparse.c could not run on the bundle's KosmicKrisp, a failed setup, submit or wait or its watchdog included (status $RUN_STATUS)"
+    fi
+    cat "$log"
+    exit 1
+}
+
+# check_vkupdate_host: build smoke/vkupdate.c for the host and run it on the
+# bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless a compute dispatch reads what the
+# vkCmdUpdateBuffer before it wrote, with a barrier from the COPY stage
+# between them, in each of the 5000 submits of four processes. vkd3d-proton
+# synchronizes the command so, and its shader that gathers occlusion query
+# results looped forever when it ran first (#392). A clean run takes about
+# two seconds; the limit is a little above the program's own watchdog.
+# Skipped like check_vkalias_host on a Mac without a Metal 4 GPU.
+check_vkupdate_host() {
+    local log="$TMP_DIR/vkupdate.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host vkCmdUpdateBuffer check: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vkupdate.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkupdate" "$REPO_DIR/smoke/vkupdate.c"
+    echo "  Running the host vkCmdUpdateBuffer check on lib/external/libvulkan.1.dylib..."
+    run_limited 17 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        "$TMP_DIR/vkupdate" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vkupdate.c did not exit within 17 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: on the bundle's KosmicKrisp a compute dispatch ran before the vkCmdUpdateBuffer that a COPY barrier puts before it"
+    elif [ "$RUN_STATUS" -ne 0 ]; then
+        echo "Error: smoke/vkupdate.c could not run its submits on the bundle's KosmicKrisp, a missing feature, a failed setup or submit, a dispatch without a result, a wrong result or its watchdog included (status $RUN_STATUS)"
+    else
+        echo "    KosmicKrisp: compute dispatches wait for a vkCmdUpdateBuffer behind a COPY barrier"
+        return 0
     fi
     cat "$log"
     exit 1
