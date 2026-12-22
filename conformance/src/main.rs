@@ -17,7 +17,7 @@ use conformance::{
     interrupt, layout,
     model::{Config, PeDir},
     resume::Mode,
-    runner::{self, Options},
+    runner::{self, Options, mullion::ShaderValidation},
     session::Failure,
     validation, wine_src,
 };
@@ -229,8 +229,34 @@ struct RunArgs {
     /// `<root>/cache/mullion-compilers`.
     #[arg(long, value_name = "DIR")]
     mullion_compilers: Option<PathBuf>,
+    /// `run` only: also run the tests of the mullion suite under Metal's
+    /// shader validation. The baseline is the result without it, and bugs of
+    /// macOS' shader validation make correct tests fail.
+    #[arg(long, value_enum, value_name = "CHECKS", conflicts_with = "validation")]
+    shader_validation: Option<ShaderChecks>,
     #[command(flatten)]
     validation: ValidationArgs,
+}
+
+/// What `--shader-validation` checks, as the command line spells it.
+#[derive(Clone, Copy, ValueEnum)]
+enum ShaderChecks {
+    /// Everything; on macOS 27 a Direct3D 12 shader then reads 0 from its
+    /// own constant arrays and reports each read.
+    Full,
+    /// Everything but most accesses of device and constant memory, which
+    /// leaves those reads alone. An invalid load that Metal reports "at
+    /// offset N" still appears.
+    NoGlobalMemory,
+}
+
+impl From<ShaderChecks> for ShaderValidation {
+    fn from(checks: ShaderChecks) -> Self {
+        match checks {
+            ShaderChecks::Full => Self::Full,
+            ShaderChecks::NoGlobalMemory => Self::NoGlobalMemory,
+        }
+    }
 }
 
 /// A `--dxgi` value, in compatdb's spelling.
@@ -442,6 +468,7 @@ fn run(config: &Config, mode: Mode, args: RunArgs) -> ExitCode {
             total: Duration::from_secs(args.time_limit),
         },
         winedebug: args.winedebug,
+        shader_validation: args.shader_validation.map(ShaderValidation::from),
         validation,
         known: base.join(validation::KNOWN_FILE),
         dxgi: args.dxgi,
@@ -514,3 +541,6 @@ fn wine_macros(config: &Config, args: &WineMacros) -> ExitCode {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

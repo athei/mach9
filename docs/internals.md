@@ -739,6 +739,8 @@ is an error.
 bin/build-mullion-tests.sh                                  # build the tests once per Mullion commit
 cargo run -p conformance -- record --dxgi mullion mullion
 cargo run -p conformance -- run --dxgi mullion all          # the Wine suites and this one
+cargo run -p conformance -- run --dxgi mullion mullion --only native/d3d12_gather_dxil \
+  --shader-validation no-global-memory                      # one test under Metal's shader validation
 ```
 
 - [`build-mullion-tests.sh`](../bin/build-mullion-tests.sh) builds
@@ -765,7 +767,6 @@ cargo run -p conformance -- run --dxgi mullion all          # the Wine suites an
   session's prefix, with the bundle as its Wine and these options:
   - `--no-install`: the tests load the bundle's Mullion that the
     `dxgi=mullion` rule gives them, not the libraries of the test tree;
-  - `--validate`: Metal's API and shader validation;
   - `--compilers <cache>`: run.py copies the compilers into the prefix
     and refuses Wine's own `d3dcompiler_47.dll`;
   - `--fresh`: no result from run.py's cache in
@@ -776,6 +777,10 @@ cargo run -p conformance -- run --dxgi mullion all          # the Wine suites an
     `native` has its `native-metal3` result already, and a stall leaves
     no test with a `native` result but no `native-metal3` one.
     `native-metal3` runs only the tests that load D3D12.
+- The tests run under Metal's API validation: the runner sets
+  `MTL_DEBUG_LAYER=1` for run.py, and a test whose log has a failed
+  assertion of it fails. They run without Metal's
+  [shader validation](#mullion-suite-under-shader-validation).
 - A key whose baseline is `stall` is not handed to run.py
   ([conformance runner](#conformance-runner)). A test whose key stalls in
   one family runs alone as the other family, when the baseline has a key
@@ -847,6 +852,68 @@ cargo run -p conformance -- run --dxgi mullion all          # the Wine suites an
   runs only the tests without a result.
 - The baseline is `conformance/baselines/mullion/mullion.txt`. Its header
   adds `mullion-tests=<commit>`.
+
+##### Mullion suite under shader validation
+
+`run --shader-validation <checks>` also runs the tests of the mullion
+suite, all or those of `--only`, under Metal's shader validation (run.py's
+`--validate`). Use it for a change to Mullion's shader translation, its
+bindings or its residency, on the keys that reach the change, to find an
+access that gives the right result by luck. Compare its reports with those
+of the same keys without the change.
+
+| Checks | What Metal checks | Use |
+|--------|-------------------|-----|
+| `no-global-memory` | Textures, residency, threadgroup memory, interpolants and the call stack, but not most accesses of buffers (`MTL_SHADER_VALIDATION_GLOBAL_MEMORY=0`); an `Invalid load ... at offset N` is still reported | First |
+| `full` | Everything | For an access of a buffer out of its bounds or at a null address |
+
+The shader validation of macOS 27 has four bugs that make correct tests
+fail or stall. That is why the recorded run leaves it off:
+
+- FB25444916: a pipeline with `supportIndirectCommandBuffers`, which
+  Mullion sets on its Direct3D 12 pipelines, reads 0 from the constant
+  arrays of its own shader. Each read is reported as an `Invalid load` at
+  an address a little above `0x1000000000`.
+- FB25444951: on Metal 4, the loads of a draw through
+  `executeCommandsInBuffer:indirectBuffer:` read 0. The report is
+  `Invalid Metal usage: (null)`, and MetalTools can end the process as it
+  decodes it.
+- Residency: a 2D array view of a texture placed on a heap is reported as
+  `Texture is not resident`, and reads 0, when the residency set holds the
+  heap and not the texture itself.
+- Released heap: shader validation keeps an unretained pointer to each
+  resident heap in the `MTL4CommandBuffer`, also after the buffer is begun
+  again, and a later commit uses a heap that was released since. The test
+  ends as a `stall`, with this line in its log:
+  `-[MTLGPUDebugHeap enumerateBufferIndices:]: message sent to deallocated instance`.
+  `d3d12_adapters` meets it in both families: its DXGI step draws through
+  zink on KosmicKrisp, which reuses its command buffers. Mullion reuses its
+  own on Metal 4, so 22 more keys of `native` meet it.
+
+| Bug | `full` | `no-global-memory` |
+|-----|--------|--------------------|
+| FB25444916 | yes | no |
+| FB25444951 | yes | yes |
+| Residency | yes | yes |
+| Released heap | yes | not tested |
+
+The list is not complete. Of 137 compared keys, all of which fail under
+`full`, 126 pass under API validation alone and 51 under
+`no-global-memory`, so neither value can record the suite. Three more
+effects come only with shader validation:
+
+- 64-bit texture atomics are reported as `Texture offset out of range`,
+  and the texel keeps its old value (mach9 #426).
+- A pixel shader that runs per sample reads its position and inputs at the
+  pixel's center, without a report, in Direct3D 10, 11 and 12 (mach9 #396).
+- `INF or NAN detected in interpolant` fails five test families whose own
+  checks all pass, such as `d3d12_raster`.
+
+`record` refuses the option, and `--validation` cannot be combined with
+it. A `run` compares with the baseline, so a test that one of these breaks
+counts as a regression there; the report in its log says which it is. An
+invocation with the option never continues the resume state of one without
+it, or with the other value.
 
 #### deqp-vk suite
 

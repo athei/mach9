@@ -7,11 +7,14 @@
 //! A run of run.py ([`run_py_args`]) gets the session's prefix and the
 //! bundle as its Wine, `--no-install`, so the tests load the bundle's
 //! Mullion that the `--dxgi mullion` rule gives them, `--fresh`, so it takes
-//! no result from its cache, `--validate`, which runs them under Metal's
-//! API and shader validation, and `--compilers` with the cache of
+//! no result from its cache, and `--compilers` with the cache of
 //! Microsoft's shader compilers ([`fetch_compilers`]). The batches of a pass
 //! share one prefix, as the tests of one run of run.py do; the pass starts
 //! in a fresh one, and the next suite gets one too (`fresh_prefix`).
+//!
+//! The tests run under Metal's API validation ([`run_py_env`]), and under its
+//! shader validation only when asked to ([`ShaderValidation`]): on macOS 27
+//! bugs of the latter change what correct tests read and draw (mach9 #446).
 //!
 //! A test run.py does not run, such as one whose compiler the prefix lacks,
 //! is [`Status::NotReached`] in the unit of [`EVERY`], or of the one family
@@ -124,6 +127,30 @@ pub const METAL3: &str = FAMILIES[1];
 /// as that at all ([`left_after`]).
 pub const ORDER: &str = "native-metal3,native";
 
+/// What `run --shader-validation` has Metal's shader validation check.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ShaderValidation {
+    /// Everything. A load from a shader's own constant data then reads 0
+    /// and is reported in every Direct3D 12 pipeline, since Mullion builds
+    /// them with `supportIndirectCommandBuffers` (Apple's FB25444916).
+    Full,
+    /// Everything but most accesses of device and constant memory, which
+    /// leaves those loads alone. An invalid load that Metal reports "at
+    /// offset N" still appears.
+    NoGlobalMemory,
+}
+
+impl ShaderValidation {
+    /// The value of the option, which the resume scope names too.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::NoGlobalMemory => "no-global-memory",
+        }
+    }
+}
+
 /// Put Microsoft's shader compilers into `cache` with Mullion's
 /// `tests/compilers.py` of `tests`: it downloads them once, checks their
 /// SHA-256 and unpacks them, every time.
@@ -159,7 +186,8 @@ pub fn fetch_compilers(tests: &MullionTests, cache: &Path) -> Result<(), String>
 ///
 /// The tests run in the Wine `wine` and the prefix `prefix`, with the
 /// compilers of `compilers`, as `family`, or as every family run.py runs by
-/// default for `None`, in the order [`ORDER`].
+/// default for `None`, in the order [`ORDER`]; with `shader_validation`,
+/// also under Metal's shader validation.
 #[must_use]
 pub fn run_py_args(
     tests: &MullionTests,
@@ -167,6 +195,7 @@ pub fn run_py_args(
     prefix: &Path,
     compilers: &Path,
     family: Option<&str>,
+    shader_validation: bool,
     names: &[&str],
 ) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec![
@@ -180,10 +209,12 @@ pub fn run_py_args(
         prefix.as_os_str().to_owned(),
         OsString::from("--no-install"),
         OsString::from("--fresh"),
-        OsString::from("--validate"),
         OsString::from("--compilers"),
         compilers.as_os_str().to_owned(),
     ];
+    if shader_validation {
+        args.push(OsString::from("--validate"));
+    }
     args.push(OsString::from("--family"));
     args.push(OsString::from(family.unwrap_or(ORDER)));
     args.push(OsString::from("--exact"));
@@ -191,10 +222,26 @@ pub fn run_py_args(
     args
 }
 
-/// `env` with [`WINEDEBUG`] in place of the [`DEFAULT_WINEDEBUG`] its
-/// `WINEDEBUG` starts with; the channels of `--winedebug` still follow.
+/// The environment of run.py, whose tests inherit it: the runner's `env`
+/// with two changes.
+///
+/// - [`WINEDEBUG`] takes the place of the [`DEFAULT_WINEDEBUG`] its
+///   `WINEDEBUG` starts with; the channels of `--winedebug` still follow.
+/// - `MTL_DEBUG_LAYER` turns Metal's API validation on. The shader
+///   validation comes with run.py's `--validate` ([`run_py_args`]), and
+///   the environment only narrows what it checks to `shaders`.
 #[must_use]
-pub fn run_py_env(env: &[(OsString, OsString)]) -> Vec<(OsString, OsString)> {
+pub fn run_py_env(
+    env: &[(OsString, OsString)],
+    shaders: Option<ShaderValidation>,
+) -> Vec<(OsString, OsString)> {
+    let mut metal = vec![("MTL_DEBUG_LAYER", "1")];
+    if shaders == Some(ShaderValidation::NoGlobalMemory) {
+        metal.push(("MTL_SHADER_VALIDATION_GLOBAL_MEMORY", "0"));
+    }
+    let metal = metal
+        .into_iter()
+        .map(|(name, value)| (OsString::from(name), OsString::from(value)));
     env.iter()
         .map(|(name, value)| {
             let rest = value
@@ -207,6 +254,7 @@ pub fn run_py_env(env: &[(OsString, OsString)]) -> Vec<(OsString, OsString)> {
             );
             (name.clone(), value)
         })
+        .chain(metal)
         .collect()
 }
 
@@ -915,11 +963,12 @@ impl<'a> Runner<'a> {
             &self.state.prefix(),
             self.mullion_compilers,
             family,
+            self.shader_validation.is_some(),
             &names,
         );
         let limits = batch_limits(tests, family);
         let work = self.state.work();
-        let env = run_py_env(self.env);
+        let env = run_py_env(self.env, self.shader_validation);
         let spec = Spec {
             program: Path::new(ENV),
             args: &args,

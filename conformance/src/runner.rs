@@ -52,6 +52,7 @@ use std::{
 
 use compatdb_core::{Dxgi, Wined3d};
 
+use self::mullion::ShaderValidation;
 use crate::{
     baseline::{self, Baseline, DEFAULT_DXGI, TRIAGE_FILE},
     compatdb_log::Processes,
@@ -101,6 +102,9 @@ pub struct Options {
     /// [`environment::DEFAULT_WINEDEBUG`] in the `WINEDEBUG` of every Wine
     /// process, to trace a test. `None` runs them with the default alone.
     pub winedebug: Option<String>,
+    /// `--shader-validation`: what Metal's shader validation checks in the
+    /// tests of the mullion suite, which run without it for `None`.
+    pub shader_validation: Option<ShaderValidation>,
     /// `--validation`: the layers the test processes run under.
     pub validation: Option<Layers>,
     /// The list of known validation messages, [`validation::KNOWN_FILE`] of
@@ -140,6 +144,49 @@ pub fn check_validation(mode: Mode, validation: bool) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Check `--shader-validation` for `mode` and the programs `plans` run.
+///
+/// # Errors
+///
+/// Returns a message for `record` with it, since bugs of Metal's shader
+/// validation change the results, and for a selection without the mullion
+/// suite, the only one that runs under it.
+pub fn check_shader_validation(
+    mode: Mode,
+    shaders: Option<ShaderValidation>,
+    plans: &[Plan<'_>],
+) -> Result<(), String> {
+    if shaders.is_none() {
+        return Ok(());
+    }
+    if matches!(mode, Mode::Record) {
+        return Err(String::from(
+            "record takes no --shader-validation: a baseline is the result of the tests without \
+             Metal's shader validation",
+        ));
+    }
+    if plans
+        .iter()
+        .all(|plan| plan.exe.program != Program::Mullion)
+    {
+        return Err(String::from(
+            "--shader-validation is for the mullion suite, which this run does not include",
+        ));
+    }
+    Ok(())
+}
+
+/// The resume scope of a plan whose scope text is `scope`, with what Metal's
+/// shader validation checks marked, so an invocation under it and one
+/// without never continue each other's state.
+#[must_use]
+pub fn shader_scope(scope: String, shaders: Option<ShaderValidation>) -> String {
+    match shaders {
+        None => scope,
+        Some(shaders) => format!("{scope} shader-validation={}", shaders.as_str()),
+    }
 }
 
 /// The end of `--validation` on a `--dxgi` tree that never reaches Vulkan
@@ -911,7 +958,8 @@ pub fn check_old(
 /// # Errors
 ///
 /// Returns [`Failure::Setup`] for a bad selection, a bad `--winedebug`
-/// ([`check_winedebug`]) or `--validation` ([`check_validation`]), a game
+/// ([`check_winedebug`]), `--validation` ([`check_validation`]) or
+/// `--shader-validation` ([`check_shader_validation`]), a game
 /// controller macOS lists, or a list it cannot read, while the selection
 /// has an executable whose tests need no controller attached
 /// ([`controllers::refusal`]), a bundle without tests, a list of known
@@ -931,6 +979,8 @@ pub fn prepare<'c>(config: &'c Config, options: &Options) -> Result<Prepared<'c>
         options.dxgi,
     )
     .map_err(Failure::Setup)?;
+    check_shader_validation(options.mode, options.shader_validation, &plans)
+        .map_err(Failure::Setup)?;
     if let Some(exe) = needs_no_controller(&plans) {
         controllers::refusal(&exe.name, controllers::listed()).map_err(Failure::Setup)?;
     }
@@ -1061,6 +1111,13 @@ impl Prepared<'_> {
              holds more than {PORT_THRESHOLD}",
             self.ports
         );
+        if let Some(shaders) = options.shader_validation {
+            println!(
+                "conformance: the mullion suite runs under Metal's shader validation ({}); its \
+                 baseline is the result without",
+                shaders.as_str()
+            );
+        }
         let winedebug = options.winedebug.as_deref();
         let env = run_env(options, state, caller_env);
         // The session's own processes run without the layers: they are no
@@ -1090,6 +1147,7 @@ impl Prepared<'_> {
             winedebug,
             dxgi: options.dxgi,
             stalled: options.stalled,
+            shader_validation: options.shader_validation,
             layer_env: layer_env.as_deref(),
             limits: options.limits,
             session,
@@ -1416,6 +1474,9 @@ struct Runner<'a> {
     dxgi: Option<Dxgi>,
     /// `--stalled`, part of the resume scope ([`stalled_keys`]).
     stalled: bool,
+    /// `--shader-validation`, which the mullion suite reads; part of the
+    /// resume scope.
+    shader_validation: Option<ShaderValidation>,
     /// `--validation`: the variables of [`validation::env`], which every
     /// test process gets on top of `env`; part of the resume scope.
     layer_env: Option<&'a [(OsString, OsString)]>,
@@ -1535,6 +1596,14 @@ impl Runner<'_> {
         Ok(unstable)
     }
 
+    /// The scope of the resume state of `plan`: its keys, and each option
+    /// that changes how its tests run.
+    fn resume_scope(&self, plan: &Plan<'_>) -> String {
+        let scope = dxgi_scope(traced_scope(plan.scope_text(), self.winedebug), self.dxgi);
+        let scope = validated_scope(scope, self.layer_env.is_some());
+        shader_scope(stalled_scope(scope, self.stalled), self.shader_validation)
+    }
+
     /// Open the resume file of each leg of `plan`.
     fn open_legs(
         &self,
@@ -1553,13 +1622,7 @@ impl Runner<'_> {
                     exe: exe.clone(),
                     leg,
                     digest,
-                    scope: stalled_scope(
-                        validated_scope(
-                            dxgi_scope(traced_scope(plan.scope_text(), self.winedebug), self.dxgi),
-                            self.layer_env.is_some(),
-                        ),
-                        self.stalled,
-                    ),
+                    scope: self.resume_scope(plan),
                     header: header.clone(),
                 };
                 let dir = self.state.resume();

@@ -902,6 +902,41 @@ fn a_scope_that_runs_stalled_keys_differs_from_one_that_skips_them() {
     );
 }
 
+#[test]
+fn a_scope_under_shader_validation_differs_from_one_without() {
+    let scope = |shaders| shader_scope(String::from("legs=x only=all"), shaders);
+    assert_eq!(scope(None), "legs=x only=all");
+    assert_eq!(
+        scope(Some(ShaderValidation::Full)),
+        "legs=x only=all shader-validation=full"
+    );
+    assert_eq!(
+        scope(Some(ShaderValidation::NoGlobalMemory)),
+        "legs=x only=all shader-validation=no-global-memory"
+    );
+}
+
+/// `--shader-validation` runs the mullion suite, alone or among others; a
+/// record and a run without that suite refuse it.
+#[test]
+fn shader_validation_is_for_runs_of_the_mullion_suite() {
+    let config = config();
+    let check = |mode, shaders, names: &[&str]| {
+        let plans = plan_on(&config, &suites(names), None, None, Some(Dxgi::Mullion)).unwrap();
+        check_shader_validation(mode, shaders, &plans)
+    };
+    for shaders in [ShaderValidation::Full, ShaderValidation::NoGlobalMemory] {
+        assert_eq!(check(Mode::Run, Some(shaders), &[MULLION]), Ok(()));
+        assert_eq!(check(Mode::Run, Some(shaders), &["all"]), Ok(()));
+        let error = check(Mode::Record, Some(shaders), &[MULLION]).unwrap_err();
+        assert!(error.contains("a baseline is the result"), "{error}");
+        let error = check(Mode::Run, Some(shaders), &["d3d11"]).unwrap_err();
+        assert!(error.contains("for the mullion suite"), "{error}");
+    }
+    assert_eq!(check(Mode::Record, None, &[MULLION]), Ok(()));
+    assert_eq!(check(Mode::Run, None, &["d3d11"]), Ok(()));
+}
+
 /// The key `key` of the unit `unit` of `one_leg_config`'s `both` on `leg`.
 fn both_id(leg: PeDir, unit: &str, key: Key) -> TestId {
     TestId {
@@ -1574,6 +1609,7 @@ fn tree_options(dir: &Path, dxgi: Option<Dxgi>) -> Options {
             total: std::time::Duration::from_secs(1),
         },
         winedebug: None,
+        shader_validation: None,
         validation: None,
         known: dir.join("baselines").join(validation::KNOWN_FILE),
         dxgi,

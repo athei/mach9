@@ -39,7 +39,7 @@ fn report(results: Vec<TestResult>, not_run: &[(&str, &str)]) -> Report {
 }
 
 #[test]
-fn run_py_runs_the_bundle_s_mullion_validated_with_the_cached_compilers() {
+fn run_py_runs_the_bundle_s_mullion_with_the_cached_compilers() {
     let tree = MullionTests {
         dir: PathBuf::from("/m"),
         commit: String::from("9b78f8fe"),
@@ -51,6 +51,7 @@ fn run_py_runs_the_bundle_s_mullion_validated_with_the_cached_compilers() {
         Path::new("/state/prefix"),
         Path::new("/cache/mullion-compilers"),
         Some("native-metal3"),
+        false,
         &["d3d12_clear"],
     );
     let args: Vec<&str> = args.iter().map(|arg| arg.to_str().unwrap()).collect();
@@ -67,7 +68,6 @@ fn run_py_runs_the_bundle_s_mullion_validated_with_the_cached_compilers() {
             "/state/prefix",
             "--no-install",
             "--fresh",
-            "--validate",
             "--compilers",
             "/cache/mullion-compilers",
             "--family",
@@ -82,9 +82,11 @@ fn run_py_runs_the_bundle_s_mullion_validated_with_the_cached_compilers() {
         Path::new("/p"),
         Path::new("/c"),
         None,
+        true,
         &["a", "b"],
     );
     assert!(every.ends_with(&[
+        OsString::from("--validate"),
         OsString::from("--family"),
         OsString::from("native-metal3,native"),
         OsString::from("--exact"),
@@ -560,27 +562,51 @@ fn a_run_as_one_family_keeps_its_unit() {
     assert!(super::found(&twice, &["d3d12_clear"], None).is_err());
 }
 
+/// The variables `pairs` as an environment.
+fn env(pairs: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
+    pairs
+        .iter()
+        .map(|(name, value)| (OsString::from(name), OsString::from(value)))
+        .collect()
+}
+
+const API_VALIDATION: (&str, &str) = ("MTL_DEBUG_LAYER", "1");
+
 #[test]
 fn run_py_s_tests_trace_no_faults_and_keep_the_caller_s_channels() {
-    let env = |debug: &str| {
-        vec![
-            (OsString::from("WINEPREFIX"), OsString::from("/p")),
-            (OsString::from("WINEDEBUG"), OsString::from(debug)),
-        ]
-    };
+    let ran = |debug: &str| run_py_env(&env(&[("WINEPREFIX", "/p"), ("WINEDEBUG", debug)]), None);
+    let expected = |debug: &str| env(&[("WINEPREFIX", "/p"), ("WINEDEBUG", debug), API_VALIDATION]);
+    assert_eq!(ran(DEFAULT_WINEDEBUG), expected("fixme-all,+loaddll"));
     assert_eq!(
-        run_py_env(&env(DEFAULT_WINEDEBUG)),
-        env("fixme-all,+loaddll")
+        ran(&format!("{DEFAULT_WINEDEBUG},+win")),
+        expected("fixme-all,+loaddll,+win")
+    );
+    let other = ("NOT_WINEDEBUG", DEFAULT_WINEDEBUG);
+    assert_eq!(
+        run_py_env(&env(&[other]), None),
+        env(&[other, API_VALIDATION])
+    );
+}
+
+/// Metal's API validation is on in every run; its shader validation comes
+/// with run.py's `--validate`, and the environment only narrows it.
+#[test]
+fn run_py_s_tests_run_under_metal_s_api_validation() {
+    let prefix = ("WINEPREFIX", "/p");
+    let ran = |shaders| run_py_env(&env(&[prefix]), shaders);
+    assert_eq!(ran(None), env(&[prefix, API_VALIDATION]));
+    assert_eq!(
+        ran(Some(ShaderValidation::Full)),
+        env(&[prefix, API_VALIDATION])
     );
     assert_eq!(
-        run_py_env(&env(&format!("{DEFAULT_WINEDEBUG},+win"))),
-        env("fixme-all,+loaddll,+win")
+        ran(Some(ShaderValidation::NoGlobalMemory)),
+        env(&[
+            prefix,
+            API_VALIDATION,
+            ("MTL_SHADER_VALIDATION_GLOBAL_MEMORY", "0")
+        ])
     );
-    let other = vec![(
-        OsString::from("NOT_WINEDEBUG"),
-        OsString::from(DEFAULT_WINEDEBUG),
-    )];
-    assert_eq!(run_py_env(&other), other);
 }
 
 #[test]
