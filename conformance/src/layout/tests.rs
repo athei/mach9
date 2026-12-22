@@ -290,7 +290,7 @@ fn a_state_directory_has_one_user_at_a_time() {
 /// dropped.
 #[test]
 fn a_dropped_claim_frees_the_state_while_a_copy_of_its_descriptor_is_open() {
-    let dir = Scratch::new("layout", "copy");
+    let dir = Scratch::new("layout", "descriptor");
     let state = State::claim(&dir.join("state")).unwrap();
     let copy = state.lock.try_clone().unwrap();
     drop(state);
