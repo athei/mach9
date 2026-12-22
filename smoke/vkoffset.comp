@@ -1,0 +1,70 @@
+#version 450
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+// One access of smoke/vkoffset.c, the one the specialization constant ACCESS
+// selects, at the index r, which is 32 to 63 or 0 to 29. r comes from a
+// selection whose one side subtracts in 32 bits, as in the table lookup of
+// vkd3d-proton's GDeflate shader. Each pipeline has a single access: Metal's
+// compiler gets the offset right when several share it, and when the input
+// comes straight from a load that is checked against its bound, so the input
+// goes through shared memory. The last three go through the buffer's address
+// with a masked index, r shifted up and down again, as vkd3d-proton's accesses
+// through a root descriptor: the index is widened first and scaled in 64 bits.
+// The last one adds a second index, times 12 bytes, to the same address. The
+// table is constant, so KosmicKrisp puts it into its MSL constant table. word()
+// in vkoffset.c computes its values.
+// vkoffset.comp.h is its SPIR-V:
+// glslangValidator -V --target-env vulkan1.3 --vn vkoffset_comp -o vkoffset.comp.h vkoffset.comp
+layout(local_size_x = 32) in;
+layout(constant_id = 0) const uint ACCESS = 0;
+
+struct Input
+{
+    uint symbol;
+    uint second;
+};
+
+layout(std430, set = 0, binding = 0) readonly buffer Inputs { Input inputs[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer Results { uint results[]; };
+layout(std430, set = 0, binding = 2) buffer Words { uint words[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer WordArray { uint words[]; };
+layout(buffer_reference, std430, buffer_reference_align = 16) buffer RowArray { uvec4 rows[]; };
+layout(push_constant) uniform Constants { uint64_t address; };
+
+#define W(i) ((i) * 0x00030005u + 0x00010001u)
+#define W4(i) W(i), W((i) + 1u), W((i) + 2u), W((i) + 3u)
+#define W16(i) W4(i), W4((i) + 4u), W4((i) + 8u), W4((i) + 12u)
+#define W64(i) W16(i), W16((i) + 16u), W16((i) + 32u), W16((i) + 48u)
+
+const uint table[64] = { W64(0u) };
+
+shared Input copies[32];
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x;
+
+    copies[gl_LocalInvocationIndex] = inputs[i];
+    barrier();
+    Input data = copies[gl_LocalInvocationIndex];
+    uint r = data.second != 0u ? data.symbol : max(data.symbol, 255u) - 223u;
+
+    if (ACCESS == 0)
+        results[i] = table[r];
+    else if (ACCESS == 1)
+        results[i] = words[r];
+    else if (ACCESS == 2)
+        words[r] = 1u;
+    else if (ACCESS == 3)
+        atomicAdd(words[r], 1u);
+    else if (ACCESS == 4)
+        atomicAdd(WordArray(address).words[(r << 2) >> 2], 1u);
+    else if (ACCESS == 5)
+        results[i] = RowArray(address).rows[(r << 4) >> 4].x;
+    else
+    {
+        uint64_t row = uint64_t((r << 4) >> 4) << 4;
+
+        results[i] = WordArray(address + row + uint64_t(data.symbol & 3u) * 12ul).words[0];
+    }
+}

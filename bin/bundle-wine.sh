@@ -1337,6 +1337,7 @@ smoke_test() {
     check_vkscratch_host
     check_vksparse_host
     check_vkupdate_host
+    check_vkoffset_host
     check_gst_host
 
     # wineboot creates the prefix here, so the limit is generous. Only the
@@ -3805,6 +3806,52 @@ check_vkupdate_host() {
     fi
     cat "$log"
     exit 1
+}
+
+# check_vkoffset_host: build smoke/vkoffset.c for the host and run its plain
+# and robust cases on the bundle's lib/external/libvulkan.1.dylib as
+# check_vkalias_host runs smoke/vkalias.c, each in a process of its own.
+# Exit unless compute shaders read a constant table and a storage buffer,
+# write and count in one, and count in and read one through its address, at
+# the right place with an index that a selection with a subtraction on one
+# side computes. Metal's compiler keeps the bits the scaling of such an index
+# drops when it widens the offset into an address, and vkd3d-proton's GDeflate
+# shader never ended on the zeros it read there (#441). A case takes well
+# under a second; the program's watchdog ends it 7 s after the start, and each
+# limit is 2 s above that. Skipped like check_vkalias_host on a Mac without a
+# Metal 4 GPU.
+check_vkoffset_host() {
+    local log case
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host shader offset check: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vkoffset.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkoffset" "$REPO_DIR/smoke/vkoffset.c"
+    echo "  Running the host shader offset check on lib/external/libvulkan.1.dylib..."
+    for case in plain robust; do
+        log="$TMP_DIR/vkoffset-$case.log"
+        run_limited 9 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+            "$TMP_DIR/vkoffset" "$EXT_DIR/libvulkan.1.dylib" "$case"
+        if [ "$RUN_STATUS" -eq 0 ]; then
+            continue
+        elif [ "$RUN_STATUS" -eq 142 ]; then
+            echo "Error: smoke/vkoffset.c $case did not exit within 9 seconds"
+        elif [ "$RUN_STATUS" -eq 1 ]; then
+            echo "Error: on the bundle's KosmicKrisp the compute shader of smoke/vkoffset.c $case did not end within 5 s"
+        elif [ "$RUN_STATUS" -eq 3 ]; then
+            echo "Error: on the bundle's KosmicKrisp a compute shader accessed memory at a wrong place with an index from a selection with a subtraction (smoke/vkoffset.c $case)"
+        else
+            echo "Error: smoke/vkoffset.c could not run its $case case on the bundle's KosmicKrisp, a missing feature, a failed setup or submit or its watchdog included (status $RUN_STATUS)"
+        fi
+        cat "$log"
+        exit 1
+    done
+    echo "    KosmicKrisp: loads, stores and atomics with an index from a selection with a subtraction access the right place, with and without robustness"
 }
 
 # check_gl_host <program> <what> [validation]: build smoke/<program>.c for the
