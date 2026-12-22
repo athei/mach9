@@ -518,15 +518,16 @@ pub fn webview2_no_software_dcomp() -> Rule {
 /// The launcher is an Electron app that turns hardware acceleration off, so
 /// Chromium composites in software: its GPU process paints each frame with
 /// GDI (`GetDC`, `BitBlt`) into the top-level window of the browser process.
-/// Wine gives a window of another process no window surface, and the Mac
-/// driver has no fallback for one, so that drawing is lost and the window
-/// stays grey. `--in-process-gpu` runs the compositor in the browser process,
-/// which then paints its own window.
+/// Wine used to lose that drawing with the Mac driver, and the window stayed
+/// grey. `--in-process-gpu` runs the compositor in the browser process, which
+/// then paints its own window. win32u now shares the surface of such a window
+/// with the process that draws; the rule stays until the launcher is checked
+/// without it.
 ///
 /// Every process of the app is `OctoLauncher.exe`, so a child the browser
 /// starts without the switch gets it appended too, and the crashpad handler
-/// gets nothing ([`runtime::is_crashpad_handler`]). The drawing is lost in
-/// Wine whatever the arch, so the rule pins no `arch`.
+/// gets nothing ([`runtime::is_crashpad_handler`]). The drawing was lost
+/// whatever the arch, so the rule pins no `arch`.
 ///
 /// [`runtime::is_crashpad_handler`]: crate::runtime::is_crashpad_handler
 #[must_use]
