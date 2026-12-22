@@ -45,9 +45,9 @@ use std::{
     ffi::OsString,
     fmt::{self, Write as _},
     fs::{self, File},
-    io::{self, PipeReader, Read as _},
+    io::{self, PipeReader, PipeWriter, Read as _},
     os::{
-        fd::AsFd as _,
+        fd::{AsFd as _, FromRawFd as _, OwnedFd},
         unix::process::{CommandExt as _, ExitStatusExt as _},
     },
     path::{Path, PathBuf},
@@ -58,12 +58,32 @@ use std::{
 };
 
 use nix::{
+    libc::{self, c_int},
     poll::{PollFd, PollFlags, PollTimeout, poll},
     sys::signal::{Signal, killpg},
     unistd::Pid,
 };
 
 use crate::{output::Ending, procs};
+
+unsafe extern "C" {
+    /// `pipe2(2)`, in macOS since 27.0; neither std nor libc binds it there.
+    fn pipe2(fds: *mut c_int, flags: c_int) -> c_int;
+}
+
+/// A pipe whose ends are close-on-exec from its creation, so that no child
+/// another thread starts holds it open. [`io::pipe`] sets the flag in a
+/// second call on macOS.
+fn pipe() -> io::Result<(PipeReader, PipeWriter)> {
+    let mut fds = [0; 2];
+    // SAFETY: `fds` has room for the two descriptors pipe2 writes.
+    if unsafe { pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: pipe2 succeeded, so both are open and nothing else owns them.
+    let [reader, writer] = fds.map(|fd| unsafe { OwnedFd::from_raw_fd(fd) });
+    Ok((reader.into(), writer.into()))
+}
 
 /// How often the loops look at the root process and the flag.
 const POLL: Duration = Duration::from_millis(50);
@@ -446,8 +466,8 @@ pub fn run_tree(
     written: Option<&Written<'_>>,
     stop: &AtomicBool,
 ) -> Result<Finished, Error> {
-    let (out_reader, out_writer) = io::pipe().map_err(Error::Spawn)?;
-    let (error_reader, error_writer) = io::pipe().map_err(Error::Spawn)?;
+    let (out_reader, out_writer) = pipe().map_err(Error::Spawn)?;
+    let (error_reader, error_writer) = pipe().map_err(Error::Spawn)?;
     let mut command = spec.command();
     command.stdout(out_writer).stderr(error_writer);
     let spawned = command.spawn();

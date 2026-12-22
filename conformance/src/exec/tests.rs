@@ -1,4 +1,7 @@
-use std::io::{PipeWriter, Write as _};
+use std::{
+    io::{PipeWriter, Write as _},
+    os::fd::AsRawFd as _,
+};
 
 use super::*;
 
@@ -28,6 +31,16 @@ fn read_data(capture: &mut Capture) {
         capture.read(LONG, &mut buffer).unwrap(),
         Read::Data
     ));
+}
+
+#[test]
+fn both_ends_of_a_pipe_are_close_on_exec() {
+    let (reader, writer) = pipe().unwrap();
+    for fd in [reader.as_raw_fd(), writer.as_raw_fd()] {
+        // SAFETY: F_GETFD only reads the flags of an open descriptor.
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        assert_eq!(flags, libc::FD_CLOEXEC);
+    }
 }
 
 /// A line written to stderr between the writes of a stdout line comes
