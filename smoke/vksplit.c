@@ -62,7 +62,7 @@
  * of the color target has to hold the pattern's depth, the stencil 1, 2 or 3
  * and the depth the pattern, exactly.
  *
- * The last scenario, unroll-after-geometry, covers the draws whose indices
+ * The scenario unroll-after-geometry covers the draws whose indices
  * KosmicKrisp unrolls with a compute kernel, which it can run in a command
  * buffer committed before the render encoder instead of splitting the pass.
  * One command buffer draws into a W x H color buffer, in this order:
@@ -88,6 +88,21 @@
  * and the restart indices left out runs second, and both have to give every
  * pixel the color of its third, exactly.
  *
+ * The last scenarios cover what KosmicKrisp does with shaders of its own
+ * between two draws, for which it pushes descriptors to set 0. An R32_SFLOAT
+ * texture of distinct values is pushed to four descriptors of set 0 once. One
+ * render pass draws its texels to the left half of an R32_SFLOAT target with
+ * vksplit_push.frag, which reads all four, and a second one draws the right
+ * half without another push. In between runs:
+ *
+ *   push-blit     a vkCmdBlitImage2 from a texture of other values
+ *   push-resolve  a render pass that clears a part of a 4-sample color buffer
+ *                 and resolves it. Metal's store action resolves the whole
+ *                 attachment, so KosmicKrisp resolves the part with a shader.
+ *
+ * Every pixel of the target has to hold the texel of the pushed texture,
+ * exactly.
+ *
  * Prints a line per scenario and a last line with the result, and exits with
  * 0 when every scenario passed, 1 when one failed, 2 when one could not run,
  * a fence not signaled within FENCE_TIMEOUT_NS included. A watchdog ends a
@@ -109,6 +124,7 @@
 #include "vksplit.frag.h"
 #include "vksplit.geom.h"
 #include "vksplit.vert.h"
+#include "vksplit_push.frag.h"
 #include "vksplit_sample.frag.h"
 
 #define W 64
@@ -167,6 +183,8 @@
     X(vkCmdWriteTimestamp2)                                                                        \
     X(vkCmdCopyImageToBuffer)                                                                      \
     X(vkCmdCopyBufferToImage)                                                                      \
+    X(vkCmdBlitImage2)                                                                             \
+    X(vkCmdPushDescriptorSetKHR)                                                                   \
     X(vkCmdClearColorImage)                                                                        \
     X(vkCmdClearDepthStencilImage)                                                                 \
     X(vkCmdDrawIndirectCount)                                                                      \
@@ -320,7 +338,8 @@ static bool create_device(void)
     VkPhysicalDeviceFeatures enable = { .pipelineStatisticsQuery = VK_TRUE,
                                         .occlusionQueryPrecise = VK_TRUE,
                                         .geometryShader = VK_TRUE };
-    const char *extension = VK_EXT_PRIMITIVE_TOPOLOGY_LIST_RESTART_EXTENSION_NAME;
+    const char *extensions[] = { VK_EXT_PRIMITIVE_TOPOLOGY_LIST_RESTART_EXTENSION_NAME,
+                                 VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME };
     float priority = 1.0f;
     VkDeviceQueueCreateInfo queue_info = { .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
                                            .queueCount = 1,
@@ -329,8 +348,8 @@ static bool create_device(void)
                                 .pNext = &enable13,
                                 .queueCreateInfoCount = 1,
                                 .pQueueCreateInfos = &queue_info,
-                                .enabledExtensionCount = 1,
-                                .ppEnabledExtensionNames = &extension,
+                                .enabledExtensionCount = 2,
+                                .ppEnabledExtensionNames = extensions,
                                 .pEnabledFeatures = &enable };
     VkQueueFamilyProperties families[16];
     VkPhysicalDeviceProperties props;
@@ -898,16 +917,20 @@ static void layout_barrier(VkImage image, VkImageAspectFlags aspect, VkPipelineS
     vkCmdPipelineBarrier2(cmd, &dependency);
 }
 
-/* The pipeline of depth-sampled-split: depth test ALWAYS without depth
- * writes, stencil REPLACE, vksplit_sample.frag into an R32_SFLOAT target. */
-static bool create_sample_pipeline(VkPipelineLayout sample_layout, VkPipeline *out)
+/* A pipeline into an R32_SFLOAT target: vksplit_sample.frag with depth test
+ * ALWAYS without depth writes and stencil REPLACE for depth-sampled-split, or
+ * vksplit_push.frag without depth and stencil for the push scenarios. */
+static bool create_sample_pipeline(VkPipelineLayout sample_layout, bool depth_stencil,
+                                   VkPipeline *out)
 {
     VkShaderModuleCreateInfo vert_info = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
                                            .codeSize = sizeof(vksplit_vert),
                                            .pCode = vksplit_vert };
     VkShaderModuleCreateInfo frag_info = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-                                           .codeSize = sizeof(vksplit_sample_frag),
-                                           .pCode = vksplit_sample_frag };
+                                           .codeSize = depth_stencil ? sizeof(vksplit_sample_frag)
+                                                                      : sizeof(vksplit_push_frag),
+                                           .pCode = depth_stencil ? vksplit_sample_frag
+                                                                  : vksplit_push_frag };
     VkShaderModule vert, frag;
     VkPipelineShaderStageCreateInfo stages[2] = {
         { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -948,10 +971,10 @@ static bool create_sample_pipeline(VkPipelineLayout sample_layout, VkPipeline *o
                                        .writeMask = 0xff };
     VkPipelineDepthStencilStateCreateInfo depth = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-        .depthTestEnable = VK_TRUE,
+        .depthTestEnable = depth_stencil,
         .depthWriteEnable = VK_FALSE,
         .depthCompareOp = VK_COMPARE_OP_ALWAYS,
-        .stencilTestEnable = VK_TRUE,
+        .stencilTestEnable = depth_stencil,
         .front = replace,
         .back = replace
     };
@@ -973,8 +996,9 @@ static bool create_sample_pipeline(VkPipelineLayout sample_layout, VkPipeline *o
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
         .colorAttachmentCount = 1,
         .pColorAttachmentFormats = &format,
-        .depthAttachmentFormat = VK_FORMAT_D32_SFLOAT_S8_UINT,
-        .stencilAttachmentFormat = VK_FORMAT_D32_SFLOAT_S8_UINT
+        .depthAttachmentFormat = depth_stencil ? VK_FORMAT_D32_SFLOAT_S8_UINT : VK_FORMAT_UNDEFINED,
+        .stencilAttachmentFormat =
+            depth_stencil ? VK_FORMAT_D32_SFLOAT_S8_UINT : VK_FORMAT_UNDEFINED
     };
     VkGraphicsPipelineCreateInfo info = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
                                           .pNext = &rendering,
@@ -1114,7 +1138,7 @@ static int run_depth_sampled_split(void)
                             (void **)&indirect_map) ||
         !create_host_buffer(sizeof(uint32_t), VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, &count,
                             (void **)&count_map) ||
-        !create_sample_pipeline(sample_layout, &pipeline))
+        !create_sample_pipeline(sample_layout, true, &pipeline))
         return 2;
     set_alloc.descriptorPool = pool;
     if (!ok(vkAllocateDescriptorSets(device, &set_alloc, &set), "vkAllocateDescriptorSets"))
@@ -1491,6 +1515,245 @@ static int run_unroll_after_geometry(void)
     return result > worst ? result : worst;
 }
 
+/* What the push scenarios share. */
+struct push_objects
+{
+    VkPipelineLayout layout;
+    VkPipeline pipeline;
+    VkSampler sampler;
+    /* The pushed texture, the source and the destination of the blit, and the
+     * target of the draws. */
+    VkImage texture, other, blitted, target;
+    VkImageView texture_view, target_view;
+    /* The texels of `texture`, then those of `other`. */
+    VkBuffer patterns;
+    float *patterns_map;
+};
+
+static bool create_push_objects(struct push_objects *o)
+{
+    const VkFormat format = VK_FORMAT_R32_SFLOAT;
+    const VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    const VkImageUsageFlags src = VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                            dst = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    VkDescriptorSetLayoutBinding binding = { 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 4,
+                                             VK_SHADER_STAGE_FRAGMENT_BIT, NULL };
+    VkDescriptorSetLayoutCreateInfo set_info = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR,
+        .bindingCount = 1,
+        .pBindings = &binding
+    };
+    VkPushConstantRange range = { VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                                  sizeof(struct push) };
+    VkDescriptorSetLayout set_layout;
+    VkPipelineLayoutCreateInfo layout_info = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+                                               .setLayoutCount = 1,
+                                               .pSetLayouts = &set_layout,
+                                               .pushConstantRangeCount = 1,
+                                               .pPushConstantRanges = &range };
+    VkSamplerCreateInfo sampler_info = { .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+                                         .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                         .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                         .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE };
+    uint32_t i;
+
+    if (!ok(vkCreateDescriptorSetLayout(device, &set_info, NULL, &set_layout),
+            "vkCreateDescriptorSetLayout") ||
+        !ok(vkCreatePipelineLayout(device, &layout_info, NULL, &o->layout),
+            "vkCreatePipelineLayout") ||
+        !ok(vkCreateSampler(device, &sampler_info, NULL, &o->sampler), "vkCreateSampler") ||
+        !create_image(format, 1, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_SAMPLED_BIT | dst,
+                      &o->texture) ||
+        !create_image(format, 1, VK_SAMPLE_COUNT_1_BIT, src | dst, &o->other) ||
+        !create_image(format, 1, VK_SAMPLE_COUNT_1_BIT, dst, &o->blitted) ||
+        !create_image(format, 1, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | src,
+                      &o->target) ||
+        !create_view(o->texture, format, aspect, VK_IMAGE_VIEW_TYPE_2D, 1, &o->texture_view) ||
+        !create_view(o->target, format, aspect, VK_IMAGE_VIEW_TYPE_2D, 1, &o->target_view) ||
+        !create_host_buffer(2 * W * H * sizeof(float), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                            &o->patterns, (void **)&o->patterns_map) ||
+        !create_sample_pipeline(o->layout, false, &o->pipeline))
+        return false;
+    for (i = 0; i < W * H; i++)
+    {
+        o->patterns_map[i] = (float)(i + 1);
+        o->patterns_map[W * H + i] = -(float)(i + 1);
+    }
+    return true;
+}
+
+/* Draws the texels of the pushed texture to one half of the target. */
+static void record_push_draw(const struct push_objects *o, bool right)
+{
+    const VkPipelineStageFlags2 output = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    const VkAccessFlags2 write = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+    const struct push push = { { 0.0f, 0.0f, 0.0f, 1.0f }, 0.5f };
+    const VkViewport viewport = { 0.0f, 0.0f, W, H, 0.0f, 1.0f };
+    const VkRect2D scissor = { { right ? W / 2 : 0, 0 }, { W / 2, H } };
+    VkRenderingAttachmentInfo color = {
+        .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+        .imageView = o->target_view,
+        .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+        .loadOp = right ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR,
+        .storeOp = VK_ATTACHMENT_STORE_OP_STORE
+    };
+    VkRenderingInfo rendering = { .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+                                  .renderArea = { { 0, 0 }, { W, H } },
+                                  .layerCount = 1,
+                                  .colorAttachmentCount = 1,
+                                  .pColorAttachments = &color };
+
+    image_barrier(o->target, VK_IMAGE_ASPECT_COLOR_BIT, 1,
+                  right ? output : VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, right ? write : 0, output,
+                  write | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT,
+                  right ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED);
+    vkCmdBeginRendering(cmd, &rendering);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, o->pipeline);
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdSetScissor(cmd, 0, 1, &scissor);
+    vkCmdSetStencilReference(cmd, VK_STENCIL_FACE_FRONT_AND_BACK, 0);
+    vkCmdPushConstants(cmd, o->layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                       sizeof(push), &push);
+    vkCmdDraw(cmd, 3, 1, 0, 0);
+    vkCmdEndRendering(cmd);
+}
+
+static void record_push_blit(const struct push_objects *o)
+{
+    VkImageBlit2 region = { .sType = VK_STRUCTURE_TYPE_IMAGE_BLIT_2,
+                            .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+                            .srcOffsets = { { 0, 0, 0 }, { W, H, 1 } },
+                            .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+                            .dstOffsets = { { 0, 0, 0 }, { W, H, 1 } } };
+    VkBlitImageInfo2 blit = { .sType = VK_STRUCTURE_TYPE_BLIT_IMAGE_INFO_2,
+                              .srcImage = o->other,
+                              .srcImageLayout = VK_IMAGE_LAYOUT_GENERAL,
+                              .dstImage = o->blitted,
+                              .dstImageLayout = VK_IMAGE_LAYOUT_GENERAL,
+                              .regionCount = 1,
+                              .pRegions = &region,
+                              .filter = VK_FILTER_NEAREST };
+
+    image_barrier(o->blitted, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0,
+                  VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                  VK_IMAGE_LAYOUT_UNDEFINED);
+    vkCmdBlitImage2(cmd, &blit);
+}
+
+static void record_push_resolve(void)
+{
+    const VkPipelineStageFlags2 output = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+    VkRenderingAttachmentInfo color = { .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                                        .imageView = color4_v,
+                                        .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                        .resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT,
+                                        .resolveImageView = color1_l0,
+                                        .resolveImageLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                                        .storeOp = VK_ATTACHMENT_STORE_OP_STORE };
+    VkRenderingInfo rendering = { .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+                                  .renderArea = { { 8, 8 }, { W / 2, H / 2 } },
+                                  .layerCount = 1,
+                                  .colorAttachmentCount = 1,
+                                  .pColorAttachments = &color };
+
+    image_barrier(color4, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0,
+                  output, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED);
+    image_barrier(color1, VK_IMAGE_ASPECT_COLOR_BIT, 2, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0,
+                  output, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED);
+    vkCmdBeginRendering(cmd, &rendering);
+    vkCmdEndRendering(cmd);
+}
+
+/* push-blit or push-resolve, described at the top. Returns 0 when it passed, 1
+ * when it failed, 2 when it could not run. */
+static int run_push(const struct push_objects *o, bool resolve)
+{
+    const VkPipelineStageFlags2 all = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                                copy = VK_PIPELINE_STAGE_2_COPY_BIT;
+    const VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    const char *name = resolve ? "push-resolve" : "push-blit";
+    VkCommandBufferBeginInfo begin = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                       .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
+    VkSubmitInfo submit = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                            .commandBufferCount = 1,
+                            .pCommandBuffers = &cmd };
+    VkBufferImageCopy region = { .imageSubresource = { aspect, 0, 0, 1 },
+                                 .imageExtent = { W, H, 1 } };
+    const VkDescriptorImageInfo pushed = { o->sampler, o->texture_view, VK_IMAGE_LAYOUT_GENERAL };
+    VkDescriptorImageInfo image_infos[4] = { pushed, pushed, pushed, pushed };
+    VkWriteDescriptorSet write = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                   .descriptorCount = 4,
+                                   .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                   .pImageInfo = image_infos };
+    uint32_t i, wrong[2] = { 0, 0 };
+    char first[160] = "";
+
+    memset(readback_map, 0, READBACK_SIZE);
+    if (!ok(vkResetCommandBuffer(cmd, 0), "vkResetCommandBuffer") ||
+        !ok(vkBeginCommandBuffer(cmd, &begin), "vkBeginCommandBuffer"))
+        return 2;
+    image_barrier(o->texture, aspect, 1, all, 0, copy, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                  VK_IMAGE_LAYOUT_UNDEFINED);
+    image_barrier(o->other, aspect, 1, all, 0, copy, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                  VK_IMAGE_LAYOUT_UNDEFINED);
+    vkCmdCopyBufferToImage(cmd, o->patterns, o->texture, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+    region.bufferOffset = W * H * sizeof(float);
+    vkCmdCopyBufferToImage(cmd, o->patterns, o->other, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+    region.bufferOffset = 0;
+    image_barrier(o->texture, aspect, 1, copy, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                  VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                  VK_IMAGE_LAYOUT_GENERAL);
+    image_barrier(o->other, aspect, 1, copy, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                  VK_PIPELINE_STAGE_2_BLIT_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
+                  VK_IMAGE_LAYOUT_GENERAL);
+    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, o->layout, 0, 1, &write);
+    record_push_draw(o, false);
+    if (resolve)
+        record_push_resolve();
+    else
+        record_push_blit(o);
+    record_push_draw(o, true);
+    image_barrier(o->target, aspect, 1, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                  VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, copy, VK_ACCESS_2_TRANSFER_READ_BIT,
+                  VK_IMAGE_LAYOUT_GENERAL);
+    vkCmdCopyImageToBuffer(cmd, o->target, VK_IMAGE_LAYOUT_GENERAL, readback, 1, &region);
+    if (!ok(vkEndCommandBuffer(cmd), "vkEndCommandBuffer") ||
+        !ok(vkResetFences(device, 1, &fence), "vkResetFences") ||
+        !ok(vkQueueSubmit(queue, 1, &submit, fence), "vkQueueSubmit") ||
+        !ok(vkWaitForFences(device, 1, &fence, VK_TRUE, FENCE_TIMEOUT_NS), "vkWaitForFences"))
+        return 2;
+
+    for (i = 0; i < W * H; i++)
+    {
+        float got;
+
+        memcpy(&got, readback_map + (size_t)i * 4, sizeof(got));
+        if (got == o->patterns_map[i]) continue;
+        if (!wrong[0] && !wrong[1])
+            snprintf(first, sizeof(first), " first at (%u, %u): %.9g, not %.9g;", i % W, i / W, got,
+                     o->patterns_map[i]);
+        wrong[i % W >= W / 2]++;
+    }
+    printf("vksplit: %s: wrong pixels %u before and %u after,%s %s\n", name, wrong[0], wrong[1],
+           first, wrong[0] || wrong[1] ? "FAIL" : "ok");
+    return wrong[0] || wrong[1] ? 1 : 0;
+}
+
+/* Returns the worse result of push-blit and push-resolve. */
+static int run_pushed_descriptors(void)
+{
+    struct push_objects objects;
+    int blit, resolve;
+
+    if (!create_push_objects(&objects)) return 2;
+    blit = run_push(&objects, false);
+    if (blit == 2) return 2;
+    resolve = run_push(&objects, true);
+    return resolve > blit ? resolve : blit;
+}
+
 int main(int argc, char **argv)
 {
     VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
@@ -1559,6 +1822,12 @@ int main(int argc, char **argv)
     if (!not_run)
     {
         result = run_unroll_after_geometry();
+        if (result == 1) failed++;
+        if (result == 2) not_run++;
+    }
+    if (!not_run)
+    {
+        result = run_pushed_descriptors();
         if (result == 1) failed++;
         if (result == 2) not_run++;
     }

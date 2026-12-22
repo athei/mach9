@@ -3454,13 +3454,15 @@ check_vktimestamp_host() {
 # triangle lists with primitive restart, one in a pass and one after a
 # geometry shader draw in the next pass, give the colors they give without
 # restart: the second list's index unroll must not reset the geometry heap
-# under the geometry shader's output before the draw that reads it. A second
-# run is under Metal's API validation, which ends the program on a call
-# Metal does not allow, such as a store action without a resolve for an
-# attachment that has a resolve texture (#394). Clean
-# runs took 0.15 to 0.3 seconds on a MESA_DIST and 0.3 to 0.5 seconds in the
-# bundle step before those scenarios, which add three submits; the program's
-# watchdog ends a run that takes 5 seconds, so the limit is a
+# under the geometry shader's output before the draw that reads it. Also exit
+# unless a draw still samples the texture pushed to descriptor set 0 before a
+# vkCmdBlitImage2 or a pass that KosmicKrisp resolves with a shader, for which
+# it pushes descriptors of its own (#477). A second run is under Metal's API
+# validation, which ends the program on a call Metal does not allow, such as a
+# store action without a resolve for an attachment that has a resolve texture
+# (#394). Clean runs took 0.15 to 0.3 seconds on a MESA_DIST and 0.3 to 0.5
+# seconds in the bundle step before those scenarios, which add five submits;
+# the program's watchdog ends a run that takes 5 seconds, so the limit is a
 # second above the watchdog instead of 3 times the slowest clean run: the
 # program's own line says why it stopped. Skipped like check_vkalias_host on
 # a Mac without a Metal 4 GPU.
@@ -3482,7 +3484,7 @@ check_vksplit_host() {
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vksplit.c did not exit within 6 seconds"
     elif [ "$RUN_STATUS" -eq 1 ]; then
-        echo "Error: a timestamp, an indirect-count draw or an unrolled draw inside a render pass changed what it drew or what its queries counted on the bundle's KosmicKrisp: $(tail -n 1 "$log")"
+        echo "Error: a timestamp, an indirect-count draw or an unrolled draw inside a render pass changed what it drew or what its queries counted, or a blit or resolve changed the pushed descriptors, on the bundle's KosmicKrisp: $(tail -n 1 "$log")"
     elif [ "$RUN_STATUS" -ne 0 ]; then
         echo "Error: smoke/vksplit.c could not run a scenario on the bundle's KosmicKrisp, a failed setup, submit or wait included (status $RUN_STATUS): $(tail -n 1 "$log")"
     else
@@ -3496,7 +3498,7 @@ check_vksplit_host() {
             log=$validation_log
             echo "Error: Metal's API validation was not on in the second run of smoke/vksplit.c"
         else
-            echo "    KosmicKrisp: $(grep -c '^vksplit: .*: ok$' "$log") render passes split by timestamps or an indirect-count draw keep their attachments, queries and sampled depth, and unrolled draws after a geometry shader draw keep its output, also under Metal's API validation"
+            echo "    KosmicKrisp: $(grep -c '^vksplit: .*: ok$' "$log") render passes split by timestamps or an indirect-count draw keep their attachments, queries and sampled depth, unrolled draws after a geometry shader draw keep its output, and pushed descriptors outlast blits and resolves, also under Metal's API validation"
             return 0
         fi
     fi
