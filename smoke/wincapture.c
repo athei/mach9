@@ -11,8 +11,12 @@
  * prints the color of two points of the capture at 60% of its height: at a
  * quarter of its width, in the left half, and at three quarters, in the
  * right one, as "wincapture: left <r> <g> <b>" and "wincapture: right
- * <r> <g> <b>". Then it creates the quit file, which ends the program, and
- * exits with the command's exit status once the command ends.
+ * <r> <g> <b>". The window server may not show the program's last frame yet:
+ * while both points have the same color, the window is captured again, at
+ * most CAPTURES times, and "wincapture: one color in the first <n> captures"
+ * says so. Two colors end the captures, also when one half still shows an
+ * older frame. Then it creates the quit file, which ends the program, and exits
+ * with the command's exit status once the command ends.
  *
  * A capture of another process's window needs the Screen Recording
  * permission of the app that runs the bundle step. Without it, it prints
@@ -31,6 +35,11 @@
 #include <unistd.h>
 
 extern char **environ;
+
+/* how often a window that shows one color is captured, and the pause in
+ * microseconds between two captures */
+#define CAPTURES 10
+#define CAPTURE_PAUSE 250000
 
 static int number(CFDictionaryRef dict, CFStringRef key)
 {
@@ -60,10 +69,9 @@ static int find_window(pid_t pid)
     return ret;
 }
 
-/* Print the color at x and y, fractions of the image's width and height. */
-static int print_color(CGImageRef image, const char *name, double x, double y)
+/* Read the color at x and y, fractions of the image's width and height. */
+static int read_color(CGImageRef image, double x, double y, unsigned char pixel[4])
 {
-    unsigned char pixel[4] = {0};
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     CGContextRef context = CGBitmapContextCreate(pixel, 1, 1, 8, 4, space,
                                                  kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
@@ -71,23 +79,49 @@ static int print_color(CGImageRef image, const char *name, double x, double y)
 
     CGColorSpaceRelease(space);
     if (!context) return 0;
+    CGContextSetBlendMode(context, kCGBlendModeCopy);
     /* draw the image so that the point lands on the context's one pixel,
      * whose origin is at the bottom left */
     CGContextDrawImage(context, CGRectMake(-(CGFloat)(size_t)(x * width), -(CGFloat)(height - 1 - (size_t)(y * height)),
                                            width, height), image);
     CGContextRelease(context);
-    printf("wincapture: %s %u %u %u\n", name, pixel[0], pixel[1], pixel[2]);
     return 1;
+}
+
+/* Capture the window into png and read the colors of its two points. */
+static int capture_colors(int window, const char *png, unsigned char left[4], unsigned char right[4])
+{
+    char id[32], *argv[] = {"screencapture", "-x", "-o", id, (char *)png, NULL};
+    CGImageSourceRef source;
+    CGImageRef image = NULL;
+    CFURLRef url;
+    pid_t child;
+    int status, ret;
+
+    snprintf(id, sizeof(id), "-l%d", window);
+    if (posix_spawn(&child, "/usr/sbin/screencapture", NULL, NULL, argv, environ) ||
+        waitpid(child, &status, 0) != child || !WIFEXITED(status) || WEXITSTATUS(status))
+    {
+        printf("wincapture: failed: screencapture of window %d\n", window);
+        return 0;
+    }
+    url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)png, strlen(png), false);
+    if ((source = CGImageSourceCreateWithURL(url, NULL)))
+    {
+        image = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+        CFRelease(source);
+    }
+    CFRelease(url);
+    ret = image && read_color(image, 0.25, 0.6, left) && read_color(image, 0.75, 0.6, right);
+    if (!ret) printf("wincapture: failed: reading %s\n", png);
+    if (image) CGImageRelease(image);
+    return ret;
 }
 
 static void capture(pid_t pid, const char *png)
 {
-    char id[32], *argv[] = {"screencapture", "-x", "-o", id, (char *)png, NULL};
-    CGImageSourceRef source;
-    CFURLRef url;
-    CGImageRef image = NULL;
-    pid_t child;
-    int window = 0, status, i;
+    unsigned char left[4] = {0}, right[4] = {0};
+    int window = 0, i;
 
     if (!CGPreflightScreenCaptureAccess())
     {
@@ -101,23 +135,15 @@ static void capture(pid_t pid, const char *png)
         printf("wincapture: failed: no window of pid %d\n", (int)pid);
         return;
     }
-    snprintf(id, sizeof(id), "-l%d", window);
-    if (posix_spawn(&child, "/usr/sbin/screencapture", NULL, NULL, argv, environ) ||
-        waitpid(child, &status, 0) != child || !WIFEXITED(status) || WEXITSTATUS(status))
+    for (i = 0; i < CAPTURES; i++)
     {
-        printf("wincapture: failed: screencapture of window %d\n", window);
-        return;
+        if (i) usleep(CAPTURE_PAUSE);
+        if (!capture_colors(window, png, left, right)) return;
+        if (memcmp(left, right, 3)) break;
     }
-    url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)png, strlen(png), false);
-    if ((source = CGImageSourceCreateWithURL(url, NULL)))
-    {
-        image = CGImageSourceCreateImageAtIndex(source, 0, NULL);
-        CFRelease(source);
-    }
-    CFRelease(url);
-    if (!image || !print_color(image, "left", 0.25, 0.6) || !print_color(image, "right", 0.75, 0.6))
-        printf("wincapture: failed: reading %s\n", png);
-    if (image) CGImageRelease(image);
+    if (i) printf("wincapture: one color in the first %d captures\n", i);
+    printf("wincapture: left %u %u %u\n", left[0], left[1], left[2]);
+    printf("wincapture: right %u %u %u\n", right[0], right[1], right[2]);
 }
 
 int main(int argc, char **argv)
