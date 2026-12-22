@@ -72,11 +72,12 @@ fn processes_are_found_by_their_executable_not_their_argv0() {
 #[test]
 fn a_helper_past_its_limit_is_killed() {
     let start = Instant::now();
-    let error = output_limited("sleep", &["5"], Duration::from_millis(300))
+    let error = output_limited("sleep", &["60"], Duration::from_millis(300))
         .err()
         .unwrap_or_default();
     assert!(error.contains("was still running after"), "{error}");
-    assert!(start.elapsed() < Duration::from_secs(2));
+    // Far below the sleep, and no slow machine reaches it.
+    assert!(start.elapsed() < Duration::from_secs(30));
     assert_eq!(
         output_limited("echo", &["hi"], HELPER_LIMIT).unwrap(),
         "hi\n"

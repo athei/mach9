@@ -7,12 +7,13 @@
 #              $STUB_CANARY_FAILS is set
 #   *.fail     fails
 #   *.later    fails once $STUB_STATE/later.fails exists, and passes before
-#   *.lose     loses the device: holds $STUB_STATE/lost for two seconds,
-#              which the processes running at the time see, then ends the
-#              run
-#   *.victim   waits up to 1.5 s for $STUB_STATE/lost; loses the device when
+#   *.lose     loses the device: the first time, holds $STUB_STATE/lost for
+#              three seconds, which the processes running at the time see,
+#              and then ends the run
+#   *.victim   waits up to 5 s for $STUB_STATE/lost; loses the device when
 #              it appears, and marks that in $STUB_STATE/victim.lost, and
-#              passes otherwise
+#              passes otherwise. It does not wait once that first hold is
+#              over
 #   *.hurt     the same, but fails, and marks $STUB_STATE/hurt.failed
 #   *.flip     loses the device the second time it runs, and passes every
 #              other time
@@ -55,10 +56,11 @@ lose_device() {
     exit 1
 }
 
-# wait_lost: succeed once $STUB_STATE/lost exists, within 1.5 s.
+# wait_lost: succeed once $STUB_STATE/lost exists, within 5 s; fail at once
+# when the device was already lost and the hold is over.
 wait_lost() {
     tries=0
-    while [ "$tries" -lt 15 ]; do
+    while [ "$tries" -lt 50 ] && [ ! -e "$STUB_STATE/lost.over" ]; do
         [ -e "$STUB_STATE/lost" ] && return 0
         sleep 0.1
         tries=$((tries + 1))
@@ -129,9 +131,12 @@ while read -r case; do
             fi
             ;;
         *.lose)
-            touch "$STUB_STATE/lost"
-            sleep 2
-            rm -f "$STUB_STATE/lost"
+            if [ ! -e "$STUB_STATE/lost.over" ]; then
+                touch "$STUB_STATE/lost"
+                sleep 3
+                touch "$STUB_STATE/lost.over"
+                rm -f "$STUB_STATE/lost"
+            fi
             lose_device
             ;;
         *.victim)

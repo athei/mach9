@@ -33,7 +33,7 @@ const GROUPS: &str = "[[group]]\nname = \"g\"\ncases = [\"dEQP-VK.g.*\"]\n";
 /// What a test changes in how the stub runs.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Setup {
-    /// A `MESA_DIST`, a 10 s idle limit, nothing else.
+    /// A `MESA_DIST`, nothing else.
     Plain,
     /// The Vulkan stack is a bundle, not a `MESA_DIST`.
     Bundle,
@@ -47,7 +47,7 @@ enum Setup {
     SiblingManifest,
     /// The canary fails.
     CanaryFails,
-    /// A 1 s idle limit.
+    /// The idle limit [`STALL_IDLE`].
     ShortIdle,
     /// The interrupt flag is set from the start.
     Stopped,
@@ -59,12 +59,20 @@ enum Setup {
     ExitCrash,
     /// The first process dies by SIGSEGV after its last case.
     ExitCrashOnce,
-    /// Each process prints nothing after its last case, with a 1 s idle
-    /// limit.
+    /// Each process prints nothing after its last case, with the idle limit
+    /// [`STALL_IDLE`].
     ExitHang,
 }
 
 const PLAIN: Setup = Setup::Plain;
+
+/// The idle limit of a run that expects no stall, far past the stub's longest
+/// silence there: the 5 s a victim waits for a lost device.
+const IDLE: Duration = Duration::from_secs(30);
+
+/// The idle limit of a run with a case or a process that stalls; the others
+/// of the run print at once.
+const STALL_IDLE: Duration = Duration::from_secs(3);
 
 /// The test's directory, with the expected results and the stub's state in
 /// it.
@@ -161,11 +169,11 @@ fn try_execute_groups(
         jobs: 3,
         batch: 1,
         limits: Limits {
-            idle: Duration::from_secs(if matches!(setup, Setup::ShortIdle | Setup::ExitHang) {
-                1
+            idle: if matches!(setup, Setup::ShortIdle | Setup::ExitHang) {
+                STALL_IDLE
             } else {
-                10
-            }),
+                IDLE
+            },
             total: Duration::from_secs(60),
         },
         validation: matches!(setup, Setup::Validation | Setup::NoLayer).then(|| layers(root)),
@@ -471,7 +479,7 @@ fn a_process_that_stalls_after_its_last_case_stalls_that_case() {
     expect_all_pass(&root, &cases);
     let run = try_execute(&root, Mode::Run, &cases, Setup::ExitHang).unwrap();
     let text = first_batch_log(&root);
-    assert!(text.contains("stall: no output for 1 s"), "{text}");
+    assert!(text.contains("stall: no output for 3 s"), "{text}");
     assert!(
         matches!(run, Conclusion::Run(Verdict::Regression)),
         "{run:?}"

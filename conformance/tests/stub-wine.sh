@@ -46,20 +46,29 @@ case "$WT_ONLY" in
         ;;
     test_silent)
         echo "0024:wt-run:test_silent"
+        [ -n "$STUB_READY" ] && : > "$STUB_READY"
         exec sleep 30
         ;;
     test_chatty)
         echo "0024:wt-run:test_chatty"
-        while :; do
+        # Ends after 30 s at the least, so a test whose limit does not fire
+        # fails and does not hang.
+        lines=0
+        while [ $lines -lt 150 ]; do
             echo "stub.c:13: still busy"
             sleep 0.2
+            lines=$((lines + 1))
         done
         ;;
     test_chatty_stderr)
         echo "0024:wt-run:test_chatty_stderr"
-        while :; do
+        # Ends after 30 s at the least, so a test whose limit does not fire
+        # fails and does not hang.
+        lines=0
+        while [ $lines -lt 150 ]; do
             echo "0024:err:stub:busy still busy on stderr" >&2
             sleep 0.2
+            lines=$((lines + 1))
         done
         ;;
     test_stdout_closed)
@@ -86,7 +95,7 @@ case "$WT_ONLY" in
         echo "0024:wt-run:test_holder"
         perl -e 'setpgrp(0, 0); open(my $f, ">", "$ARGV[0].new") or die;
                  print $f "$$\n"; close $f; rename("$ARGV[0].new", $ARGV[0]);
-                 sleep 10' "$STUB_READY" &
+                 sleep 30' "$STUB_READY" &
         while [ ! -f "$STUB_READY" ]; do
             sleep 0.05
         done
