@@ -1179,6 +1179,67 @@ an upstream commit of dttdrv/mullion plus our commits.
 - Upstream may pin other shader compilers in `tests/compilers.py`;
   the runner downloads them into `cache/mullion-compilers` on the next
   run.
+- Then compare the frame rates, as below.
+
+#### Frame rates
+
+[`bench/d3d.sh`](../bench/d3d.sh) runs one program in turns on two `dxgi`
+trees of one bundle; its header describes the options. Per tree it prints
+the average frame rate, the slowest 1 % and the GPU time per frame. The last
+column has the median ratio: each round gives one ratio, `mullion` divided by
+`dxmt`.
+
+Compare every program below at each Mullion bump, on AC power and with no
+build beside it:
+
+1. `--trees dxmt,mullion` with `--rounds 2`, then the same call with 4 and 6.
+   Each call adds two rounds.
+2. Two comparisons `--trees dxmt,dxmt`, each with an `--out` of its own and
+   as many rounds. The noise is the larger distance of their two median
+   ratios from 1.
+3. When a call's lines show more than two cores for "others", repeat it with
+   `--drop` and its rounds.
+4. Check that every line has the size of the program's window. `d3d.sh` gives
+   no table when the sizes differ.
+
+Judge the average and the slowest 1 % each by its median ratio:
+
+| Median ratio of `dxmt,mullion` | Result |
+|--------------------------------|--------|
+| at most 5 % from 1 | no difference that counts |
+| more than 5 % from 1, and more than the noise | a difference |
+| more than 5 % from 1, but within the noise | add two rounds to all three comparisons, up to 10; then report it as undecided |
+
+To compare two Mullion pins, make the same comparisons with a bundle of the
+old one. Report the first run on each tree apart when its cache was empty.
+
+| Program | API | Where from | Settings |
+|---------|-----|------------|----------|
+| Godot 4.8 with its third-person shooter demo | D3D12 | godotengine.org; github.com/godotengine/tps-demo at `a82f154` | in the demo's directory: `--seconds 19 -- Godot_v4.8-stable_win64.exe --path . --script <repository>/bench/tps-demo.gd --rendering-driver d3d12 --audio-driver Dummy --windowed --resolution 1600x900` |
+| The same demo through ANGLE | D3D11 | as above | as above, with `--rendering-method gl_compatibility --rendering-driver opengl3_angle` instead of `--rendering-driver d3d12` |
+| GravityMark 1.89 | D3D11 | gravitymark.tellusim.com, free for evaluation only | `--skip 25 --seconds 20 --limit 75 -- GravityMark.exe -d3d11 -temporal 1 -width 3840 -height 2160 -fullscreen 0 -vsync 0 -benchmark 1 -count 1 -close 1` |
+
+- No vsync, upscaler, frame generation or frame limit, and the same
+  resolution on both trees.
+- `d3d.sh` prints the slowest 1 % as invalid when the program runs faster
+  than the display refreshes. Raise the resolution then.
+
+What they do not cover:
+
+- Godot's demo compiles its shaders before the measured part and streams
+  nothing, unlike a large game.
+- Through ANGLE the demo has fewer effects, and ANGLE's own work is part of
+  the frame. It uses D3D11 as ANGLE does, not as a D3D11 engine would. Its
+  first start on a tree can load for more than two minutes, so leave
+  `--limit` at its default.
+- GravityMark draws one kind of object very often, with few textures. Its
+  D3D12 renderer needs feature level 12_1, which the default tree does not
+  have.
+- D3D12 has one program. Another one has to run at feature level 12_0, end by
+  itself and have terms that allow the run.
+- These programs are not part of the conformance suites or of CI, and their
+  files do not go into the repository. Published GravityMark numbers need the
+  line "Powered by Tellusim: Tellusim Software, Inc."
 
 ### Rust toolchains
 
