@@ -4081,11 +4081,13 @@ check_terminate_runs() {
 # into a page of the process that native code ran on after it was made writable
 # and executable, the reads while another thread runs that code, and on aarch64
 # NtWriteVirtualMemory() from a source overlapping from above and from below
-# into a range that runs from a writable page into such a page (smoke/ntdll.c
-# says how). A failed case prints why and ends the program. It has no waits, and
-# clean runs took about 0.1 seconds on a current Mac. One whose block is copied
-# on every step took 0.6 seconds, and up to 2.1 on a busy Mac, so the limit of 5
-# seconds lets such a run print its ratio on a hosted runner too.
+# into a range that runs from a writable page into such a page, and on aarch64
+# and x86_64 ntdll's cross-process work list with a flush requested while it was
+# empty (smoke/ntdll.c says how). A failed case prints why and ends the program.
+# It has no waits, and clean runs took about 0.1 seconds on a current Mac. One
+# whose block is copied on every step took 0.6 seconds, and up to 2.1 on a busy
+# Mac, so the limit of 5 seconds lets such a run print its ratio on a hosted
+# runner too.
 check_ntdll_runs() {
     local arch exe log want last
     for arch in $SMOKE_PE_ARCHS; do

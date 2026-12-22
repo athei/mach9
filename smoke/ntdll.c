@@ -58,9 +58,16 @@
  *              kernel's write found the page executable, and the read failed,
  *              only when the other thread flipped it back in between (mach9
  *              #196).
+ *   work-list  two entries put on a cross-process work list whose flush was
+ *              requested while it was empty, then all taken off it, which has
+ *              to give the two entries in their order and nothing else. A
+ *              process that runs x86 code has such a list for the memory calls
+ *              other processes make on it, and Wine requests the flush when no
+ *              entry is free. The first entry kept the flush flag as its link,
+ *              so the list's header came out as one more entry.
  *
- * An i686 program reaches no native code through its pointers, so only
- * selectors and grow are built there.
+ * An i686 program reaches no native code through its pointers, and its ntdll
+ * has no work list functions, so only selectors and grow are built there.
  *
  * The cases run in order, or just those named on the command line. Each
  * prints its name first. A failed case prints why and ends the process with
@@ -503,6 +510,60 @@ static void grow(void)
     FreeLibrary(gdi32);
 }
 
+#ifndef __i386__
+#define WORK_LIST_FLUSH 0x80000000u
+
+/* CROSS_PROCESS_WORK_HDR and CROSS_PROCESS_WORK_ENTRY of Wine's winternl.h */
+struct __attribute__((aligned(8))) work_header
+{
+    UINT first;
+    UINT counter;
+};
+
+struct work_entry
+{
+    UINT next;
+    UINT id;
+    ULONGLONG addr;
+    ULONGLONG size;
+    UINT args[4];
+};
+
+static void work_list(void)
+{
+    BOOLEAN (WINAPI *request_flush)(struct work_header *) = ntdll_proc("RtlWow64RequestCrossProcessHeavyFlush");
+    BOOLEAN (WINAPI *push)(struct work_header *, struct work_entry *, void **) =
+        ntdll_proc("RtlWow64PushCrossProcessWorkOntoWorkList");
+    struct work_entry *(WINAPI *pop_all)(struct work_header *, BOOLEAN *) =
+        ntdll_proc("RtlWow64PopAllCrossProcessWorkFromWorkList");
+    struct
+    {
+        struct work_header work;
+        struct work_entry entries[2];
+    } list;
+    struct work_entry *entry;
+    BOOLEAN flush = FALSE;
+    void *unused;
+    UINT next;
+    int i;
+
+    memset(&list, 0, sizeof(list));
+    request_flush(&list.work);
+    for (i = 0; i < 2; i++) push(&list.work, &list.entries[i], &unused);
+    entry = pop_all(&list.work, &flush);
+    if (!flush) FAIL("the flush request is lost");
+    for (i = 0; i < 2; i++)
+    {
+        if (entry != &list.entries[i])
+            FAIL("entry %d is at offset %#lx, wanted %#lx", i, (ULONG)((char *)entry - (char *)&list),
+                 (ULONG)((char *)&list.entries[i] - (char *)&list));
+        next = entry->next & ~WORK_LIST_FLUSH;
+        entry = (struct work_entry *)((char *)&list.work + next);
+    }
+    if (next) FAIL("the list goes on after its last entry, at offset %#x", next);
+}
+#endif
+
 static const struct
 {
     const char *name;
@@ -519,6 +580,7 @@ static const struct
     { "own-write-split-below", own_write_split_below },
 #endif
     { "own-read", own_read },
+    { "work-list", work_list },
 #endif
 };
 
