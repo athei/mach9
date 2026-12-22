@@ -41,7 +41,7 @@ dxgi/dxgi/d3d12:test_set_fullscreen issue=113  # AppKit moves the restored windo
 dxgi/dxgi/test_inexact_modes issue=113  # AppKit moves the restored window below the menu bar
 dxgi/dxgi/d3d10:test_resize_target issue=97
 dxgi/dxgi/d3d12:test_resize_target issue=97
-vkd3d-proton/d3d12/test_copy_subresource_depth_stencil_batch issue=404 flaky  # lost clears on other texels each run; 11 checks fail every run (#440)
+vkd3d-proton/d3d12/test_copy_subresource_depth_stencil_batch issue=404 flaky  # lost clears on other texels each run
 vkd3d-proton/d3d12/test_custom_border_color_srgb issue=422  # same check and count on the mullion tree
 vkd3d-proton/d3d12/test_depth_bias_formats issue=422  # same check and count on the mullion tree
 vkd3d-proton/d3d12/test_dstorage_decompression issue=441  # KosmicKrisp GPU hang after failed=2

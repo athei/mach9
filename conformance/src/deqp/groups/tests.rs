@@ -52,7 +52,8 @@ fn the_committed_groups_parse_and_name_their_issues() {
             "compile-required",
             "scratch",
             "memory",
-            "memory-device-local-only"
+            "memory-device-local-only",
+            "image-copy"
         ]
     );
     for group in &groups.groups {

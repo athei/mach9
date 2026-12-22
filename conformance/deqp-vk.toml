@@ -336,3 +336,18 @@ cases = [
     "dEQP-VK.image.host_image_copy.large_images.*",
     "dEQP-VK.image.host_image_copy.capture_replay.*",
 ]
+
+# vkCmdCopyImage of depth/stencil images: every pair of image types and
+# layouts, array layers and mip levels. A copy of one aspect of a combined
+# image goes through a buffer (#440). No case notices when it damages the
+# other aspect, which smoke/vkaspectcopy.c checks. Copies of color images take
+# the same function; simple_tests, array and 3d_images have them.
+[[group]]
+name = "image-copy"
+issues = [440]
+cases = [
+    "dEQP-VK.api.copy_and_blit.*.image_to_image*.all_formats.depth_stencil.*",
+    "dEQP-VK.api.copy_and_blit.*.image_to_image*.simple_tests.*",
+    "dEQP-VK.api.copy_and_blit.*.image_to_image*.array.*",
+    "dEQP-VK.api.copy_and_blit.*.image_to_image*.3d_images.*",
+]
