@@ -124,11 +124,5 @@ mullion/native_metal3/d3d12_raster_bias_views_dxbc  # accepted: Metal clamps a b
 mullion/native_metal3/d3d12_raster_bias_views_dxil  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range
 mullion/native/d3d12_minmax_dxbc  # accepted: its values are right; it counts the clamps of its own float-to-uint conversion as precise min and max calls
 mullion/native/d3d12_minmax_dxil  # accepted: its values are right; it counts the clamps of its own float-to-uint conversion as precise min and max calls
-mullion/native/d3d12_ngx_stats issue=471  # the reported bytes are measured on an M6
-mullion/native/d3d12_queued_present_dxbc issue=472  # the test sizes its window for 96 DPI, and the suite runs at 192
-mullion/native/d3d12_queued_present_dxil issue=472  # the test sizes its window for 96 DPI, and the suite runs at 192
 mullion/native_metal3/d3d12_minmax_dxbc  # accepted: its values are right; it counts the clamps of its own float-to-uint conversion as precise min and max calls
 mullion/native_metal3/d3d12_minmax_dxil  # accepted: its values are right; it counts the clamps of its own float-to-uint conversion as precise min and max calls
-mullion/native_metal3/d3d12_ngx_stats issue=471  # the reported bytes are measured on an M6
-mullion/native_metal3/d3d12_queued_present_dxbc issue=472  # the test sizes its window for 96 DPI, and the suite runs at 192
-mullion/native_metal3/d3d12_queued_present_dxil issue=472  # the test sizes its window for 96 DPI, and the suite runs at 192
