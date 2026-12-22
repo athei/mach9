@@ -397,3 +397,29 @@ cases = [
     "dEQP-VK.sparse_resources.image_block_shapes.2d.*samples_1",
     "dEQP-VK.sparse_resources.image_block_shapes.2d_array.*samples_1",
 ]
+
+# Which invocations a subgroup operation covers after branches, breaks and
+# demotes, with and without the MaximallyReconverges execution mode, which
+# KK_WORKAROUND_9 keeps right (#422). The cases without the mode do not notice
+# when a subgroup operation runs behind the loop it leaves, which
+# smoke/vkwaveloop.c checks. All 6253 cases take two minutes.
+[[group]]
+name = "reconvergence"
+issues = [422]
+fraction = 7
+cases = ["dEQP-VK.reconvergence.*"]
+
+# The LOD a query answers with, without the step that KosmicKrisp adds to
+# samplers with a nearest mip filter (#422), and the mip a sample reads. The
+# cases take either of two equally near mips, as Vulkan does;
+# smoke/vkmiplod.c wants the upper one. The sampler cases are the ones of one
+# format: the mip does not depend on it.
+[[group]]
+name = "mip-selection"
+issues = [422]
+cases = [
+    "dEQP-VK.texture.mipmap.*",
+    "dEQP-VK.texture.explicit_lod.*",
+    "dEQP-VK.glsl.texture_functions.query.texturequerylod.*",
+    "dEQP-VK.pipeline.monolithic.sampler.view_type.*.format.r8g8b8a8_unorm.mipmap.*",
+]
