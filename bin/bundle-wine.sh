@@ -1329,6 +1329,7 @@ smoke_test() {
     check_vkendbarrier_host
     check_vksparsebc_host
     check_vkpassorder_host
+    check_vkunusedatt_host
     check_vkatomic64_host
     check_vkatomic64lanes_host
     check_vkatomic64umax_host
@@ -3367,6 +3368,43 @@ check_vkpassorder_host() {
         echo "Error: smoke/vkpassorder.c could not run a case on the bundle's KosmicKrisp, a failed submit or wait or its watchdog included (status $RUN_STATUS)"
     else
         echo "    KosmicKrisp: $(grep -c '^vkpassorder: .*: ok$' "$log") cases of render passes in a row on one target keep every color"
+        return 0
+    fi
+    cat "$log"
+    exit 1
+}
+
+# check_vkunusedatt_host: build smoke/vkunusedatt.c for the host and run it on
+# the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless KosmicKrisp has
+# VK_EXT_dynamic_rendering_unused_attachments and draws right in render passes
+# with more and with fewer attachments than the pipeline names, as D3D12
+# programs do under vkd3d-proton (#406). The program's 5-second watchdog ends a
+# hang before the limit. Skipped like check_vkalias_host on a Mac without a
+# Metal 4 GPU.
+check_vkunusedatt_host() {
+    local log="$TMP_DIR/vkunusedatt.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host unused attachments check: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vkunusedatt.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkunusedatt" "$REPO_DIR/smoke/vkunusedatt.c"
+    echo "  Running the host unused attachments check on lib/external/libvulkan.1.dylib..."
+    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        "$TMP_DIR/vkunusedatt" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vkunusedatt.c did not exit within 10 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: a draw in a render pass with other attachments than its pipeline names went wrong on the bundle's KosmicKrisp, or it lacks VK_EXT_dynamic_rendering_unused_attachments"
+    elif [ "$RUN_STATUS" -ne 0 ]; then
+        echo "Error: smoke/vkunusedatt.c could not run a case on the bundle's KosmicKrisp, a failed submit or wait or its watchdog included (status $RUN_STATUS)"
+    else
+        echo "    KosmicKrisp: $(grep -c '^vkunusedatt: .*: ok,' "$log") cases of pipelines and render passes with different attachments draw right"
         return 0
     fi
     cat "$log"

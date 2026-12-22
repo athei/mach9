@@ -59,7 +59,8 @@ fn the_committed_groups_parse_and_name_their_issues() {
             "sparse-block-shape",
             "reconvergence",
             "mip-selection",
-            "subgroup-scans"
+            "subgroup-scans",
+            "unused-attachments"
         ]
     );
     for group in &groups.groups {

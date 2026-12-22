@@ -219,10 +219,11 @@ cases = [
 # multiview passes. basic suspends passes and resumes them in the same and in
 # the next command buffer (#474); separate_stencil_usage reads one aspect of a
 # multisampled image as an input attachment while the other one is only a
-# depth/stencil attachment (#459).
+# depth/stencil attachment (#459). basic also draws with pipelines that name a
+# depth or stencil attachment the pass lacks (#406).
 [[group]]
 name = "msaa-resolve"
-issues = [270, 394, 459, 474]
+issues = [270, 394, 406, 459, 474]
 cases = [
     "dEQP-VK.renderpasses.renderpass2.suballocation.multisample_resolve.*",
     "dEQP-VK.renderpasses.dynamic_rendering.primary_cmd_buff.local_read.*",
@@ -449,4 +450,21 @@ cases = [
     "dEQP-VK.subgroups.arithmetic.compute.subgroupinclusive*_uint",
     "dEQP-VK.subgroups.arithmetic.compute.subgroupinclusive*_uint_requiredsubgroupsize",
     "dEQP-VK.subgroups.arithmetic.compute.subgroupinclusive*_uvec*",
+]
+
+# Pipelines and dynamic rendering passes that name different attachments
+# (#406): KosmicKrisp draws with a second pipeline when the pass has other
+# color attachments than the pipeline names, and turns the depth and stencil
+# tests off without their attachment. The alpha_to_coverage_unused_attachment
+# cases leave color attachment 0, whose alpha gives the coverage, unused, and
+# the custom_resolve cases resolve with such pipelines. smoke/vkunusedatt.c
+# also checks blending, indirect command buffers, shader invocation counts and
+# an integer attachment where the shader writes a float.
+[[group]]
+name = "unused-attachments"
+issues = [406]
+cases = [
+    "dEQP-VK.renderpasses.dynamic_rendering.*.unused_attachments.*",
+    "dEQP-VK.renderpasses.dynamic_rendering.*.custom_resolve.*.unused_attachments_*",
+    "dEQP-VK.pipeline.monolithic.multisample.alpha_to_coverage_unused_attachment.*",
 ]
