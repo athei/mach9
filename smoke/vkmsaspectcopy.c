@@ -29,6 +29,20 @@
  *   passes-one  the same, but the depth to one layer and the stencil to the
  *               other
  *
+ * The color cases copy between multisampled images of different formats of the
+ * same size. Metal's texture-to-texture copy wants equal formats, so
+ * KosmicKrisp has to take a way around for these too. The copy has to keep
+ * the bits, so the samples hold NaNs with payloads and denormals of the float
+ * formats, and their bits are written and read through views of an integer
+ * format. Only the images that the cases draw to and read from have the
+ * MUTABLE_FORMAT flag such views need. The two images of the copy do not, and
+ * are filled and read with copies of the same format.
+ *
+ *   whole       both layers of images of 16x16 texels
+ *   offset      some texels of one layer to other texels of the other layer
+ *   large       a region of 32.5 MiB, which is more than KosmicKrisp copies at
+ *               once
+ *
  * Prints a line per case and sample count. Exits with 2 as soon as a case
  * cannot run, a failed setup, submit or wait included, or when the watchdog
  * ends it, else with 1 when a case left a wrong sample, 0 otherwise. Build it
@@ -48,6 +62,8 @@
 #include "vkmsaspectcopy.comp.h"
 #include "vkmsaspectcopy.frag.h"
 #include "vkmsaspectcopy.vert.h"
+#include "vkmsaspectcopy_color.comp.h"
+#include "vkmsaspectcopy_color.frag.h"
 
 #define SIZE 16
 #define LAYERS 2
@@ -55,6 +71,10 @@
 #define MAX_SAMPLES 8
 #define MAX_REGIONS 3
 #define PASSES 64
+/* The size of the `large` images: 32.5 MiB for each sample count. */
+#define LARGE_WIDTH 2048
+#define LARGE_HEIGHT(samples) (4160 / (samples))
+#define COLOR_READBACK_SIZE (LARGE_WIDTH * 4160 * 4)
 #define FORMAT VK_FORMAT_D32_SFLOAT_S8_UINT
 #define WAIT_NS 3000000000ull
 /* Above the wait, so work that does not end is reported as such. */
@@ -74,6 +94,9 @@
     X(vkGetBufferMemoryRequirements)                                                               \
     X(vkBindBufferMemory)                                                                          \
     X(vkCreateImage)                                                                               \
+    X(vkDestroyImage)                                                                              \
+    X(vkDestroyImageView)                                                                          \
+    X(vkFreeMemory)                                                                                \
     X(vkGetImageMemoryRequirements)                                                                \
     X(vkBindImageMemory)                                                                           \
     X(vkCreateImageView)                                                                           \
@@ -100,6 +123,8 @@
     X(vkCmdBindPipeline)                                                                           \
     X(vkCmdBindDescriptorSets)                                                                     \
     X(vkCmdPushConstants)                                                                          \
+    X(vkCmdSetViewport)                                                                            \
+    X(vkCmdSetScissor)                                                                             \
     X(vkCmdDraw)                                                                                   \
     X(vkCmdDispatch)                                                                               \
     X(vkCmdCopyImage)                                                                              \
@@ -173,6 +198,49 @@ static const struct copy_case cases[] = {
       true },
 };
 
+/* Two formats of a size, and the integer format of that size. */
+struct color_formats
+{
+    const char *name;
+    VkFormat src, dst, bits;
+    /* How far the bits are shifted from the top of 32 bits, and the exponent of
+     * the float format: all ones make a NaN, all zeros a denormal. */
+    uint32_t shift, exponent;
+};
+
+static const struct color_formats color_formats[] = {
+    { "r32-sfloat to r32-uint", VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32_UINT, VK_FORMAT_R32_UINT, 0,
+      0x7f800000 },
+    { "r32-uint to r32-sfloat", VK_FORMAT_R32_UINT, VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32_UINT, 0,
+      0x7f800000 },
+    { "r16-sfloat to r16-uint", VK_FORMAT_R16_SFLOAT, VK_FORMAT_R16_UINT, VK_FORMAT_R16_UINT, 16,
+      0x7c00 },
+    { "a2b10g10r10-unorm to r8g8b8a8-unorm", VK_FORMAT_A2B10G10R10_UNORM_PACK32,
+      VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R32_UINT, 0, 0 },
+    { "r8g8b8a8-srgb to r8g8b8a8-unorm", VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_R8G8B8A8_UNORM,
+      VK_FORMAT_R32_UINT, 0, 0 },
+    { "r8g8b8a8-srgb to r8g8b8a8-uint", VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_R8G8B8A8_UINT,
+      VK_FORMAT_R32_UINT, 0, 0 },
+};
+
+struct color_image
+{
+    VkImage image;
+    VkDeviceMemory memory;
+};
+
+/* The images of a color case, the source at 0 and the destination at 1. */
+struct color_target
+{
+    VkSampleCountFlagBits samples;
+    uint32_t width, height, layers;
+    /* The images that the case draws to and reads from, and their views. */
+    struct color_image bits[IMAGES];
+    VkImageView draw[IMAGES][LAYERS], read;
+    /* The images of the copy. */
+    struct color_image images[IMAGES];
+};
+
 /* What a sample count needs. */
 struct target
 {
@@ -186,7 +254,7 @@ struct target
 static VkInstance instance;
 static VkPhysicalDevice physical;
 static VkPhysicalDeviceMemoryProperties memory_properties;
-static VkSampleCountFlags sample_counts;
+static VkSampleCountFlags sample_counts, color_sample_counts;
 static uint32_t queue_family;
 static VkDevice device;
 static VkQueue queue;
@@ -195,9 +263,12 @@ static VkDescriptorPool descriptor_pool;
 static VkDescriptorSetLayout set_layout;
 static VkPipelineLayout fill_layout, read_layout;
 static VkShaderModule vert, frag;
-static VkPipeline read_pipeline;
-static VkBuffer readback;
+static VkShaderModule color_frag;
+static VkPipeline read_pipeline, color_read_pipeline;
+static VkBuffer readback, color_readback;
 static struct samples *readback_map;
+static uint32_t *color_readback_map;
+static VkDescriptorSet color_set;
 
 static bool ok(VkResult result, const char *what)
 {
@@ -272,6 +343,9 @@ static bool create_device(void)
     sample_counts =
         props.limits.framebufferDepthSampleCounts & props.limits.framebufferStencilSampleCounts &
         props.limits.sampledImageDepthSampleCounts & props.limits.sampledImageStencilSampleCounts;
+    color_sample_counts = props.limits.framebufferColorSampleCounts &
+                          props.limits.sampledImageColorSampleCounts &
+                          props.limits.sampledImageIntegerSampleCounts;
     count = 16;
     vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, families);
     for (queue_family = 0; queue_family < count; queue_family++)
@@ -288,22 +362,21 @@ static bool create_device(void)
     return ok(vkCreateCommandPool(device, &pool, NULL, &command_pool), "vkCreateCommandPool");
 }
 
-static bool create_readback(void)
+static bool create_readback(VkDeviceSize size, VkBuffer *buffer, void **map)
 {
     VkBufferCreateInfo info = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
-                                .size = sizeof(struct samples),
+                                .size = size,
                                 .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT };
     VkMemoryRequirements req;
     VkDeviceMemory memory;
 
-    if (!ok(vkCreateBuffer(device, &info, NULL, &readback), "vkCreateBuffer")) return false;
-    vkGetBufferMemoryRequirements(device, readback, &req);
+    if (!ok(vkCreateBuffer(device, &info, NULL, buffer), "vkCreateBuffer")) return false;
+    vkGetBufferMemoryRequirements(device, *buffer, &req);
     return allocate(req,
                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                     &memory) &&
-           ok(vkBindBufferMemory(device, readback, memory, 0), "vkBindBufferMemory") &&
-           ok(vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, (void **)&readback_map),
-              "vkMapMemory");
+           ok(vkBindBufferMemory(device, *buffer, memory, 0), "vkBindBufferMemory") &&
+           ok(vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, map), "vkMapMemory");
 }
 
 static bool create_shader(const uint32_t *code, size_t size, VkShaderModule *module)
@@ -327,14 +400,14 @@ static bool create_layouts(void)
         .bindingCount = 3,
         .pBindings = bindings
     };
-    /* A set for each image of each sample count */
-    VkDescriptorPoolSize sizes[] = { { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 3 * IMAGES * 2 },
-                                     { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 * IMAGES } };
+    /* A set for each image of each sample count, and one for the color cases */
+    VkDescriptorPoolSize sizes[] = { { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, (3 * IMAGES + 1) * 2 },
+                                     { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 * IMAGES + 1 } };
     VkDescriptorPoolCreateInfo pool = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-                                        .maxSets = 3 * IMAGES,
+                                        .maxSets = 3 * IMAGES + 1,
                                         .poolSizeCount = 2,
                                         .pPoolSizes = sizes };
-    VkPushConstantRange push = { VK_SHADER_STAGE_FRAGMENT_BIT, 0, 2 * sizeof(uint32_t) };
+    VkPushConstantRange push = { VK_SHADER_STAGE_FRAGMENT_BIT, 0, 4 * sizeof(uint32_t) };
     VkPipelineLayoutCreateInfo info = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
                                         .pushConstantRangeCount = 1,
                                         .pPushConstantRanges = &push };
@@ -351,7 +424,7 @@ static bool create_layouts(void)
     return ok(vkCreatePipelineLayout(device, &info, NULL, &read_layout), "vkCreatePipelineLayout");
 }
 
-static bool create_read_pipeline(void)
+static bool create_read_pipeline(const uint32_t *code, size_t size, VkPipeline *pipeline)
 {
     VkComputePipelineCreateInfo info = {
         .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
@@ -361,14 +434,17 @@ static bool create_read_pipeline(void)
         .layout = read_layout
     };
 
-    return create_shader(vkmsaspectcopy_comp, sizeof(vkmsaspectcopy_comp), &info.stage.module) &&
-           ok(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, NULL, &read_pipeline),
+    return create_shader(code, size, &info.stage.module) &&
+           ok(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, NULL, pipeline),
               "vkCreateComputePipelines");
 }
 
-/* The pipeline that draws a depth and a stencil to every sample. */
-static bool create_fill_pipeline(struct target *target)
+/* The pipeline that draws to every sample: a depth and a stencil, or bits to
+ * the integer format <color> if there is one. */
+static bool create_fill_pipeline(VkSampleCountFlagBits samples, VkFormat color,
+                                 VkPipeline *pipeline)
 {
+    const bool has_color = color != VK_FORMAT_UNDEFINED;
     VkPipelineShaderStageCreateInfo stages[] = {
         { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
           .stage = VK_SHADER_STAGE_VERTEX_BIT,
@@ -376,7 +452,7 @@ static bool create_fill_pipeline(struct target *target)
           .pName = "main" },
         { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
           .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-          .module = frag,
+          .module = has_color ? color_frag : frag,
           .pName = "main" },
     };
     VkPipelineVertexInputStateCreateInfo vertex = {
@@ -386,14 +462,22 @@ static bool create_fill_pipeline(struct target *target)
         .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
         .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
     };
-    VkViewport viewport = { 0, 0, SIZE, SIZE, 0, 1 };
-    VkRect2D scissor = { .extent = { SIZE, SIZE } };
     VkPipelineViewportStateCreateInfo viewports = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
         .viewportCount = 1,
-        .pViewports = &viewport,
-        .scissorCount = 1,
-        .pScissors = &scissor
+        .scissorCount = 1
+    };
+    VkDynamicState dynamic_states[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
+    VkPipelineDynamicStateCreateInfo dynamic = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+        .dynamicStateCount = 2,
+        .pDynamicStates = dynamic_states
+    };
+    VkPipelineColorBlendAttachmentState blend_attachment = { .colorWriteMask = 0xf };
+    VkPipelineColorBlendStateCreateInfo blend = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+        .attachmentCount = has_color,
+        .pAttachments = &blend_attachment
     };
     VkPipelineRasterizationStateCreateInfo raster = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
@@ -401,7 +485,7 @@ static bool create_fill_pipeline(struct target *target)
     };
     VkPipelineMultisampleStateCreateInfo multisample = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-        .rasterizationSamples = target->samples
+        .rasterizationSamples = samples
     };
     VkStencilOpState replace = { .passOp = VK_STENCIL_OP_REPLACE,
                                  .compareOp = VK_COMPARE_OP_ALWAYS,
@@ -409,17 +493,19 @@ static bool create_fill_pipeline(struct target *target)
                                  .writeMask = 0xff };
     VkPipelineDepthStencilStateCreateInfo depth_stencil = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-        .depthTestEnable = VK_TRUE,
-        .depthWriteEnable = VK_TRUE,
+        .depthTestEnable = !has_color,
+        .depthWriteEnable = !has_color,
         .depthCompareOp = VK_COMPARE_OP_ALWAYS,
-        .stencilTestEnable = VK_TRUE,
+        .stencilTestEnable = !has_color,
         .front = replace,
         .back = replace
     };
     VkPipelineRenderingCreateInfo rendering = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
-        .depthAttachmentFormat = FORMAT,
-        .stencilAttachmentFormat = FORMAT
+        .colorAttachmentCount = has_color,
+        .pColorAttachmentFormats = &color,
+        .depthAttachmentFormat = has_color ? VK_FORMAT_UNDEFINED : FORMAT,
+        .stencilAttachmentFormat = has_color ? VK_FORMAT_UNDEFINED : FORMAT
     };
     VkGraphicsPipelineCreateInfo info = { .sType =
                                               VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
@@ -432,19 +518,21 @@ static bool create_fill_pipeline(struct target *target)
                                           .pRasterizationState = &raster,
                                           .pMultisampleState = &multisample,
                                           .pDepthStencilState = &depth_stencil,
+                                          .pColorBlendState = &blend,
+                                          .pDynamicState = &dynamic,
                                           .layout = fill_layout };
 
-    return ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, &target->fill),
+    return ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, pipeline),
               "vkCreateGraphicsPipelines");
 }
 
-static bool create_view(VkImage image, VkImageAspectFlags aspects, uint32_t first, uint32_t count,
-                        VkImageView *view)
+static bool create_view(VkImage image, VkFormat format, VkImageAspectFlags aspects, uint32_t first,
+                        uint32_t count, VkImageView *view)
 {
     VkImageViewCreateInfo info = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
                                    .image = image,
                                    .viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY,
-                                   .format = FORMAT,
+                                   .format = format,
                                    .subresourceRange = { aspects, 0, 1, first, count } };
 
     return ok(vkCreateImageView(device, &info, NULL, view), "vkCreateImageView");
@@ -474,7 +562,8 @@ static bool create_image(struct target *target, uint32_t i)
         !ok(vkBindImageMemory(device, target->images[i], memory, 0), "vkBindImageMemory"))
         return false;
     for (l = 0; l < LAYERS; l++)
-        if (!create_view(target->images[i], D | S, l, 1, &target->layers[i][l])) return false;
+        if (!create_view(target->images[i], FORMAT, D | S, l, 1, &target->layers[i][l]))
+            return false;
     return true;
 }
 
@@ -507,8 +596,8 @@ static bool create_set(struct target *target, uint32_t i)
     };
     uint32_t w;
 
-    if (!create_view(target->images[i], D, 0, LAYERS, &depth.imageView) ||
-        !create_view(target->images[i], S, 0, LAYERS, &stencil.imageView) ||
+    if (!create_view(target->images[i], FORMAT, D, 0, LAYERS, &depth.imageView) ||
+        !create_view(target->images[i], FORMAT, S, 0, LAYERS, &stencil.imageView) ||
         !ok(vkAllocateDescriptorSets(device, &info, &target->sets[i]), "vkAllocateDescriptorSets"))
         return false;
     for (w = 0; w < 3; w++)
@@ -523,7 +612,7 @@ static bool create_target(struct target *target)
 
     for (i = 0; i < IMAGES; i++)
         if (!create_image(target, i) || !create_set(target, i)) return false;
-    return create_fill_pipeline(target);
+    return create_fill_pipeline(target->samples, VK_FORMAT_UNDEFINED, &target->fill);
 }
 
 /* What vkmsaspectcopy.frag draws. */
@@ -618,6 +707,15 @@ static void begin_rendering(VkCommandBuffer cmd, VkImageView view, VkAttachmentL
     vkCmdBeginRendering(cmd, &info);
 }
 
+static void set_area(VkCommandBuffer cmd, uint32_t width, uint32_t height)
+{
+    VkViewport viewport = { 0, 0, (float)width, (float)height, 0, 1 };
+    VkRect2D scissor = { .extent = { width, height } };
+
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdSetScissor(cmd, 0, 1, &scissor);
+}
+
 static void record_fill(VkCommandBuffer cmd, const struct target *target)
 {
     VkImageMemoryBarrier to_general[IMAGES];
@@ -638,6 +736,7 @@ static void record_fill(VkCommandBuffer cmd, const struct target *target)
                              VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
                          0, 0, NULL, 0, NULL, IMAGES, to_general);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, target->fill);
+    set_area(cmd, SIZE, SIZE);
     for (i = 0; i < IMAGES; i++)
         for (l = 0; l < LAYERS; l++)
         {
@@ -793,6 +892,285 @@ static bool compare(const struct copy_case *c, uint32_t samples, const struct sa
     return false;
 }
 
+/* What vkmsaspectcopy_color.frag draws to a sample, <n> being the index of the
+ * texel among those of all images and layers, times MAX_SAMPLES, plus the
+ * sample. */
+static uint32_t color_bits(const struct color_formats *f, uint32_t n)
+{
+    uint32_t bits = ((n + 1) * 0x9e3779b1u) >> f->shift;
+
+    if (n % 4 == 1) return bits | f->exponent;
+    if (n % 4 == 2) return bits & ~f->exponent;
+    return bits;
+}
+
+static bool create_color_image(const struct color_target *t, VkFormat format, bool bits,
+                               struct color_image *image)
+{
+    VkImageCreateInfo info = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                               .flags = bits ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0,
+                               .imageType = VK_IMAGE_TYPE_2D,
+                               .format = format,
+                               .extent = { t->width, t->height, 1 },
+                               .mipLevels = 1,
+                               .arrayLayers = t->layers,
+                               .samples = t->samples,
+                               .tiling = VK_IMAGE_TILING_OPTIMAL,
+                               .usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                        VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                                        VK_IMAGE_USAGE_SAMPLED_BIT |
+                                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT };
+    VkMemoryRequirements req;
+
+    if (!ok(vkCreateImage(device, &info, NULL, &image->image), "vkCreateImage")) return false;
+    vkGetImageMemoryRequirements(device, image->image, &req);
+    return allocate(req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &image->memory) &&
+           ok(vkBindImageMemory(device, image->image, image->memory, 0), "vkBindImageMemory");
+}
+
+static bool create_color_target(const struct color_formats *f, struct color_target *t)
+{
+    VkDescriptorImageInfo read = { .imageLayout = VK_IMAGE_LAYOUT_GENERAL };
+    VkWriteDescriptorSet write = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                   .dstSet = color_set,
+                                   .descriptorCount = 1,
+                                   .descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+                                   .pImageInfo = &read };
+    uint32_t i, l;
+
+    for (i = 0; i < IMAGES; i++)
+    {
+        VkFormat format = i ? f->dst : f->src;
+        if (!create_color_image(t, format, true, &t->bits[i]) ||
+            !create_color_image(t, format, false, &t->images[i]))
+            return false;
+        for (l = 0; l < t->layers; l++)
+            if (!create_view(t->bits[i].image, f->bits, VK_IMAGE_ASPECT_COLOR_BIT, l, 1,
+                             &t->draw[i][l]))
+                return false;
+    }
+    if (!create_view(t->bits[1].image, f->bits, VK_IMAGE_ASPECT_COLOR_BIT, 0, t->layers, &t->read))
+        return false;
+    read.imageView = t->read;
+    vkUpdateDescriptorSets(device, 1, &write, 0, NULL);
+    return true;
+}
+
+static void destroy_color_target(const struct color_target *t)
+{
+    uint32_t i, l;
+
+    vkDestroyImageView(device, t->read, NULL);
+    for (i = 0; i < IMAGES; i++)
+    {
+        for (l = 0; l < t->layers; l++)
+            vkDestroyImageView(device, t->draw[i][l], NULL);
+        vkDestroyImage(device, t->bits[i].image, NULL);
+        vkFreeMemory(device, t->bits[i].memory, NULL);
+        vkDestroyImage(device, t->images[i].image, NULL);
+        vkFreeMemory(device, t->images[i].memory, NULL);
+    }
+}
+
+static bool create_color_set(void)
+{
+    VkDescriptorSetAllocateInfo info = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                                         .descriptorPool = descriptor_pool,
+                                         .descriptorSetCount = 1,
+                                         .pSetLayouts = &set_layout };
+    VkDescriptorBufferInfo buffer = { color_readback, 0, VK_WHOLE_SIZE };
+    VkWriteDescriptorSet write = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                   .dstBinding = 2,
+                                   .descriptorCount = 1,
+                                   .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                                   .pBufferInfo = &buffer };
+
+    if (!ok(vkAllocateDescriptorSets(device, &info, &color_set), "vkAllocateDescriptorSets"))
+        return false;
+    write.dstSet = color_set;
+    vkUpdateDescriptorSets(device, 1, &write, 0, NULL);
+    return true;
+}
+
+static void record_color_fill(VkCommandBuffer cmd, const struct color_formats *f,
+                              const struct color_target *t, VkPipeline pipeline)
+{
+    VkImageMemoryBarrier to_general[2 * IMAGES];
+    uint32_t i, l;
+
+    for (i = 0; i < 2 * IMAGES; i++)
+        to_general[i] = (VkImageMemoryBarrier){
+            .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+            .dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
+            .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+            .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+            .image = i < IMAGES ? t->bits[i].image : t->images[i - IMAGES].image,
+            .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, t->layers }
+        };
+    vkCmdPipelineBarrier(
+        cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+        VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL,
+        0, NULL, 2 * IMAGES, to_general);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    set_area(cmd, t->width, t->height);
+    for (i = 0; i < IMAGES; i++)
+        for (l = 0; l < t->layers; l++)
+        {
+            uint32_t push[4] = { (i * t->layers + l) * t->width * t->height, t->width, f->shift,
+                                 f->exponent };
+            VkRenderingAttachmentInfo attachment = {
+                .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                .imageView = t->draw[i][l],
+                .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+                .loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
+                .storeOp = VK_ATTACHMENT_STORE_OP_STORE
+            };
+            VkRenderingInfo rendering = { .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+                                          .renderArea = { .extent = { t->width, t->height } },
+                                          .layerCount = 1,
+                                          .colorAttachmentCount = 1,
+                                          .pColorAttachments = &attachment };
+
+            vkCmdBeginRendering(cmd, &rendering);
+            vkCmdPushConstants(cmd, fill_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(push),
+                               push);
+            vkCmdDraw(cmd, 3, 1, 0, 0);
+            vkCmdEndRendering(cmd);
+        }
+}
+
+/* Copies <r> between images, after the copies before it. */
+static void record_color_copy(VkCommandBuffer cmd, VkImage src, VkImage dst,
+                              const struct region *r)
+{
+    VkImageCopy copy = {
+        .srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, r->src_layer, r->layers },
+        .srcOffset = { (int32_t)r->src_x, (int32_t)r->src_y, 0 },
+        .dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, r->dst_layer, r->layers },
+        .dstOffset = { (int32_t)r->dst_x, (int32_t)r->dst_y, 0 },
+        .extent = { r->width, r->height, 1 }
+    };
+
+    barrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
+    vkCmdCopyImage(cmd, src, VK_IMAGE_LAYOUT_GENERAL, dst, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+}
+
+static bool run_color_copy(const struct color_formats *f, const struct color_target *t,
+                           const struct region *region, VkPipeline pipeline)
+{
+    const struct region all = { .width = t->width, .height = t->height, .layers = t->layers };
+    uint32_t push[4] = { t->width, t->height, t->samples, 0 };
+    VkCommandBuffer cmd;
+
+    if (!begin_commands(&cmd)) return false;
+    record_color_fill(cmd, f, t, pipeline);
+    barrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
+    record_color_copy(cmd, t->bits[0].image, t->images[0].image, &all);
+    record_color_copy(cmd, t->bits[1].image, t->images[1].image, &all);
+    record_color_copy(cmd, t->images[0].image, t->images[1].image, region);
+    record_color_copy(cmd, t->images[1].image, t->bits[1].image, &all);
+    barrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, color_read_pipeline);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, read_layout, 0, 1, &color_set, 0,
+                            NULL);
+    vkCmdPushConstants(cmd, read_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), push);
+    vkCmdDispatch(cmd, t->width / 8, t->height / 8, t->layers);
+    barrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+            VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
+    return submit_and_wait(cmd);
+}
+
+/* Prints the result line of the case; returns whether every sample of the
+ * destination has the bits it should. */
+static bool compare_color(const struct color_formats *f, const char *name,
+                          const struct color_target *t, const struct region *r)
+{
+    const uint32_t layer_texels = t->width * t->height;
+    uint32_t wrong = 0, l, x, y, s;
+    const uint32_t *got = color_readback_map;
+    char first[160] = "";
+
+    for (l = 0; l < t->layers; l++)
+        for (y = 0; y < t->height; y++)
+            for (x = 0; x < t->width; x++)
+            {
+                /* The unsigned differences are large for texels before the region. */
+                bool copied = l - r->dst_layer < r->layers && y - r->dst_y < r->height &&
+                              x - r->dst_x < r->width;
+                uint32_t texel =
+                    copied ? (l - r->dst_layer + r->src_layer) * layer_texels +
+                                 (y - r->dst_y + r->src_y) * t->width + x - r->dst_x + r->src_x
+                           : (t->layers + l) * layer_texels + y * t->width + x;
+
+                for (s = 0; s < t->samples; s++, got++)
+                {
+                    uint32_t want = color_bits(f, texel * MAX_SAMPLES + s);
+
+                    if (*got == want) continue;
+                    if (!wrong++)
+                        snprintf(first, sizeof(first),
+                                 "; first at layer %u texel %u,%u sample %u: %#x for %#x", l, x, y,
+                                 s, *got, want);
+                }
+            }
+    if (!wrong)
+        printf("vkmsaspectcopy: %s, %s, %u samples: ok\n", f->name, name, t->samples);
+    else
+        printf("vkmsaspectcopy: %s, %s, %u samples: %u samples wrong%s\n", f->name, name,
+               t->samples, wrong, first);
+    return !wrong;
+}
+
+/* Returns the number of failed color cases, or -1 if one could not run. */
+static int run_color_case(const struct color_formats *f, const char *name, struct color_target t,
+                          const struct region *region, VkPipeline pipeline)
+{
+    bool passed;
+
+    if (!create_color_target(f, &t)) return -1;
+    memset(color_readback_map, 0xa5, (size_t)t.width * t.height * t.layers * t.samples * 4);
+    if (!run_color_copy(f, &t, region, pipeline)) return -1;
+    passed = compare_color(f, name, &t, region);
+    destroy_color_target(&t);
+    return !passed;
+}
+
+/* The color cases of a sample count. Returns as run_color_case does. */
+static int run_color_cases(VkSampleCountFlagBits samples)
+{
+    const struct color_target small = { samples, SIZE, SIZE, LAYERS },
+                              large = { samples, LARGE_WIDTH, LARGE_HEIGHT(samples), 1 };
+    const struct region whole = { .width = SIZE, .height = SIZE, .layers = LAYERS },
+                        offset = { 0, 0, 2, 3, 1, 7, 5, 6, 9, 1 },
+                        all_large = { .width = large.width, .height = large.height, .layers = 1 };
+    VkPipeline bits32, bits16;
+    int failed = 0, result;
+    size_t i;
+
+    if (!create_fill_pipeline(samples, VK_FORMAT_R32_UINT, &bits32) ||
+        !create_fill_pipeline(samples, VK_FORMAT_R16_UINT, &bits16))
+        return -1;
+    for (i = 0; i < sizeof(color_formats) / sizeof(color_formats[0]); i++)
+    {
+        const struct color_formats *f = &color_formats[i];
+        VkPipeline pipeline = f->bits == VK_FORMAT_R16_UINT ? bits16 : bits32;
+
+        if ((result = run_color_case(f, "whole", small, &whole, pipeline)) < 0) return -1;
+        failed += result;
+        if ((result = run_color_case(f, "offset", small, &offset, pipeline)) < 0) return -1;
+        failed += result;
+    }
+    result = run_color_case(&color_formats[0], "large", large, &all_large, bits32);
+    return result < 0 ? -1 : failed + result;
+}
+
 int main(int argc, char **argv)
 {
     VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
@@ -838,10 +1216,17 @@ int main(int argc, char **argv)
     }
     FUNCS(LOAD)
 #undef LOAD
-    if (!create_device() || !create_readback() || !create_layouts() ||
+    if (!create_device() ||
+        !create_readback(sizeof(struct samples), &readback, (void **)&readback_map) ||
+        !create_readback(COLOR_READBACK_SIZE, &color_readback, (void **)&color_readback_map) ||
+        !create_layouts() || !create_color_set() ||
         !create_shader(vkmsaspectcopy_vert, sizeof(vkmsaspectcopy_vert), &vert) ||
         !create_shader(vkmsaspectcopy_frag, sizeof(vkmsaspectcopy_frag), &frag) ||
-        !create_read_pipeline())
+        !create_shader(vkmsaspectcopy_color_frag, sizeof(vkmsaspectcopy_color_frag),
+                       &color_frag) ||
+        !create_read_pipeline(vkmsaspectcopy_comp, sizeof(vkmsaspectcopy_comp), &read_pipeline) ||
+        !create_read_pipeline(vkmsaspectcopy_color_comp, sizeof(vkmsaspectcopy_color_comp),
+                              &color_read_pipeline))
         return 2;
     if (!(sample_counts & VK_SAMPLE_COUNT_4_BIT))
     {
@@ -867,10 +1252,19 @@ int main(int argc, char **argv)
             if (!compare(&cases[i], samples, &expected)) failed++;
         }
     }
+    for (samples = 2; samples <= MAX_SAMPLES; samples *= 2)
+    {
+        int result = color_sample_counts & samples
+                         ? run_color_cases((VkSampleCountFlagBits)samples)
+                         : 0;
+
+        if (result < 0) return 2;
+        failed += result;
+    }
     if (failed)
         printf("vkmsaspectcopy: FAIL, %d cases failed\n", failed);
     else
         printf("vkmsaspectcopy: PASS\n");
-    /* The process exits without destroying anything. */
+    /* The process exits without destroying the rest. */
     return failed ? 1 : 0;
 }

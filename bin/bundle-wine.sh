@@ -3134,15 +3134,17 @@ check_vkaspectcopy_host() {
 # it on the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
 # smoke/vkalias.c. Exit unless check_vkaspectcopy_host's copies also hold for
 # every sample of multisampled images, which Metal cannot copy through a buffer
-# (#459), and copies of such images wait for the render passes before them
-# (#473). A clean run takes well under a second; the program's 5-second
-# watchdog ends a hang before the limit. Skipped like check_vkalias_host on a
-# Mac without a Metal 4 GPU.
+# (#459), copies of such images wait for the render passes before them (#473),
+# and copies between such images of different formats keep the bits (#477). A
+# second run is under Metal's API validation. A clean run takes well under a
+# second; the program's 5-second watchdog ends a hang before the limit. Skipped
+# like check_vkalias_host on a Mac without a Metal 4 GPU.
 check_vkmsaspectcopy_host() {
     local log="$TMP_DIR/vkmsaspectcopy.log"
+    local validation_log="$TMP_DIR/vkmsaspectcopy-validation.log"
     local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
     if [ "$METAL4" -eq 0 ]; then
-        echo "  Skipping the host multisampled depth and stencil copy check: it needs a KosmicKrisp device."
+        echo "  Skipping the host multisampled image copy check: it needs a KosmicKrisp device."
         return 0
     fi
     if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
@@ -3150,18 +3152,29 @@ check_vkmsaspectcopy_host() {
         exit 1
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkmsaspectcopy" "$REPO_DIR/smoke/vkmsaspectcopy.c"
-    echo "  Running the host multisampled depth and stencil copy check on lib/external/libvulkan.1.dylib..."
+    echo "  Running the host multisampled image copy check on lib/external/libvulkan.1.dylib..."
     run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
         "$TMP_DIR/vkmsaspectcopy" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkmsaspectcopy.c did not exit within 10 seconds"
     elif [ "$RUN_STATUS" -eq 1 ]; then
-        echo "Error: a copy between multisampled depth and stencil images left wrong values on the bundle's KosmicKrisp"
+        echo "Error: a copy between multisampled images left wrong values on the bundle's KosmicKrisp: $(tail -n 1 "$log")"
     elif [ "$RUN_STATUS" -ne 0 ]; then
         echo "Error: smoke/vkmsaspectcopy.c could not run a case on the bundle's KosmicKrisp, a failed submit or wait or its watchdog included (status $RUN_STATUS)"
     else
-        echo "    KosmicKrisp: $(grep -c '^vkmsaspectcopy: .*: ok$' "$log") multisampled image copy cases leave the right depth and stencil"
-        return 0
+        run_limited 10 "$validation_log" env -i PATH=/usr/bin:/bin MTL_DEBUG_LAYER=1 \
+            VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+            "$TMP_DIR/vkmsaspectcopy" "$EXT_DIR/libvulkan.1.dylib"
+        if [ "$RUN_STATUS" -ne 0 ]; then
+            log=$validation_log
+            echo "Error: smoke/vkmsaspectcopy.c passes on the bundle's KosmicKrisp, but not under Metal's API validation (status $RUN_STATUS)"
+        elif ! grep -q "Metal API Validation Enabled" "$validation_log"; then
+            log=$validation_log
+            echo "Error: Metal's API validation was not on in the second run of smoke/vkmsaspectcopy.c"
+        else
+            echo "    KosmicKrisp: $(grep -c '^vkmsaspectcopy: .*: ok$' "$log") multisampled image copy cases leave the right depth, stencil and color bits, also under Metal's API validation"
+            return 0
+        fi
     fi
     cat "$log"
     exit 1

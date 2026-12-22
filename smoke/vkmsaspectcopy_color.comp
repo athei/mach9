@@ -1,0 +1,30 @@
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+// The compute shader of the color cases of smoke/vkmsaspectcopy.c: writes the
+// bits of every sample of an image to a buffer. vkmsaspectcopy_color.comp.h is
+// its SPIR-V:
+// glslangValidator -V --target-env vulkan1.3 --vn vkmsaspectcopy_color_comp -o vkmsaspectcopy_color.comp.h vkmsaspectcopy_color.comp
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform utexture2DMSArray image;
+layout(std430, set = 0, binding = 2) writeonly buffer Samples
+{
+    uint samples[];
+};
+
+layout(push_constant) uniform Push
+{
+    uint width;
+    uint height;
+    uint count;
+} pc;
+
+void main()
+{
+    ivec3 texel = ivec3(gl_GlobalInvocationID);
+    uint base = ((gl_GlobalInvocationID.z * pc.height + gl_GlobalInvocationID.y) * pc.width +
+                 gl_GlobalInvocationID.x) * pc.count;
+
+    for (uint s = 0u; s < pc.count; s++)
+        samples[base + s] = texelFetch(image, texel, int(s)).r;
+}
