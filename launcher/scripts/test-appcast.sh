@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # Test appcast.sh on releases that raise, keep and lower
-# LSMinimumSystemVersion, offline, with a throwaway EdDSA key and small
-# stand-in apps.
+# LSMinimumSystemVersion, and make-release.sh on a release candidate and a
+# release, offline, with a throwaway EdDSA key and small stand-in apps.
 #
 # Usage:
 #   launcher/scripts/test-appcast.sh [--keep <dir>]
@@ -33,8 +33,22 @@
 #     --notes and the deltas from the newest five earlier releases, or
 #     from 0.0.7 alone with a single delta;
 #   - its DMG, its deltas and appcast.xml are all that is in the release
-#     directory;
+#     directory, and the run warns of nothing;
 #   - the run refuses a DMG built for another minimum than Info.plist's.
+#
+# Then it runs make-release.sh, which calls appcast.sh, in a repository of
+# its own and with stand-ins for codesign-bundle.sh and make-dmg.sh, on the
+# release candidate 0.1.0-rc.1 and, with that one published, on 0.1.0, and
+# checks that
+#   - the candidate passes --preflight and gets its DMG alone, no appcast
+#     and no delta;
+#   - 0.1.0 passes every check above, with the deltas from the newest five
+#     earlier releases and none from the candidate, in an appcast that has
+#     room for no more than the earlier releases and 0.1.0 and does not
+#     list the candidate;
+#   - appcast.sh refuses to build an appcast for a candidate, and
+#     --preflight refuses a candidate that is not above the latest release
+#     and any version while the current appcast lists a candidate.
 #
 # The key is 32 random bytes in base64, the format generate_keys exports,
 # made for this run in a file in its temporary directory. appcast.sh gets
@@ -48,11 +62,11 @@
 # the ignore markers a killed run of it can leave there.
 #
 # --keep <dir> copies the earlier and the new appcast, the log of every
-# appcast.sh run and the lists of what generate_appcast read and made into
-# <dir>.
+# appcast.sh and make-release.sh run and the lists of what generate_appcast
+# read and made into <dir>.
 #
-# Needs the Xcode command line tools (swiftc, codesign), hdiutil and the
-# Sparkle tools from fetch-sparkle.sh.
+# Needs the Xcode command line tools (swiftc, clang, codesign, git), hdiutil
+# and the Sparkle release from fetch-sparkle.sh.
 
 set -euo pipefail
 
@@ -84,6 +98,8 @@ LATEST=0.0.7
 SOURCES="0.0.3 0.0.4 0.0.5 0.0.6 0.0.7"
 # The release appcast.sh makes, above LATEST.
 VERSION=0.1.0
+# A release candidate of it.
+CANDIDATE=0.1.0-rc.1
 
 TMP_DIR="$(mktemp -d -t test-appcast)"
 # generate_appcast's cache and whether this test created it, set once
@@ -178,9 +194,10 @@ chmod +x "$WRAPPED_SPARKLE/bin/generate_appcast"
 # Every run of appcast.sh takes the earlier appcast at $PRIOR, the DMGs in
 # $ARCHIVES and the notes in $NOTES, as a tag run takes them from the
 # release's tag, and makes MAXIMUM_DELTAS deltas, appcast.sh's default when
-# it is empty. Runs appcast.sh with the arguments given, its output in the
-# log named $1, $LOGS/$1.log, what generate_appcast read and made in
-# $LOGS/$1.dmgs and $LOGS/$1.deltas, and sets STATUS to its exit status.
+# it is empty. run_logged runs the command given after $1 that way, its
+# output in the log named $1, $LOGS/$1.log, what generate_appcast read and
+# made in $LOGS/$1.dmgs and $LOGS/$1.deltas, and sets STATUS to its exit
+# status. run_appcast runs appcast.sh with the arguments given.
 PRIOR="$TMP_DIR/prior.xml"
 ARCHIVES="$TMP_DIR/archives"
 LOGS="$TMP_DIR/logs"
@@ -188,7 +205,7 @@ NOTES="$TMP_DIR/notes.md"
 MAXIMUM_DELTAS=""
 mkdir -p "$ARCHIVES" "$LOGS"
 printf '# %s %s\n\nThe notes of %s.\n' "$APP_NAME" "$VERSION" "$VERSION" > "$NOTES"
-run_appcast() {
+run_logged() {
   local record="$LOGS/$1"
   shift
   STATUS=0
@@ -202,7 +219,12 @@ run_appcast() {
     APPCAST_INFO_PLIST="$INFO_PLIST" \
     APPCAST_REPO="$REPO" \
     APPCAST_MAXIMUM_DELTAS="$MAXIMUM_DELTAS" \
-    "$APPCAST_SH" --notes "$NOTES" "$@" > "$record.log" 2>&1 || STATUS=$?
+    "$@" > "$record.log" 2>&1 || STATUS=$?
+}
+run_appcast() {
+  local name="$1"
+  shift
+  run_logged "$name" "$APPCAST_SH" --notes "$NOTES" "$@"
 }
 
 # --- the apps ---------------------------------------------------------------------
@@ -298,6 +320,16 @@ expect_preflight 27.x refuse
 
 # --- the release --------------------------------------------------------------------
 
+# Copy the appcasts and logs so far into $KEEP, the appcast in $OUT as that
+# of the case $1.
+keep() {
+  [[ -n "$KEEP" ]] || return 0
+  mkdir -p "$KEEP"
+  cp "$PRIOR" "$KEEP/prior-appcast.xml"
+  cp "$LOGS"/* "$KEEP/"
+  if [[ -f "$OUT/appcast.xml" ]]; then cp "$OUT/appcast.xml" "$KEEP/appcast-$1.xml"; fi
+}
+
 # Run appcast.sh, named $1 in the logs, on a release of $VERSION whose DMG
 # has the minimum macOS version $2 and whose Info.plist has $3. Sets OUT to
 # its release directory.
@@ -309,29 +341,35 @@ run_release() {
   make_dmg "$VERSION" "$2" "$OUT/$APP_NAME.dmg"
   write_info_plist "$3"
   run_appcast "release-$name" "$VERSION" "$OUT"
-  if [[ -n "$KEEP" ]]; then
-    mkdir -p "$KEEP"
-    cp "$PRIOR" "$KEEP/prior-appcast.xml"
-    cp "$LOGS"/* "$KEEP/"
-    if [[ -f "$OUT/appcast.xml" ]]; then cp "$OUT/appcast.xml" "$KEEP/appcast-$name.xml"; fi
-  fi
+  keep "$name"
 }
 
 # Run appcast.sh, named $1 in the logs, on a release with the minimum macOS
-# version $2, and check what it made: generate_appcast read the DMGs of the
-# earlier releases $3 (separated by spaces) and of no other, and the new
-# item has deltas from them.
+# version $2 and check what it made, with deltas from the earlier releases
+# $3 (check_made).
 check_release() {
-  local name="$1" minimum="$2" sources="$3" appcast record want have short
-  run_release "$name" "$minimum" "$minimum"
-  appcast="$OUT/appcast.xml"
-  record="$LOGS/release-$name"
+  run_release "$1" "$2" "$2"
+  check_made "release-$1" "$2" "$3"
+}
+
+# Check what the run logged as $1 made in $OUT of the release $VERSION with
+# the minimum macOS version $2: generate_appcast read the DMGs of the
+# earlier releases $3 (separated by spaces) and of no other, the new item
+# has deltas from them, and the appcast lists no more than the earlier
+# releases and $VERSION.
+check_made() {
+  local minimum="$2" sources="$3" appcast="$OUT/appcast.xml" record="$LOGS/$1" want have short
   if [[ $STATUS -ne 0 ]]; then
-    fail "appcast.sh exited $STATUS; log:"
+    fail "the run exited $STATUS; log:"
     sed 's/^/    /' "$record.log"
     return
   fi
-  pass "appcast.sh exited 0"
+  pass "the run exited 0"
+  if ! grep '^warning:' "$record.log"; then
+    pass "the run warned of nothing"
+  else
+    fail "the run warned"
+  fi
 
   want="$( { echo "$APP_NAME-$VERSION.dmg";
     for short in $sources; do echo "$APP_NAME-$short.dmg"; done; } | sort)"
@@ -361,6 +399,14 @@ check_release() {
       diff <(printf '%s' "$want") <(printf '%s' "$have") | sed 's/^/    /' || true
     fi
   done
+
+  want="$(printf '%s\n' "${VERSIONS[@]}" "$VERSION" | sort)"
+  have="$("$TOOL" items "$appcast" | cut -f2 | sort)"
+  if [[ "$have" == "$want" ]]; then
+    pass "the appcast lists the earlier releases and $VERSION alone"
+  else
+    fail "the appcast lists"$'\n'"$have"$'\n'"expected"$'\n'"$want"
+  fi
 
   have="$(item_of "$appcast" "$VERSION")"
   if grep -q "<sparkle:minimumSystemVersion>$minimum</sparkle:minimumSystemVersion>" <<<"$have"; then
@@ -413,6 +459,115 @@ else
   fail "appcast.sh exited $STATUS on a DMG for $NEW_FLOOR with $OLD_FLOOR in Info.plist, expected a refusal; log:"
   sed 's/^/    /' "$LOGS/release-mismatch.log"
 fi
+
+# --- release candidates ---------------------------------------------------------------
+
+# make-release.sh takes its checkout from where it lies, so it runs in a
+# repository of its own, with the scripts under test, the Info.plist above
+# and a commit, since it refuses uncommitted changes. codesign-bundle.sh and
+# make-dmg.sh are stand-ins there: the first does nothing, the second hands
+# over $MAKE_RELEASE_TEST_DMG.
+echo "==> Making a repository for make-release.sh"
+TREE="$TMP_DIR/repository"
+write_info_plist "$OLD_FLOOR"
+mkdir -p "$TREE/launcher/app" "$TREE/launcher/scripts"
+cp "$INFO_PLIST" "$TREE/launcher/app/Info.plist"
+for file in make-release.sh appcast.sh appcast-tool.swift lib.sh; do
+  cp "$LAUNCHER_DIR/scripts/$file" "$TREE/launcher/scripts/"
+done
+cat > "$TREE/launcher/scripts/codesign-bundle.sh" <<'EOF'
+#!/usr/bin/env bash
+EOF
+cat > "$TREE/launcher/scripts/make-dmg.sh" <<'EOF'
+#!/usr/bin/env bash
+[[ "$1" == --out ]] && cp "$MAKE_RELEASE_TEST_DMG" "$2"
+EOF
+chmod +x "$TREE/launcher/scripts/codesign-bundle.sh" "$TREE/launcher/scripts/make-dmg.sh"
+# Without the user's git configuration, which can ask for signed commits.
+test_git() {
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    git -C "$TREE" -c user.name=test -c user.email=test@example.invalid "$@"
+}
+test_git init -q
+test_git add .
+test_git commit -q -m test
+
+# What make-release.sh checks in a bundle: an executable for the minimum
+# macOS version that links Sparkle, in the app and in its Dock tile plug-in.
+LINKED="$TMP_DIR/linked"
+xcrun clang -x c -mmacosx-version-min="$OLD_FLOOR" -F "$SPARKLE_DIR" -framework Sparkle \
+  -Wl,-rpath,@executable_path/../Frameworks -o "$LINKED" - <<<'int main(void) { return 0; }' \
+  || die "could not build the stand-in launcher"
+
+# Run make-release.sh, named $1 in the logs, on a bundle and a DMG of the
+# version $2. Sets OUT to its release directory.
+run_make_release() {
+  local name="$1" version="$2" app="$TMP_DIR/bundle-$1/$APP_NAME.app" bundle exe
+  OUT="$TMP_DIR/release-$name"
+  echo "==> make-release.sh $version ($name)"
+  for bundle in "$app" "$app/Contents/PlugIns/GameLauncherDockTile.docktileplugin"; do
+    mkdir -p "$bundle/Contents/MacOS"
+    cp "$INFO_PLIST" "$bundle/Contents/Info.plist"
+    exe="$($PLIST -c 'Print :CFBundleExecutable' "$INFO_PLIST")"
+    cp "$LINKED" "$bundle/Contents/MacOS/$exe"
+  done
+  mkdir -p "$app/Contents/Frameworks/Sparkle.framework"
+  "$LAUNCHER_DIR/scripts/version.sh" --stamp "$app" "$version"
+  make_dmg "$version" "$OLD_FLOOR" "$TMP_DIR/$name.dmg"
+  MAKE_RELEASE_TEST_DMG="$TMP_DIR/$name.dmg" run_logged "$name" \
+    "$TREE/launcher/scripts/make-release.sh" --version "$version" --notes "$NOTES" --out "$OUT" "$app"
+  keep "$name"
+}
+
+# A candidate passes the preflight and gets its DMG alone, and nothing even
+# starts generate_appcast.
+run_make_release make-release-candidate "$CANDIDATE"
+log="$LOGS/make-release-candidate.log"
+have="$(find "$OUT" -mindepth 1 -maxdepth 1 2>/dev/null | sed 's|.*/||' | sort)"
+if [[ $STATUS -eq 0 && "$have" == "$APP_NAME.dmg" && ! -e "$LOGS/make-release-candidate.dmgs" ]] \
+    && grep -q "^==> Preflight passed for $CANDIDATE " "$log"; then
+  pass "make-release.sh leaves $have alone for $CANDIDATE, without an appcast or a delta"
+else
+  fail "make-release.sh exited $STATUS for $CANDIDATE and left"$'\n'"$have"$'\n'"expected $APP_NAME.dmg alone; log:"
+  sed 's/^/    /' "$log"
+fi
+
+# The release the candidate leads to, with the candidate published: its DMG
+# can be had, and had it left an appcast, $VERSION would be built on that,
+# so a candidate that is counted shows in the checks. The appcast has room
+# for the earlier releases and $VERSION alone, all for the same macOS, so
+# one more would push the oldest out.
+cp "$TMP_DIR/make-release-candidate.dmg" "$ARCHIVES/$APP_NAME-$CANDIDATE.dmg"
+if [[ -f "$OUT/appcast.xml" ]]; then cp "$OUT/appcast.xml" "$PRIOR"; fi
+APPCAST_MAXIMUM_VERSIONS=$(( ${#VERSIONS[@]} + 1 )) run_make_release make-release-final "$VERSION"
+check_made make-release-final "$OLD_FLOOR" "$SOURCES"
+
+# Exit status and message of a run of appcast.sh, named $1 in the logs, that
+# has to refuse with a message that matches $2.
+expect_refusal() {
+  if [[ $STATUS -ne 0 ]] && grep -q "^error: .*$2" "$LOGS/$1.log"; then
+    pass "appcast.sh refuses: $(grep '^error:' "$LOGS/$1.log" | head -1)"
+  else
+    fail "appcast.sh exited $STATUS, expected a refusal with '$2'; log:"
+    sed 's/^/    /' "$LOGS/$1.log"
+  fi
+}
+echo "==> appcast.sh on release candidates"
+OUT="$TMP_DIR/release-candidate"
+mkdir -p "$OUT"
+cp "$TMP_DIR/make-release-candidate.dmg" "$OUT/$APP_NAME.dmg"
+run_appcast candidate "$CANDIDATE" "$OUT"
+expect_refusal candidate "$CANDIDATE is a release candidate"
+run_appcast candidate-below --preflight "$LATEST-rc.1"
+expect_refusal candidate-below "is not above $LATEST"
+keep candidate
+# A current appcast that lists a candidate, the item of $LATEST renamed.
+sed -e "s|<sparkle:shortVersionString>$LATEST<|<sparkle:shortVersionString>$CANDIDATE<|" \
+  -e "s|<sparkle:version>$LATEST<|<sparkle:version>$(bundle_version "$CANDIDATE")<|" \
+  "$PRIOR" > "$TMP_DIR/listed.xml"
+mv "$TMP_DIR/listed.xml" "$PRIOR"
+run_appcast candidate-listed --preflight "$VERSION"
+expect_refusal candidate-listed "lists the release candidate $CANDIDATE"
 
 # appcast.sh deletes a Sparkle cache it created, and otherwise the ignore
 # markers it wrote into it.

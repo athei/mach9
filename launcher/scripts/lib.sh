@@ -2,6 +2,8 @@
 #
 #   source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 #
+# release.yml sources it too, for is_candidate.
+#
 # Sets REPO_ROOT, LAUNCHER_DIR, BUILD_DIR, SPARKLE_DIR, SPARKLE_BIN, PLIST,
 # INFO_REL and INFO_SRC and defines usage, die, require_macos and the version
 # helpers. Written for the bash 3.2 that ships with macOS, like the scripts
@@ -74,6 +76,13 @@ is_version() {
   [[ "$1" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]
 }
 
+# Whether the release version $1 is a release candidate's. A candidate is a
+# GitHub prerelease with no appcast and no deltas, so no copy of the app is
+# offered it. Everything that treats a candidate differently asks here.
+is_candidate() {
+  is_version "$1" && [[ "$1" == *-rc.* ]]
+}
+
 # Exit unless $1 is a release version.
 check_version() {
   is_version "$1" || die "'$1' is not a release version (X.Y.Z or X.Y.Z-rc.N)"
@@ -86,10 +95,11 @@ check_version() {
 # such a part sorts below the same numbers without it, so
 # X.Y.Z-rc.N < X.Y.Z and earlier releases sort below both.
 bundle_version() {
-  case "$1" in
-    *-rc.*) printf '%src%s' "${1%-rc.*}" "${1##*-rc.}" ;;
-    *) printf '%s' "$1" ;;
-  esac
+  if is_candidate "$1"; then
+    printf '%src%s' "${1%-rc.*}" "${1##*-rc.}"
+  else
+    printf '%s' "$1"
+  fi
 }
 
 # Compare two CFBundleVersions the way Sparkle does and print 1, 0 or -1 for
@@ -126,7 +136,11 @@ compare_bundle_versions() {
 # The newest tag vX.Y.Z or vX.Y.Z-rc.N that HEAD descends from, as git
 # describe finds it: "<release version> <commits since the tag> <HEAD>".
 # Only first parents are followed, so a tag on a side branch merged later
-# is never taken for a release of this line.
+# is never taken for a release of this line. A release candidate's tag
+# counts: a build after it carries X.Y.Z-rc.N, above every earlier release
+# and below X.Y.Z, so Sparkle offers it X.Y.Z next. When X.Y.Z tags the
+# candidate's own commit, git describe takes the annotated tag made last,
+# which is X.Y.Z's.
 describe_head() {
   local described rest tag
   described="$(git -C "$REPO_ROOT" describe --tags --long --abbrev=40 --first-parent --match 'v[0-9]*' 2>/dev/null)" \

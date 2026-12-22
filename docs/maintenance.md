@@ -134,8 +134,9 @@ how:
 
 A `vX.Y.Z` tag makes [`release.yml`](../.github/workflows/release.yml)
 build the engine bundle and Mach9.app from one commit and attach both to a
-draft release of the tag; `vX.Y.Z-rc.N` does the same for a release
-candidate. Its steps call the build and bundle scripts, the scripts in
+draft release of the tag; `vX.Y.Z-rc.N` does the same for a
+[release candidate](#release-candidates), without an appcast and deltas.
+Its steps call the build and bundle scripts, the scripts in
 [`bin/ci/`](../bin/ci) and those in
 [`launcher/scripts/`](../launcher/scripts), each of which says in its
 header what it does. The `arm64-*` releases are earlier ones of the engine
@@ -144,7 +145,7 @@ built before, which runs under Rosetta.
 
 | Trigger | What the run does |
 |---------|-------------------|
-| `v[0-9]*` tag | Builds the engine and the app, notarizes the app, staples its ticket to the runtime-only bundle's `wine.app`, notarizes the full bundle's `wine.app`, builds the app's appcast and attaches everything to a draft release; never cancelled |
+| `v[0-9]*` tag | Builds the engine and the app, notarizes the app, staples its ticket to the runtime-only bundle's `wine.app`, notarizes the full bundle's `wine.app`, builds the app's appcast unless the tag is a release candidate's, and attaches everything to a draft release; never cancelled |
 | Push to `main` that changes a file the build or the app reads, the schedule | Builds and bundles, assembles and signs the app and its DMG, runs the `codesign-bundle.sh notarize --dry-run` pre-flight on both bundles' `wine.app` and `package.sh --notes-only`, saves its caches when on `main`, publishes nothing |
 | By hand, on `main` only | A [test build](#test-builds): as on `main`, and also notarizes the app, staples its ticket to the runtime-only bundle's `wine.app`, notarizes the full bundle's `wine.app` and uploads the app's DMG as an artifact of the run |
 | Pull request to `main` (no `paths` filter, since its check is required) | As on `main`, in the environment `pull-request` after the owner approves it ([signing identity](#signing-identity)); saves no cache |
@@ -212,11 +213,12 @@ tagged again and force-pushed, after deleting its draft
 ([release notes](#release-notes)).
 
 Only a `v*` release that carries `appcast.xml` and `Mach9.dmg` may be
-marked Latest. With any other one, the download link gets a 404,
-`pages.yml` fails and leaves the previous site deployed, the next tag
-run's preflight fails, and every other run of `release.yml` (`main`, pull
-requests, the schedule and test builds) fails at
-`version.sh --test-build`, which takes its version.
+marked Latest, so never a release candidate. With one without them, the
+download link gets a 404, `pages.yml` fails and leaves the previous site
+deployed, and the next tag run's preflight fails. With one that is no `v*`
+release, every other run of `release.yml` (`main`, pull requests, the
+schedule and test builds) fails too, at `version.sh --test-build`, which
+takes its version.
 
 A tag run fails before the expensive build when:
 
@@ -224,9 +226,11 @@ A tag run fails before the expensive build when:
 - another `v*` draft exists;
 - the tag is lightweight or its message is empty
   ([`tag-notes.sh`](../bin/ci/tag-notes.sh));
-- `appcast.sh --preflight` refuses: the version is not above the latest
-  appcast's, `SPARKLE_ED_KEY` is not the key the app ships with, or the
-  app's `LSMinimumSystemVersion` is missing or not a dotted version.
+- `appcast.sh --preflight` refuses, for a release candidate as for a
+  release: the version is not above the latest appcast's, that appcast
+  lists a candidate, `SPARKLE_ED_KEY` is not the key the app ships with,
+  or the app's `LSMinimumSystemVersion` is missing or not a dotted
+  version.
 
 After the build, a tag run:
 
@@ -237,11 +241,13 @@ After the build, a tag run:
    its own ([loader app](internals.md#loader-app));
 4. packs the tarballs ([`package.sh`](../bin/ci/package.sh)) and frees disk
    space;
-5. packs the app's DMG and builds the appcast with the deltas into this
-   release ([`make-release.sh`](../launcher/scripts/make-release.sh),
+5. packs the app's DMG and, unless it is a release candidate, builds the
+   appcast with the deltas into this release
+   ([`make-release.sh`](../launcher/scripts/make-release.sh),
    [`appcast.sh`](../launcher/scripts/appcast.sh)).
 
-The draft holds:
+The draft of a release holds the following, that of a release candidate
+the same without the deltas and `appcast.xml`:
 
 - the engine's tarballs, named after the tag: the runtime-only bundle,
   the full bundle as `-dev`, and the symbols;
@@ -280,8 +286,8 @@ first.
   its item as the latest appcast has it, so a Mac below a raised floor
   keeps that release, with its published deltas, as its newest update.
   `--preflight` prints how the floor compares with the newest release's.
-- Only a tag run builds an appcast with the release key and the published
-  DMGs. At the first tag after a floor change, check:
+- Only the tag run of a release builds an appcast with the release key and
+  the published DMGs. At the first release after a floor change, check:
   - the preflight log line that reports the raise;
   - that the log of "Release Mach9.app" has no warning that
     `generate_appcast` made a delta into an earlier release;
@@ -293,6 +299,8 @@ first.
   `appcast.sh` across a raised, an unchanged and a lowered floor, offline
   and with a throwaway key, on more earlier releases than the cap, and
   checks which DMGs `generate_appcast` reads and which deltas it makes.
+  It also runs `make-release.sh` on a release candidate and then on the
+  release it leads to, which must not count the candidate.
   `launcher.yml` runs it on a change under `launcher/` or to
   `pins/redist.env`.
 
@@ -312,7 +320,7 @@ same text.
 - Tag with `--cleanup=verbatim`. git's default cleanup drops every line
   that starts with `#`, the headings among them.
 - A release candidate's notes are its own tag's message; give it the
-  notes of the release it leads to.
+  notes of the release it leads to. Only its release page shows them.
 - Anything longer, for people reading the release page, goes into the
   draft by hand, after the components the release was built from.
 - Check a tag's notes before pushing it:
@@ -379,37 +387,30 @@ When it fails:
 
 ### Release candidates
 
-A tag `vX.Y.Z-rc.N` runs the same steps on the commit it tags, with its
-own message as its notes. Its draft is a prerelease, which is never
-Latest, so `pages.yml` never deploys its appcast and copies in the field
-never see it. Its `CFBundleVersion` sorts above every earlier release and
-below X.Y.Z (`bundle_version` in [`lib.sh`](../launcher/scripts/lib.sh)),
-so a copy updated to it is offered X.Y.Z later.
+A tag `vX.Y.Z-rc.N` runs the steps of a release on the commit it tags,
+notarization included, but builds no appcast and no deltas. Its draft is a
+prerelease with `Mach9.dmg`, the engine's tarballs and `sources.txt`.
 
-Its DMG and source notice are published like a release's, so tag its
-forks before publishing its draft too: `bin/tag-forks.sh vX.Y.Z-rc.N`
-gives them the tag `mach9-vX.Y.Z-rc.N` ([fork tags](#fork-tags)).
-
-To check the update path before users see it, update a copy of the latest
-release to the candidate:
-
-1. Install the latest release's DMG into a scratch folder. It has to be
-   0.2.0 or later: 0.1.0 cannot show the update window
-   ([updates in the field](#updates-in-the-field)). Until 0.2.0 is out,
-   install 0.2.0-rc.2 or a later candidate instead.
-2. Point every copy of the app on this Mac at the candidate's appcast:
-
-   ```bash
-   defaults write app.mach9 SUFeedURL https://github.com/athei/mach9/releases/download/vX.Y.Z-rc.N/appcast.xml
-   ```
-
-   Sparkle takes the feed URL from the app's user defaults before its
-   Info.plist, and logs a warning that it does.
-3. Choose Check for Updates in the Dock menu of the scratch copy: the update
-   is offered, the delta applies, the app relaunches as the candidate and
-   starts a game.
-4. `defaults delete app.mach9 SUFeedURL`. The key is shared with the
-   installed app.
+- No copy is ever offered a candidate, one of an earlier candidate
+  included. Testers download its `Mach9.dmg` from its release page.
+- Publish the draft as a prerelease. It is then never Latest, so
+  `pages.yml`, the download link and the test builds pass over it.
+- A copy of the candidate polls the same feed as every other copy and is
+  offered X.Y.Z once that is Latest: its `CFBundleVersion`, `X.Y.ZrcN`,
+  sorts above every earlier release and below X.Y.Z (`bundle_version` in
+  [`lib.sh`](../launcher/scripts/lib.sh)). There is no delta from a
+  candidate, so it downloads the whole DMG.
+- The appcast of X.Y.Z is built on the latest release's, so a candidate is
+  neither listed in it nor counted as a delta source. `appcast.sh` refuses
+  a candidate, and a latest appcast that lists one.
+- A local build after the candidate's tag carries the candidate's version
+  ([building](building.md#mach9app)) and is offered X.Y.Z too.
+- Its DMG and source notice are published like a release's, so tag its
+  forks before publishing its draft too: `bin/tag-forks.sh vX.Y.Z-rc.N`
+  gives them the tag `mach9-vX.Y.Z-rc.N` ([fork tags](#fork-tags)).
+- A candidate does not rehearse the update to X.Y.Z. `test-appcast.sh`
+  checks how the appcast and the deltas are built, with stand-in apps;
+  nothing installs an update before X.Y.Z is out.
 
 ### Test builds
 

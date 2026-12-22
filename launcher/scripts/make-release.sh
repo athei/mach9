@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # Turn an assembled Mach9.app into a release: a signed, notarized bundle, the
-# DMG that ships it, and the appcast with the deltas into it.
+# DMG that ships it, and the appcast with the deltas into it. A release
+# candidate gets no appcast and no deltas.
 #
 # Usage:
 #   launcher/scripts/make-release.sh [options] <path/to/Mach9.app>
@@ -36,6 +37,12 @@
 # stapled already, as the release workflow hands it over after it stapled
 # the Wine bundle with the same ticket, passes the first two steps
 # unchanged: both commands stop on a stapled bundle.
+#
+# For a release candidate, X.Y.Z-rc.N, it stops at the DMG, the one file
+# <out> then holds, so Sparkle offers the candidate to no copy. The checks
+# are the same: a copy of the candidate verifies X.Y.Z with the
+# SUPublicEDKey it carries, so SPARKLE_ED_KEY has to match that key here
+# too.
 #
 # Options:
 #   --check               Run the checks above and stop, before anything is
@@ -242,12 +249,15 @@ echo "==> Building $DMG"
 "$LAUNCHER_DIR/scripts/make-dmg.sh" --out "$DMG" "$APP"
 
 # A rehearsal stops at the DMG: an appcast would carry deltas and
-# signatures made with the release key for a build nobody may publish.
-if [[ $NOTARIZE -eq 1 ]]; then
+# signatures made with the release key for a build nobody may publish. So
+# does a release candidate: no copy is to be offered it.
+if [[ $NOTARIZE -eq 0 ]]; then
+  echo "==> Skipping the appcast for a rehearsal"
+elif is_candidate "$VERSION"; then
+  echo "==> Skipping the appcast and the deltas for a release candidate"
+else
   echo "==> Building the appcast"
   "$LAUNCHER_DIR/scripts/appcast.sh" --notes "$NOTES" "$VERSION" "$OUT"
-else
-  echo "==> Skipping the appcast for a rehearsal"
 fi
 
 echo

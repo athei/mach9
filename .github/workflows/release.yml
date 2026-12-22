@@ -5,10 +5,10 @@ name: Build
 # the loader and the app with the identity in the secrets of the job's
 # environment. A tag vX.Y.Z or vX.Y.Z-rc.N also notarizes the app and the
 # full Wine bundle, staples the runtime-only one with the app's ticket,
-# builds the app's DMG, appcast and deltas, and attaches them, both Wine
-# bundles, their symbols and the list of their sources to a draft release
-# of that tag (docs/maintenance.md, releases). The tag is the version, and
-# its message the release notes.
+# builds the app's DMG and, for vX.Y.Z only, the appcast and the deltas, and
+# attaches them, both Wine bundles, their symbols and the list of their
+# sources to a draft release of that tag (docs/maintenance.md, releases).
+# The tag is the version, and its message the release notes.
 # A push to main that changes a file the build reads, the schedule and a
 # pull request to main build, bundle, assemble and sign the same, pack the
 # app's DMG, check what notarization and packaging need without submitting
@@ -151,8 +151,9 @@ jobs:
 
       # A tag is a release version, as check_version in
       # launcher/scripts/lib.sh has it: vX.Y.Z, or vX.Y.Z-rc.N for a release
-      # candidate of X.Y.Z, whose draft is a prerelease. Any other tag stops
-      # here. Every later step takes a run on a tag for a release.
+      # candidate of X.Y.Z. Any other tag stops here. Every later step takes
+      # a run on a tag for a release; make-release.sh and "Create draft
+      # release" ask is_candidate in lib.sh whether it is a candidate.
       - name: Check the tag
         id: tag
         if: startsWith(github.ref, 'refs/tags/')
@@ -162,15 +163,7 @@ jobs:
             echo "The tag $GITHUB_REF_NAME is neither vX.Y.Z nor vX.Y.Z-rc.N."
             exit 1
           fi
-          version=${GITHUB_REF_NAME#v}
-          {
-            echo "version=$version"
-            if [[ "$version" == *-rc.* ]]; then
-              echo "prerelease=true"
-            else
-              echo "prerelease=false"
-            fi
-          } >> "$GITHUB_OUTPUT"
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
       # The appcast of a release is built on the one of the latest published
       # release, so drafts have to be published in the order they were made.
@@ -222,8 +215,8 @@ jobs:
       # A release's notes are the message of its annotated tag, read from
       # GitHub (bin/ci/tag-notes.sh), since the checkout holds the tagged
       # commit and not the tag object. A lightweight tag or an empty message
-      # stops the run here, before the build. The appcast and the draft's
-      # body take the notes from this file.
+      # stops the run here, before the build. The appcast, if the release has
+      # one, and the draft's body take the notes from this file.
       - name: Read the release notes
         if: startsWith(github.ref, 'refs/tags/')
         env:
@@ -234,9 +227,10 @@ jobs:
 
       # The checks of a release that need nothing built (appcast.sh, header):
       # the version against the appcast of the latest release, the release
-      # notes, and SPARKLE_ED_KEY against the key the app ships with. The
-      # notarization secrets are only used after the build, so their
-      # presence is checked here, without their values.
+      # notes, and SPARKLE_ED_KEY against the key the app ships with. All of
+      # them hold for a release candidate too, whose copies verify X.Y.Z with
+      # the key they ship with. The notarization secrets are only used after
+      # the build, so their presence is checked here, without their values.
       - name: Check the release
         if: startsWith(github.ref, 'refs/tags/')
         env:
@@ -836,8 +830,8 @@ jobs:
 
       # A release and a test build are notarized and stapled, so Gatekeeper
       # opens them on any Mac, before a DMG is packed around them. A test
-      # build gets no appcast and no deltas: no copy in the field is ever
-      # offered it.
+      # build gets no appcast and no deltas, like a release candidate: no
+      # copy in the field is ever offered it.
       - name: Notarize Mach9.app
         if: startsWith(github.ref, 'refs/tags/') || env.MACH9_TEST_BUILD == 'true'
         env:
@@ -907,11 +901,11 @@ jobs:
           fi
 
       # appcast.sh downloads the DMG of every release it makes a delta
-      # from, and generate_appcast unpacks each to make the deltas. Nothing
-      # reads the Wine source, the build trees, the staged dists, the
-      # bundles, whose tarballs are packed, the runtime-only copy, which the
-      # app holds, the ccache directory or the test build of the crates any
-      # more.
+      # from, and generate_appcast unpacks each to make the deltas; a release
+      # candidate only needs the room for its DMG. Nothing reads the Wine
+      # source, the build trees, the staged dists, the bundles, whose
+      # tarballs are packed, the runtime-only copy, which the app holds, the
+      # ccache directory or the test build of the crates any more.
       - name: Free disk space
         if: startsWith(github.ref, 'refs/tags/')
         run: |
@@ -973,9 +967,10 @@ jobs:
       # Packs the DMG of the app, which the steps above signed, notarized and
       # stapled, so make-release.sh leaves it as it is, and builds the
       # appcast and the deltas into this release on the appcast of the latest
-      # one (make-release.sh, appcast.sh). The DMG has the app's name alone,
-      # which the download link asks releases/latest/download for and every
-      # appcast item points at in its own release.
+      # one (make-release.sh, appcast.sh). A release candidate gets the DMG
+      # and neither. The DMG has the app's name alone, which the download
+      # link asks releases/latest/download for and every appcast item points
+      # at in its own release.
       - name: Release Mach9.app
         if: startsWith(github.ref, 'refs/tags/')
         env:
@@ -993,14 +988,17 @@ jobs:
       # the sources the bundle was built from (package.sh). Both are one
       # paragraph per line, which GitHub renders as they are. sources.txt
       # names the same sources with full commits, which bin/tag-forks.sh tags
-      # the forks at (docs/maintenance.md, cutting a release).
+      # the forks at (docs/maintenance.md, cutting a release). A release
+      # candidate's draft is a prerelease without an appcast and deltas; a
+      # release without appcast.xml fails here.
       - name: Create draft release
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
           NAME: ${{ steps.app.outputs.name }}
-          PRERELEASE: ${{ steps.tag.outputs.prerelease }}
+          VERSION: ${{ steps.app.outputs.version }}
         run: |
+          . scripts/launcher/scripts/lib.sh
           app=$RUNNER_TEMP/app-release
           body=$RUNNER_TEMP/release-body.md
           {
@@ -1009,20 +1007,22 @@ jobs:
             cat "$RUNNER_TEMP/release/notes.md"
           } > "$body"
           flags=(--draft --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$body")
-          if [ "$PRERELEASE" = true ]; then
+          files=("$app/$NAME.dmg")
+          if is_candidate "$VERSION"; then
             flags+=(--prerelease)
+            echo "A release candidate: no appcast and no deltas"
+          else
+            shopt -s nullglob
+            deltas=("$app"/*.delta)
+            echo "Deltas: ${#deltas[@]}"
+            files+=("${deltas[@]}" "$app/appcast.xml")
           fi
-          shopt -s nullglob
-          deltas=("$app"/*.delta)
-          echo "Deltas: ${#deltas[@]}"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${flags[@]}" \
             "$RUNNER_TEMP/release/wine-$GITHUB_REF_NAME-macos-arm64.tar.xz" \
             "$RUNNER_TEMP/release/wine-$GITHUB_REF_NAME-macos-arm64-dev.tar.xz" \
             "$RUNNER_TEMP/release/wine-$GITHUB_REF_NAME-macos-arm64-symbols.tar.xz" \
             "$RUNNER_TEMP/release/sources.txt" \
-            "$app/$NAME.dmg" \
-            "${deltas[@]}" \
-            "$app/appcast.xml"
+            "${files[@]}"
 
       - name: Remove the notarization key
         if: always()

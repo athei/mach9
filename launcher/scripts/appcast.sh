@@ -7,9 +7,12 @@
 #   launcher/scripts/appcast.sh --preflight --notes <notes> <version>
 #   launcher/scripts/appcast.sh --notes <notes> <version> <dir>
 #
-# <version> is the release version, X.Y.Z or X.Y.Z-rc.N (lib.sh). <notes> is
-# a file with its release notes, the Markdown the update window shows: the
-# message of the release's tag (bin/ci/tag-notes.sh). Both forms need
+# <version> is the release version, X.Y.Z (lib.sh). --preflight takes a
+# release candidate's too, X.Y.Z-rc.N, which make-release.sh checks like a
+# release; the second form refuses it, since a candidate has no appcast and
+# no deltas. <notes> is a file with the release notes, the Markdown the
+# update window shows: the message of the release's tag
+# (bin/ci/tag-notes.sh). Both forms need
 # SPARKLE_ED_KEY in the environment: Sparkle's private EdDSA key, as
 # `generate_keys -x` exports it. It only ever reaches the Sparkle tools on
 # their stdin and is never written to a file or printed.
@@ -20,7 +23,8 @@
 #   - the public half of SPARKLE_ED_KEY is not SUPublicEDKey in
 #     launcher/app/Info.plist, which every copy in the field checks updates
 #     against;
-#   - the current appcast lists this version or a higher one;
+#   - the current appcast lists this version or a higher one, or a release
+#     candidate;
 #   - LSMinimumSystemVersion is missing from launcher/app/Info.plist, or
 #     is not a dotted version.
 # It prints how LSMinimumSystemVersion compares with the minimum macOS
@@ -142,6 +146,9 @@ OUT="${2:-}"
 
 require_macos
 check_version "$VERSION"
+if [[ $PREFLIGHT -eq 0 ]] && is_candidate "$VERSION"; then
+  die "$VERSION is a release candidate, which has no appcast: no copy is to be offered it"
+fi
 BUILD="$(bundle_version "$VERSION")"
 [[ -f "$APPCAST_INFO_PLIST" ]] || die "no Info.plist at $APPCAST_INFO_PLIST"
 APP_NAME="$($PLIST -c 'Print :CFBundleName' "$INFO_SRC")"
@@ -210,9 +217,16 @@ fetch_appcast() {
   esac
 }
 
-# Exit unless this release is above every one in the appcast at $1. Sets
-# LISTED to its items, one "version<TAB>short version<TAB>file<TAB>minimum
-# macOS version" per line, and NEWEST to the line of the newest.
+# Exit unless this release is above every one in the appcast at $1 and none
+# of them is a release candidate. Sets LISTED to its items, one
+# "version<TAB>short version<TAB>file<TAB>minimum macOS version" per line,
+# and NEWEST to the line of the newest. The delta sources and their number
+# come from LISTED, and generate_appcast keeps what the appcast lists, so a
+# candidate in it would be offered on, be a delta source and take the place
+# of a release. None gets there: the appcast is the latest release's, never
+# a prerelease's, and this script builds none for a candidate. One that is
+# there all the same is refused, not dropped: the copies in the field see
+# it already, so the published appcast has to be put right.
 check_above() {
   local version short file minimum order
   LISTED="$("$TOOL" items "$1")"
@@ -220,6 +234,8 @@ check_above() {
   NEWEST=""
   while IFS=$'\t' read -r version short file minimum; do
     echo "    listed: $short ($version), $file, macOS ${minimum:-any}"
+    ! is_candidate "$short" \
+      || die "the appcast at $APPCAST_URL lists the release candidate $short; take its item out of the latest release's appcast.xml first"
     [[ "$short" != "$VERSION" ]] || die "the appcast already lists $VERSION"
     order="$(compare_bundle_versions "$BUILD" "$version")"
     [[ "$order" == 1 ]] \

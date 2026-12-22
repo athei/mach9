@@ -3,9 +3,10 @@ name: Launcher
 # Checks the crates of Mach9.app's launcher (launcher/) on macOS, which they
 # need: the formatting of the workspace, then clippy and the tests of the
 # launcher, its Dock tile plug-in and their shared code, then the release
-# scripts appcast.sh and make-dmg.sh (launcher/scripts/test-appcast.sh,
-# launcher/scripts/test-make-dmg.sh). It runs on a change to them, to
-# compatdb-core, which the launcher builds on, or to the workspace files,
+# scripts appcast.sh, make-release.sh and make-dmg.sh
+# (launcher/scripts/test-appcast.sh, launcher/scripts/test-make-dmg.sh).
+# It runs on a change to them, to compatdb-core, which the launcher builds
+# on, or to the workspace files,
 # so a change to the launcher alone does not start the Wine build of
 # release.yml, and on a change to pins/redist.env, which pins
 # the Sparkle release of the appcast test. The launcher is built without
@@ -93,7 +94,8 @@ jobs:
 
       # appcast.sh with stand-in apps, a throwaway key and no network beyond
       # the pinned Sparkle release, across a raised, an unchanged and a
-      # lowered LSMinimumSystemVersion.
+      # lowered LSMinimumSystemVersion, then make-release.sh on a release
+      # candidate, which gets no appcast, and on the release after it.
       - name: Test appcast.sh
         run: |
           launcher/scripts/fetch-sparkle.sh
