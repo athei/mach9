@@ -1,0 +1,57 @@
+#version 460
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_ballot : require
+
+// The loops of smoke/vkwaveloop.c, whose key() computes the same.
+// vkwaveloop.comp.h is this shader's SPIR-V:
+// glslangValidator -V --target-env vulkan1.3 --vn vkwaveloop_comp -o vkwaveloop.comp.h vkwaveloop.comp
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) buffer Output
+{
+    // the lane (subgroup << 16 | invocation), then a result per loop, then
+    // the sum behind the loops
+    uvec4 results[];
+};
+
+uint key(uint i)
+{
+    return (i * i + i / 3) % 5;
+}
+
+void main()
+{
+    uint i = gl_LocalInvocationIndex, v = key(i), sum, count;
+
+    while (true)
+    {
+        if (v == subgroupBroadcastFirst(v))
+        {
+            sum = subgroupAdd(v + 1);
+            break;
+        }
+    }
+
+    // Both sides of a branch leave the loop, each with an operation of its
+    // own.
+    while (true)
+    {
+        if (v == subgroupBroadcastFirst(v))
+        {
+            if ((i & 1) != 0)
+            {
+                count = subgroupAdd(1);
+                break;
+            }
+            else
+            {
+                count = 1000 + subgroupAdd(1);
+                break;
+            }
+        }
+    }
+
+    results[i] = uvec4(gl_SubgroupID << 16 | gl_SubgroupInvocationID, sum, count,
+                       subgroupAdd(v + 1));
+}
