@@ -17,7 +17,6 @@
 
 # Failing on the dxmt tree too, with its triage.
 d3d10core/d3d10core/test_depth_bias issue=80  # the D16 lines
-d3d11/d3d11/test_d3d9_sharing issue=458 flaky  # D3D9 can read the shared texture before D3D11's work reaches the GPU
 d3d11/d3d11/test_depth_bias issue=80  # the D16 lines
 d3d11/d3d11/test_quad_tessellation issue=75
 d3d11/d3d11/test_video_support  # accepted: VIDEO_SUPPORT for Media Foundation games, no ID3D11VideoDevice, as on dxmt
