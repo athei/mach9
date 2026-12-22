@@ -1,13 +1,13 @@
 # Conformance baseline of mullion_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record --dxgi mullion mullion`: do not edit.
 # dxgi: mullion
-# wine: wine-12.0-rc2-113-g47edceade2e
-# component: dxmt=34473a5e3e3b1bec8b478b5a5fbb22f041e14adb
-# component: fex=a51beb137fe357bd724a40a4fb5077601fed89fa
-# component: mesa=6ecb972258d9f4806e4f360c1e1cc7940013a05e
+# wine: wine-12.0-rc3-113-ga25001c6138
+# component: dxmt=d505458e0aafbe106a2dd7a3880b9b020844995b
+# component: fex=0d4222b68e057d3e0c94de7035224ddeb782cfa0
+# component: mesa=353b75a027ca4c5624f618e4db4c1d0f812ab265
 # component: mullion=fb5e73f06c0b1373e9d299052bc9caffd5eff988
 # component: mullion-tests=fb5e73f06c0b1373e9d299052bc9caffd5eff988
-# component: vkd3d-proton=1c2521d999cea0563567bc0f8864634d9bdd6ed1
+# component: vkd3d-proton=91190923cf40c06cf7cbecff1553f6b3da6d14b5
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 
 [aarch64-windows native]
@@ -229,13 +229,13 @@ d3d12_atomic64_forms_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_atomic64_parts_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_atomic64_pixels_dxil fail failed=80 sites=1 todo_succeeded=0 skipped=0
 d3d12_atomic64_split_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
-d3d12_attachments_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
-d3d12_attachments_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_attachments_dxbc stall failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_attachments_dxil stall failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_barrier_arrays_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_barrier_arrays_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_barrier_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_barrier_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
-d3d12_blending_dxbc fail failed=384 sites=1 todo_succeeded=0 skipped=0
+d3d12_blending_dxbc fail failed=1 sites=1 todo_succeeded=0 skipped=0
 d3d12_blending_dxil fail failed=384 sites=1 todo_succeeded=0 skipped=0
 d3d12_block_casts_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_block_casts_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -451,7 +451,7 @@ d3d12_indirect_shared_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_indirect_shared_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_indirect_sprites_dxbc crash failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_indirect_sprites_dxil crash failed=0 sites=0 todo_succeeded=0 skipped=0
-d3d12_indirect_start_dxbc fail failed=2 sites=1 todo_succeeded=0 skipped=0
+d3d12_indirect_start_dxbc fail failed=1 sites=1 todo_succeeded=0 skipped=0
 d3d12_indirect_start_dxil fail failed=1 sites=1 todo_succeeded=0 skipped=0
 d3d12_indirect_state_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_indirect_state_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -905,7 +905,7 @@ dxgi_output ok failed=0 sites=0 todo_succeeded=0 skipped=0
 dxgi_present ok failed=0 sites=0 todo_succeeded=0 skipped=0
 dxgi_present_regions ok failed=0 sites=0 todo_succeeded=0 skipped=0
 dxgi_replace ok failed=0 sites=0 todo_succeeded=0 skipped=0
-dxgi_resize_queues fail failed=94 sites=1 todo_succeeded=0 skipped=0
+dxgi_resize_queues fail failed=92 sites=1 todo_succeeded=0 skipped=0
 dxgi_router ok failed=0 sites=0 todo_succeeded=0 skipped=0
 dxgi_swapchain_flags ok failed=0 sites=0 todo_succeeded=0 skipped=0
 dxgi_vblank ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -951,7 +951,7 @@ d3d12_anisotropy_bias_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_archive_draw_dxbc fail failed=1 sites=1 todo_succeeded=0 skipped=0
 d3d12_archive_draw_dxil fail failed=1 sites=1 todo_succeeded=0 skipped=0
 d3d12_archive_folders_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=1
-d3d12_archive_memory_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_archive_memory_dxil fail failed=1 sites=1 todo_succeeded=0 skipped=0
 d3d12_archive_versions_dxil fail failed=1 sites=1 todo_succeeded=0 skipped=0
 d3d12_assembly_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_assembly_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -961,13 +961,13 @@ d3d12_atomic64_forms_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_atomic64_parts_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_atomic64_pixels_dxil fail failed=80 sites=1 todo_succeeded=0 skipped=0
 d3d12_atomic64_split_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
-d3d12_attachments_dxbc fail failed=1 sites=1 todo_succeeded=0 skipped=0
-d3d12_attachments_dxil fail failed=1 sites=1 todo_succeeded=0 skipped=0
+d3d12_attachments_dxbc stall failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_attachments_dxil stall failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_barrier_arrays_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_barrier_arrays_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_barrier_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_barrier_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
-d3d12_blending_dxbc fail failed=384 sites=1 todo_succeeded=0 skipped=0
+d3d12_blending_dxbc fail failed=1 sites=1 todo_succeeded=0 skipped=0
 d3d12_blending_dxil fail failed=384 sites=1 todo_succeeded=0 skipped=0
 d3d12_block_casts_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_block_casts_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0

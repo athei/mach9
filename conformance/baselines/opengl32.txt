@@ -1,11 +1,12 @@
 # Conformance baseline of opengl32_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record opengl32`: do not edit.
-# wine: wine-12.0-rc2-83-gf09cb251890
-# component: dxmt=86fa9653e34a1cc4a7bf322e5c2229b01f6a9f7e
-# component: fex=babdaa53b4dc2ae7e4344c97b179d09bc7f0bce7
-# component: mesa=15570c48cfdf9a45fe31175be5d1e3e7ca25f541
-# component: vkd3d-proton=029b50c47295528eb22943b9b63f83524dff05f5
-# component: vulkan-loader=fa218055ff4948b159f31d43f800c808a13d51df
+# wine: wine-12.0-rc3-113-ga25001c6138
+# component: dxmt=d505458e0aafbe106a2dd7a3880b9b020844995b
+# component: fex=0d4222b68e057d3e0c94de7035224ddeb782cfa0
+# component: mesa=353b75a027ca4c5624f618e4db4c1d0f812ab265
+# component: mullion=fb5e73f06c0b1373e9d299052bc9caffd5eff988
+# component: vkd3d-proton=91190923cf40c06cf7cbecff1553f6b3da6d14b5
+# component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 
 [i386-windows opengl]
 test_16bit_bitmap_rendering ok failed=0 sites=0 todo_succeeded=0 skipped=1

@@ -24,18 +24,51 @@ dxgi/dxgi/d3d12:test_resize_target issue=97
 vkd3d-proton/d3d12/test_custom_border_color_srgb issue=422  # same check and count as on the dxmt tree
 vkd3d-proton/d3d12/test_depth_bias_formats issue=422  # same check and count as on the dxmt tree
 vkd3d-proton/d3d12/test_execute_indirect_state issue=422  # same check and count as on the dxmt tree
+vkd3d-proton/d3d12/test_multithread_fence_wait_duplicate_handle issue=438  # msync loses the second SetEvent; stalls on the dxmt tree too
 vkd3d-proton/d3d12/test_sample_instructions issue=422  # same check and count as on the dxmt tree
 vkd3d-proton/d3d12/test_shader_waveop_maximal_convergence issue=422  # same check and count as on the dxmt tree
 
 # vkd3d-proton, worse than on vkd3d-proton.
 vkd3d-proton/d3d12/test_suballocate_small_textures_size issue=374  # 1650 failures at line 2301: arrays padded to Metal's 16 KiB array alignment; the same contexts fail on the default tree
-vkd3d-proton/d3d12/test_clear_unordered_access_view_buffer issue=369  # test reads past its 1 MiB readback; fixed in a later vkd3d-proton test commit than the pinned build
 vkd3d-proton/d3d12/test_device_configuration issue=361  # a return code or cap
 vkd3d-proton/d3d12/test_fence_pending_signal_cpu_rewind_shared issue=367  # shared fence rewind
 vkd3d-proton/d3d12/test_unused_attachments_mix_and_match issue=378  # stall
 vkd3d-proton/d3d12/test_update_tile_mappings issue=388  # Metal 3D sparse tiles are 1-texel slabs; D3D12 standard 32x32x16 tile shape cannot be built
 
 # The mullion suite, under Metal's validation.
+mullion/native/d3d12_adapters_dxbc issue=436  # stall in opengl32.dll after the step "adapter 0: DXGI and DXCore enumeration"
+mullion/native/d3d12_adapters_dxil issue=436  # stall in opengl32.dll after the step "adapter 0: DXGI and DXCore enumeration"
+mullion/native_metal3/d3d12_adapters_dxbc issue=436  # stall in opengl32.dll after the step "adapter 0: DXGI and DXCore enumeration"
+mullion/native_metal3/d3d12_adapters_dxil issue=436  # stall in opengl32.dll after the step "adapter 0: DXGI and DXCore enumeration"
+mullion/native/d3d12_alias_enhanced_dxbc issue=421  # stall: Metal 4 shader validation messages a freed heap at a queue commit
+mullion/native/d3d12_alias_enhanced_dxil issue=421  # stall: Metal 4 shader validation messages a freed heap at a queue commit
+mullion/native/d3d12_alias_srgb_dxbc issue=421  # stall: Metal 4 shader validation messages a freed heap at a queue commit
+mullion/native/d3d12_alias_srgb_dxil issue=421  # stall: Metal 4 shader validation messages a freed heap at a queue commit
+mullion/native/d3d12_indirect_stride_dxbc issue=421  # stall: Metal 4 shader validation messages a freed heap at a queue commit
+mullion/native/d3d12_indirect_stride_dxil issue=421  # stall: Metal 4 shader validation messages a freed heap at a queue commit
+mullion/native/d3d12_queues_dxbc issue=421  # stall: Metal 4 shader validation messages a freed heap at a queue commit
+mullion/native/d3d12_queues_dxil issue=421  # stall: Metal 4 shader validation messages a freed heap at a queue commit
+mullion/native/d3d12_release_in_flight_dxil issue=421  # stall: Metal 4 shader validation messages a freed heap at a queue commit
+mullion/native/d3d12_released_memory_dxbc issue=421  # stall: Metal 4 shader validation messages a freed heap at a queue commit
+mullion/native/d3d12_released_memory_dxil issue=421  # stall: Metal 4 shader validation messages a freed heap at a queue commit
+mullion/native/d3d12_residency_api_dxbc issue=421  # stall: Metal 4 shader validation messages a freed heap at a queue commit
+mullion/native/d3d12_residency_api_dxil issue=421  # stall: Metal 4 shader validation messages a freed heap at a queue commit
+mullion/native/d3d12_resource_map_dxbc issue=421  # stall: Metal 4 shader validation messages a freed heap at a queue commit
+mullion/native/d3d12_resource_map_dxil issue=421  # stall: Metal 4 shader validation messages a freed heap at a queue commit
+mullion/native/d3d12_small_texture_sizes_dxil issue=421  # stall: Metal 4 shader validation messages a freed heap at a queue commit
+mullion/native/d3d12_sparse_remap_dxbc issue=421  # stall: Metal 4 shader validation messages a freed heap at a queue commit
+mullion/native/d3d12_sparse_remap_dxil issue=421  # stall: Metal 4 shader validation messages a freed heap at a queue commit
+mullion/native/d3d12_sparse_tail_dxbc issue=421  # stall: Metal 4 shader validation messages a freed heap at a queue commit
+mullion/native/d3d12_sparse_tail_dxil issue=421  # stall: Metal 4 shader validation messages a freed heap at a queue commit
+mullion/native/d3d12_tilemap_dxbc issue=421  # stall: Metal 4 shader validation messages a freed heap at a queue commit
+mullion/native/d3d12_tilemap_dxil issue=421  # stall: Metal 4 shader validation messages a freed heap at a queue commit
+mullion/native/d3d12_archive_memory_dxil issue=453  # 3355443 bytes held against a limit of 3185516
+mullion/native_metal3/d3d12_archive_memory_dxil issue=453  # 3355443 bytes held against a limit of 3185516
+mullion/native/d3d12_attachments_dxbc issue=414  # stall: silent for more than 45 s while it releases its pipeline variants under Metal's validation; its first run failed a submit after the compiler service crash first, which the stall hides
+mullion/native/d3d12_attachments_dxil issue=414  # stall: silent for more than 45 s while it releases its pipeline variants under Metal's validation
+mullion/native_metal3/d3d12_attachments_dxbc issue=414  # stall: silent for more than 45 s while it releases its pipeline variants under Metal's validation
+mullion/native_metal3/d3d12_attachments_dxil issue=414  # stall: silent for more than 45 s while it releases its pipeline variants under Metal's validation
+# once mullion aarch64 mullion/native/d3d12_persistent_dxil: failed=1 "the dispatch took 2.208 s, more than 1 s" in its first dispatch of a full record; its second run passed with 0.014 s VERSION=wine-12.0-rc3-113-ga25001c6138 mesa=353b75a027ca4c5624f618e4db4c1d0f812ab265 vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b dxmt=d505458e0aafbe106a2dd7a3880b9b020844995b vkd3d-proton=91190923cf40c06cf7cbecff1553f6b3da6d14b5 mullion=fb5e73f06c0b1373e9d299052bc9caffd5eff988 fex=0d4222b68e057d3e0c94de7035224ddeb782cfa0
 mullion/native/d3d12_blending_dxbc issue=414 flaky  # 384 wrong results, or a failed submit after the compiler service crash
 mullion/native_metal3/d3d12_blending_dxbc issue=414 flaky  # 384 wrong results, or a failed submit after the compiler service crash
 mullion/native/d3d12_indirect_start_dxbc issue=419 flaky  # MetalTools aborts the process; the answer is whichever child verdict came last

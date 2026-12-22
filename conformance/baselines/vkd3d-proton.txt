@@ -1,12 +1,12 @@
 # Conformance baseline of vkd3d-proton_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record vkd3d-proton`: do not edit.
-# wine: wine-12.0-rc2-102-gdaaec7d64b1
-# component: dxmt=6bf11f646a18a9d7872c3e2dab044528452dcf72
-# component: fex=a51beb137fe357bd724a40a4fb5077601fed89fa
-# component: mesa=a5f6a8eab1ac740b303ff929df535ad7f4143cb6
-# component: mullion=78e1b676cea62e63fd0676f8e0e3a82c8509225c
-# component: vkd3d-proton=1c2521d999cea0563567bc0f8864634d9bdd6ed1
-# component: vkd3d-proton-tests=1c2521d999cea0563567bc0f8864634d9bdd6ed1
+# wine: wine-12.0-rc3-113-ga25001c6138
+# component: dxmt=d505458e0aafbe106a2dd7a3880b9b020844995b
+# component: fex=0d4222b68e057d3e0c94de7035224ddeb782cfa0
+# component: mesa=353b75a027ca4c5624f618e4db4c1d0f812ab265
+# component: mullion=fb5e73f06c0b1373e9d299052bc9caffd5eff988
+# component: vkd3d-proton=91190923cf40c06cf7cbecff1553f6b3da6d14b5
+# component: vkd3d-proton-tests=91190923cf40c06cf7cbecff1553f6b3da6d14b5
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 
 [x86_64-windows d3d12]
@@ -100,7 +100,7 @@ test_copy_queue_depth_stencil_msaa ok failed=0 sites=0 todo_succeeded=0 skipped=
 test_copy_queue_render_target ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_copy_queue_render_target_msaa ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_copy_rtv_descriptors ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_copy_subresource_depth_stencil_batch fail failed=108 sites=2 todo_succeeded=0 skipped=0
+test_copy_subresource_depth_stencil_batch fail failed=298 sites=2 todo_succeeded=0 skipped=0
 test_copy_texture ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_copy_texture_bc_rgba ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_copy_texture_buffer ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -187,7 +187,7 @@ test_draw_uav_only ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_dstorage_decompression stall failed=2 sites=1 todo_succeeded=0 skipped=0
 test_dual_source_blending_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_dual_source_blending_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_dynamic_depth_bias stall failed=5 sites=1 todo_succeeded=0 skipped=0
+test_dynamic_depth_bias ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_dynamic_depth_stencil_write ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_dynamic_index_strip_cut fail failed=1 sites=1 todo_succeeded=0 skipped=0
 test_early_depth_stencil_tests ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -216,8 +216,8 @@ test_fence_pending_signal_cpu_rewind_plain ok failed=0 sites=0 todo_succeeded=0 
 test_fence_pending_signal_cpu_rewind_shared ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_fence_signal_availability_plain ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_fence_signal_availability_shared ok failed=0 sites=0 todo_succeeded=2 skipped=0
-test_fence_signal_ordering_raced_signal ok failed=0 sites=0 todo_succeeded=0 skipped=16
-test_fence_signal_ordering_raced_signal_shared ok failed=0 sites=0 todo_succeeded=0 skipped=15
+test_fence_signal_ordering_raced_signal ok failed=0 sites=0 todo_succeeded=0 skipped=15
+test_fence_signal_ordering_raced_signal_shared ok failed=0 sites=0 todo_succeeded=0 skipped=16
 test_fence_values ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_fence_wait_multiple ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_fence_wait_multiple_shared ok failed=0 sites=0 todo_succeeded=4 skipped=0
@@ -535,7 +535,7 @@ test_uninitialized_pixel_output_dxbc ok failed=0 sites=0 todo_succeeded=0 skippe
 test_uninitialized_pixel_output_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_unknown_dsv_format ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_unknown_rtv_format ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_unused_attachments_mix_and_match fail failed=2032 sites=2 todo_succeeded=0 skipped=0
+test_unused_attachments_mix_and_match fail failed=2031 sites=2 todo_succeeded=0 skipped=0
 test_unusual_builtin_stage_io_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_unusual_builtin_stage_io_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_update_compute_descriptor_tables ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -558,7 +558,7 @@ test_view_instancing_indirect_state ok failed=0 sites=0 todo_succeeded=0 skipped
 test_view_min_lod fail failed=10 sites=1 todo_succeeded=0 skipped=0
 test_viewport_index_robustness_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_viewport_index_robustness_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_virtual_queries stall failed=6 sites=1 todo_succeeded=0 skipped=0
+test_virtual_queries fail failed=6 sites=1 todo_succeeded=0 skipped=0
 test_vkd3d_dxvk_cmdbuf_interop ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_vkd3d_out_of_band_interop ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_vrs ok failed=0 sites=0 todo_succeeded=0 skipped=1

@@ -1,11 +1,11 @@
 # Conformance baseline of d3d12_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record d3d12`: do not edit.
-# wine: wine-12.0-rc2-102-gdaaec7d64b1
-# component: dxmt=6bf11f646a18a9d7872c3e2dab044528452dcf72
-# component: fex=a51beb137fe357bd724a40a4fb5077601fed89fa
-# component: mesa=a5f6a8eab1ac740b303ff929df535ad7f4143cb6
-# component: mullion=78e1b676cea62e63fd0676f8e0e3a82c8509225c
-# component: vkd3d-proton=1c2521d999cea0563567bc0f8864634d9bdd6ed1
+# wine: wine-12.0-rc3-113-ga25001c6138
+# component: dxmt=d505458e0aafbe106a2dd7a3880b9b020844995b
+# component: fex=0d4222b68e057d3e0c94de7035224ddeb782cfa0
+# component: mesa=353b75a027ca4c5624f618e4db4c1d0f812ab265
+# component: mullion=fb5e73f06c0b1373e9d299052bc9caffd5eff988
+# component: vkd3d-proton=91190923cf40c06cf7cbecff1553f6b3da6d14b5
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 
 [x86_64-windows d3d12]
