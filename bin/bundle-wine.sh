@@ -3875,8 +3875,10 @@ run_fex() {
     fi
     grep "$want" "$log" | sed 's/^/    /'
     # The race cases' counts, so that a passing run shows how often they raced,
-    # and the times of the cost cases with their ratios
-    grep -e "landed in the call" -e "ran inside a call" -e "began in the call" -e " ms.*: ratio " "$log" \
+    # the times of the cost cases with their ratios, and the line of
+    # alias_view_copy_protect that says its writes no longer reach the section
+    grep -e "landed in the call" -e "ran inside a call" -e "began in the call" -e " ms.*: ratio " \
+        -e "did not write the section" "$log" \
         | tr -d '\r' | sed 's/^/    /'
 }
 

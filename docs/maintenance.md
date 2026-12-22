@@ -1003,10 +1003,19 @@ between upstream Wine tags. To move FEX to a newer tag:
     code;
   - the Wine class `MemoryWineSharedWrite` (1100) of
     `NtQueryVirtualMemory`, which says whether another mapping can write
-    the view at an address of the current process. Wine sets it per view
-    in `virtual_map_section` (`dlls/ntdll/unix/virtual.c`) when the
-    section's file is open for writing, which the server does for every
-    section without a file. FEX's copy of the value is in
+    the view at an address of the current process, now or later. Wine sets
+    `VPROT_SHARED_WRITE` per view in `virtual_map_section`
+    (`dlls/ntdll/unix/virtual.c`) when the section's file is open for
+    writing, which the server does for every section without a file. For a
+    view of the latter, `get_shared_write` asks the server
+    (`is_view_shared_write` in `server/mapping.c`), which answers no once
+    the section object is gone and no other view of these pages is left,
+    and then clears the flag. FEX asks once per region and keeps the
+    answer until the region is unmapped, so a no must never become a yes.
+    Recheck that when Wine gets a new way to map a section, to make a
+    handle from a view, or to write a view that was not mapped with write
+    access, and that `map_view` still tells the server which views
+    `map_file_into_view` maps with private pages. FEX's copy of the value is in
     `Source/Windows/include/winternl.h`. FEX checks the code of such a
     view instead of write-protecting it (`InvalidationTracker`), until
     the program flushes the instruction cache on any such view. A Wine

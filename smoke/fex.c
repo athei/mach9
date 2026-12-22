@@ -17,29 +17,30 @@
  * its code keeps storing to and whose code then changes, also one below code
  * that compiles before it, code in a view of a section that the program, or a
  * child, rewrites through another view, with and without flushes of the
- * instruction cache, also around WriteProcessMemory, the time a compile takes
- * for a long function against several short ones, the time stores take beside
- * code and calls take after file reads, a fault in a mov from a memory offset,
- * window-proc callbacks between fetch faults FEX runs again, stores into the
- * code's own page from a block that spills and suspends of a thread in such a
- * block, IRETs to code selectors past the end of their table, which must raise
- * #GP, x87 operations that must leave the callee-saved registers alone, x87
- * integer stores of NaN and out of range values, for i686 an errno write by
- * 64-bit code before a syscall and a fault, loads of SS, on x86_64 also through
- * IRETQ, with the selectors of Windows' GDT, also on new threads, and the
- * processor count GetSystemInfo reports, which must match its active processor
- * mask. FEX has hung on or got most of these wrong; the others guard behaviour
- * that already worked.
+ * instruction cache, also around WriteProcessMemory, once the section's handles
+ * are closed also, and in such a view that nothing can write, for which Wine
+ * must say so, the time a compile takes for a long function against several
+ * short ones, the time stores take beside code and calls take after file reads,
+ * a fault in a mov from a memory offset, window-proc callbacks between fetch
+ * faults FEX runs again, stores into the code's own page from a block that
+ * spills and suspends of a thread in such a block, IRETs to code selectors past
+ * the end of their table, which must raise #GP, x87 operations that must leave
+ * the callee-saved registers alone, x87 integer stores of NaN and out of range
+ * values, for i686 an errno write by 64-bit code before a syscall and a fault,
+ * loads of SS, on x86_64 also through IRETQ, with the selectors of Windows' GDT,
+ * also on new threads, and the processor count GetSystemInfo reports, which must
+ * match its active processor mask. FEX has hung on or got most of these wrong;
+ * the others guard behaviour that already worked.
  *
  * The cases run in order in one process, or just those named on the command
  * line; trapped_write_other, cross_process_smc, cross_process_rx,
  * cross_process_restore, cross_process_restore_twice, cross_process_protect,
- * cross_process_write_race and alias_view_child also run the program as a
- * child. Each prints its name first. A failed case prints why and ends the
- * process with 1; the usual failure is a hang, and the last line then names
- * the case. There is no watchdog thread, since a stalled JIT stops that as
- * well, so the caller's time limit ends a hang. The exit code is 0 only when
- * every case passed.
+ * cross_process_write_race, alias_view_child, alias_view_child_writer and
+ * alias_view_child_ended also run the program as a child. Each prints its name
+ * first. A failed case prints why and ends the process with 1; the usual
+ * failure is a hang, and the last line then names the case. There is no
+ * watchdog thread, since a stalled JIT stops that as well, so the caller's time
+ * limit ends a hang. The exit code is 0 only when every case passed.
  *
  * Do not use TerminateThread on a thread that has just started, which can leave
  * the guest's loader lock held. */
@@ -885,6 +886,9 @@ static void trapped_write_self_cow(void)
  * refuse the section of the work list. section_child opens no process: it
  * opens this process's named section fex-smoke-section-<pid>, maps a view of
  * its own and writes mov eax, 3; ret at the offset passed as the address.
+ * writer_child maps the same view, closes the section, and then, each time this
+ * process sets the event fex-smoke-go-<pid>, writes that code and unmaps the
+ * view. It sets fex-smoke-done-<pid> after each of the three steps.
  * Returns the exit code. */
 static int other_child(int argc, char **argv)
 {
@@ -928,6 +932,28 @@ static int other_child(int argc, char **argv)
         if (!(section = OpenFileMappingA(FILE_MAP_WRITE, FALSE, name))) return 3;
         if (!(view = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 0))) return 4;
         memcpy(view + (ULONG_PTR)addr, code, sizeof(code));
+        return 0;
+    }
+    if (!strcmp(argv[1], "writer_child"))
+    {
+        HANDLE section, go_event, done_event;
+        BYTE *view;
+
+        snprintf(name, sizeof(name), "fex-smoke-section-%lu", pid);
+        if (!(section = OpenFileMappingA(FILE_MAP_WRITE, FALSE, name))) return 3;
+        if (!(view = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 0))) return 4;
+        CloseHandle(section);
+        snprintf(name, sizeof(name), "fex-smoke-go-%lu", pid);
+        if (!(go_event = OpenEventA(SYNCHRONIZE, FALSE, name))) return 5;
+        snprintf(name, sizeof(name), "fex-smoke-done-%lu", pid);
+        if (!(done_event = OpenEventA(EVENT_MODIFY_STATE, FALSE, name))) return 5;
+        SetEvent(done_event);
+        if (WaitForSingleObject(go_event, 20000)) return 6;
+        memcpy(view + (ULONG_PTR)addr, code, sizeof(code));
+        SetEvent(done_event);
+        if (WaitForSingleObject(go_event, 20000)) return 7;
+        if (!UnmapViewOfFile(view)) return 8;
+        SetEvent(done_event);
         return 0;
     }
     /* kernelbase's WriteProcessMemory also queries the page */
@@ -2906,6 +2932,271 @@ static void alias_view_child(void)
     CloseHandle(section);
 }
 
+/* Wine's answer for a view, MemoryWineSharedWrite: whether anything but the view
+ * can write its pages, now or later. FEX asks once for the code it compiles
+ * from a view and checks it only if so. */
+static void check_shared_write(const char *what, void *view, ULONG want)
+{
+    typedef LONG (WINAPI *query_memory_fn)(HANDLE, const void *, ULONG, void *, SIZE_T, SIZE_T *);
+    query_memory_fn query = (query_memory_fn)ntdll_func("NtQueryVirtualMemory");
+    ULONG shared = ~0u;
+    LONG status = query(GetCurrentProcess(), view, 1100, &shared, sizeof(shared), NULL);
+
+    if (status) FAIL("%s: the query of the view returned %#lx", what, status);
+    if (shared != want) FAIL("%s: Wine answers %lu for the view, wanted %lu", what, shared, want);
+}
+
+/* A section with the code mov eax, 0; ret at 0x100 of each ALIAS_SIZE bytes, and
+ * no view */
+static HANDLE new_code_section(DWORD size, const char *name)
+{
+    HANDLE section = new_section(PAGE_EXECUTE_READWRITE, size, name);
+    BYTE *rw = map_view(section, FILE_MAP_WRITE, 0, size);
+    DWORD offset;
+
+    for (offset = 0; offset < size; offset += ALIAS_SIZE) put_code(rw + offset + 0x100, 0);
+    unmap_view(rw);
+    return section;
+}
+
+/* Rewrites the code of <rx> through <rw> without flushes */
+static void check_rewrites(const char *what, BYTE *rx, BYTE *rw)
+{
+    int i;
+
+    for (i = 1; i <= ALIAS_ROUNDS; i++)
+    {
+        put_code(rw + 0x100, i);
+        check_call(what, i, rx + 0x100, i);
+    }
+}
+
+/* The section's handle is closed before its code first runs, and both views
+ * stay: a write through the writable one must be seen */
+static void alias_view_closed(void)
+{
+    HANDLE section = new_code_section(ALIAS_SIZE, NULL);
+    BYTE *rx = map_view(section, FILE_MAP_READ | FILE_MAP_EXECUTE, 0, ALIAS_SIZE);
+    BYTE *rw = map_view(section, FILE_MAP_WRITE, 0, ALIAS_SIZE);
+
+    CloseHandle(section);
+    set_code(rx, ALIAS_SIZE);
+    check_call("before the writes", 0, rx + 0x100, 0);
+    check_rewrites("handle closed", rx, rw);
+    check_shared_write("handle closed", rx, 1);
+    unmap_view(rw);
+    unmap_view(rx);
+}
+
+/* No view can write the code when it first runs, but the section is still open:
+ * the program maps the writable view later */
+static void alias_view_late(void)
+{
+    HANDLE section = new_code_section(ALIAS_SIZE, NULL);
+    BYTE *rx = map_view(section, FILE_MAP_READ | FILE_MAP_EXECUTE, 0, ALIAS_SIZE);
+    BYTE *rw;
+
+    set_code(rx, ALIAS_SIZE);
+    check_call("before the writable view", 0, rx + 0x100, 0);
+    check_shared_write("before the writable view", rx, 1);
+    rw = map_view(section, FILE_MAP_WRITE, 0, ALIAS_SIZE);
+    CloseHandle(section);
+    check_rewrites("writable view mapped later", rx, rw);
+    unmap_view(rw);
+    unmap_view(rx);
+}
+
+/* Maps an executable view of a section and starts writer_child, which maps a
+ * writable one. No handle of the section is left in either process then. */
+static BYTE *start_writer_child(HANDLE *go_event, HANDLE *done_event, HANDLE *child)
+{
+    HANDLE section;
+    char name[64];
+    BYTE *rx;
+
+    snprintf(name, sizeof(name), "fex-smoke-go-%lu", GetCurrentProcessId());
+    if (!(*go_event = CreateEventA(NULL, FALSE, FALSE, name))) FAIL("CreateEvent: %lu", GetLastError());
+    snprintf(name, sizeof(name), "fex-smoke-done-%lu", GetCurrentProcessId());
+    if (!(*done_event = CreateEventA(NULL, FALSE, FALSE, name))) FAIL("CreateEvent: %lu", GetLastError());
+    snprintf(name, sizeof(name), "fex-smoke-section-%lu", GetCurrentProcessId());
+    section = new_code_section(ALIAS_SIZE, name);
+    rx = map_view(section, FILE_MAP_READ | FILE_MAP_EXECUTE, 0, ALIAS_SIZE);
+    *child = start_child("writer_child", (void *)0x100);
+    if (WaitForSingleObject(*done_event, 20000)) FAIL("the writer_child did not map its view");
+    CloseHandle(section);
+    if (OpenFileMappingA(FILE_MAP_READ, FALSE, name)) FAIL("the section still has its name");
+    set_code(rx, ALIAS_SIZE);
+    return rx;
+}
+
+/* The only view that can write the code is one of writer_child */
+static void alias_view_child_writer(void)
+{
+    HANDLE go_event, done_event, child;
+    BYTE *rx = start_writer_child(&go_event, &done_event, &child);
+
+    check_call("before the child's write", 1, rx + 0x100, 0);
+    check_shared_write("before the child's write", rx, 1);
+    SetEvent(go_event);
+    if (WaitForSingleObject(done_event, 20000)) FAIL("the writer_child did not write");
+    check_call("after the child's write", 1, rx + 0x100, 3);
+    SetEvent(go_event);
+    if (WaitForSingleObject(done_event, 20000)) FAIL("the writer_child did not unmap its view");
+    check_shared_write("after the child's unmap", rx, 0);
+    check_call("after the child's unmap", 1, rx + 0x100, 3);
+    end_child("writer_child", child);
+    unmap_view(rx);
+    CloseHandle(go_event);
+    CloseHandle(done_event);
+}
+
+/* writer_child is terminated with its view mapped. Its threads may still run for
+ * a moment after its process handle is signaled, so Wine must not say that
+ * nothing can write the code. */
+static void alias_view_child_ended(void)
+{
+    HANDLE go_event, done_event, child;
+    BYTE *rx = start_writer_child(&go_event, &done_event, &child);
+
+    if (!TerminateProcess(child, 0)) FAIL("TerminateProcess: %lu", GetLastError());
+    end_child("writer_child", child);
+    check_shared_write("after the child's end", rx, 1);
+    check_call("after the child's end", 1, rx + 0x100, 0);
+    unmap_view(rx);
+    CloseHandle(go_event);
+    CloseHandle(done_event);
+}
+
+/* Two halves of a closed section, each with an executable view, and a writable
+ * view of the second: only the code of the second half can be written */
+static void alias_view_overlap(void)
+{
+    HANDLE section = new_code_section(2 * ALIAS_SIZE, NULL);
+    BYTE *rx1 = map_view(section, FILE_MAP_READ | FILE_MAP_EXECUTE, 0, ALIAS_SIZE);
+    BYTE *rx2 = map_view(section, FILE_MAP_READ | FILE_MAP_EXECUTE, ALIAS_SIZE, ALIAS_SIZE);
+    BYTE *rw = map_view(section, FILE_MAP_WRITE, ALIAS_SIZE, ALIAS_SIZE);
+    BYTE *both;
+
+    code_lo = (ULONG_PTR)min(rx1, rx2);
+    code_hi = (ULONG_PTR)max(rx1, rx2) + ALIAS_SIZE;
+    both = map_view(section, FILE_MAP_WRITE, 0, 2 * ALIAS_SIZE);
+    CloseHandle(section);
+    check_shared_write("first half, with a view of both", rx1, 1);
+    unmap_view(both);
+    check_shared_write("first half", rx1, 0);
+    check_call("first half", 0, rx1 + 0x100, 0);
+    check_call("second half before the writes", 0, rx2 + 0x100, 0);
+    check_shared_write("second half", rx2, 1);
+    check_rewrites("second half", rx2, rw);
+    check_call("first half after the writes", 0, rx1 + 0x100, 0);
+    unmap_view(rw);
+    unmap_view(rx2);
+    unmap_view(rx1);
+}
+
+/* The only other view of a closed section is executable or readable, not
+ * writable. Setting it to a copy-on-write protection, as WriteProcessMemory
+ * does, still lets it be written, on Windows into a private copy of the page.
+ * Wherever a write went, a call must run the code its view holds. The case
+ * checks what it is for only while the writes reach the section, so it prints
+ * a line when they do not. */
+static void alias_view_copy_protect(void)
+{
+    static const struct
+    {
+        const char *what;
+        DWORD access, prot;
+    } writers[] =
+    {
+        {"WriteProcessMemory into an executable view", FILE_MAP_READ | FILE_MAP_EXECUTE, 0},
+        {"executable view set to PAGE_EXECUTE_WRITECOPY", FILE_MAP_READ | FILE_MAP_EXECUTE, PAGE_EXECUTE_WRITECOPY},
+        {"readable view set to PAGE_WRITECOPY", FILE_MAP_READ, PAGE_WRITECOPY},
+    };
+    BYTE *rx, *other, code[6];
+    HANDLE section;
+    SIZE_T written;
+    unsigned int n;
+    int i, holds = 0;
+
+    for (n = 0; n < ARRAYSIZE(writers); n++)
+    {
+        section = new_code_section(ALIAS_SIZE, NULL);
+        rx = map_view(section, FILE_MAP_READ | FILE_MAP_EXECUTE, 0, ALIAS_SIZE);
+        other = map_view(section, writers[n].access, 0, ALIAS_SIZE);
+        CloseHandle(section);
+        set_code(rx, ALIAS_SIZE);
+        check_call(writers[n].what, 0, rx + 0x100, 0);
+        if (writers[n].prot) protect(other, PAGE, writers[n].prot);
+        for (i = 1; i <= ALIAS_ROUNDS; i++)
+        {
+            put_code(code, i);
+            if (writers[n].prot) memcpy(other + 0x100, code, sizeof(code));
+            else if (!WriteProcessMemory(GetCurrentProcess(), other + 0x100, code, sizeof(code), &written)
+                     || written != sizeof(code))
+                FAIL("%s: %lu", writers[n].what, GetLastError());
+            memcpy(&holds, rx + 0x101, sizeof(holds));
+            check_call(writers[n].what, i, rx + 0x100, holds);
+        }
+        if (holds != ALIAS_ROUNDS)
+            printf("wine-build smoke test: %s alias_view_copy_protect: %s did not write the section\n", ARCH,
+                   writers[n].what);
+        unmap_view(other);
+        unmap_view(rx);
+    }
+}
+
+/* Nothing but the view itself can write the code: the section is closed and its
+ * writable view unmapped, as a loader does that unpacks a program into a
+ * section. Wine must answer so, or FEX checks code that cannot change. The view
+ * cannot be made writable. What still changes its code goes through the view,
+ * where FEX must see it: WriteProcessMemory, and writes after a protect to
+ * PAGE_EXECUTE_WRITECOPY. */
+static void alias_view_no_writer(void)
+{
+    HANDLE section = new_code_section(ALIAS_SIZE, NULL);
+    BYTE *rx = map_view(section, FILE_MAP_READ | FILE_MAP_EXECUTE, 0, ALIAS_SIZE);
+    BYTE *rwx = map_view(section, FILE_MAP_WRITE | FILE_MAP_EXECUTE, 0, ALIAS_SIZE);
+    BYTE code[6];
+    SIZE_T written;
+    DWORD old;
+    int i;
+
+    set_code(rx, ALIAS_SIZE);
+    check_shared_write("open section", rx, 1);
+    CloseHandle(section);
+    check_shared_write("closed section", rx, 1);
+    unmap_view(rwx);
+    check_shared_write("no writer", rx, 0);
+    check_call("no writer", 0, rx + 0x100, 0);
+    if (VirtualProtect(rx, PAGE, PAGE_EXECUTE_READWRITE, &old)) FAIL("the view was made PAGE_EXECUTE_READWRITE");
+    if (VirtualProtect(rx, PAGE, PAGE_READWRITE, &old)) FAIL("the view was made PAGE_READWRITE");
+    check_call("after the refused protects", 0, rx + 0x100, 0);
+    for (i = 1; i <= ALIAS_ROUNDS; i++)
+    {
+        put_code(code, i);
+        if (!WriteProcessMemory(GetCurrentProcess(), rx + 0x100, code, sizeof(code), &written) || written != sizeof(code))
+            FAIL("WriteProcessMemory: %lu", GetLastError());
+        check_call("WriteProcessMemory into the view", i, rx + 0x100, i);
+    }
+    protect(rx, PAGE, PAGE_EXECUTE_WRITECOPY);
+    check_rewrites("own write after PAGE_EXECUTE_WRITECOPY", rx, rx);
+    protect(rx, PAGE, PAGE_WRITECOPY);
+    put_code(rx + 0x100, -1);
+    protect(rx, PAGE, PAGE_EXECUTE_READ);
+    check_call("own write under PAGE_WRITECOPY", 1, rx + 0x100, -1);
+    check_shared_write("after the view's own writes", rx, 0);
+    unmap_view(rx);
+
+    /* The same for an executable and writable view that is the only one */
+    section = new_code_section(ALIAS_SIZE, NULL);
+    rwx = map_view(section, FILE_MAP_WRITE | FILE_MAP_EXECUTE, 0, ALIAS_SIZE);
+    CloseHandle(section);
+    set_code(rwx, ALIAS_SIZE);
+    check_shared_write("only view", rwx, 0);
+    check_rewrites("own write of the only view", rwx, rwx);
+    unmap_view(rwx);
+}
+
 /* mov eax, a random value, then a random mix of add eax and sub eax with random
  * values, and ret, <insts> instructions in all. Returns what the code returns.
  * The mix makes the code new to FEX's disk cache, which finds 64-bit code again
@@ -3872,6 +4163,13 @@ static const struct
     CASE(alias_view_rwx),
     CASE(alias_view_wpm),
     CASE(alias_view_child),
+    CASE(alias_view_closed),
+    CASE(alias_view_late),
+    CASE(alias_view_child_writer),
+    CASE(alias_view_child_ended),
+    CASE(alias_view_overlap),
+    CASE(alias_view_copy_protect),
+    CASE(alias_view_no_writer),
     CASE(compile_cost),
     CASE(store_cost),
     CASE(read_cost),
@@ -3908,7 +4206,8 @@ int main(int argc, char **argv)
 
     if (argc > 1 && (!strcmp(argv[1], "wpm_child") || !strcmp(argv[1], "smc_child") || !strcmp(argv[1], "rx_child")
                      || !strcmp(argv[1], "rw_child") || !strcmp(argv[1], "rw2_child")
-                     || !strcmp(argv[1], "denied_child") || !strcmp(argv[1], "section_child")))
+                     || !strcmp(argv[1], "denied_child") || !strcmp(argv[1], "section_child")
+                     || !strcmp(argv[1], "writer_child")))
         return other_child(argc, argv);
     setvbuf(stdout, NULL, _IONBF, 0);
     srand(GetTickCount());
