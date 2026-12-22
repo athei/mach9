@@ -55,7 +55,8 @@ fn the_committed_groups_parse_and_name_their_issues() {
             "memory",
             "memory-device-local-only",
             "image-copy",
-            "fill-update-buffer"
+            "fill-update-buffer",
+            "sparse-block-shape"
         ]
     );
     for group in &groups.groups {

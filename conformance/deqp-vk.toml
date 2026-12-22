@@ -386,3 +386,14 @@ cases = [
 name = "fill-update-buffer"
 issues = [392]
 cases = ["dEQP-VK.api.fill_and_update_buffer.*"]
+
+# The sparse block shape of every format for single-sampled 2D images, BC
+# formats included (#448). The cases only query the shape: the CTS binds no
+# memory to a sparse BC image, which smoke/vksparsebc.c does.
+[[group]]
+name = "sparse-block-shape"
+issues = [448]
+cases = [
+    "dEQP-VK.sparse_resources.image_block_shapes.2d.*samples_1",
+    "dEQP-VK.sparse_resources.image_block_shapes.2d_array.*samples_1",
+]
