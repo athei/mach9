@@ -35,6 +35,9 @@
 //! layers and compare their messages with a list of known ones
 //! ([`validation`]).
 //!
+//! [`perf`] compares the speed of two engines on the workloads of
+//! `bench/engine.c`.
+//!
 //! [`Outcome`]: outcome::Outcome
 //! [`TestId`]: outcome::TestId
 
@@ -54,6 +57,7 @@ pub mod model;
 pub mod mullion_output;
 pub mod outcome;
 pub mod output;
+pub mod perf;
 pub mod procs;
 pub mod record;
 pub mod resume;

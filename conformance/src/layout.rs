@@ -85,6 +85,13 @@ pub fn default_state(root: &Path) -> PathBuf {
     root.join("build").join(STATE_TREE)
 }
 
+/// The directory of the state directories `perf` keeps for its two engines,
+/// by default, under `root`.
+#[must_use]
+pub fn default_perf_state(root: &Path) -> PathBuf {
+    root.join("build").join("perf")
+}
+
 /// The tree name of the deqp-vk suite's state directory.
 pub const DEQP_STATE_TREE: &str = "deqp-vk";
 

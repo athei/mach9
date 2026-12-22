@@ -16,6 +16,7 @@ use conformance::{
     exec::Limits,
     interrupt, layout,
     model::{Config, PeDir},
+    perf,
     resume::Mode,
     runner::{self, AlsoRun, Options, mullion::ShaderValidation},
     session::Failure,
@@ -60,6 +61,45 @@ enum Command {
     /// record their expected results.
     #[command(subcommand)]
     DeqpVk(DeqpCommand),
+    /// Run the workloads of bench/engine.c on two bundles in turns and
+    /// compare their times. bench/engine.sh builds the programs, fetches the
+    /// last release and runs this.
+    ///
+    /// Exits with 0 when no workload is slower than its limit, 1 when one
+    /// is, and 2 for a usage or setup error or a workload that fails.
+    Perf(PerfArgs),
+}
+
+#[derive(Args)]
+struct PerfArgs {
+    /// The bundle to compare with, the last release's.
+    #[arg(long, value_name = "DIR")]
+    base: PathBuf,
+    /// The bundle that must not be slower; by default `<root>/dist/wine`,
+    /// where `<root>` is `WINE_BUILD_ROOT` or the directory that holds this
+    /// checkout.
+    #[arg(long, value_name = "DIR")]
+    bundle: Option<PathBuf>,
+    /// The directory of the programs bench/engine.sh builds.
+    #[arg(long, value_name = "DIR")]
+    programs: PathBuf,
+    /// The two prefixes and the logs of the runs; by default
+    /// `<root>/build/perf`.
+    #[arg(long, value_name = "DIR")]
+    state_dir: Option<PathBuf>,
+    /// How often each workload runs on each engine; the fastest counts.
+    #[arg(long, value_name = "N", default_value_t = 5,
+          value_parser = clap::value_parser!(u64).range(1..))]
+    rounds: u64,
+    /// Run this workload only; may be given several times.
+    #[arg(long, value_name = "WORKLOAD")]
+    only: Vec<String>,
+    /// Compare N times and print the lowest and highest ratio of each
+    /// workload instead of a verdict. With a copy of one bundle as the
+    /// other, that is the noise the limits have to be above.
+    #[arg(long, value_name = "N",
+          value_parser = clap::value_parser!(u64).range(1..))]
+    repeat: Option<u64>,
 }
 
 #[derive(Args)]
@@ -340,7 +380,41 @@ fn main() -> ExitCode {
         Command::Compare(args) => compare(&args),
         Command::DeqpVk(DeqpCommand::Run(args)) => deqp_vk(Mode::Run, args),
         Command::DeqpVk(DeqpCommand::Record(args)) => deqp_vk(Mode::Record, args),
+        Command::Perf(args) => perf(args),
     }
+}
+
+/// `perf`.
+fn perf(args: PerfArgs) -> ExitCode {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = layout::root(std::env::var_os("WINE_BUILD_ROOT").as_deref(), manifest);
+    let options = perf::Options {
+        base: args.base,
+        bundle: args.bundle.unwrap_or_else(|| layout::default_bundle(&root)),
+        programs: args.programs,
+        state: args
+            .state_dir
+            .unwrap_or_else(|| layout::default_perf_state(&root)),
+        rounds: count(args.rounds),
+        only: args.only,
+        repeat: args.repeat.map(count),
+    };
+    let caller_env: Vec<_> = std::env::vars_os().collect();
+    match perf::execute(&options, &caller_env, &interrupt::REQUESTED) {
+        Ok(verdict) => {
+            println!("{}", verdict.last_line());
+            ExitCode::from(verdict.exit_code())
+        }
+        Err(failure) => fail(
+            failure,
+            "interrupted; the times measured so far are not kept",
+        ),
+    }
+}
+
+/// A count of the command line as an index type.
+fn count(n: u64) -> usize {
+    usize::try_from(n).unwrap_or(usize::MAX)
 }
 
 /// `compare`.
@@ -377,7 +451,6 @@ fn deqp_vk(mode: Mode, args: DeqpArgs) -> ExitCode {
         Ok(validation) => validation,
         Err(e) => return finish(Err(Failure::Setup(e))),
     };
-    let count = |n: u64| usize::try_from(n).unwrap_or(usize::MAX);
     let options = deqp::run::Options {
         mode,
         groups: args.groups,
@@ -421,17 +494,24 @@ fn finish(result: Result<runner::Conclusion, Failure>) -> ExitCode {
             println!("{}", conclusion.last_line());
             ExitCode::from(conclusion.exit_code())
         }
-        Err(failure) => {
-            // A step the interrupt killed fails as a setup error.
-            let failure = if interrupt::REQUESTED.load(Ordering::SeqCst) {
-                Failure::Interrupted
-            } else {
-                failure
-            };
-            eprintln!("conformance: {failure}");
-            ExitCode::from(failure.exit_code())
-        }
+        Err(failure) => fail(failure, &Failure::Interrupted.to_string()),
     }
+}
+
+/// Print why a command stopped, `interrupted` for an interrupt, and give its
+/// exit code.
+fn fail(failure: Failure, interrupted: &str) -> ExitCode {
+    // A step the interrupt killed fails as a setup error.
+    let failure = if interrupt::REQUESTED.load(Ordering::SeqCst) {
+        Failure::Interrupted
+    } else {
+        failure
+    };
+    match &failure {
+        Failure::Setup(message) => eprintln!("conformance: {message}"),
+        Failure::Interrupted => eprintln!("conformance: {interrupted}"),
+    }
+    ExitCode::from(failure.exit_code())
 }
 
 /// `run` and `record`.

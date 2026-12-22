@@ -1250,6 +1250,57 @@ The Direct3D programs need Microsoft's x64 `d3dcompiler_47.dll` beside
 them, from a Windows SDK: Wine's does not compile the pull-model and LOD
 methods of shader model 5.
 
+## Engine comparison
+
+[`bench/engine.sh`](../bench/engine.sh) runs the same workloads on the last
+release's engine and on a new bundle and fails when one of them got slower
+than its limit. It is a step of [cutting a
+release](maintenance.md#cutting-a-release).
+
+```bash
+bench/engine.sh                                       # the last release against dist/wine
+bench/engine.sh --only loader --only threads          # some of the workloads
+bench/engine.sh --base <dir> --bundle <dir>           # any two full bundles
+```
+
+- The script downloads the full bundle of the latest release once, builds
+  the programs, and runs the `perf` command of the `conformance` crate
+  ([`perf.rs`](../conformance/src/perf.rs)).
+- The workloads are in [`bench/engine.c`](../bench/engine.c), whose header
+  describes each. They need no game and open no window, time themselves,
+  and end after a few rounds or seconds.
+- Both engines are up at once, each with a fresh prefix of its own. Every
+  workload runs on both in each of five rounds, and which engine goes first
+  alternates.
+- The table compares the fastest time of each engine. A workload over its
+  limit is measured again before it counts as slower.
+- The exit status is 1 when a workload is slower than its limit and 2 when
+  one fails or hangs, on either engine.
+- Nothing else should run meanwhile, and no other process of either bundle
+  may: the comparison refuses to start beside its wineserver.
+
+The limits are in `WORKLOADS` of `perf.rs`, each above the highest ratio
+that an engine reaches against a copy of itself. To measure those again,
+after a change to a workload or on another Mac:
+
+```bash
+rm -rf ../build/perf/copy
+cp -cR ../dist/wine ../build/perf/copy
+bench/engine.sh --base ../build/perf/copy --repeat 6
+```
+
+The `loader` workload covers how long FEX takes to compile code that a
+program wrote itself. It decodes long functions through the writable view of
+a section, unmaps that view, closes the section and runs the code from
+another view, as the packed loader of a protected game does. Two changes can
+make that slow:
+
+- FEX checks each instruction of a view that another mapping can still
+  write. Wine has to tell it when none can any more.
+- The compile time of a checked function has to grow with its length, not
+  with its square. `compile_cost` of [`smoke/fex.c`](../smoke/fex.c) checks
+  that for a view that stays writable, which `loader` does not run.
+
 ## DXMT
 
 DXMT is [athei/dxmt](https://github.com/athei/dxmt) at the ref in

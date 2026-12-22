@@ -202,17 +202,22 @@ A release is a pushed annotated tag and nothing else: the tag is the
 version, its message the notes, and no file in the repository names
 either.
 
-1. Write the [release notes](#release-notes) to a file outside the
+1. Compare the speed of a full bundle of the commit to release, in
+   `dist/wine`, with the last release: `bench/engine.sh`
+   ([engine comparison](internals.md#engine-comparison)). It takes a few
+   minutes on an idle Mac. Fix a workload that is slower than its limit, or
+   name the reason in the release notes.
+2. Write the [release notes](#release-notes) to a file outside the
    checkout.
-2. Tag the commit to release, usually the tip of `main`:
+3. Tag the commit to release, usually the tip of `main`:
    `git tag -a --cleanup=verbatim -F notes.md vX.Y.Z <commit>`.
    Optionally tag a [release candidate](#release-candidates) first.
-3. Check the notes the run will read:
+4. Check the notes the run will read:
    `bin/ci/tag-notes.sh --local vX.Y.Z`.
-4. Push the tag: `git push origin vX.Y.Z`.
-5. Once the draft exists, tag the forks with `bin/tag-forks.sh vX.Y.Z`
+5. Push the tag: `git push origin vX.Y.Z`.
+6. Once the draft exists, tag the forks with `bin/tag-forks.sh vX.Y.Z`
    ([fork tags](#fork-tags)).
-6. Check the draft, add to its notes, and publish it with "Set as the
+7. Check the draft, add to its notes, and publish it with "Set as the
    latest release" checked. Publishing runs `pages.yml`, and only then
    do the copies in the field and the download link see it
    ([updates in the field](#updates-in-the-field)).
