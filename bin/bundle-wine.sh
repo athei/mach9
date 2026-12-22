@@ -1325,6 +1325,7 @@ smoke_test() {
     check_vkaspectcopy_host
     check_vkmsaspectcopy_host
     check_vkendbarrier_host
+    check_vksparsebc_host
     check_vkatomic64_host
     check_vkatomic64lanes_host
     check_vkatomic64umax_host
@@ -2115,7 +2116,9 @@ dxgi_rule() {
 # shared handle, which may fail but must not crash, and more timestamp query
 # heaps than Metal has counter heaps for a process, written once before the
 # first resolve and once with a resolve after each heap, with values that do
-# not decrease in the order written. The log must also show vkd3d-proton's
+# not decrease in the order written, and a reserved BC7 texture with memory
+# for one tile, which vkd3d-proton must not have backed in full (its log line
+# "Sparse is not supported for vk_format"). The log must also show vkd3d-proton's
 # report that it releases the frame latency handle of the waitable swapchain
 # once the GPU has completed a present, which says the thread that does it
 # started, and the step that waits on that handle each frame has to pass for
@@ -2178,6 +2181,12 @@ check_d3d12_runs() {
                 exit 1
             fi
         done
+        if grep -q "Sparse is not supported for vk_format" "$log"; then
+            echo "Error: vkd3d-proton backed the reserved BC7 texture of d3d12.exe for $arch with full memory"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
         if [ "$impl" != dxmt ] && grep -q "vkd3d-proton:" "$log"; then
             echo "Error: d3d12.exe for $arch on $impl ran on vkd3d-proton"
             cat "$log"
@@ -3188,6 +3197,44 @@ check_vkendbarrier_host() {
         echo "Error: smoke/vkendbarrier.c could not run a case on the bundle's KosmicKrisp, a failed submit or wait or its watchdog included (status $RUN_STATUS)"
     else
         echo "    KosmicKrisp: $(grep -c '^vkendbarrier: .*: ok$' "$log") cases keep every write across command buffers"
+        return 0
+    fi
+    cat "$log"
+    exit 1
+}
+
+# check_vksparsebc_host: build smoke/vksparsebc.c for the host and run it on
+# the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless sparse images of BC formats have the standard
+# block shape and hold what is copied to the tiles and mip tails bound to
+# memory, with zeros and a non-resident code for the rest: vkd3d-proton backs
+# every reserved BC texture with full memory when the driver has no sparse
+# images of its format (#448). A clean run takes well under a second; the
+# program's 5-second watchdog ends a hang before the limit. Skipped like
+# check_vkalias_host on a Mac without a Metal 4 GPU.
+check_vksparsebc_host() {
+    local log="$TMP_DIR/vksparsebc.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host sparse BC image check: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vksparsebc.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vksparsebc" "$REPO_DIR/smoke/vksparsebc.c"
+    echo "  Running the host sparse BC image check on lib/external/libvulkan.1.dylib..."
+    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        "$TMP_DIR/vksparsebc" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vksparsebc.c did not exit within 10 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: the bundle's KosmicKrisp has no sparse images of BC formats, or their tiles hold wrong texels"
+    elif [ "$RUN_STATUS" -ne 0 ]; then
+        echo "Error: smoke/vksparsebc.c could not run a case on the bundle's KosmicKrisp, a failed submit or wait or its watchdog included (status $RUN_STATUS)"
+    else
+        echo "    KosmicKrisp: $(grep -c '^vksparsebc: .*: ok$' "$log") cases of sparse BC images passed"
         return 0
     fi
     cat "$log"
