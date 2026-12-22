@@ -1320,6 +1320,7 @@ smoke_test() {
     check_egl_host
     check_vkalias_host
     check_vkinvariance_host
+    check_vkclipcache_host
     check_vkwaveloop_host
     check_vkmiplod_host
     check_vkdepthbias_host
@@ -3132,6 +3133,46 @@ check_vkdepthbias_host() {
         echo "Error: smoke/vkdepthbias.c could not run on the bundle's KosmicKrisp, a missing feature, a failed setup, submit or wait or its watchdog included (status $RUN_STATUS)"
     else
         echo "    KosmicKrisp: the depth bias of a D24 target has D3D's unit at every depth"
+        return 0
+    fi
+    cat "$log"
+    exit 1
+}
+
+# check_vkclipcache_host: build smoke/vkclipcache.c for the host and run it on
+# the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless a pipeline that differs from an earlier one
+# only in depthClipEnable writes the right depth when both are created in one
+# pipeline cache, and when the earlier one comes from saved cache data:
+# KosmicKrisp adds code to the shaders for clipping and clamping both on or
+# both off, but left that out of the key it caches shaders under, so the
+# second pipeline got the first one's. Runs took 0.2 to 0.4 seconds, one
+# with a cold shader cache 1.4; the program's watchdog ends a run that takes
+# 5 seconds, and the limit is a second above it. Skipped like
+# check_vkalias_host on a Mac without a Metal 4 GPU.
+check_vkclipcache_host() {
+    local log="$TMP_DIR/vkclipcache.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host pipeline cache check: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vkclipcache.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkclipcache" "$REPO_DIR/smoke/vkclipcache.c"
+    echo "  Running the host pipeline cache check on lib/external/libvulkan.1.dylib..."
+    run_limited 6 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        "$TMP_DIR/vkclipcache" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vkclipcache.c did not exit within 6 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: a pipeline got the shaders of one with another depth clip state from a pipeline cache on the bundle's KosmicKrisp"
+    elif [ "$RUN_STATUS" -ne 0 ]; then
+        echo "Error: smoke/vkclipcache.c could not run a case on the bundle's KosmicKrisp, a wrong depth without a cache hit or a failed setup, submit or wait included (status $RUN_STATUS): $(tail -n 1 "$log")"
+    else
+        echo "    KosmicKrisp: pipelines that differ in the depth clip state keep their own shaders in a pipeline cache"
         return 0
     fi
     cat "$log"
