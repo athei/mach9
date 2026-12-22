@@ -1735,6 +1735,13 @@ fn the_rules_for_one_program_match_the_real_binaries_resources() {
         r.scalar(Scalar::LargeAddressAware).set_by.as_ref(),
         Some(&wow())
     );
+    let r = table.resolve("DungeonSiege2.exe", &dungeon_siege_2_version(), None);
+    assert_eq!(
+        r.scalar(Scalar::ForceNx).set_by.as_ref(),
+        Some(&builtin(
+            "DungeonSiege2.exe (Gas Powered Games, Gas Powered Games Dungeon Siege II)"
+        ))
+    );
     // An unrelated program of the same name gets only the `*` rules.
     for exe in [
         "steamwebhelper.exe",
@@ -1746,6 +1753,7 @@ fn the_rules_for_one_program_match_the_real_binaries_resources() {
         "Bitwarden.exe",
         "msedgewebview2.exe",
         "OctoLauncher.exe",
+        "DungeonSiege2.exe",
     ] {
         assert_eq!(
             table.resolve(exe, &VersionInfo::default(), None),
@@ -2163,6 +2171,56 @@ fn age_of_empires_ii_hd_is_dpi_unaware_and_nothing_else_changes() {
         ..aoe2_hd_version()
     };
     assert_eq!(table.resolve("AoK HD.exe", &other, None), plain());
+}
+
+/// The version resource of Dungeon Siege II's `DungeonSiege2.exe`, as
+/// compatdb.so logs it for the Steam build.
+fn dungeon_siege_2_version() -> VersionInfo {
+    VersionInfo {
+        company: "Gas Powered Games".into(),
+        product: "Gas Powered Games Dungeon Siege II".into(),
+        original_filename: "DungeonSiege2".into(),
+        arch: Some(Arch::I386),
+    }
+}
+
+#[test]
+fn dungeon_siege_2_keeps_wines_no_execute_and_nothing_else_changes() {
+    // The fingerprinted rule beats the no-execute default for the game
+    // alone; every other setting stays the wildcards'.
+    let table = Table::builtin();
+    let mut expected = plain();
+    set_by(
+        &mut expected,
+        Scalar::ForceNx,
+        ScalarValue::Bool(false),
+        &Origin::BuiltInFor(
+            "DungeonSiege2.exe (Gas Powered Games, Gas Powered Games Dungeon Siege II)".into(),
+        ),
+    );
+    assert_eq!(
+        table.resolve("DungeonSiege2.exe", &dungeon_siege_2_version(), None),
+        expected
+    );
+    // An executable of another name with the same version resource keeps
+    // the default, and so does one of the same name from another company or
+    // with another product.
+    assert_eq!(
+        table.resolve("DS2VideoConfig.exe", &dungeon_siege_2_version(), None),
+        plain()
+    );
+    for other in [
+        VersionInfo {
+            company: "Some Vendor".into(),
+            ..dungeon_siege_2_version()
+        },
+        VersionInfo {
+            product: "Some Product".into(),
+            ..dungeon_siege_2_version()
+        },
+    ] {
+        assert_eq!(table.resolve("DungeonSiege2.exe", &other, None), plain());
+    }
 }
 
 /// `text` in UTF-16, as a process's command line or environment block holds

@@ -87,6 +87,7 @@ pub fn programs() -> Vec<Rule> {
         gta_iv(),
         nostale(),
         age_of_empires_ii_hd(),
+        dungeon_siege_2(),
         world_of_warcraft(),
         world_of_warcraft_x64(),
         half_life_2(),
@@ -640,6 +641,23 @@ pub fn age_of_empires_ii_hd() -> Rule {
         exe: Exe::literal("AoK HD.exe"),
         company: Some(Fingerprint::literal("Microsoft Corporation")),
         dpi_aware: Setting::Set(false),
+        ..Rule::default()
+    }
+}
+
+/// No forced no-execute for Dungeon Siege II.
+///
+/// Reported for the Steam build: with [`force_nx`], the game stops with an
+/// unhandled page fault on execute access during loading and cutscenes. With
+/// `force_nx = false`, Wine's behaviour, the reporter's crash is gone. Which
+/// code faults is not known.
+#[must_use]
+pub fn dungeon_siege_2() -> Rule {
+    Rule {
+        exe: Exe::literal("DungeonSiege2.exe"),
+        company: Some(Fingerprint::literal("Gas Powered Games")),
+        product: Some(Fingerprint::literal("Gas Powered Games Dungeon Siege II")),
+        force_nx: Setting::Set(false),
         ..Rule::default()
     }
 }
