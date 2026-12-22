@@ -216,15 +216,20 @@ cases = [
 # samples_4 cases are multisampled. Of local_read only feedback_loop_msaa is
 # multisampled; the other cases split single-sample passes through
 # attachment remaps or barriers. multiview.multisample_resolve resolves
-# multiview passes.
+# multiview passes. basic suspends passes and resumes them in the same and in
+# the next command buffer (#474); separate_stencil_usage reads one aspect of a
+# multisampled image as an input attachment while the other one is only a
+# depth/stencil attachment (#459).
 [[group]]
 name = "msaa-resolve"
-issues = [270, 394]
+issues = [270, 394, 459, 474]
 cases = [
     "dEQP-VK.renderpasses.renderpass2.suballocation.multisample_resolve.*",
     "dEQP-VK.renderpasses.dynamic_rendering.primary_cmd_buff.local_read.*",
     "dEQP-VK.renderpasses.dynamic_rendering.primary_cmd_buff.m10_feedback_loop.*",
     "dEQP-VK.multiview.multisample_resolve.*",
+    "dEQP-VK.renderpasses.dynamic_rendering.primary_cmd_buff.basic.*",
+    "dEQP-VK.renderpasses.renderpass*.suballocation.multisample.separate_stencil_usage.*",
 ]
 
 # Pipelines whose MSL texts KosmicKrisp moves from the later stages into the
@@ -356,14 +361,20 @@ cases = [
 # image goes through a buffer (#440). No case notices when it damages the
 # other aspect, which smoke/vkaspectcopy.c checks. Copies of color images take
 # the same function; simple_tests, array and 3d_images have them.
+# depth_stencil_msaa_copy and copy_before_resolving copy multisampled images
+# after a render pass, which takes a barrier of its own (#473). The combined
+# formats of the former are D16S8 and D24S8, which KosmicKrisp does not have,
+# so only smoke/vkmsaspectcopy.c copies one aspect of such an image (#459).
 [[group]]
 name = "image-copy"
-issues = [440]
+issues = [440, 473]
 cases = [
     "dEQP-VK.api.copy_and_blit.*.image_to_image*.all_formats.depth_stencil.*",
     "dEQP-VK.api.copy_and_blit.*.image_to_image*.simple_tests.*",
     "dEQP-VK.api.copy_and_blit.*.image_to_image*.array.*",
     "dEQP-VK.api.copy_and_blit.*.image_to_image*.3d_images.*",
+    "dEQP-VK.api.copy_and_blit.*.depth_stencil_msaa_copy.*",
+    "dEQP-VK.api.copy_and_blit.*.resolve_image.*copy_before_resolving*",
 ]
 
 # vkCmdUpdateBuffer, which KosmicKrisp runs as a copy (#392), and
