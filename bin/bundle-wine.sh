@@ -1339,6 +1339,7 @@ smoke_test() {
     check_vksparse_host
     check_vkupdate_host
     check_vkoffset_host
+    check_vknest_host
     check_gst_host
 
     # wineboot creates the prefix here, so the limit is generous. Only the
@@ -3917,6 +3918,45 @@ check_vkoffset_host() {
         exit 1
     done
     echo "    KosmicKrisp: loads, stores and atomics with an index from a selection with a subtraction access the right place, with and without robustness"
+}
+
+# check_vknest_host: build smoke/vknest.c for the host and run it on the
+# bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless two compute shaders with 300 nested ifs, one
+# with a loop around them and one between them, get a pipeline and write the
+# values computed on the CPU. Metal's compiler rejects more than 256 nested
+# braces, which KosmicKrisp used to write for them (#476). The program's
+# watchdog ends it 20 s after the start, and the limit is 2 s above that.
+# Skipped like check_vkalias_host on a Mac without a Metal 4 GPU.
+check_vknest_host() {
+    local log="$TMP_DIR/vknest.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host shader nesting check: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vknest.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vknest" "$REPO_DIR/smoke/vknest.c"
+    echo "  Running the host shader nesting check on lib/external/libvulkan.1.dylib..."
+    run_limited 22 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        "$TMP_DIR/vknest" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 0 ]; then
+        echo "    KosmicKrisp: compute shaders with 300 nested ifs, with and without loops, get a pipeline and compute the right values"
+        return 0
+    elif [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vknest.c did not exit within 22 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: on the bundle's KosmicKrisp a compute shader of smoke/vknest.c did not end within 5 s"
+    elif [ "$RUN_STATUS" -eq 3 ]; then
+        echo "Error: on the bundle's KosmicKrisp a compute shader with 300 nested ifs got no pipeline or wrote a wrong value (smoke/vknest.c)"
+    else
+        echo "Error: smoke/vknest.c could not run on the bundle's KosmicKrisp, a failed setup or submit or its watchdog included (status $RUN_STATUS)"
+    fi
+    cat "$log"
+    exit 1
 }
 
 # check_gl_host <program> <what> [validation]: build smoke/<program>.c for the
