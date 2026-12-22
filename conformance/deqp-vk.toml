@@ -365,3 +365,13 @@ cases = [
     "dEQP-VK.api.copy_and_blit.*.image_to_image*.array.*",
     "dEQP-VK.api.copy_and_blit.*.image_to_image*.3d_images.*",
 ]
+
+# vkCmdUpdateBuffer, which KosmicKrisp runs as a copy (#392), and
+# vkCmdFillBuffer, a compute dispatch: sizes and offsets of each. The host
+# reads the result, so no case checks the order of an update and a dispatch,
+# which smoke/vkupdate.c does. The cases on a transfer queue and those of the
+# commands that take an address end NotSupported.
+[[group]]
+name = "fill-update-buffer"
+issues = [392]
+cases = ["dEQP-VK.api.fill_and_update_buffer.*"]

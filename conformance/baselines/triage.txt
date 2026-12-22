@@ -22,7 +22,6 @@ ddraw/ddraw7/test_coop_level_mode_set issue=113  # AppKit moves the full screen 
 # once ddraw x86_64 ddraw/ddraw2/test_zenable: exited with code 5 0.9 s in, right after wt-run, without a summary or an exception line, as test_ck_default above, likely an occurrence of #99; its second run and ten runs of the key alone passed VERSION=wine-11.21-49-g93e47dbe874 mesa=d62ee13d1802dd076267611dbbc09cddece95f9c vulkan-loader=fa218055ff4948b159f31d43f800c808a13d51df dxmt=10e27aed3f5ce32c70a64ab05db0d50fb117f270 vkd3d-proton=c5e2c9b8c55872893e3ba47d60448dd4f35185ef fex=597e7ccbedd2b88a19c575bbad2538da447e6c3d
 # once dinput aarch64 dinput/force_feedback/*: failed 0 -> 8 in the first and the second run of a full run, while a Bluetooth game controller was attached (#244); it matches in reruns without it VERSION=wine-11.21-60-gc2e11aa0604 mesa=3e9849f7ba2f8839717d9eb56f6c58b539295c9a vulkan-loader=fa218055ff4948b159f31d43f800c808a13d51df dxmt=f78225e3b1f7a196240941658787e52662961204 vkd3d-proton=c5e2c9b8c55872893e3ba47d60448dd4f35185ef fex=d73e94ae4ae26514b75de61133f4c52445e11736
 # once dinput aarch64 dinput/joystick8/*: failed 0 -> 1 in the first and the second run of a full run, while a Bluetooth game controller was attached (#244); it matches in reruns without it VERSION=wine-11.21-60-gc2e11aa0604 mesa=3e9849f7ba2f8839717d9eb56f6c58b539295c9a vulkan-loader=fa218055ff4948b159f31d43f800c808a13d51df dxmt=f78225e3b1f7a196240941658787e52662961204 vkd3d-proton=c5e2c9b8c55872893e3ba47d60448dd4f35185ef fex=d73e94ae4ae26514b75de61133f4c52445e11736
-# once vkd3d-proton x86_64 vkd3d-proton/d3d12/test_query_occlusion: ok in 1.0 s, then a stall after failed=2, in the two runs at --idle-limit 180; the baseline has the stall VERSION=wine-12.0-rc2-102-gdaaec7d64b1 mesa=a5f6a8eab1ac740b303ff929df535ad7f4143cb6 vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b dxmt=6bf11f646a18a9d7872c3e2dab044528452dcf72 vkd3d-proton=1c2521d999cea0563567bc0f8864634d9bdd6ed1 vkd3d-proton-tests=1c2521d999cea0563567bc0f8864634d9bdd6ed1 fex=a51beb137fe357bd724a40a4fb5077601fed89fa
 # once vkd3d-proton x86_64 vkd3d-proton/d3d12/test_line_tessellation_dxil: failed=54 in 24 s, then ok in 1.0 s, in the two runs at --idle-limit 180, a stall at --idle-limit 45; the baseline has the stall VERSION=wine-12.0-rc2-102-gdaaec7d64b1 mesa=a5f6a8eab1ac740b303ff929df535ad7f4143cb6 vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b dxmt=6bf11f646a18a9d7872c3e2dab044528452dcf72 vkd3d-proton=1c2521d999cea0563567bc0f8864634d9bdd6ed1 vkd3d-proton-tests=1c2521d999cea0563567bc0f8864634d9bdd6ed1 fex=a51beb137fe357bd724a40a4fb5077601fed89fa
 # once d3d11 i386 d3d11/d3d11/test_compressed_format_compatibility: failed=1 at d3d11.c:30041 "Feature level 0xa000: 0x46 -> 0x13: Got unexpected colour 0xffffff00 at 23, expected 0x00000000." in a full run; its second run gave the baseline's ok VERSION=wine-12.0-rc2-113-g47edceade2e mesa=6ecb972258d9f4806e4f360c1e1cc7940013a05e vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b dxmt=34473a5e3e3b1bec8b478b5a5fbb22f041e14adb vkd3d-proton=1c2521d999cea0563567bc0f8864634d9bdd6ed1 mullion=78e1b676cea62e63fd0676f8e0e3a82c8509225c fex=a51beb137fe357bd724a40a4fb5077601fed89fa
 
@@ -46,7 +45,6 @@ vkd3d-proton/d3d12/test_copy_subresource_depth_stencil_batch issue=404 flaky  # 
 vkd3d-proton/d3d12/test_custom_border_color_srgb issue=422  # same check and count on the mullion tree
 vkd3d-proton/d3d12/test_depth_bias_formats issue=422  # same check and count on the mullion tree
 vkd3d-proton/d3d12/test_dstorage_decompression issue=441  # KosmicKrisp GPU hang after failed=2
-vkd3d-proton/d3d12/test_dynamic_depth_bias issue=392 flaky  # KosmicKrisp GPU hang: ok, or failed=5 and a stall
 vkd3d-proton/d3d12/test_execute_indirect_state issue=422  # same check and count on the mullion tree
 vkd3d-proton/d3d12/test_fence_signal_ordering_raced_signal flaky  # accepted: skips a varying number of iterations, which the test calls possible in a valid implementation
 vkd3d-proton/d3d12/test_fence_signal_ordering_raced_signal_shared flaky  # accepted: skips a varying number of iterations, which the test calls possible in a valid implementation
@@ -63,12 +61,6 @@ vkd3d-proton/d3d12/test_quad_tessellation_wrong_input_count_dxbc issue=434  # Ko
 vkd3d-proton/d3d12/test_quad_tessellation_wrong_input_count_dxil issue=434  # KosmicKrisp GPU hang; the check at line 364 is #442
 vkd3d-proton/d3d12/test_quad_tessellation_wrong_pso_topology_dxbc issue=434  # KosmicKrisp GPU hang; the check at line 364 is #442
 vkd3d-proton/d3d12/test_quad_tessellation_wrong_pso_topology_dxil issue=434  # KosmicKrisp GPU hang; the check at line 364 is #442
-vkd3d-proton/d3d12/test_query_heap_cpu_resolve_occlusion issue=392 flaky  # ok or a stall after failed=30
-vkd3d-proton/d3d12/test_query_occlusion issue=392  # KosmicKrisp GPU hang after failed=2
-vkd3d-proton/d3d12/test_render_pass_suspend_resume_opts_disabled issue=392  # KosmicKrisp GPU hang after failed=5
-vkd3d-proton/d3d12/test_render_pass_suspend_resume_opts_enabled issue=392 flaky  # usually failed=5 and a stall, sometimes ok in about 1 s
-vkd3d-proton/d3d12/test_render_pass_suspend_resume_opts_inline_clears issue=392 flaky  # usually failed=5 and a stall, sometimes ok in about 1 s
-vkd3d-proton/d3d12/test_resolve_query_data_in_reordered_command_list issue=392 flaky  # ok, fail failed=1 or a stall on one build
 vkd3d-proton/d3d12/test_sample_instructions issue=422  # same check and count on the mullion tree
 vkd3d-proton/d3d12/test_shader_waveop_maximal_convergence issue=422  # same check and count on the mullion tree
 vkd3d-proton/d3d12/test_unused_attachments_mix_and_match issue=406 flaky  # fails a varying number of checks

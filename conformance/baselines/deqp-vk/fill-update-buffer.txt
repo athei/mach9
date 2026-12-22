@@ -1,0 +1,19 @@
+# Expected deqp-vk results of the group fill-update-buffer: every case that does not pass.
+# Written by `cargo run -p conformance -- deqp-vk record --group fill-update-buffer`: do not edit.
+# component: mesa=ae2a6e52858e74b2863a9a23e3085aea0b94e59a
+# component: vk-gl-cts=0d18b347943e5e843529a05c95220e27fe30c538
+# component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
+# cases: 110
+
+dEQP-VK.api.fill_and_update_buffer.dedicated_alloc.fill_buffer_second_part_device_address not-supported
+dEQP-VK.api.fill_and_update_buffer.dedicated_alloc.fill_buffer_vk_whole_size_device_address not-supported
+dEQP-VK.api.fill_and_update_buffer.dedicated_alloc.fill_buffer_whole_device_address not-supported
+dEQP-VK.api.fill_and_update_buffer.dedicated_alloc.update_buffer_second_part_device_address not-supported
+dEQP-VK.api.fill_and_update_buffer.dedicated_alloc.update_buffer_whole_device_address not-supported
+dEQP-VK.api.fill_and_update_buffer.suballocation.fill_buffer_second_part_device_address not-supported
+dEQP-VK.api.fill_and_update_buffer.suballocation.fill_buffer_vk_whole_size_device_address not-supported
+dEQP-VK.api.fill_and_update_buffer.suballocation.update_buffer_second_part_device_address not-supported
+dEQP-VK.api.fill_and_update_buffer.suballocation_bind_offset.fill_buffer_second_part_device_address not-supported
+dEQP-VK.api.fill_and_update_buffer.suballocation_bind_offset.fill_buffer_vk_whole_size_device_address not-supported
+dEQP-VK.api.fill_and_update_buffer.suballocation_bind_offset.update_buffer_second_part_device_address not-supported
+dEQP-VK.api.fill_and_update_buffer.suballocation_transfer_queue.* not-supported
