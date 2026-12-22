@@ -1323,6 +1323,7 @@ smoke_test() {
     check_vkmemtypes_host
     check_vkr64view_host
     check_vkaspectcopy_host
+    check_vkmsaspectcopy_host
     check_vkendbarrier_host
     check_vkatomic64_host
     check_vkatomic64lanes_host
@@ -3113,6 +3114,42 @@ check_vkaspectcopy_host() {
         echo "Error: smoke/vkaspectcopy.c could not run a case on the bundle's KosmicKrisp, a failed submit or wait or its watchdog included (status $RUN_STATUS)"
     else
         echo "    KosmicKrisp: $(grep -c '^vkaspectcopy: .*: ok$' "$log") image copy cases keep the depth or stencil they do not copy"
+        return 0
+    fi
+    cat "$log"
+    exit 1
+}
+
+# check_vkmsaspectcopy_host: build smoke/vkmsaspectcopy.c for the host and run
+# it on the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless check_vkaspectcopy_host's copies also hold for
+# every sample of multisampled images, which Metal cannot copy through a buffer
+# (#459). A clean run takes well under a second; the program's 5-second
+# watchdog ends a hang before the limit. Skipped like check_vkalias_host on a
+# Mac without a Metal 4 GPU.
+check_vkmsaspectcopy_host() {
+    local log="$TMP_DIR/vkmsaspectcopy.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host multisampled depth and stencil copy check: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vkmsaspectcopy.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkmsaspectcopy" "$REPO_DIR/smoke/vkmsaspectcopy.c"
+    echo "  Running the host multisampled depth and stencil copy check on lib/external/libvulkan.1.dylib..."
+    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        "$TMP_DIR/vkmsaspectcopy" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vkmsaspectcopy.c did not exit within 10 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: a copy of only the depth or only the stencil between multisampled images left wrong values on the bundle's KosmicKrisp"
+    elif [ "$RUN_STATUS" -ne 0 ]; then
+        echo "Error: smoke/vkmsaspectcopy.c could not run a case on the bundle's KosmicKrisp, a failed submit or wait or its watchdog included (status $RUN_STATUS)"
+    else
+        echo "    KosmicKrisp: $(grep -c '^vkmsaspectcopy: .*: ok$' "$log") multisampled image copy cases keep the depth or stencil they do not copy"
         return 0
     fi
     cat "$log"

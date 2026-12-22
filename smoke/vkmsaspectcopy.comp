@@ -1,0 +1,40 @@
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+// The compute shader of smoke/vkmsaspectcopy.c: writes the depth and the
+// stencil of every sample of an image to a buffer, eight per texel, of which
+// the last ones stay unwritten for lower sample counts.
+// vkmsaspectcopy.comp.h is its SPIR-V:
+// glslangValidator -V --target-env vulkan1.3 --vn vkmsaspectcopy_comp -o vkmsaspectcopy.comp.h vkmsaspectcopy.comp
+layout(local_size_x = 8, local_size_y = 8) in;
+
+struct Sample
+{
+    float depth;
+    uint stencil;
+};
+
+layout(set = 0, binding = 0) uniform texture2DMSArray depth_image;
+layout(set = 0, binding = 1) uniform utexture2DMSArray stencil_image;
+layout(std430, set = 0, binding = 2) writeonly buffer Samples
+{
+    Sample samples[];
+};
+
+layout(push_constant) uniform Push
+{
+    uint first;
+    uint count;
+} pc;
+
+void main()
+{
+    ivec3 texel = ivec3(gl_GlobalInvocationID);
+    uint base = pc.first + ((gl_GlobalInvocationID.z * 16u + gl_GlobalInvocationID.y) * 16u +
+                            gl_GlobalInvocationID.x) * 8u;
+
+    for (uint s = 0u; s < pc.count; s++)
+    {
+        samples[base + s].depth = texelFetch(depth_image, texel, int(s)).r;
+        samples[base + s].stencil = texelFetch(stencil_image, texel, int(s)).r;
+    }
+}
