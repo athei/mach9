@@ -46,7 +46,6 @@ mullion/native_metal3/d3d12_attachments_dxil issue=414 slow  # passes, in 67 to 
 mullion/native/d3d12_blending_dxbc issue=414 flaky  # 384 wrong results, or a failed submit after the compiler service crash
 mullion/native_metal3/d3d12_blending_dxbc issue=414 flaky  # 384 wrong results, or a failed submit after the compiler service crash
 mullion/native/dxgi_resize_queues issue=420 flaky  # failed=90 to 106: two checks race the present
-# once mullion aarch64 mullion/native/d3d11_profile: failed=2 "empty CPU span" in a full record, a span shorter than one 100 ns tick of Wine's QueryPerformanceCounter (d3d11_profile.cpp:386 allows a zero wait span only); its second run, the base record and ten runs of the key passed VERSION=wine-12.0-rc2-113-g47edceade2e mesa=6ecb972258d9f4806e4f360c1e1cc7940013a05e vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b dxmt=34473a5e3e3b1bec8b478b5a5fbb22f041e14adb vkd3d-proton=1c2521d999cea0563567bc0f8864634d9bdd6ed1 mullion=fb5e73f06c0b1373e9d299052bc9caffd5eff988 fex=a51beb137fe357bd724a40a4fb5077601fed89fa
 mullion/native/d3d11_block_values issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
 mullion/native/d3d11_resolve issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
 mullion/native/d3d11_typeless_casts issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
