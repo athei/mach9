@@ -1,0 +1,122 @@
+#version 450
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_ballot : require
+// The queue of smoke/vkcoherent.c: workgroups that feed each other through
+// coherent buffers, as Unreal Engine 5's Nanite culls its node tree. A group
+// takes the next BATCH places of the queue, waits until other groups have
+// filled them, stores the children of the nodes it finds at the queue's end,
+// and leaves when no node is pending anywhere. TURNS, over all groups, ends a
+// wait that does not end.
+// With SCANS a subgroup takes its places with one atomic and gives them to
+// its invocations with a prefix sum, and each turn starts with a device
+// barrier. Without it each invocation takes its own, and the loop has only
+// barriers of the workgroup's memory, so that the waiting is plain coherent
+// loads. vkcoherent.comp.h is its SPIR-V:
+// glslangValidator -V --target-env vulkan1.3 --vn vkcoherent_comp -o vkcoherent.comp.h vkcoherent.comp
+
+#define NODES 4194304u
+#define TURNS 4000000u
+#define FANOUT 4u
+#define BATCH 16u
+#define EMPTY 0xffffffffu
+
+layout(local_size_x = 64) in;
+layout(constant_id = 0) const bool SCANS = false;
+
+layout(set = 0, binding = 0, std430) coherent buffer State
+{
+    uint taken;   // places given out to groups that wait for them
+    uint filled;  // places given out to children
+    uint pending; // nodes stored and not done
+    uint turns;   // turns of all groups
+    uint gave_up; // groups that TURNS ended
+};
+layout(set = 0, binding = 1, std430) coherent buffer Queue
+{
+    uint queue[];
+};
+layout(set = 0, binding = 2, std430) buffer Visits
+{
+    uint visits[];
+};
+
+shared uint batch;
+shared uint done;
+shared uint finished;
+shared uint late;
+shared uint nodes[BATCH];
+
+// The place of an invocation that has a child.
+uint fill(uint has)
+{
+    uint was = 0u;
+    if (!SCANS)
+    {
+        if (has != 0u) was = atomicAdd(filled, 1u);
+        return was;
+    }
+    uint before = subgroupExclusiveAdd(has), sum = subgroupAdd(has);
+    if (subgroupElect() && sum != 0u) was = atomicAdd(filled, sum);
+    return subgroupBroadcastFirst(was) + before;
+}
+
+void count_pending(uint change)
+{
+    if (SCANS)
+    {
+        change = subgroupAdd(change);
+        if (!subgroupElect()) return;
+    }
+    if (change != 0u) atomicAdd(pending, change);
+}
+
+void main()
+{
+    uint slot = gl_LocalInvocationIndex / FANOUT, child = gl_LocalInvocationIndex % FANOUT;
+
+    for (uint turn = 0u;; turn++)
+    {
+        if (SCANS) memoryBarrier();
+        barrier();
+        if (gl_LocalInvocationIndex == 0u)
+        {
+            if (turn == 0u || done == (1u << BATCH) - 1u)
+            {
+                batch = atomicAdd(taken, BATCH);
+                done = 0u;
+            }
+            finished = pending == 0u ? 1u : 0u;
+            late = atomicAdd(turns, 1u) >= TURNS ? 1u : 0u;
+        }
+        memoryBarrierShared();
+        barrier();
+        if (finished != 0u) break;
+        if (late != 0u)
+        {
+            if (gl_LocalInvocationIndex == 0u) atomicAdd(gave_up, 1u);
+            break;
+        }
+        if (child == 0u)
+        {
+            uint place = batch + slot;
+            nodes[slot] = (done >> slot & 1u) != 0u || place >= NODES ? EMPTY : queue[place];
+        }
+        memoryBarrierShared();
+        barrier();
+        uint node = nodes[slot], next = node * FANOUT + 1u + child;
+        uint has = node != EMPTY && next < NODES ? 1u : 0u;
+        // pending before it is in the queue, and before its parent is done
+        count_pending(has);
+        uint place = fill(has);
+        if (has != 0u) queue[place] = next;
+        memoryBarrierShared();
+        barrier();
+        bool leaves = node != EMPTY && child == 0u;
+        if (leaves)
+        {
+            atomicAdd(visits[node], 1u);
+            atomicOr(done, 1u << slot);
+        }
+        count_pending(leaves ? EMPTY : 0u);
+    }
+}

@@ -1331,6 +1331,7 @@ smoke_test() {
     check_vkatomic64_host
     check_vkatomic64lanes_host
     check_vkatomic64umax_host
+    check_vkcoherent_host
     check_vktimestamp_host
     check_vksplit_host
     check_vkstatsfs_host
@@ -3472,6 +3473,46 @@ check_vkatomic64umax_host() {
         echo "Error: the bundle's KosmicKrisp did not warn about the 64-bit view of an image without atomic usage exactly once, after the descriptor of the image with atomic usage (warnings before, after, marker seen: $counts)"
     else
         sed -n 's/^vkatomic64umax: \(.*\): ok, .*; \([0-9]*\) invocations take \(.*\) ms from .*/    KosmicKrisp: 64-bit image maximums with an unused result, \1: the largest value; \2 invocations in \3 ms/p' "$log"
+        return 0
+    fi
+    cat "$log"
+    exit 1
+}
+
+# check_vkcoherent_host: build smoke/vkcoherent.c for the host and run it on
+# the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless dispatches whose workgroups wait for each
+# other's stores to a coherent buffer finish, with a subgroup prefix sum in the
+# loop and with only barriers of the workgroup's memory. The culling of Unreal
+# Engine 5's Nanite has this shape (#170). KosmicKrisp's shuffles for the
+# prefix sum kept workgroups from running, and Metal's coherent loads missed
+# stores. The shader gives up after a bounded number of turns, so a fault fails
+# the check and does not hang the GPU. The limit is a little above the
+# program's own watchdog. Skipped like check_vkalias_host on a Mac without a
+# Metal 4 GPU.
+check_vkcoherent_host() {
+    local log="$TMP_DIR/vkcoherent.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host check of workgroups that wait for each other: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vkcoherent.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkcoherent" "$REPO_DIR/smoke/vkcoherent.c"
+    echo "  Running the host check of workgroups that wait for each other on lib/external/libvulkan.1.dylib..."
+    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        "$TMP_DIR/vkcoherent" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vkcoherent.c did not exit within 10 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: workgroups that wait for each other's stores to a coherent buffer did not finish on the bundle's KosmicKrisp"
+    elif [ "$RUN_STATUS" -ne 0 ]; then
+        echo "Error: smoke/vkcoherent.c could not run a round on the bundle's KosmicKrisp, a failed setup, submit or wait or its watchdog included (status $RUN_STATUS)"
+    else
+        echo "    KosmicKrisp: $(grep -c '^vkcoherent: .* groups: ok' "$log") dispatches of workgroups that wait for each other's stores to a coherent buffer finished"
         return 0
     fi
     cat "$log"
