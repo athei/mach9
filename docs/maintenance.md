@@ -1239,6 +1239,10 @@ Judge the average and the slowest 1 % each by its median ratio:
 
 Report the first run on each tree apart when its cache was empty.
 
+Black Myth: Wukong may be recorded with two rounds, because one start takes
+about five minutes. Such a line is preliminary: `history` shows its rounds,
+and a comparison of the same bundle with more rounds replaces it.
+
 Record the comparison once the rule above asks for no more rounds. Repeat its
 `dxmt,mullion` call with all its rounds and these options:
 
@@ -1282,6 +1286,7 @@ two Mullion pins, keep today's Wine and other forks and change only
 | Godot 4.8 with its third-person shooter demo (`Godot 4.8 tps-demo`) | D3D12 | godotengine.org; github.com/godotengine/tps-demo at `a82f154` | in the demo's directory: `--seconds 19 -- Godot_v4.8-stable_win64.exe --path . --script <repository>/bench/tps-demo.gd --rendering-driver d3d12 --audio-driver Dummy --windowed --resolution 1600x900` |
 | The same demo through ANGLE (`Godot 4.8 tps-demo ANGLE`) | D3D11 | as above | as above, with `--rendering-method gl_compatibility --rendering-driver opengl3_angle` instead of `--rendering-driver d3d12` |
 | GravityMark 1.89 (`GravityMark 1.89`) | D3D11 | gravitymark.tellusim.com, free for evaluation only | `--skip 25 --seconds 20 --limit 75 -- GravityMark.exe -d3d11 -temporal 1 -width 3840 -height 2160 -fullscreen 0 -vsync 0 -benchmark 1 -count 1 -close 1` |
+| Black Myth: Wukong Benchmark Tool 1.0.3.14649 (`Black Myth: Wukong Benchmark Tool 1.0.3.14649`) | D3D12 | Steam, app 3132990, build 15365379, free; needs Steam and an account whose library has it | `--exe b1-Win64-Shipping.exe --part 142 --skip 4 --seconds 130 --limit 2400`; in the program: 3456x2234 borderless, preset Low, super resolution FSR at 100, and frame generation, ray tracing, vsync and the frame limit off |
 
 Results compare only between the same files. Another version, or other
 settings, is another program: give it a `--name` of its own.
@@ -1296,7 +1301,23 @@ settings, is another program: give it a `--name` of its own.
 - The demo's commit names its files. Import them once with the measured
   Godot, in the demo's directory, with `--headless --path . --import`.
 - No vsync, upscaler, frame generation or frame limit, and the same
-  resolution on both trees.
+  resolution on both trees. Black Myth: Wukong runs FSR, at the full
+  resolution.
+- Black Myth: Wukong runs from Steam only, in the installed Mach9.app and its
+  prefix. `d3d.sh` therefore gets a stand-in directory as its bundle, which
+  depends on the machine and is not in the repository:
+  - `bin/wine` is a script. It lets Mach9.app start Steam with the program,
+    confirms the benchmark in the program's menu, and closes both at its end.
+    For `--part` it prints the times of the first and the last frame from the
+    file the program keeps of each benchmark
+    (`AppData/Local/Temp/b1/BenchMarkHistory/Tool`).
+  - `bin/wineserver` starts the one of the engine in Mach9.app.
+  - `lib` is a link to that engine's, which has to be the bundle to measure.
+- Steam updates Black Myth: Wukong by itself. Compare the build in
+  `steamapps/appmanifest_3132990.acf` with the table before a comparison.
+- The three comparisons of Black Myth: Wukong are 16 starts with two rounds.
+  They are 46 up to six rounds, because each further call begins with a run
+  that does not count.
 - `d3d.sh` prints the slowest 1 % as invalid when the program runs faster
   than the display refreshes. Raise the resolution then.
 
@@ -1314,8 +1335,8 @@ What they do not cover:
 - GravityMark draws one kind of object very often, with few textures. Its
   D3D12 renderer needs feature level 12_1, which the default tree does not
   have.
-- D3D12 has one program. Another one has to run at feature level 12_0, end by
-  itself and have terms that allow the run.
+- D3D12 has a small demo and one large scene, both at feature level 12_0.
+- Black Myth: Wukong is measured at its lowest preset, without ray tracing.
 - These programs are not part of the conformance suites or of CI, and their
   files do not go into the repository.
 - Published GravityMark numbers, those in `bench/results.tsv` included, need
