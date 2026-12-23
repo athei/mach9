@@ -1330,10 +1330,10 @@ upstream vkd3d-proton plus our commits. How it is built is the header of
 ## Mullion
 
 Mullion is [athei/mullion](https://github.com/athei/mullion) at the ref in
-[`mullion-src.ref`](../pins/mullion-src.ref): an upstream Mullion release
+[`mullion-src.ref`](../pins/mullion-src.ref): an upstream Mullion commit
 plus our commits. Mullion is a fork of DXMT that translates D3D10, D3D11
 and D3D12 to Metal. It is the `mullion` tree, which a rule selects with
-`dxgi=mullion`; the built-in rules do so for one program only
+`dxgi=mullion`; no built-in rule does so
 ([Direct3D backends](compatdb.md#direct3d-backends)). How it is built is
 the header of [`build-mullion.sh`](../bin/build-mullion.sh).
 

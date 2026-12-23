@@ -92,7 +92,7 @@ how:
 | FEX | The newest release tag, `FEX-YYMM` or a point release `FEX-YYMM.N` ([FEX](#fex)) |
 | vkd3d-proton | The newest release tag ([DXMT and vkd3d-proton](#dxmt-and-vkd3d-proton)) |
 | DXMT | Upstream main ([DXMT and vkd3d-proton](#dxmt-and-vkd3d-proton)) |
-| Mullion | The newest release tag ([Mullion](#mullion)) |
+| Mullion | Upstream main ([Mullion](#mullion)) |
 | Mesa | Upstream main ([Mesa](#mesa-and-the-vulkan-loader)) |
 | GStreamer | The newest stable release tag, whose minor version is even ([GStreamer](#gstreamer)) |
 | FFmpeg | The release branch of GStreamer's meson port for the newest FFmpeg release gst-libav builds against ([GStreamer](#gstreamer)) |
@@ -1155,9 +1155,9 @@ upgraded together when the swapchain interface between them changes.
 
 A fork at the ref in [`mullion-src.ref`](../pins/mullion-src.ref)
 ([Mullion](internals.md#mullion)), branch `macos-patched` of athei/mullion:
-the newest upstream release tag of dttdrv/mullion plus our commits.
+an upstream commit of dttdrv/mullion plus our commits.
 
-- To move to a new release, rebase our commits onto the tag with
+- To move forward, rebase our commits onto upstream main with
   `git rerere` enabled and drop the ones upstream has merged. Send the
   general ones upstream as pull requests; keep only what upstream rejects
   or has not merged.
@@ -1176,7 +1176,7 @@ the newest upstream release tag of dttdrv/mullion plus our commits.
   (`build-mullion-tests.sh`): the
   [Mullion suite](internals.md#mullion-suite) refuses tests of another
   commit than the bundle's Mullion.
-- A new release may pin other shader compilers in `tests/compilers.py`;
+- Upstream may pin other shader compilers in `tests/compilers.py`;
   the runner downloads them into `cache/mullion-compilers` on the next
   run.
 
