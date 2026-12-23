@@ -1,5 +1,6 @@
 #version 450
 #extension GL_EXT_buffer_reference : require
+#extension GL_EXT_scalar_block_layout : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
 // One access of smoke/vkoffset.c, the one the specialization constant ACCESS
 // selects, at the index r, which is 32 to 63 or 0 to 29. r comes from a
@@ -12,7 +13,10 @@
 // through a root descriptor: the index is widened first and scaled in 64 bits.
 // The last one adds a second index, times 12 bytes, to the same address. The
 // table is constant, so KosmicKrisp puts it into its MSL constant table. word()
-// in vkoffset.c computes its values.
+// in vkoffset.c computes its values. ACCESS 7 loads three words from the last
+// byte offset a word can have, 0xfffffffc, where the offsets of the other two
+// wrap to the buffer's start in 32 bits. ACCESS 8 loads a coherent vector and
+// uses its last component only.
 // vkoffset.comp.h is its SPIR-V:
 // glslangValidator -V --target-env vulkan1.3 --vn vkoffset_comp -o vkoffset.comp.h vkoffset.comp
 layout(local_size_x = 32) in;
@@ -27,6 +31,8 @@ struct Input
 layout(std430, set = 0, binding = 0) readonly buffer Inputs { Input inputs[]; };
 layout(std430, set = 0, binding = 1) writeonly buffer Results { uint results[]; };
 layout(std430, set = 0, binding = 2) buffer Words { uint words[]; };
+layout(scalar, set = 0, binding = 2) coherent buffer Triples { uvec3 triples[]; };
+layout(std430, set = 0, binding = 2) coherent buffer Vectors { uvec4 vectors[]; };
 layout(buffer_reference, std430, buffer_reference_align = 4) buffer WordArray { uint words[]; };
 layout(buffer_reference, std430, buffer_reference_align = 16) buffer RowArray { uvec4 rows[]; };
 layout(push_constant) uniform Constants { uint64_t address; };
@@ -61,6 +67,18 @@ void main()
         atomicAdd(WordArray(address).words[(r << 2) >> 2], 1u);
     else if (ACCESS == 5)
         results[i] = RowArray(address).rows[(r << 4) >> 4].x;
+    else if (ACCESS == 7)
+    {
+        uvec3 triple = triples[0x15555555u];
+
+        results[i] = triple.x | triple.y | triple.z;
+    }
+    else if (ACCESS == 8)
+    {
+        uvec4 vector = vectors[r];
+
+        results[i] = vector.w;
+    }
     else
     {
         uint64_t row = uint64_t((r << 4) >> 4) << 4;

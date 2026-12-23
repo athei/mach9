@@ -4,7 +4,10 @@
  * selection with a subtraction on one side (#441). A pipeline each of
  * vkoffset.comp reads a constant table, reads a storage buffer, writes one
  * and counts atomically in one, and counts in and reads one through its
- * address, also with a second index in it, all with that index.
+ * address, also with a second index in it, and reads a coherent vector of
+ * which it uses the last component, all with that index. With robust
+ * buffers one more loads a coherent vector whose later components pass 4 GiB,
+ * which has to give 0 and not the words at the buffer's start (#170).
  *
  *   plain   the device has no robustness feature on.
  *   robust  the device has robustBufferAccess2 on, as vkd3d-proton's, so
@@ -105,13 +108,15 @@ enum
     ADDRESS_ATOMIC,
     ADDRESS_ROW_LOAD,
     ADDRESS_NESTED_LOAD,
+    WRAPPED_LOAD, /* out of bounds, so with robust buffers only */
+    LAST_COMPONENT_LOAD,
     ACCESSES
 };
 
 static const char *const access_names[ACCESSES] = {
     "constant table load",   "storage buffer load",      "storage buffer store",
     "storage buffer atomic", "atomic through an address", "row load through an address",
-    "nested load through an address"
+    "nested load through an address", "vector load past 4 GiB", "load of a vector's last component"
 };
 
 /* The Input structure of vkoffset.comp. */
@@ -187,8 +192,11 @@ static bool create_device(bool robust)
     VkPhysicalDeviceBufferDeviceAddressFeatures address = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES, .pNext = &robustness
     };
+    VkPhysicalDeviceScalarBlockLayoutFeatures scalar = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SCALAR_BLOCK_LAYOUT_FEATURES, .pNext = &address
+    };
     VkPhysicalDeviceFeatures2 features = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
-                                           .pNext = &address };
+                                           .pNext = &scalar };
     VkDeviceCreateInfo device_info = { .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
                                        .queueCreateInfoCount = 1,
                                        .pQueueCreateInfos = &queue_info };
@@ -212,9 +220,9 @@ static bool create_device(bool robust)
         printf("vkoffset: the device lacks robustBufferAccess2\n");
         return false;
     }
-    if (!address.bufferDeviceAddress || !features.features.shaderInt64)
+    if (!address.bufferDeviceAddress || !features.features.shaderInt64 || !scalar.scalarBlockLayout)
     {
-        printf("vkoffset: the device lacks bufferDeviceAddress or shaderInt64\n");
+        printf("vkoffset: the device lacks bufferDeviceAddress, shaderInt64 or scalarBlockLayout\n");
         return false;
     }
     count = 16;
@@ -417,7 +425,8 @@ static int dispatch(VkPipeline pipeline, VkPipelineLayout layout, VkDescriptorSe
 /* Whether <access> reads the words, which then hold word(). */
 static bool reads_words(uint32_t access)
 {
-    return access == BUFFER_LOAD || access == ADDRESS_ROW_LOAD || access == ADDRESS_NESTED_LOAD;
+    return access == BUFFER_LOAD || access == ADDRESS_ROW_LOAD || access == ADDRESS_NESTED_LOAD ||
+           access == WRAPPED_LOAD || access == LAST_COMPONENT_LOAD;
 }
 
 /* The wrong values <access> left, compared with those computed here. */
@@ -426,13 +435,21 @@ static uint32_t count_wrong(uint32_t access)
     const uint32_t *results = maps[RESULTS], *words = maps[WORDS_BUFFER];
     uint32_t uses[WORDS] = { 0 }, wrong = 0, i;
 
+    if (access == WRAPPED_LOAD)
+    {
+        for (i = 0; i < INVOCATIONS; i++) wrong += results[i] != 0;
+        return wrong;
+    }
     if (access == TABLE_LOAD || reads_words(access))
     {
         for (i = 0; i < INVOCATIONS; i++)
         {
             uint32_t at = index_of(i);
 
-            if (access == ADDRESS_ROW_LOAD || access == ADDRESS_NESTED_LOAD) at *= ROW_WORDS;
+            if (access == ADDRESS_ROW_LOAD || access == ADDRESS_NESTED_LOAD ||
+                access == LAST_COMPONENT_LOAD)
+                at *= ROW_WORDS;
+            if (access == LAST_COMPONENT_LOAD) at += ROW_WORDS - 1;
             if (access == ADDRESS_NESTED_LOAD) at += input(i).symbol % 4 * STEP_WORDS;
             wrong += results[i] != word(at);
         }
@@ -462,7 +479,9 @@ static int run(const char *mode)
     for (i = 0; i < INVOCATIONS; i++) inputs[i] = input(i);
     for (access = 0; access < ACCESSES; access++)
     {
-        memset(maps[RESULTS], 0, sizes[RESULTS]);
+        if (access == WRAPPED_LOAD && strcmp(mode, "robust")) continue;
+        /* Not 0, which the load past 4 GiB has to store. */
+        memset(maps[RESULTS], 0xff, sizes[RESULTS]);
         for (i = 0; i < WORDS; i++) words[i] = reads_words(access) ? word(i) : 0;
         if ((status = dispatch(pipelines[access], layout, set))) return status;
         wrong = count_wrong(access);

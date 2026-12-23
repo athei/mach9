@@ -4043,10 +4043,11 @@ check_vkupdate_host() {
 # the right place with an index that a selection with a subtraction on one
 # side computes. Metal's compiler keeps the bits the scaling of such an index
 # drops when it widens the offset into an address, and vkd3d-proton's GDeflate
-# shader never ended on the zeros it read there (#441). A case takes well
-# under a second; the program's watchdog ends it 7 s after the start, and each
-# limit is 2 s above that. Skipped like check_vkalias_host on a Mac without a
-# Metal 4 GPU.
+# shader never ended on the zeros it read there (#441). The robust case also
+# loads a coherent vector whose later components pass 4 GiB, which has to give
+# 0 (#170). A case takes well under a second; the program's watchdog ends it
+# 7 s after the start, and each limit is 2 s above that. Skipped like
+# check_vkalias_host on a Mac without a Metal 4 GPU.
 check_vkoffset_host() {
     local log case
     local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
@@ -4071,7 +4072,7 @@ check_vkoffset_host() {
         elif [ "$RUN_STATUS" -eq 1 ]; then
             echo "Error: on the bundle's KosmicKrisp the compute shader of smoke/vkoffset.c $case did not end within 5 s"
         elif [ "$RUN_STATUS" -eq 3 ]; then
-            echo "Error: on the bundle's KosmicKrisp a compute shader accessed memory at a wrong place with an index from a selection with a subtraction (smoke/vkoffset.c $case)"
+            echo "Error: on the bundle's KosmicKrisp a compute shader accessed memory at a wrong place, with an index from a selection with a subtraction or past 4 GiB (smoke/vkoffset.c $case)"
         else
             echo "Error: smoke/vkoffset.c could not run its $case case on the bundle's KosmicKrisp, a missing feature, a failed setup or submit or its watchdog included (status $RUN_STATUS)"
         fi
