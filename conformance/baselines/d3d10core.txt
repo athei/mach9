@@ -37,7 +37,7 @@ test_create_sampler_state ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_create_shader fail failed=3 sites=3 todo_succeeded=0 skipped=0
 test_create_shader_resource_view fail failed=1 sites=1 todo_succeeded=0 skipped=0
 test_create_texture1d fail failed=3 sites=3 todo_succeeded=0 skipped=0
-test_create_texture2d fail failed=13 sites=5 todo_succeeded=6 skipped=0
+test_create_texture2d fail failed=10 sites=5 todo_succeeded=6 skipped=0
 test_create_texture3d fail failed=4 sites=4 todo_succeeded=3 skipped=0
 test_cube_maps ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_ddy ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -152,7 +152,7 @@ test_create_sampler_state ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_create_shader fail failed=3 sites=3 todo_succeeded=0 skipped=0
 test_create_shader_resource_view fail failed=1 sites=1 todo_succeeded=0 skipped=0
 test_create_texture1d fail failed=3 sites=3 todo_succeeded=0 skipped=0
-test_create_texture2d fail failed=13 sites=5 todo_succeeded=6 skipped=0
+test_create_texture2d fail failed=10 sites=5 todo_succeeded=6 skipped=0
 test_create_texture3d fail failed=4 sites=4 todo_succeeded=3 skipped=0
 test_cube_maps ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_ddy ok failed=0 sites=0 todo_succeeded=0 skipped=0

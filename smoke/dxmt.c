@@ -81,6 +81,16 @@
  *   them: DXMT, DXVK and Wine return E_NOTIMPL, and a later implementation
  *   may return S_OK. A factory that answers the IID without the two methods
  *   in its vtable can crash on the calls, which fails the run.
+ * - cube-layers: a cube texture keeps all its layers when their count is no
+ *   multiple of 6. Direct3D takes any count from 6 on, and views show whole
+ *   cubes from any layer or all layers as an array. Textures of 8, 9, 11, 13
+ *   and 14 layers with 1 and 2 mips get another value in each subresource. A
+ *   staging copy must read all of them back, and a compute shader must find
+ *   them in a cube array view from layer 0 and in one that ends at the last
+ *   layer. The case stops at the first texture that fails: a write past the
+ *   layers of a Metal texture leaves wrong values with 8, but restarts the
+ *   GPU with 13. After them, a cube texture whose faces are not square must
+ *   get E_INVALIDARG, since Metal aborts on a cube view of such an array.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -94,6 +104,7 @@
 #define COBJMACROS
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <windows.h>
 #include <initguid.h>
@@ -1927,6 +1938,288 @@ static int check_factory7(ID3D11Device *device, ID3D11DeviceContext *context)
     return 0;
 }
 
+/* Two cubes of a cube array view, two mips each, one texel per face. cs_5_0:
+
+   TextureCubeArray<float4> cubes;
+   SamplerState point_sampler;
+   RWByteAddressBuffer seen;
+
+   [numthreads(6, 2, 2)]
+   void main(uint3 id : SV_DispatchThreadID)
+   {
+       float3 axis = id.x / 2 == uint3(0, 1, 2);
+       float3 direction = id.x % 2 ? -axis : axis;
+       seen.Store(4 * (12 * id.z + 6 * id.y + id.x),
+                  uint(255 * cubes.SampleLevel(point_sampler, float4(direction, id.y), id.z).r + 0.5));
+   }
+*/
+static const DWORD cube_cs_code[] = {
+    0x43425844, 0x4c21f144, 0xd777f9a4, 0xa022140b, 0x5e95a1ff, 0x00000001, 0x0000043c, 0x00000005,
+    0x00000034, 0x0000011c, 0x0000012c, 0x0000013c, 0x000003a0, 0x46454452, 0x000000e0, 0x00000000,
+    0x00000000, 0x00000003, 0x0000003c, 0x43530500, 0x00000100, 0x000000b5, 0x31314452, 0x0000003c,
+    0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x0000009c, 0x00000003,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000000, 0x000000aa, 0x00000002,
+    0x00000005, 0x0000000a, 0xffffffff, 0x00000000, 0x00000001, 0x0000000c, 0x000000b0, 0x00000008,
+    0x00000006, 0x00000001, 0x00000000, 0x00000000, 0x00000001, 0x00000000, 0x6e696f70, 0x61735f74,
+    0x656c706d, 0x75630072, 0x00736562, 0x6e656573, 0x63694d00, 0x6f736f72, 0x28207466, 0x48202952,
+    0x204c534c, 0x64616853, 0x43207265, 0x69706d6f, 0x2072656c, 0x312e3031, 0xababab00, 0x4e475349,
+    0x00000008, 0x00000000, 0x00000008, 0x4e47534f, 0x00000008, 0x00000000, 0x00000008, 0x58454853,
+    0x0000025c, 0x00050050, 0x00000097, 0x0100086a, 0x0300005a, 0x00106000, 0x00000000, 0x04005058,
+    0x00107000, 0x00000000, 0x00005555, 0x0300009d, 0x0011e000, 0x00000000, 0x0200005f, 0x00020072,
+    0x02000068, 0x00000002, 0x0400009b, 0x00000006, 0x00000002, 0x00000002, 0x06000055, 0x00100012,
+    0x00000000, 0x0002000a, 0x00004001, 0x00000001, 0x0a000020, 0x00100072, 0x00000000, 0x00100006,
+    0x00000000, 0x00004002, 0x00000000, 0x00000001, 0x00000002, 0x00000000, 0x0a000001, 0x00100072,
+    0x00000001, 0x00100246, 0x00000000, 0x00004002, 0x3f800000, 0x3f800000, 0x3f800000, 0x00000000,
+    0x0f000037, 0x00100072, 0x00000000, 0x00100246, 0x00000000, 0x00004002, 0xbf800000, 0xbf800000,
+    0xbf800000, 0x00000000, 0x00004002, 0x80000000, 0x80000000, 0x80000000, 0x00000000, 0x06000001,
+    0x00100082, 0x00000000, 0x0002000a, 0x00004001, 0x00000001, 0x09000037, 0x00100072, 0x00000000,
+    0x00100ff6, 0x00000000, 0x00100246, 0x00000000, 0x00100246, 0x00000001, 0x04000056, 0x00100032,
+    0x00000001, 0x00020596, 0x05000036, 0x00100082, 0x00000000, 0x0010000a, 0x00000001, 0x8d000048,
+    0x80000282, 0x00155543, 0x00100012, 0x00000000, 0x00100e46, 0x00000000, 0x00107e46, 0x00000000,
+    0x00106000, 0x00000000, 0x0010001a, 0x00000001, 0x09000032, 0x00100012, 0x00000000, 0x0010000a,
+    0x00000000, 0x00004001, 0x437f0000, 0x00004001, 0x3f000000, 0x0500001c, 0x00100012, 0x00000000,
+    0x0010000a, 0x00000000, 0x0a000026, 0x0000d000, 0x00100062, 0x00000000, 0x000209a6, 0x00004002,
+    0x00000000, 0x0000000c, 0x00000006, 0x00000000, 0x0700001e, 0x00100022, 0x00000000, 0x0010002a,
+    0x00000000, 0x0010001a, 0x00000000, 0x0600001e, 0x00100022, 0x00000000, 0x0010001a, 0x00000000,
+    0x0002000a, 0x07000029, 0x00100022, 0x00000000, 0x0010001a, 0x00000000, 0x00004001, 0x00000002,
+    0x070000a6, 0x0011e012, 0x00000000, 0x0010001a, 0x00000000, 0x0010000a, 0x00000000, 0x0100003e,
+    0x54415453, 0x00000094, 0x00000011, 0x00000002, 0x00000000, 0x00000001, 0x00000001, 0x00000005,
+    0x00000003, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000002, 0x00000002,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001,
+};
+
+#define CUBE_SIZE 512
+#define CUBE_FACES 6
+#define CUBE_SEEN (2 * 2 * CUBE_FACES)
+
+/* cube_value: the byte that fills one subresource, another one for each. */
+static UINT cube_value(UINT layer, UINT mip, UINT mips)
+{
+    return layer * mips + mip + 1;
+}
+
+/* check_cube_copy: copy every subresource of the texture to a staging
+   texture and return how many do not hold their value, or -1 when a call
+   fails. */
+static int check_cube_copy(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Texture2D *texture)
+{
+    UINT layer, mip, x, y, size, want, wrong;
+    D3D11_MAPPED_SUBRESOURCE map;
+    ID3D11Texture2D *staging;
+    D3D11_TEXTURE2D_DESC desc;
+    int bad = 0;
+
+    ID3D11Texture2D_GetDesc(texture, &desc);
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    desc.MiscFlags = 0;
+    if (FAILED(ID3D11Device_CreateTexture2D(device, &desc, NULL, &staging)))
+        return -1;
+    ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)staging, (ID3D11Resource *)texture);
+    for (layer = 0; layer < desc.ArraySize && bad >= 0; layer++)
+        for (mip = 0; mip < desc.MipLevels; mip++)
+        {
+            if (FAILED(ID3D11DeviceContext_Map(context, (ID3D11Resource *)staging, layer * desc.MipLevels + mip,
+                                               D3D11_MAP_READ, 0, &map)))
+            {
+                bad = -1;
+                break;
+            }
+            size = CUBE_SIZE >> mip;
+            want = 0x01010101 * cube_value(layer, mip, desc.MipLevels);
+            for (y = 0, wrong = 0; y < size; y++)
+                for (x = 0; x < size; x++)
+                    wrong += ((const UINT *)((const BYTE *)map.pData + y * map.RowPitch))[x] != want;
+            ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, layer * desc.MipLevels + mip);
+            if (wrong)
+                printf(PREFIX "cube-layers: layer %u mip %u: %u texels wrong\n", layer, mip, wrong);
+            bad += wrong != 0;
+        }
+    ID3D11Texture2D_Release(staging);
+    return bad;
+}
+
+/* check_cube_view: sample the centre of every face of a cube array view
+   that starts at the layer first and return how many do not have their
+   layer's value, or -1 when a call fails. The compute shader and its output
+   buffer are bound. */
+static int check_cube_view(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Texture2D *texture, UINT first,
+                           ID3D11Buffer *seen, ID3D11Buffer *staging)
+{
+    D3D11_SHADER_RESOURCE_VIEW_DESC desc = {0};
+    ID3D11ShaderResourceView *srv;
+    D3D11_TEXTURE2D_DESC texture_desc;
+    D3D11_MAPPED_SUBRESOURCE map;
+    UINT layer, mip, got, want;
+    int bad = 0;
+
+    ID3D11Texture2D_GetDesc(texture, &texture_desc);
+    desc.Format = texture_desc.Format;
+    desc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBEARRAY;
+    desc.TextureCubeArray.MipLevels = texture_desc.MipLevels;
+    desc.TextureCubeArray.First2DArrayFace = first;
+    desc.TextureCubeArray.NumCubes = texture_desc.ArraySize / CUBE_FACES;
+    if (FAILED(ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)texture, &desc, &srv)))
+        return -1;
+    ID3D11DeviceContext_CSSetShaderResources(context, 0, 1, &srv);
+    ID3D11DeviceContext_Dispatch(context, 1, 1, 1);
+    ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)staging, (ID3D11Resource *)seen);
+    ID3D11ShaderResourceView_Release(srv);
+    if (FAILED(ID3D11DeviceContext_Map(context, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &map)))
+        return -1;
+    for (mip = 0; mip < texture_desc.MipLevels; mip++)
+        for (layer = 0; layer < desc.TextureCubeArray.NumCubes * CUBE_FACES; layer++)
+        {
+            got = ((const UINT *)map.pData)[2 * CUBE_FACES * mip + layer];
+            want = cube_value(first + layer, mip, texture_desc.MipLevels);
+            if (got == want)
+                continue;
+            printf(PREFIX "cube-layers: view from layer %u: layer %u mip %u is %u, not %u\n", first, first + layer,
+                   mip, got, want);
+            bad++;
+        }
+    ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
+    return bad;
+}
+
+/* create_cubes: a cube texture whose subresources each hold their value. */
+static HRESULT create_cubes(ID3D11Device *device, UINT layers, UINT mips, ID3D11Texture2D **texture)
+{
+    D3D11_SUBRESOURCE_DATA initial[14 * 2];
+    D3D11_TEXTURE2D_DESC desc = {0};
+    UINT layer, mip, size;
+    BYTE *texels, *next;
+    HRESULT hr;
+
+    if (!(texels = malloc(layers * mips * CUBE_SIZE * CUBE_SIZE * sizeof(UINT))))
+        return E_OUTOFMEMORY;
+    for (layer = 0, next = texels; layer < layers; layer++)
+        for (mip = 0; mip < mips; mip++)
+        {
+            size = CUBE_SIZE >> mip;
+            memset(next, cube_value(layer, mip, mips), size * size * sizeof(UINT));
+            initial[layer * mips + mip].pSysMem = next;
+            initial[layer * mips + mip].SysMemPitch = size * sizeof(UINT);
+            initial[layer * mips + mip].SysMemSlicePitch = 0;
+            next += size * size * sizeof(UINT);
+        }
+    desc.Width = CUBE_SIZE;
+    desc.Height = CUBE_SIZE;
+    desc.MipLevels = mips;
+    desc.ArraySize = layers;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    desc.MiscFlags = D3D11_RESOURCE_MISC_TEXTURECUBE;
+    hr = ID3D11Device_CreateTexture2D(device, &desc, initial, texture);
+    free(texels);
+    return hr;
+}
+
+static int check_cube_layers(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    static const UINT counts[] = {8, 9, 11, 13, 14};
+    ID3D11Buffer *seen = NULL, *seen_staging = NULL;
+    D3D11_UNORDERED_ACCESS_VIEW_DESC uav_desc = {0};
+    D3D11_SAMPLER_DESC sampler_desc = {0};
+    D3D11_TEXTURE2D_DESC oblong = {0};
+    ID3D11UnorderedAccessView *uav = NULL;
+    ID3D11SamplerState *sampler = NULL;
+    ID3D11ComputeShader *cs = NULL;
+    D3D11_BUFFER_DESC desc = {0};
+    ID3D11Texture2D *texture;
+    UINT i, mips, rest;
+    int copy = 0, front = 0, back = 0, bad;
+    HRESULT hr;
+
+    desc.ByteWidth = CUBE_SEEN * sizeof(UINT);
+    desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+    desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+    hr = ID3D11Device_CreateBuffer(device, &desc, NULL, &seen);
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = desc.MiscFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateBuffer(device, &desc, NULL, &seen_staging);
+    uav_desc.Format = DXGI_FORMAT_R32_TYPELESS;
+    uav_desc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+    uav_desc.Buffer.NumElements = CUBE_SEEN;
+    uav_desc.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateUnorderedAccessView(device, (ID3D11Resource *)seen, &uav_desc, &uav);
+    sampler_desc.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+    sampler_desc.AddressU = sampler_desc.AddressV = sampler_desc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sampler_desc.ComparisonFunc = D3D11_COMPARISON_NEVER;
+    sampler_desc.MaxLOD = D3D11_FLOAT32_MAX;
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateSamplerState(device, &sampler_desc, &sampler);
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateComputeShader(device, cube_cs_code, sizeof(cube_cs_code), NULL, &cs);
+    if (FAILED(hr))
+    {
+        printf(PREFIX "cube-layers: setup failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    ID3D11DeviceContext_CSSetShader(context, cs, NULL, 0);
+    ID3D11DeviceContext_CSSetSamplers(context, 0, 1, &sampler);
+    ID3D11DeviceContext_CSSetUnorderedAccessViews(context, 0, 1, &uav, NULL);
+
+    for (i = 0; i < 2 * ARRAYSIZE(counts) && !copy && !front && !back; i++)
+    {
+        mips = 1 + i % 2;
+        rest = counts[i / 2] % CUBE_FACES;
+        if (FAILED(hr = create_cubes(device, counts[i / 2], mips, &texture)))
+        {
+            printf(PREFIX "cube-layers: CreateTexture2D failed for %u layers, %#lx\n", counts[i / 2],
+                   (unsigned long)hr);
+            copy = -1;
+            break;
+        }
+        copy = check_cube_copy(device, context, texture);
+        /* Metal aborts on a view of layers the texture lacks, which would hide
+           the values above. */
+        if (!copy)
+        {
+            front = check_cube_view(device, context, texture, 0, seen, seen_staging);
+            back = check_cube_view(device, context, texture, rest, seen, seen_staging);
+        }
+        printf(PREFIX "cube-layers: %u layers, mips %u: wrong subresources %d, wrong faces %d from layer 0, %d from "
+                      "layer %u\n", counts[i / 2], mips, copy, front, back, rest);
+        ID3D11Texture2D_Release(texture);
+    }
+    bad = copy || front || back;
+    if (!bad)
+    {
+        oblong.Width = CUBE_SIZE;
+        oblong.Height = CUBE_SIZE / 2;
+        oblong.MipLevels = 1;
+        oblong.ArraySize = counts[0];
+        oblong.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        oblong.SampleDesc.Count = 1;
+        oblong.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        oblong.MiscFlags = D3D11_RESOURCE_MISC_TEXTURECUBE;
+        hr = ID3D11Device_CreateTexture2D(device, &oblong, NULL, &texture);
+        printf(PREFIX "cube-layers: CreateTexture2D with faces that are not square %#lx\n", (unsigned long)hr);
+        if (SUCCEEDED(hr))
+            ID3D11Texture2D_Release(texture);
+        bad = hr != E_INVALIDARG;
+    }
+    printf(PREFIX "cube-layers check %s\n", bad ? "FAILED" : "ok");
+
+    ID3D11DeviceContext_ClearState(context);
+    ID3D11ComputeShader_Release(cs);
+    ID3D11SamplerState_Release(sampler);
+    ID3D11UnorderedAccessView_Release(uav);
+    ID3D11Buffer_Release(seen_staging);
+    ID3D11Buffer_Release(seen);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad;
+}
+
 static const struct
 {
     const char *name;
@@ -1942,6 +2235,7 @@ static const struct
     {"pass-through", check_pass_through},
     {"swap-chain-detach", check_swap_chain_detach},
     {"factory7", check_factory7},
+    {"cube-layers", check_cube_layers},
 };
 
 int main(int argc, char **argv)
@@ -1958,7 +2252,7 @@ int main(int argc, char **argv)
     if (i == ARRAYSIZE(cases))
     {
         printf(PREFIX "usage: dxmt.exe bytecode|swap-state|deferred|depth-bias|geometry-index|tessellation-index"
-                      "|release-after-draw|pass-through|swap-chain-detach|factory7\n");
+                      "|release-after-draw|pass-through|swap-chain-detach|factory7|cube-layers\n");
         return 4;
     }
 
