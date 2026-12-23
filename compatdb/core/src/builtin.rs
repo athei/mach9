@@ -687,25 +687,22 @@ pub fn world_of_warcraft() -> Rule {
     }
 }
 
-/// Mullion for the x64 World of Warcraft client.
+/// No D3D12 for the x64 World of Warcraft client.
 ///
-/// The client draws with D3D12. On vkd3d-proton, the D3D12 of the default
-/// tree, its pipeline creation fails with `VK_ERROR_INVALID_SHADER_NV`, it
-/// recreates its device every few seconds and its window stays black.
-/// Mullion's D3D12 renders it. The tree is that of the whole family
-/// ([`Dxgi`]), so D3D10 and D3D11 in the client are Mullion's too.
+/// Without it the client draws with D3D11, on DXMT. It prefers D3D12, and on
+/// vkd3d-proton its pipeline creation fails with
+/// `VK_ERROR_INVALID_SHADER_NV`, it recreates its device every few seconds and
+/// its window stays black.
 ///
-/// The one client checked is the `OctoWoW` server's 1.60.1.70938, and only up
-/// to the login screen. The matcher cannot pin `FileVersion`, so every other
-/// x64 client with these version strings gets Mullion as well. The 32-bit
-/// clients, 1.12.1 and 3.3.5a among them, have the same strings, so the rule
-/// pins `arch`.
+/// The one client checked is the `OctoWoW` server's 1.60.1.70938, which a
+/// user played in the world with these entries, `dxcore` included. The
+/// matcher cannot pin `FileVersion`, so every other x64 client with these
+/// version strings loses D3D12 as well. The 32-bit clients, 1.12.1 and 3.3.5a
+/// among them, have the same strings, so the rule pins `arch`.
 ///
-/// No other tree takes Mullion's place: in a bundle without
-/// `lib/wine/dxgi/mullion` the client gets no Direct3D 10 to 12 at all, and
-/// the `dxgi` line of its log says that the tree is missing. A
-/// `WINE_COMPATDB` rule for the program with `dxgi = dxmt` gives it the
-/// default tree; a `*` rule does not.
+/// A rule for the program with `dll_overrides = d3d12,d3d12core=default` and
+/// `dll_overrides = dxcore=default` makes D3D12 loadable again. The client
+/// uses it when it is started with `-d3d12`.
 #[must_use]
 pub fn world_of_warcraft_x64() -> Rule {
     Rule {
@@ -714,7 +711,10 @@ pub fn world_of_warcraft_x64() -> Rule {
         product: Some(Fingerprint::literal("World of Warcraft")),
         original_filename: Some(Fingerprint::literal("WoW.exe")),
         arch: Some(Arch::X86_64),
-        dxgi: Setting::Set(Dxgi::Mullion),
+        dll_overrides: vec![
+            DllOverride::literal("d3d12,d3d12core="),
+            DllOverride::literal("dxcore="),
+        ],
         ..Rule::default()
     }
 }

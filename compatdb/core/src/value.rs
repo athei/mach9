@@ -17,9 +17,8 @@ pub enum Dxgi {
     /// Wine's own wined3d, what upstream Wine loads, and so what a process
     /// gets when no rule names an implementation.
     Wined3d,
-    /// Mullion, a fork of DXMT with a D3D12 of its own. A built-in rule
-    /// selects it for one program
-    /// ([`builtin::world_of_warcraft_x64`](crate::builtin::world_of_warcraft_x64)).
+    /// Mullion, a fork of DXMT with a D3D12 of its own. No built-in rule
+    /// selects it.
     Mullion,
 }
 

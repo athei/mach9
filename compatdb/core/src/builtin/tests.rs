@@ -1147,7 +1147,7 @@ fn wow_x64() -> Origin {
 }
 
 #[test]
-fn only_the_x64_world_of_warcraft_client_gets_mullion() {
+fn only_the_x64_world_of_warcraft_client_loses_d3d12() {
     let table = Table::builtin();
     // Every client gets the value of the rule without an arch.
     let mut client = plain();
@@ -1158,12 +1158,10 @@ fn only_the_x64_world_of_warcraft_client_gets_mullion() {
         &wow(),
     );
     let mut x64 = client.clone();
-    set_by(
-        &mut x64,
-        Scalar::Dxgi,
-        ScalarValue::Dxgi(Dxgi::Mullion),
-        &wow_x64(),
-    );
+    for entry in ["d3d12,d3d12core=", "dxcore="] {
+        x64.dll_overrides.push(DllOverride::literal(entry));
+        x64.dll_overrides_from.push(wow_x64());
+    }
     // The x64 client spells its file Wow.exe.
     for exe in ["Wow.exe", "WoW.exe"] {
         assert_eq!(
@@ -1172,8 +1170,7 @@ fn only_the_x64_world_of_warcraft_client_gets_mullion() {
             "{exe}"
         );
     }
-    // A client of another arch, or of one that is not known, keeps the
-    // default tree.
+    // A client of another arch, or of one that is not known, keeps D3D12.
     for arch in [Arch::I386, Arch::Aarch64] {
         assert_eq!(
             table.resolve("WoW.exe", &wow_version_of(arch), None),
@@ -1203,26 +1200,24 @@ fn only_the_x64_world_of_warcraft_client_gets_mullion() {
 }
 
 #[test]
-fn a_rule_from_wine_compatdb_moves_the_x64_world_of_warcraft_client_off_mullion() {
-    // A rule naming the executable, with or without a fingerprint, folds
-    // after the built-in one and wins; a `*` rule folds before it.
-    for (text, dxgi, from) in [
-        ("exe=Wow.exe;dxgi=dxmt", Dxgi::Dxmt, Origin::Line(1)),
-        (
-            "exe=Wow.exe;company=Blizzard;arch=x86_64;dxgi=wined3d",
-            Dxgi::Wined3d,
-            Origin::Line(1),
-        ),
-        ("exe=*;dxgi=dxmt", Dxgi::Mullion, wow_x64()),
+fn the_x64_world_of_warcraft_client_keeps_the_default_tree() {
+    let client = Table::builtin().resolve("Wow.exe", &wow_version_of(Arch::X86_64), None);
+    assert_eq!(client.dxgi(), Some(Dxgi::Dxmt));
+}
+
+#[test]
+fn a_rule_for_the_x64_world_of_warcraft_client_gives_it_d3d12_back() {
+    // A rule naming the executable folds after the built-in one and wins;
+    // a `*` rule folds before it.
+    for (text, order) in [
+        ("exe=Wow.exe;dll_overrides=d3d12,d3d12core=default", None),
+        ("exe=Wow.exe;dll_overrides=d3d12,d3d12core=b", Some("b")),
+        ("exe=*;dll_overrides=d3d12,d3d12core=b", Some("")),
     ] {
         let table = with_lines(text);
         let client = table.resolve("Wow.exe", &wow_version_of(Arch::X86_64), None);
-        assert_eq!(client.dxgi(), Some(dxgi), "{text}");
-        assert_eq!(
-            client.scalar(Scalar::Dxgi).set_by.as_ref(),
-            Some(&from),
-            "{text}"
-        );
+        assert_eq!(final_order(&client, "d3d12"), order, "{text}");
+        assert_eq!(final_order(&client, "dxcore"), Some(""), "{text}");
     }
 }
 

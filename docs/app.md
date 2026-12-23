@@ -75,16 +75,19 @@ Open Config Folder shows `~/Library/Application Support/app.mach9/`:
 Comments in `gamelauncher.toml` and in each game file explain every option.
 
 A setting at the top level of these files is for every process of a launch,
-and a built-in rule for one program wins over it. So a top-level `dxgi` does
-not move the x64 World of Warcraft client off [Mullion](internals.md#mullion),
-which a [built-in rule](compatdb.md#direct3d-backends) gives it. A block that
-names the program does:
+and a built-in rule for one program wins over it. A block that names the
+program wins over both. A
+[built-in rule](compatdb.md#direct3d-backends) hides D3D12 from the x64 World
+of Warcraft client, for example, and this block allows it D3D12, on
+[Mullion](internals.md#mullion). The client then uses D3D12 only when it is
+started with `-d3d12`; a program that starts it can ask for D3D11:
 
 ```toml
 [process."wow"]
 exe = "Wow.exe"
 company = "Blizzard Entertainment"
-dxgi = "dxmt"
+dxgi = "mullion"
+dll_overrides = ["d3d12,d3d12core=default", "dxcore=default"]
 ```
 
 To reset the prefix, quit all games and delete `prefix/`. The next launch
