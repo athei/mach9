@@ -424,3 +424,29 @@ cases = [
     "dEQP-VK.glsl.texture_functions.query.texturequerylod.*",
     "dEQP-VK.pipeline.monolithic.sampler.view_type.*.format.r8g8b8a8_unorm.mipmap.*",
 ]
+
+# Subgroup scans in compute shaders on 32-bit integers, a scalar or a vector
+# (#170). KosmicKrisp runs the add and mul ones with Metal's own prefix
+# functions; min, max, and, or and xor, which Metal does not have, stay a tree
+# of shuffles. The 8, 16 and 64-bit, bool and float cases are left out, since
+# they always take the shuffles, and so are the other stages: all but the
+# fragment shaders, which keep the shuffles, take the same path as compute. Of
+# the 280 cases 112 run: a required subgroup size and vectors of 8 are not
+# supported.
+[[group]]
+name = "subgroup-scans"
+issues = [170]
+cases = [
+    "dEQP-VK.subgroups.arithmetic.compute.subgroupexclusive*_int",
+    "dEQP-VK.subgroups.arithmetic.compute.subgroupexclusive*_int_requiredsubgroupsize",
+    "dEQP-VK.subgroups.arithmetic.compute.subgroupexclusive*_ivec*",
+    "dEQP-VK.subgroups.arithmetic.compute.subgroupexclusive*_uint",
+    "dEQP-VK.subgroups.arithmetic.compute.subgroupexclusive*_uint_requiredsubgroupsize",
+    "dEQP-VK.subgroups.arithmetic.compute.subgroupexclusive*_uvec*",
+    "dEQP-VK.subgroups.arithmetic.compute.subgroupinclusive*_int",
+    "dEQP-VK.subgroups.arithmetic.compute.subgroupinclusive*_int_requiredsubgroupsize",
+    "dEQP-VK.subgroups.arithmetic.compute.subgroupinclusive*_ivec*",
+    "dEQP-VK.subgroups.arithmetic.compute.subgroupinclusive*_uint",
+    "dEQP-VK.subgroups.arithmetic.compute.subgroupinclusive*_uint_requiredsubgroupsize",
+    "dEQP-VK.subgroups.arithmetic.compute.subgroupinclusive*_uvec*",
+]
