@@ -46,41 +46,6 @@ mullion/native_metal3/d3d12_attachments_dxil issue=414 slow  # passes, in 67 to 
 mullion/native/d3d12_blending_dxbc issue=414 flaky  # 384 wrong results, or a failed submit after the compiler service crash
 mullion/native_metal3/d3d12_blending_dxbc issue=414 flaky  # 384 wrong results, or a failed submit after the compiler service crash
 mullion/native/dxgi_resize_queues issue=420 flaky  # failed=90 to 106: two checks race the present
-mullion/native/d3d11_block_values issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native/d3d11_resolve issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native/d3d11_typeless_casts issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native/d3d12_block_values_dxbc issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native/d3d12_block_values_dxil issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native/d3d12_castable_formats_dxbc issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native/d3d12_castable_formats_dxil issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native/d3d12_format_values_dxbc issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native/d3d12_format_values_dxil issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native/d3d12_planar_dxbc issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native/d3d12_planar_dxil issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native/d3d12_uav_casts_dxbc issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native/d3d12_uav_casts_dxil issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native/d3d12_xrbias_dxbc issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native/d3d12_xrbias_dxil issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native_metal3/d3d12_block_values_dxbc issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native_metal3/d3d12_block_values_dxil issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native_metal3/d3d12_castable_formats_dxbc issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native_metal3/d3d12_castable_formats_dxil issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native_metal3/d3d12_format_values_dxbc issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native_metal3/d3d12_format_values_dxil issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native_metal3/d3d12_planar_dxbc issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native_metal3/d3d12_planar_dxil issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native_metal3/d3d12_uav_casts_dxbc issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native_metal3/d3d12_uav_casts_dxil issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native_metal3/d3d12_xrbias_dxbc issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native_metal3/d3d12_xrbias_dxil issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native/d3d12_sm67_dxil issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native/d3d12_metalfx issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native/d3d12_metalfx_downscaled issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native/d3d12_metalfx_warm issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native_metal3/d3d12_sm67_dxil issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native_metal3/d3d12_metalfx issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native_metal3/d3d12_metalfx_downscaled issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
-mullion/native_metal3/d3d12_metalfx_warm issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
 mullion/native/d3d11_view_creation issue=428  # access violation on the encode thread
 mullion/native/d3d12_raster_samples_dxbc  # accepted: 768 wrong in the far-corner triangles of Apple's rasterizer
 mullion/native/d3d12_raster_samples_dxil  # accepted: 768 wrong in the far-corner triangles of Apple's rasterizer
@@ -102,6 +67,11 @@ mullion/native/d3d12_format_blend_dxil  # accepted: Metal's float blender loses 
 mullion/native_metal3/d3d12_format_blend_dxbc  # accepted: Metal's float blender loses NaN and signed zero
 mullion/native_metal3/d3d12_format_blend_dxil  # accepted: Metal's float blender loses NaN and signed zero
 mullion/native/d3d10_block_values  # accepted: Apple's BC4 and BC5 SNORM decoder is up to 93/8128 off
+mullion/native/d3d11_block_values  # accepted: Apple's BC4 and BC5 SNORM decoder is up to 93/8128 off
+mullion/native/d3d12_block_values_dxbc  # accepted: Apple's BC4 and BC5 SNORM decoder is up to 93/8128 off
+mullion/native/d3d12_block_values_dxil  # accepted: Apple's BC4 and BC5 SNORM decoder is up to 93/8128 off
+mullion/native_metal3/d3d12_block_values_dxbc  # accepted: Apple's BC4 and BC5 SNORM decoder is up to 93/8128 off
+mullion/native_metal3/d3d12_block_values_dxil  # accepted: Apple's BC4 and BC5 SNORM decoder is up to 93/8128 off
 mullion/native/d3d10_depth_stencil  # accepted: D24 is a float depth on Apple GPUs, whose compare does not round to 24 bits
 mullion/native/d3d11_depth_stencil  # accepted: D24 is a float depth on Apple GPUs, whose compare does not round to 24 bits
 mullion/native/d3d12_depth_stencil_dxbc  # accepted: D24 is a float depth on Apple GPUs, whose compare does not round to 24 bits
