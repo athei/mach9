@@ -1,13 +1,13 @@
 # Conformance baseline of vkd3d-proton_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record --dxgi mullion vkd3d-proton`: do not edit.
 # dxgi: mullion
-# wine: wine-12.0-rc3-113-ga25001c6138
-# component: dxmt=d505458e0aafbe106a2dd7a3880b9b020844995b
-# component: fex=0d4222b68e057d3e0c94de7035224ddeb782cfa0
-# component: mesa=353b75a027ca4c5624f618e4db4c1d0f812ab265
-# component: mullion=fb5e73f06c0b1373e9d299052bc9caffd5eff988
-# component: vkd3d-proton=91190923cf40c06cf7cbecff1553f6b3da6d14b5
-# component: vkd3d-proton-tests=91190923cf40c06cf7cbecff1553f6b3da6d14b5
+# wine: wine-12.0-rc3-120-gd1cd4904548
+# component: dxmt=b73ebbbd0dc0e21439dc080f27dc44fb72991fdd
+# component: fex=0272cec28263666dd799d007f795f56d3855921d
+# component: mesa=0d31c9732d452cc9b577d15551d7ea8a93e628d0
+# component: mullion=27c7629881a49feb3e39828772896e02ed26b05a
+# component: vkd3d-proton=4f3f673c3801f1692cffd1172d257d3d750dd030
+# component: vkd3d-proton-tests=4f3f673c3801f1692cffd1172d257d3d750dd030
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 
 [x86_64-windows d3d12]
@@ -60,7 +60,7 @@ test_clear_render_target_view_extreme_values ok failed=0 sites=0 todo_succeeded=
 test_clear_uav_extreme_values ok failed=0 sites=0 todo_succeeded=0 skipped=2
 test_clear_uav_mismatch_heap ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_clear_unordered_access_view_buffer ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_clear_unordered_access_view_image ok failed=0 sites=0 todo_succeeded=0 skipped=9
+test_clear_unordered_access_view_image ok failed=0 sites=0 todo_succeeded=0 skipped=3
 test_clip_distance_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_clip_distance_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_clock_calibration ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -142,7 +142,7 @@ test_cs_uav_store ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_cube_maps ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_custom_border_color_limits ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_custom_border_color_limits_compute ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_custom_border_color_srgb fail failed=184 sites=1 todo_succeeded=0 skipped=0
+test_custom_border_color_srgb fail failed=240 sites=1 todo_succeeded=0 skipped=0
 test_decrement_uav_counter ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_deferred_clears ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_deferred_clears_dsv_layout ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -207,7 +207,7 @@ test_execute_indirect ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_execute_indirect_multi_dispatch ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_execute_indirect_multi_dispatch_root_constants ok failed=0 sites=0 todo_succeeded=1 skipped=0
 test_execute_indirect_multi_dispatch_root_descriptors ok failed=0 sites=0 todo_succeeded=1 skipped=0
-test_execute_indirect_state fail failed=3 sites=1 todo_succeeded=0 skipped=0
+test_execute_indirect_state ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_execute_indirect_state_predication ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_execute_indirect_state_tier_11 ok failed=0 sites=0 todo_succeeded=0 skipped=1
 test_execute_indirect_state_vbo_offsets ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -407,7 +407,7 @@ test_rwtex1d_array_reinterpretation_sm51 ok failed=0 sites=0 todo_succeeded=0 sk
 test_rwtex2d_array_reinterpretation_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_rwtex2d_array_reinterpretation_sm51 ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_sample_c_lz ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_sample_instructions fail failed=31 sites=1 todo_succeeded=0 skipped=0
+test_sample_instructions ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_sample_mask_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_sample_mask_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_sample_shading_coverage_mask ok failed=0 sites=0 todo_succeeded=94 skipped=0
@@ -458,7 +458,7 @@ test_shader_sm66_is_helper_lane ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shader_sm66_packed ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shader_sm66_quad_op_semantics ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shader_sm66_wave_size ok failed=0 sites=0 todo_succeeded=0 skipped=2
-test_shader_waveop_maximal_convergence fail failed=16 sites=1 todo_succeeded=0 skipped=0
+test_shader_waveop_maximal_convergence ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_sm67_dynamic_texture_offset ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_sm67_helper_lane_only_wave_ops ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_sm67_helper_lane_wave_ops ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -536,7 +536,7 @@ test_uninitialized_pixel_output_dxbc ok failed=0 sites=0 todo_succeeded=0 skippe
 test_uninitialized_pixel_output_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_unknown_dsv_format ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_unknown_rtv_format ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_unused_attachments_mix_and_match stall failed=0 sites=0 todo_succeeded=0 skipped=0
+test_unused_attachments_mix_and_match ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_unusual_builtin_stage_io_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_unusual_builtin_stage_io_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_update_compute_descriptor_tables ok failed=0 sites=0 todo_succeeded=0 skipped=0

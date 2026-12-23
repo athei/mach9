@@ -1,6 +1,6 @@
 # Expected deqp-vk results of the group sparse-block-shape: every case that does not pass.
 # Written by `cargo run -p conformance -- deqp-vk record --group sparse-block-shape`: do not edit.
-# component: mesa=b3b10e3795814be6b3bec1253ff60fa4861cdb9a
+# component: mesa=0d31c9732d452cc9b577d15551d7ea8a93e628d0
 # component: vk-gl-cts=0d18b347943e5e843529a05c95220e27fe30c538
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 # cases: 248

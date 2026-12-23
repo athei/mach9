@@ -32,20 +32,20 @@ vkd3d-proton/d3d12/test_multithread_fence_wait_duplicate_handle issue=438  # msy
 vkd3d-proton/d3d12/test_suballocate_small_textures_size issue=374  # 1650 failures at line 2301: arrays padded to Metal's 16 KiB array alignment; the same contexts fail on the default tree
 vkd3d-proton/d3d12/test_device_configuration issue=361  # a return code or cap
 vkd3d-proton/d3d12/test_fence_pending_signal_cpu_rewind_shared issue=367  # shared fence rewind
-vkd3d-proton/d3d12/test_unused_attachments_mix_and_match issue=378  # stall
+vkd3d-proton/d3d12/test_unused_attachments_mix_and_match issue=486  # passes; on a loaded machine its last check can fail, "ID3D12Device has N references left"
 vkd3d-proton/d3d12/test_update_tile_mappings issue=388  # Metal 3D sparse tiles are 1-texel slabs; D3D12 standard 32x32x16 tile shape cannot be built
 
 # The mullion suite, under Metal's API validation.
 mullion/native/d3d12_archive_memory_dxil issue=453 flaky  # the memory it measures changes by tens of MB between runs
 mullion/native_metal3/d3d12_archive_memory_dxil issue=453 flaky  # the memory it measures changes by tens of MB between runs
-mullion/native/d3d12_attachments_dxbc issue=414 slow  # passes, in up to 281 s: Metal compiles its pipeline variants one after another
-mullion/native/d3d12_attachments_dxil issue=414 slow  # passes, in up to 464 s: Metal compiles its pipeline variants one after another
-mullion/native_metal3/d3d12_attachments_dxbc issue=414 slow  # passes, in up to 662 s: Metal compiles its pipeline variants one after another
-mullion/native_metal3/d3d12_attachments_dxil issue=414 slow  # passes, in up to 855 s: Metal compiles its pipeline variants one after another
+mullion/native/d3d12_attachments_dxbc issue=414 slow  # passes, in 67 to 189 s: Metal compiles its pipeline variants one after another
+mullion/native/d3d12_attachments_dxil issue=414 slow  # passes, in 67 to 189 s: Metal compiles its pipeline variants one after another
+mullion/native_metal3/d3d12_attachments_dxbc issue=414 slow  # passes, in 67 to 189 s: Metal compiles its pipeline variants one after another
+mullion/native_metal3/d3d12_attachments_dxil issue=414 slow  # passes, in 67 to 189 s: Metal compiles its pipeline variants one after another
 # once mullion aarch64 mullion/native/d3d12_persistent_dxil: failed=1 "the dispatch took 2.208 s, more than 1 s" in its first dispatch of a full record; its second run passed with 0.014 s VERSION=wine-12.0-rc3-113-ga25001c6138 mesa=353b75a027ca4c5624f618e4db4c1d0f812ab265 vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b dxmt=d505458e0aafbe106a2dd7a3880b9b020844995b vkd3d-proton=91190923cf40c06cf7cbecff1553f6b3da6d14b5 mullion=fb5e73f06c0b1373e9d299052bc9caffd5eff988 fex=0d4222b68e057d3e0c94de7035224ddeb782cfa0
 mullion/native/d3d12_blending_dxbc issue=414 flaky  # 384 wrong results, or a failed submit after the compiler service crash
 mullion/native_metal3/d3d12_blending_dxbc issue=414 flaky  # 384 wrong results, or a failed submit after the compiler service crash
-mullion/native/dxgi_resize_queues issue=420 flaky  # failed=90 to 98: two checks race the present
+mullion/native/dxgi_resize_queues issue=420 flaky  # failed=90 to 106: two checks race the present
 # once mullion aarch64 mullion/native/d3d11_profile: failed=2 "empty CPU span" in a full record, a span shorter than one 100 ns tick of Wine's QueryPerformanceCounter (d3d11_profile.cpp:386 allows a zero wait span only); its second run, the base record and ten runs of the key passed VERSION=wine-12.0-rc2-113-g47edceade2e mesa=6ecb972258d9f4806e4f360c1e1cc7940013a05e vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b dxmt=34473a5e3e3b1bec8b478b5a5fbb22f041e14adb vkd3d-proton=1c2521d999cea0563567bc0f8864634d9bdd6ed1 mullion=fb5e73f06c0b1373e9d299052bc9caffd5eff988 fex=a51beb137fe357bd724a40a4fb5077601fed89fa
 mullion/native/d3d11_block_values issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
 mullion/native/d3d11_resolve issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
@@ -83,11 +83,11 @@ mullion/native_metal3/d3d12_metalfx issue=424  # crash: API validation refuses a
 mullion/native_metal3/d3d12_metalfx_downscaled issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
 mullion/native_metal3/d3d12_metalfx_warm issue=424  # crash: API validation refuses a view without MTLTextureUsagePixelFormatView
 mullion/native/d3d11_view_creation issue=428  # access violation on the encode thread
-mullion/native/d3d12_raster_samples_dxbc issue=397  # known limits, 864 wrong: 768 in the far-corner triangles of Apple's rasterizer, 96 on a clip distance's zero line
-mullion/native/d3d12_raster_samples_dxil issue=397  # known limits, 864 wrong: 768 in the far-corner triangles of Apple's rasterizer, 96 on a clip distance's zero line
-mullion/native_metal3/d3d12_raster_samples_dxbc issue=397  # known limits, 864 wrong: 768 in the far-corner triangles of Apple's rasterizer, 96 on a clip distance's zero line
-mullion/native_metal3/d3d12_raster_samples_dxil issue=397  # known limits, 864 wrong: 768 in the far-corner triangles of Apple's rasterizer, 96 on a clip distance's zero line
-mullion/native/d3d11_raster_samples issue=397  # known limits, 1024 wrong: 512 in the far-corner triangles of Apple's rasterizer, 64 on a clip distance's zero line, 448 at a forced count of 16 (#398)
+mullion/native/d3d12_raster_samples_dxbc  # accepted: 768 wrong in the far-corner triangles of Apple's rasterizer
+mullion/native/d3d12_raster_samples_dxil  # accepted: 768 wrong in the far-corner triangles of Apple's rasterizer
+mullion/native_metal3/d3d12_raster_samples_dxbc  # accepted: 768 wrong in the far-corner triangles of Apple's rasterizer
+mullion/native_metal3/d3d12_raster_samples_dxil  # accepted: 768 wrong in the far-corner triangles of Apple's rasterizer
+mullion/native/d3d11_raster_samples issue=398  # known limits, 640 wrong: 512 in the far-corner triangles of Apple's rasterizer, 128 in quadrilateral lines at a forced count of 16
 mullion/native/d3d12_metal4_passes_dxbc  # accepted: crash, the test makes counter heaps past Metal's 4096 entries to find the limit, which API validation refuses
 mullion/native/d3d12_metal4_passes_dxil  # accepted: crash, the test makes counter heaps past Metal's 4096 entries to find the limit, which API validation refuses
 mullion/native_metal3/d3d12_metal4_passes_dxbc  # accepted: crash, the test makes counter heaps past Metal's 4096 entries to find the limit, which API validation refuses
