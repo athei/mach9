@@ -468,3 +468,22 @@ cases = [
     "dEQP-VK.renderpasses.dynamic_rendering.*.custom_resolve.*.unused_attachments_*",
     "dEQP-VK.pipeline.monolithic.multisample.alpha_to_coverage_unused_attachment.*",
 ]
+
+# The depth bias, whose constant part KosmicKrisp adds itself when it counts in
+# the unit of a UNORM format (#422), and what shares its code: depth clip,
+# depth clamp and the depth range of the viewports. The cases allow what Vulkan
+# does; smoke/vkdepthbias.c wants D3D's values.
+[[group]]
+name = "depth-bias"
+issues = [422]
+cases = [
+    "dEQP-VK.rasterization.depth_bias.*",
+    "dEQP-VK.rasterization.depth_bias_control.*",
+    "dEQP-VK.draw.*depth_bias*",
+    "dEQP-VK.draw.*.depth_clamp.*",
+    "dEQP-VK.draw.*.inverted_depth_ranges.*",
+    "dEQP-VK.clipping.clip_volume.*",
+    "dEQP-VK.dynamic_state.*depth_bias*",
+    "dEQP-VK.pipeline.monolithic.depth_range_unrestricted.viewport.*",
+    "dEQP-VK.pipeline.monolithic.depth_range_unrestricted.depthclampingdisabled.*",
+]

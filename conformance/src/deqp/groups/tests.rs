@@ -60,7 +60,8 @@ fn the_committed_groups_parse_and_name_their_issues() {
             "reconvergence",
             "mip-selection",
             "subgroup-scans",
-            "unused-attachments"
+            "unused-attachments",
+            "depth-bias"
         ]
     );
     for group in &groups.groups {
