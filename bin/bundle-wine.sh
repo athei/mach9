@@ -1322,6 +1322,7 @@ smoke_test() {
     check_vkinvariance_host
     check_vkwaveloop_host
     check_vkmiplod_host
+    check_vkdepthbias_host
     check_vkmemtypes_host
     check_vkr64view_host
     check_vkaspectcopy_host
@@ -3095,6 +3096,42 @@ check_vkmiplod_host() {
         echo "Error: smoke/vkmiplod.c could not run on the bundle's KosmicKrisp, a missing feature, a failed setup, submit or wait or its watchdog included (status $RUN_STATUS)"
     else
         echo "    KosmicKrisp: samples read the upper of two equally near mips, and LOD queries agree"
+        return 0
+    fi
+    cat "$log"
+    exit 1
+}
+
+# check_vkdepthbias_host: build smoke/vkdepthbias.c for the host and run it on
+# the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless the depth bias of a D24 target, which is a
+# 32-bit float on Apple GPUs, counts in the units D3D has for it at every
+# depth, with depth clip on and off, and points, lines, written depths and a
+# D32 bias stay as they are. The program's 5-second watchdog ends a hang before
+# the limit. Skipped like check_vkalias_host on a Mac without a Metal 4 GPU.
+check_vkdepthbias_host() {
+    local log="$TMP_DIR/vkdepthbias.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host check of the depth bias: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vkdepthbias.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkdepthbias" "$REPO_DIR/smoke/vkdepthbias.c"
+    echo "  Running the host check of the depth bias on lib/external/libvulkan.1.dylib..."
+    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        "$TMP_DIR/vkdepthbias" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vkdepthbias.c did not exit within 10 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: a depth bias on the bundle's KosmicKrisp gave another depth than D3D has for it"
+    elif [ "$RUN_STATUS" -ne 0 ]; then
+        echo "Error: smoke/vkdepthbias.c could not run on the bundle's KosmicKrisp, a missing feature, a failed setup, submit or wait or its watchdog included (status $RUN_STATUS)"
+    else
+        echo "    KosmicKrisp: the depth bias of a D24 target has D3D's unit at every depth"
         return 0
     fi
     cat "$log"
