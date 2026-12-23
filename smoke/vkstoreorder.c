@@ -1,0 +1,571 @@
+/*
+ * vkstoreorder <libvulkan.1.dylib>: check that the last of a compute or
+ * fragment shader invocation's stores to a texel stays, with no barrier
+ * between them, in an image the shader only writes. Vulkan orders an
+ * invocation's accesses to one location by program order. Metal can keep the
+ * first of two such stores unless a texture fence is between them (#417), so
+ * KosmicKrisp has to put one there.
+ *
+ * Every invocation of vkstoreorder.comp stores one value and then another to
+ * eight texels of its own: with one loop after another, with one store in a
+ * loop, with stores in a row and with the first ones in a branch. Each shape
+ * runs ROUNDS dispatches of 256x256 invocations on an image of each format,
+ * and as many draws that run the same stores in a fragment shader.
+ *
+ * Prints a line per case. Exits with 2 as soon as a case cannot run (a
+ * missing feature, a failed setup, submit or wait), else with 1 when a texel
+ * does not hold the last value, 0 otherwise. A watchdog ends a run that hangs
+ * with 2. Build it against the Vulkan headers (-I) the loader was built with.
+ */
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan.h>
+
+#include <dlfcn.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "vkstoreorder.comp.h"
+#include "vkstoreorder.frag.h"
+#include "vkstoreorder.vert.h"
+
+#define WIDTH 256u
+#define HEIGHT 2048u /* 256 rows of invocations, eight texels each */
+#define ROUNDS 4
+#define SHAPES 4u
+#define STAGES 2u
+#define FORMATS 4u
+/* KosmicKrisp loses the device after 10 s in one submit. A longer wait has a
+ * hang reported as that, and leaves time for the GPU's other work. */
+#define FENCE_TIMEOUT_NS 12000000000ull
+#define WATCHDOG_SECONDS 20
+
+#define FUNCS(X)                                                                                   \
+    X(vkEnumeratePhysicalDevices)                                                                  \
+    X(vkGetPhysicalDeviceProperties)                                                               \
+    X(vkGetPhysicalDeviceFeatures)                                                                 \
+    X(vkGetPhysicalDeviceFormatProperties)                                                         \
+    X(vkGetPhysicalDeviceMemoryProperties)                                                         \
+    X(vkGetPhysicalDeviceQueueFamilyProperties)                                                    \
+    X(vkCreateDevice)                                                                              \
+    X(vkGetDeviceQueue)                                                                            \
+    X(vkCreateBuffer)                                                                              \
+    X(vkGetBufferMemoryRequirements)                                                               \
+    X(vkBindBufferMemory)                                                                          \
+    X(vkCreateImage)                                                                               \
+    X(vkGetImageMemoryRequirements)                                                                \
+    X(vkBindImageMemory)                                                                           \
+    X(vkCreateImageView)                                                                           \
+    X(vkAllocateMemory)                                                                            \
+    X(vkMapMemory)                                                                                 \
+    X(vkCreateShaderModule)                                                                        \
+    X(vkCreateDescriptorSetLayout)                                                                 \
+    X(vkCreatePipelineLayout)                                                                      \
+    X(vkCreateComputePipelines)                                                                    \
+    X(vkCreateGraphicsPipelines)                                                                   \
+    X(vkCreateDescriptorPool)                                                                      \
+    X(vkAllocateDescriptorSets)                                                                    \
+    X(vkUpdateDescriptorSets)                                                                      \
+    X(vkCreateCommandPool)                                                                         \
+    X(vkAllocateCommandBuffers)                                                                    \
+    X(vkResetCommandBuffer)                                                                        \
+    X(vkBeginCommandBuffer)                                                                        \
+    X(vkEndCommandBuffer)                                                                          \
+    X(vkCreateFence)                                                                               \
+    X(vkResetFences)                                                                               \
+    X(vkWaitForFences)                                                                             \
+    X(vkQueueSubmit)                                                                               \
+    X(vkCmdBindPipeline)                                                                           \
+    X(vkCmdBindDescriptorSets)                                                                     \
+    X(vkCmdPushConstants)                                                                          \
+    X(vkCmdDispatch)                                                                               \
+    X(vkCmdBeginRendering)                                                                         \
+    X(vkCmdDraw)                                                                                   \
+    X(vkCmdEndRendering)                                                                           \
+    X(vkCmdPipelineBarrier)                                                                        \
+    X(vkCmdClearColorImage)                                                                        \
+    X(vkCmdCopyImageToBuffer)
+
+#define DECLARE(name) static PFN_##name name;
+FUNCS(DECLARE)
+#undef DECLARE
+
+/* The SHAPE values of vkstoreorder.comp. */
+static const char *const shapes[SHAPES] = { "loops", "repeat", "straight", "branch" };
+
+enum stage
+{
+    COMPUTE,
+    FRAGMENT
+};
+static const char *const stages[STAGES] = { "compute", "fragment" };
+
+/* What a texel holds after FIRST and after LAST of vkstoreorder.comp. The
+ * last two are not on Metal's list of formats for read_write textures. */
+static const struct format
+{
+    const char *name;
+    VkFormat format;
+    uint32_t first, last;
+} formats[FORMATS] = {
+    { "R32_SFLOAT", VK_FORMAT_R32_SFLOAT, 0x3f800000u, 0 },
+    { "R8G8B8A8_UNORM", VK_FORMAT_R8G8B8A8_UNORM, 0x00ff00ffu, 0xff00ff00u },
+    { "R16G16_SFLOAT", VK_FORMAT_R16G16_SFLOAT, 0x00003c00u, 0x3c000000u },
+    { "B10G11R11_UFLOAT", VK_FORMAT_B10G11R11_UFLOAT_PACK32, 0x780003c0u, 0x001e0000u },
+};
+
+static VkPhysicalDevice physical;
+static VkPhysicalDeviceMemoryProperties memory_properties;
+static VkDevice device;
+static VkQueue queue;
+static VkCommandBuffer cmd;
+static VkFence fence;
+static VkPipelineLayout pipeline_layout;
+static VkPipeline pipelines[STAGES][SHAPES];
+static VkImage images[FORMATS];
+static VkDescriptorSet sets[FORMATS];
+static VkBuffer readback;
+/* A fragment for each of the 256x256 invocations. */
+static const VkRect2D draw_area = { { 0, 0 }, { WIDTH, 256 } };
+static const VkShaderStageFlags store_stages =
+    VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+static const uint32_t *texels;
+
+static bool ok(VkResult result, const char *what)
+{
+    if (result == VK_SUCCESS) return true;
+    printf("vkstoreorder: %s failed: %d\n", what, (int)result);
+    return false;
+}
+
+static void watchdog(int sig)
+{
+    static const char message[] = "vkstoreorder: no result within the watchdog's limit\n";
+
+    (void)sig;
+    (void)write(STDOUT_FILENO, message, sizeof(message) - 1);
+    _exit(2);
+}
+
+static bool allocate(VkMemoryRequirements req, VkMemoryPropertyFlags flags, VkDeviceMemory *out)
+{
+    VkMemoryAllocateInfo info = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+                                  .allocationSize = req.size };
+    uint32_t i;
+
+    for (i = 0; i < memory_properties.memoryTypeCount; i++)
+        if ((req.memoryTypeBits & (1u << i)) &&
+            (memory_properties.memoryTypes[i].propertyFlags & flags) == flags)
+            break;
+    if (i == memory_properties.memoryTypeCount)
+    {
+        printf("vkstoreorder: no memory type with flags %#x in %#x\n", flags, req.memoryTypeBits);
+        return false;
+    }
+    info.memoryTypeIndex = i;
+    return ok(vkAllocateMemory(device, &info, NULL, out), "vkAllocateMemory");
+}
+
+static bool create_device(void)
+{
+    VkPhysicalDeviceFeatures features;
+    VkPhysicalDeviceFeatures enable = { .fragmentStoresAndAtomics = VK_TRUE,
+                                        .shaderStorageImageWriteWithoutFormat = VK_TRUE };
+    VkPhysicalDeviceVulkan13Features enable13 = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
+        .dynamicRendering = VK_TRUE
+    };
+    VkPhysicalDeviceProperties props;
+    float priority = 1.0f;
+    VkDeviceQueueCreateInfo queue_info = { .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+                                           .queueCount = 1,
+                                           .pQueuePriorities = &priority };
+    VkDeviceCreateInfo info = { .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+                                .pNext = &enable13,
+                                .queueCreateInfoCount = 1,
+                                .pQueueCreateInfos = &queue_info,
+                                .pEnabledFeatures = &enable };
+    VkCommandPoolCreateInfo pool_info = { .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+                                          .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT };
+    VkCommandBufferAllocateInfo cmd_info = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+                                             .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+                                             .commandBufferCount = 1 };
+    VkFenceCreateInfo fence_info = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+    VkQueueFamilyProperties families[16];
+    uint32_t count = 16, i;
+
+    vkGetPhysicalDeviceProperties(physical, &props);
+    vkGetPhysicalDeviceFeatures(physical, &features);
+    vkGetPhysicalDeviceMemoryProperties(physical, &memory_properties);
+    printf("vkstoreorder: device %s, driverVersion %#x\n", props.deviceName, props.driverVersion);
+    if (!features.shaderStorageImageWriteWithoutFormat || !features.fragmentStoresAndAtomics)
+    {
+        printf("vkstoreorder: the device lacks shaderStorageImageWriteWithoutFormat or "
+               "fragmentStoresAndAtomics\n");
+        return false;
+    }
+    vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, families);
+    for (i = 0; i < count; i++)
+        if ((families[i].queueFlags & VK_QUEUE_COMPUTE_BIT) &&
+            (families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT))
+            break;
+    if (i == count)
+    {
+        printf("vkstoreorder: no queue family with compute and graphics\n");
+        return false;
+    }
+    queue_info.queueFamilyIndex = pool_info.queueFamilyIndex = i;
+    if (!ok(vkCreateDevice(physical, &info, NULL, &device), "vkCreateDevice")) return false;
+    vkGetDeviceQueue(device, i, 0, &queue);
+    if (!ok(vkCreateCommandPool(device, &pool_info, NULL, &cmd_info.commandPool),
+            "vkCreateCommandPool"))
+        return false;
+    return ok(vkAllocateCommandBuffers(device, &cmd_info, &cmd), "vkAllocateCommandBuffers") &&
+           ok(vkCreateFence(device, &fence_info, NULL, &fence), "vkCreateFence");
+}
+
+/* The host-visible buffer the images are copied to. */
+static bool create_readback(void)
+{
+    VkBufferCreateInfo info = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                                .size = WIDTH * HEIGHT * sizeof(uint32_t),
+                                .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                .sharingMode = VK_SHARING_MODE_EXCLUSIVE };
+    VkMemoryRequirements req;
+    VkDeviceMemory memory;
+    void *map;
+
+    if (!ok(vkCreateBuffer(device, &info, NULL, &readback), "vkCreateBuffer")) return false;
+    vkGetBufferMemoryRequirements(device, readback, &req);
+    if (!allocate(req, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                  &memory) ||
+        !ok(vkBindBufferMemory(device, readback, memory, 0), "vkBindBufferMemory") ||
+        !ok(vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, &map), "vkMapMemory"))
+        return false;
+    texels = map;
+    return true;
+}
+
+/* The image of formats[i], and its view in sets[i]. */
+static bool create_image(uint32_t i)
+{
+    VkImageCreateInfo info = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                               .imageType = VK_IMAGE_TYPE_2D,
+                               .format = formats[i].format,
+                               .extent = { WIDTH, HEIGHT, 1 },
+                               .mipLevels = 1,
+                               .arrayLayers = 1,
+                               .samples = VK_SAMPLE_COUNT_1_BIT,
+                               .tiling = VK_IMAGE_TILING_OPTIMAL,
+                               .usage = VK_IMAGE_USAGE_STORAGE_BIT |
+                                        VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                                        VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                               .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+                               .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED };
+    VkImageViewCreateInfo view_info = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+                                        .viewType = VK_IMAGE_VIEW_TYPE_2D,
+                                        .format = formats[i].format,
+                                        .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0,
+                                                              1 } };
+    VkDescriptorImageInfo image_info = { .imageLayout = VK_IMAGE_LAYOUT_GENERAL };
+    VkWriteDescriptorSet write = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                                   .dstSet = sets[i],
+                                   .descriptorCount = 1,
+                                   .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+                                   .pImageInfo = &image_info };
+    VkFormatProperties properties;
+    VkMemoryRequirements req;
+    VkDeviceMemory memory;
+
+    vkGetPhysicalDeviceFormatProperties(physical, formats[i].format, &properties);
+    if (!(properties.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT))
+    {
+        printf("vkstoreorder: %s is no format of storage images\n", formats[i].name);
+        return false;
+    }
+    if (!ok(vkCreateImage(device, &info, NULL, &images[i]), "vkCreateImage")) return false;
+    vkGetImageMemoryRequirements(device, images[i], &req);
+    view_info.image = images[i];
+    if (!allocate(req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &memory) ||
+        !ok(vkBindImageMemory(device, images[i], memory, 0), "vkBindImageMemory") ||
+        !ok(vkCreateImageView(device, &view_info, NULL, &image_info.imageView),
+            "vkCreateImageView"))
+        return false;
+    vkUpdateDescriptorSets(device, 1, &write, 0, NULL);
+    return true;
+}
+
+static bool create_module(const uint32_t *code, size_t size, VkShaderModule *module)
+{
+    VkShaderModuleCreateInfo info = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+                                      .codeSize = size,
+                                      .pCode = code };
+
+    return ok(vkCreateShaderModule(device, &info, NULL, module), "vkCreateShaderModule");
+}
+
+/* The pipeline of a draw without attachments whose fragment shader has the
+ * specialization spec. */
+static bool create_draw_pipeline(const VkSpecializationInfo *spec, VkPipeline *pipeline)
+{
+    VkPipelineShaderStageCreateInfo shaders[2] = {
+        { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+          .stage = VK_SHADER_STAGE_VERTEX_BIT,
+          .pName = "main" },
+        { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+          .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+          .pName = "main",
+          .pSpecializationInfo = spec },
+    };
+    VkPipelineVertexInputStateCreateInfo vertex_input = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO
+    };
+    VkPipelineInputAssemblyStateCreateInfo assembly = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+        .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+    };
+    VkViewport viewport = { 0.0f, 0.0f, WIDTH, 256.0f, 0.0f, 1.0f };
+    VkPipelineViewportStateCreateInfo viewport_state = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+        .viewportCount = 1,
+        .pViewports = &viewport,
+        .scissorCount = 1,
+        .pScissors = &draw_area
+    };
+    VkPipelineRasterizationStateCreateInfo raster = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+        .polygonMode = VK_POLYGON_MODE_FILL,
+        .cullMode = VK_CULL_MODE_NONE,
+        .lineWidth = 1.0f
+    };
+    VkPipelineMultisampleStateCreateInfo multisample = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+        .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT
+    };
+    VkPipelineRenderingCreateInfo rendering = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO
+    };
+    VkGraphicsPipelineCreateInfo info = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+                                          .pNext = &rendering,
+                                          .stageCount = 2,
+                                          .pStages = shaders,
+                                          .pVertexInputState = &vertex_input,
+                                          .pInputAssemblyState = &assembly,
+                                          .pViewportState = &viewport_state,
+                                          .pRasterizationState = &raster,
+                                          .pMultisampleState = &multisample,
+                                          .layout = pipeline_layout };
+
+    return create_module(vkstoreorder_vert, sizeof(vkstoreorder_vert), &shaders[0].module) &&
+           create_module(vkstoreorder_frag, sizeof(vkstoreorder_frag), &shaders[1].module) &&
+           ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, pipeline),
+              "vkCreateGraphicsPipelines");
+}
+
+static bool create_pipelines(void)
+{
+    VkDescriptorSetLayoutBinding binding = { 0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1,
+                                             store_stages, NULL };
+    VkDescriptorSetLayoutCreateInfo set_info = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .bindingCount = 1,
+        .pBindings = &binding
+    };
+    VkPushConstantRange push = { store_stages, 0, 2 * sizeof(int32_t) };
+    VkDescriptorSetLayout set_layout, set_layouts[FORMATS];
+    VkPipelineLayoutCreateInfo layout_info = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+                                               .setLayoutCount = 1,
+                                               .pSetLayouts = &set_layout,
+                                               .pushConstantRangeCount = 1,
+                                               .pPushConstantRanges = &push };
+    VkDescriptorPoolSize size = { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, FORMATS };
+    VkDescriptorPoolCreateInfo pool_info = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+                                             .maxSets = FORMATS,
+                                             .poolSizeCount = 1,
+                                             .pPoolSizes = &size };
+    VkDescriptorSetAllocateInfo alloc = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+                                          .descriptorSetCount = FORMATS,
+                                          .pSetLayouts = set_layouts };
+    uint32_t shape, i;
+    VkSpecializationMapEntry entry = { 0, 0, sizeof(uint32_t) };
+    VkSpecializationInfo spec = { 1, &entry, sizeof(uint32_t), &shape };
+    VkComputePipelineCreateInfo info = {
+        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        .stage = { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                   .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+                   .pName = "main",
+                   .pSpecializationInfo = &spec },
+    };
+
+    if (!ok(vkCreateDescriptorSetLayout(device, &set_info, NULL, &set_layout),
+            "vkCreateDescriptorSetLayout") ||
+        !ok(vkCreatePipelineLayout(device, &layout_info, NULL, &pipeline_layout),
+            "vkCreatePipelineLayout") ||
+        !ok(vkCreateDescriptorPool(device, &pool_info, NULL, &alloc.descriptorPool),
+            "vkCreateDescriptorPool") ||
+        !create_module(vkstoreorder_comp, sizeof(vkstoreorder_comp), &info.stage.module))
+        return false;
+    for (i = 0; i < FORMATS; i++) set_layouts[i] = set_layout;
+    if (!ok(vkAllocateDescriptorSets(device, &alloc, sets), "vkAllocateDescriptorSets"))
+        return false;
+    info.layout = pipeline_layout;
+    for (shape = 0; shape < SHAPES; shape++)
+        if (!ok(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, NULL,
+                                         &pipelines[COMPUTE][shape]),
+                "vkCreateComputePipelines") ||
+            !create_draw_pipeline(&spec, &pipelines[FRAGMENT][shape]))
+            return false;
+    return true;
+}
+
+/* A barrier over everything before and after it. */
+static void barrier(void)
+{
+    VkMemoryBarrier memory = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                               .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+                               .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT |
+                                                VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_HOST_READ_BIT };
+
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                         VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_HOST_BIT, 0, 1,
+                         &memory, 0, NULL, 0, NULL);
+}
+
+/* One dispatch or draw of a shape on the image of formats[i], cleared to a
+ * value no store has, and the image copied to the readback buffer. */
+static bool run_round(enum stage stage, uint32_t shape, uint32_t i)
+{
+    const VkPipelineBindPoint point =
+        stage == COMPUTE ? VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS;
+    VkRenderingInfo rendering = { .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+                                  .renderArea = draw_area,
+                                  .layerCount = 1 };
+    static const int32_t push[2] = { 0, 1 };
+    static const VkClearColorValue clear = { .float32 = { 0.5f, 0.5f, 0.5f, 0.5f } };
+    static const VkImageSubresourceRange range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+    VkCommandBufferBeginInfo begin = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                       .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
+    VkImageMemoryBarrier to_general = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                                        .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                        .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                                        .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                        .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                        .image = images[i],
+                                        .subresourceRange = range };
+    VkBufferImageCopy region = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+                                 .imageExtent = { WIDTH, HEIGHT, 1 } };
+    VkSubmitInfo submit = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                            .commandBufferCount = 1,
+                            .pCommandBuffers = &cmd };
+
+    if (!ok(vkResetCommandBuffer(cmd, 0), "vkResetCommandBuffer") ||
+        !ok(vkBeginCommandBuffer(cmd, &begin), "vkBeginCommandBuffer"))
+        return false;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                         0, NULL, 0, NULL, 1, &to_general);
+    vkCmdClearColorImage(cmd, images[i], VK_IMAGE_LAYOUT_GENERAL, &clear, 1, &range);
+    barrier();
+    vkCmdBindPipeline(cmd, point, pipelines[stage][shape]);
+    vkCmdBindDescriptorSets(cmd, point, pipeline_layout, 0, 1, &sets[i], 0, NULL);
+    vkCmdPushConstants(cmd, pipeline_layout, store_stages, 0, sizeof(push), push);
+    if (stage == COMPUTE)
+        vkCmdDispatch(cmd, WIDTH / 8, 256 / 8, 1);
+    else
+    {
+        vkCmdBeginRendering(cmd, &rendering);
+        vkCmdDraw(cmd, 3, 1, 0, 0);
+        vkCmdEndRendering(cmd);
+    }
+    barrier();
+    vkCmdCopyImageToBuffer(cmd, images[i], VK_IMAGE_LAYOUT_GENERAL, readback, 1, &region);
+    barrier();
+    return ok(vkEndCommandBuffer(cmd), "vkEndCommandBuffer") &&
+           ok(vkResetFences(device, 1, &fence), "vkResetFences") &&
+           ok(vkQueueSubmit(queue, 1, &submit, fence), "vkQueueSubmit") &&
+           ok(vkWaitForFences(device, 1, &fence, VK_TRUE, FENCE_TIMEOUT_NS), "vkWaitForFences");
+}
+
+int main(int argc, char **argv)
+{
+    VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
+                              .apiVersion = VK_API_VERSION_1_3 };
+    VkInstanceCreateInfo info = { .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+                                  .pApplicationInfo = &app };
+    PFN_vkGetInstanceProcAddr get_proc;
+    PFN_vkCreateInstance create_instance;
+    VkInstance instance;
+    uint32_t count = 1, stage, shape, i, round, texel;
+    bool failed = false;
+    void *loader;
+    VkResult res;
+
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    if (argc != 2)
+    {
+        printf("usage: vkstoreorder <libvulkan.1.dylib>\n");
+        return 2;
+    }
+    signal(SIGALRM, watchdog);
+    alarm(WATCHDOG_SECONDS);
+    if (!(loader = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL)))
+    {
+        printf("vkstoreorder: %s\n", dlerror());
+        return 2;
+    }
+    get_proc = (PFN_vkGetInstanceProcAddr)dlsym(loader, "vkGetInstanceProcAddr");
+    create_instance = get_proc ? (PFN_vkCreateInstance)get_proc(NULL, "vkCreateInstance") : NULL;
+    if (!create_instance)
+    {
+        printf("vkstoreorder: the loader has no vkCreateInstance\n");
+        return 2;
+    }
+    if (!ok(create_instance(&info, NULL, &instance), "vkCreateInstance")) return 2;
+#define LOAD(name)                                                                                 \
+    if (!(name = (PFN_##name)get_proc(instance, #name)))                                           \
+    {                                                                                              \
+        printf("vkstoreorder: no " #name "\n");                                                    \
+        return 2;                                                                                  \
+    }
+    FUNCS(LOAD)
+#undef LOAD
+    res = vkEnumeratePhysicalDevices(instance, &count, &physical);
+    if ((res != VK_SUCCESS && res != VK_INCOMPLETE) || !count)
+    {
+        printf("vkstoreorder: no Vulkan device, result %d\n", (int)res);
+        return 2;
+    }
+    if (!create_device() || !create_readback() || !create_pipelines()) return 2;
+    for (i = 0; i < FORMATS; i++)
+        if (!create_image(i)) return 2;
+
+    for (stage = 0; stage < STAGES; stage++)
+        for (i = 0; i < FORMATS; i++)
+            for (shape = 0; shape < SHAPES; shape++)
+            {
+                uint32_t first = 0, other = 0;
+
+                for (round = 0; round < ROUNDS; round++)
+                {
+                    if (!run_round(stage, shape, i)) return 2;
+                    for (texel = 0; texel < WIDTH * HEIGHT; texel++)
+                        if (texels[texel] == formats[i].first)
+                            first++;
+                        else if (texels[texel] != formats[i].last)
+                            other++;
+                }
+                printf("vkstoreorder: %s %s %s: ", stages[stage], formats[i].name, shapes[shape]);
+                if (first || other)
+                {
+                    printf("of %u texels %u hold the first store and %u neither\n",
+                           ROUNDS * WIDTH * HEIGHT, first, other);
+                    failed = true;
+                }
+                else
+                    printf("ok\n");
+            }
+    return failed;
+}

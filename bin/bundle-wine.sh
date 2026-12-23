@@ -1346,6 +1346,7 @@ smoke_test() {
     check_vkupdate_host
     check_vkoffset_host
     check_vknest_host
+    check_vkstoreorder_host
     check_gst_host
 
     # wineboot creates the prefix here, so the limit is generous. Only the
@@ -4192,6 +4193,43 @@ check_vknest_host() {
         echo "Error: on the bundle's KosmicKrisp a compute shader with 300 nested ifs got no pipeline or wrote a wrong value (smoke/vknest.c)"
     else
         echo "Error: smoke/vknest.c could not run on the bundle's KosmicKrisp, a failed setup or submit or its watchdog included (status $RUN_STATUS)"
+    fi
+    cat "$log"
+    exit 1
+}
+
+# check_vkstoreorder_host: build smoke/vkstoreorder.c for the host and run it
+# on the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless the last of a compute or fragment shader
+# invocation's stores to a texel stays, in images of four formats the shader
+# only writes. Metal can keep the first of two such stores unless a texture
+# fence is between them, which KosmicKrisp puts there (#417). The program's
+# watchdog ends it 20 s after the start, and the limit is 2 s above that.
+# Skipped like check_vkalias_host on a Mac without a Metal 4 GPU.
+check_vkstoreorder_host() {
+    local log="$TMP_DIR/vkstoreorder.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host check of the order of image stores: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vkstoreorder.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkstoreorder" "$REPO_DIR/smoke/vkstoreorder.c"
+    echo "  Running the host check of the order of image stores on lib/external/libvulkan.1.dylib..."
+    run_limited 22 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        "$TMP_DIR/vkstoreorder" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vkstoreorder.c did not exit within 22 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: on the bundle's KosmicKrisp a texel kept the first of two stores of one invocation"
+    elif [ "$RUN_STATUS" -ne 0 ]; then
+        echo "Error: smoke/vkstoreorder.c could not run a case on the bundle's KosmicKrisp, a missing feature, a failed setup, submit or wait or its watchdog included (status $RUN_STATUS)"
+    else
+        echo "    KosmicKrisp: the last of a compute or fragment shader invocation's stores to a texel stays"
+        return 0
     fi
     cat "$log"
     exit 1

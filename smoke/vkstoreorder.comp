@@ -1,0 +1,73 @@
+#version 450
+// The stores of smoke/vkstoreorder.c: every invocation stores FIRST and then
+// LAST to eight texels of its own, through an image the shader never reads.
+// vkstoreorder.comp.h is its SPIR-V, and vkstoreorder.frag.h that of the same
+// stores in a fragment shader:
+// glslangValidator -V --target-env vulkan1.3 --vn vkstoreorder_comp -o vkstoreorder.comp.h vkstoreorder.comp
+// glslangValidator -V --target-env vulkan1.3 -S frag -DFRAGMENT --vn vkstoreorder_frag -o vkstoreorder.frag.h vkstoreorder.comp
+
+#ifdef FRAGMENT
+#define INVOCATION gl_FragCoord.xy
+#else
+#define INVOCATION gl_GlobalInvocationID.xy
+layout(local_size_x = 8, local_size_y = 8) in;
+#endif
+
+layout(set = 0, binding = 0) uniform writeonly image2D image;
+
+layout(push_constant) uniform Push
+{
+    // 0: added to coordinates, so no compiler sees that two stores share a
+    // texel
+    int zero;
+    // 1: the branch of SHAPE_BRANCH is taken
+    int one;
+};
+
+layout(constant_id = 0) const uint SHAPE = 0u;
+
+const uint SHAPE_LOOPS = 0u;    // a loop of stores over the texels of another
+const uint SHAPE_REPEAT = 1u;   // one store in a loop, to a texel twice
+const uint SHAPE_STRAIGHT = 2u; // two stores, no control flow
+const uint SHAPE_BRANCH = 3u;   // the first store in a branch
+
+const int ROWS = 8;
+const vec4 FIRST = vec4(1, 0, 1, 0);
+const vec4 LAST = vec4(0, 1, 0, 1);
+
+ivec2 texel(int row)
+{
+    return ivec2(INVOCATION) + ivec2(0, row * 256);
+}
+
+void main()
+{
+    if (SHAPE == SHAPE_LOOPS)
+    {
+        for (int i = 0; i < ROWS; i++) imageStore(image, texel(i), FIRST);
+        for (int i = 0; i < ROWS; i++) imageStore(image, texel(i + zero), LAST);
+    }
+    else if (SHAPE == SHAPE_REPEAT)
+    {
+        for (int i = 0; i < 2 * ROWS * one; i++)
+            imageStore(image, texel(i % ROWS), i < ROWS ? FIRST : LAST);
+    }
+    else if (SHAPE == SHAPE_STRAIGHT)
+    {
+        imageStore(image, texel(0), FIRST);
+        imageStore(image, texel(1), FIRST);
+        imageStore(image, texel(2), FIRST);
+        imageStore(image, texel(3), FIRST);
+        imageStore(image, texel(0 + zero), LAST);
+        imageStore(image, texel(1 + zero), LAST);
+        imageStore(image, texel(2 + zero), LAST);
+        imageStore(image, texel(3 + zero), LAST);
+        for (int i = 4; i < ROWS; i++) imageStore(image, texel(i), LAST);
+    }
+    else
+    {
+        if (one == 1)
+            for (int i = 0; i < ROWS; i++) imageStore(image, texel(i), FIRST);
+        for (int i = 0; i < ROWS; i++) imageStore(image, texel(i + zero), LAST);
+    }
+}
