@@ -91,6 +91,11 @@
  *   layers of a Metal texture leaves wrong values with 8, but restarts the
  *   GPU with 13. After them, a cube texture whose faces are not square must
  *   get E_INVALIDARG, since Metal aborts on a cube view of such an array.
+ * - query-end: an occlusion query completes also when the command buffer it
+ *   ends in has no draw. One query begins and ends around a draw, the others
+ *   have a Flush, a clear or a deferred context in between, each as a count
+ *   and as a predicate. GetData must return the draws' pixels within two
+ *   seconds. The case stops at the first query that does not.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -2220,6 +2225,162 @@ static int check_cube_layers(ID3D11Device *device, ID3D11DeviceContext *context)
     return bad;
 }
 
+/* bind_query_draw: give a deferred context, which starts without state, the
+   draw's state of the immediate one. */
+static void bind_query_draw(ID3D11DeviceContext *to, ID3D11RenderTargetView *rtv, ID3D11DeviceContext *from)
+{
+    UINT stride, offset, count = 1;
+    ID3D11InputLayout *layout;
+    ID3D11VertexShader *vs;
+    ID3D11PixelShader *ps;
+    ID3D11Buffer *vb;
+    D3D11_VIEWPORT vp;
+
+    ID3D11DeviceContext_IAGetInputLayout(from, &layout);
+    ID3D11DeviceContext_IAGetVertexBuffers(from, 0, 1, &vb, &stride, &offset);
+    ID3D11DeviceContext_VSGetShader(from, &vs, NULL, NULL);
+    ID3D11DeviceContext_PSGetShader(from, &ps, NULL, NULL);
+    ID3D11DeviceContext_RSGetViewports(from, &count, &vp);
+    ID3D11DeviceContext_OMSetRenderTargets(to, 1, &rtv, NULL);
+    ID3D11DeviceContext_RSSetViewports(to, 1, &vp);
+    ID3D11DeviceContext_IASetInputLayout(to, layout);
+    ID3D11DeviceContext_IASetPrimitiveTopology(to, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11DeviceContext_IASetVertexBuffers(to, 0, 1, &vb, &stride, &offset);
+    ID3D11DeviceContext_VSSetShader(to, vs, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(to, ps, NULL, 0);
+    ID3D11InputLayout_Release(layout);
+    ID3D11VertexShader_Release(vs);
+    ID3D11PixelShader_Release(ps);
+    ID3D11Buffer_Release(vb);
+}
+
+/* How long query-end waits for one result, within the 5 s bundle-wine.sh gives
+   the program. */
+#define QUERY_WAIT_MS 2000
+
+/* run_query: a query with the steps B Begin, E End, d a draw over the whole
+   target, c a clear, F Flush, and between ( and ) on a deferred context whose
+   command list ) executes. Print the result and return whether the query
+   completed with what the draws give. */
+static BOOL run_query(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTargetView *rtv,
+                      const char *steps, UINT draws, D3D11_QUERY type)
+{
+    static const float black[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    const BOOL predicate = type == D3D11_QUERY_OCCLUSION_PREDICATE;
+    const UINT64 want = predicate ? draws != 0 : draws * BIAS_SIZE * BIAS_SIZE;
+    ID3D11DeviceContext *deferred = NULL, *to = context;
+    D3D11_QUERY_DESC desc = {type, 0};
+    ID3D11CommandList *list;
+    ID3D11Query *query;
+    ULONGLONG start;
+    UINT64 got = 0;
+    const char *step;
+    HRESULT hr;
+
+    if (FAILED(hr = ID3D11Device_CreateQuery(device, &desc, &query)))
+        goto failed;
+    for (step = steps; *step; step++)
+        switch (*step)
+        {
+        case 'B': ID3D11DeviceContext_Begin(to, (ID3D11Asynchronous *)query); break;
+        case 'E': ID3D11DeviceContext_End(to, (ID3D11Asynchronous *)query); break;
+        case 'c': ID3D11DeviceContext_ClearRenderTargetView(to, rtv, black); break;
+        case 'F': ID3D11DeviceContext_Flush(to); break;
+        case 'd': ID3D11DeviceContext_Draw(to, 3, 0); break;
+        case '(':
+            if (FAILED(hr = ID3D11Device_CreateDeferredContext(device, 0, &deferred)))
+                goto failed;
+            to = deferred;
+            bind_query_draw(to, rtv, context);
+            break;
+        case ')':
+            if (FAILED(hr = ID3D11DeviceContext_FinishCommandList(deferred, FALSE, &list)))
+                goto failed;
+            ID3D11DeviceContext_ExecuteCommandList(context, list, TRUE);
+            ID3D11CommandList_Release(list);
+            ID3D11DeviceContext_Release(deferred);
+            to = context;
+            break;
+        }
+    start = GetTickCount64();
+    while ((hr = ID3D11DeviceContext_GetData(context, (ID3D11Asynchronous *)query, &got,
+                                             predicate ? sizeof(BOOL) : sizeof(got), 0)) == S_FALSE
+           && GetTickCount64() - start < QUERY_WAIT_MS)
+        Sleep(1);
+    ID3D11Query_Release(query);
+    printf(PREFIX "query-end: %s %s: %s, %llu, expected %llu\n", steps, predicate ? "predicate" : "count",
+           hr == S_OK ? "done" : hr == S_FALSE ? "never done" : "failed", (unsigned long long)got,
+           (unsigned long long)want);
+    return hr == S_OK && got == want;
+
+failed:
+    printf(PREFIX "query-end: %s: setup failed, %#lx\n", steps, (unsigned long)hr);
+    return FALSE;
+}
+
+static int check_query_end(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    static const struct
+    {
+        const char *steps;
+        UINT draws;
+    } queries[] = {
+        {"BdE", 1}, {"BdFE", 1}, {"BcFE", 0}, {"BcFdFE", 1}, {"BdFdFE", 2}, {"BdFcFE", 1}, {"B(d)FE", 1}, {"BdF(c)E", 1},
+    };
+    /* A clockwise triangle over the whole target */
+    static const float triangle[3][4] = {
+        {-1.0f, 1.0f, 0.0f, 1.0f}, {3.0f, 1.0f, 0.0f, 1.0f}, {-1.0f, -3.0f, 0.0f, 1.0f},
+    };
+    D3D11_VIEWPORT vp = {0.0f, 0.0f, BIAS_SIZE, BIAS_SIZE, 0.0f, 1.0f};
+    D3D11_BUFFER_DESC desc = {sizeof(triangle), D3D11_USAGE_DEFAULT, D3D11_BIND_VERTEX_BUFFER, 0, 0, 0};
+    D3D11_SUBRESOURCE_DATA data = {triangle, 0, 0};
+    UINT i, stride = sizeof(triangle[0]), offset = 0;
+    ID3D11RenderTargetView *rtv = NULL;
+    ID3D11InputLayout *layout = NULL;
+    ID3D11VertexShader *vs = NULL;
+    ID3D11PixelShader *ps = NULL;
+    ID3D11Texture2D *color = NULL;
+    ID3D11Buffer *vb = NULL;
+    BOOL ok = TRUE;
+    HRESULT hr;
+
+    if (FAILED(hr = ID3D11Device_CreateBuffer(device, &desc, &data, &vb))
+        || FAILED(hr = ID3D11Device_CreateVertexShader(device, quad_vs_code, sizeof(quad_vs_code), NULL, &vs))
+        || FAILED(hr = ID3D11Device_CreateInputLayout(device, quad_layout_desc, 1, quad_vs_code,
+                                                      sizeof(quad_vs_code), &layout))
+        || FAILED(hr = ID3D11Device_CreatePixelShader(device, red_ps_code, sizeof(red_ps_code), NULL, &ps))
+        || FAILED(hr = create_bias_texture(device, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET, FALSE,
+                                           &color))
+        || FAILED(hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)color, NULL, &rtv)))
+    {
+        printf(PREFIX "query-end: setup failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    ID3D11DeviceContext_OMSetRenderTargets(context, 1, &rtv, NULL);
+    ID3D11DeviceContext_RSSetViewports(context, 1, &vp);
+    ID3D11DeviceContext_IASetInputLayout(context, layout);
+    ID3D11DeviceContext_IASetPrimitiveTopology(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11DeviceContext_IASetVertexBuffers(context, 0, 1, &vb, &stride, &offset);
+    ID3D11DeviceContext_VSSetShader(context, vs, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(context, ps, NULL, 0);
+
+    for (i = 0; i < 2 * ARRAYSIZE(queries) && ok; i++)
+        ok = run_query(device, context, rtv, queries[i / 2].steps, queries[i / 2].draws,
+                       i % 2 ? D3D11_QUERY_OCCLUSION_PREDICATE : D3D11_QUERY_OCCLUSION);
+    printf(PREFIX "query-end check %s\n", ok ? "ok" : "FAILED");
+
+    ID3D11DeviceContext_ClearState(context);
+    ID3D11RenderTargetView_Release(rtv);
+    ID3D11Texture2D_Release(color);
+    ID3D11PixelShader_Release(ps);
+    ID3D11InputLayout_Release(layout);
+    ID3D11VertexShader_Release(vs);
+    ID3D11Buffer_Release(vb);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return !ok;
+}
+
 static const struct
 {
     const char *name;
@@ -2236,6 +2397,7 @@ static const struct
     {"swap-chain-detach", check_swap_chain_detach},
     {"factory7", check_factory7},
     {"cube-layers", check_cube_layers},
+    {"query-end", check_query_end},
 };
 
 int main(int argc, char **argv)
@@ -2252,7 +2414,7 @@ int main(int argc, char **argv)
     if (i == ARRAYSIZE(cases))
     {
         printf(PREFIX "usage: dxmt.exe bytecode|swap-state|deferred|depth-bias|geometry-index|tessellation-index"
-                      "|release-after-draw|pass-through|swap-chain-detach|factory7|cube-layers\n");
+                      "|release-after-draw|pass-through|swap-chain-detach|factory7|cube-layers|query-end\n");
         return 4;
     }
 
