@@ -1339,6 +1339,7 @@ smoke_test() {
     check_vkhang_host
     check_vkscratch_host
     check_vksparse_host
+    check_vksparsealias_host
     check_vkupdate_host
     check_vkoffset_host
     check_vknest_host
@@ -3882,9 +3883,12 @@ check_vkscratch_host() {
 # the pipeline was not created (#439). The program binds the memory of two
 # storage images and a buffer in one call, whose fence has to signal within 3
 # seconds: Metal stalls for 4 when KosmicKrisp maps them in the wrong order,
-# and the program exits with 2. A clean run takes well under a second;
-# the program's watchdog ends a run after 5 seconds, so the limit is a second
-# above it. Skipped like check_vkalias_host on a Mac without a Metal 4 GPU.
+# and the program exits with 2. The shader also reads a small image: on an M5
+# Max with macOS 27.3, Metal ended residency reads of such an image with a
+# timeout until KosmicKrisp gave its texture spare layers (#463). A clean run
+# takes well under a second; the program's watchdog ends a run after 5
+# seconds, so the limit is a second above it. Skipped like check_vkalias_host
+# on a Mac without a Metal 4 GPU.
 check_vksparse_host() {
     local log="$TMP_DIR/vksparse.log"
     local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
@@ -3901,14 +3905,52 @@ check_vksparse_host() {
     run_limited 6 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
         "$TMP_DIR/vksparse" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 0 ]; then
-        echo "    KosmicKrisp: a shader uses the texel and the residency code of a sparse read after the branch that made it"
+        echo "    KosmicKrisp: a shader uses the texel and the residency code of a sparse read after the branch that made it, and of a small sparse image"
         return 0
     elif [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vksparse.c did not exit within 6 seconds"
     elif [ "$RUN_STATUS" -eq 1 ]; then
-        echo "Error: the bundle's KosmicKrisp refused a shader with sparse reads, or gave it a wrong texel or residency code"
+        echo "Error: the bundle's KosmicKrisp refused a shader with sparse reads, gave it a wrong texel or residency code, or did not finish it"
     else
         echo "Error: smoke/vksparse.c could not run on the bundle's KosmicKrisp (status $RUN_STATUS): a failed setup, submit or wait, or its watchdog. A failed wait for the bind means that the driver maps sparse images and buffers in an order that stalls Metal for 4 seconds"
+    fi
+    cat "$log"
+    exit 1
+}
+
+# check_vksparsealias_host: build smoke/vksparsealias.c for the host and run it
+# on the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless one of two sparse images on the same memory
+# reads what a render pass or a copy wrote through the other. On an M5 Max with
+# macOS 27.3, Metal textures that share sparse pages do not read each other's
+# optimized contents, which KosmicKrisp allowed for them (#463). A clean run
+# takes well under a second; the program's alarm ends a run after 5 seconds
+# with the status of the limit, which is a second above it. Skipped like
+# check_vkalias_host on a Mac without a Metal 4 GPU.
+check_vksparsealias_host() {
+    local log="$TMP_DIR/vksparsealias.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host sparse alias check: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vksparsealias.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vksparsealias" "$REPO_DIR/smoke/vksparsealias.c"
+    echo "  Running the host sparse alias check on lib/external/libvulkan.1.dylib..."
+    run_limited 6 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        "$TMP_DIR/vksparsealias" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 0 ]; then
+        echo "    KosmicKrisp: a sparse image reads what a render pass and a copy wrote through another one on its memory"
+        return 0
+    elif [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vksparsealias.c did not finish in time"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: the bundle's KosmicKrisp read wrong texels through a sparse image whose memory was written through another one"
+    else
+        echo "Error: smoke/vksparsealias.c could not run on the bundle's KosmicKrisp, a failed setup, submit or wait included (status $RUN_STATUS)"
     fi
     cat "$log"
     exit 1

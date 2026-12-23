@@ -291,13 +291,14 @@ cases = ["dEQP-VK.glsl.indexing.tmp_array.*"]
 # Sparse reads, which return a texel and a residency code (#439): fetches,
 # samples, gathers and depth comparisons. No case enables nullDescriptor,
 # with which KosmicKrisp puts each read into a branch of its own;
-# smoke/vksparse.c does. sparse_resources.shader_intrinsics is not here, see
-# #463: 128 of its storage image cases always fail on KosmicKrisp, and a few
-# others fail at random, so its results cannot be a baseline.
+# smoke/vksparse.c does. shader_intrinsics reads sparse storage images too,
+# among them small ones, which timed out (#463). It has none of the sizes
+# just above a power of two that still do.
 [[group]]
 name = "sparse-read"
-issues = [439]
+issues = [439, 463]
 cases = [
+    "dEQP-VK.sparse_resources.shader_intrinsics.*",
     "dEQP-VK.glsl.texture_functions.*sparse*",
     "dEQP-VK.glsl.texture_gather.*sparse*",
 ]

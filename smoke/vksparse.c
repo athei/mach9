@@ -21,11 +21,14 @@
  * each storage image. Metal stalls for 4 s, longer than WAIT_NS, when that is
  * mapped between the two images or between an image and the buffer.
  *
- * Prints a line per device and exits with 0 when both gave these values, 1
- * when one gave another value or refused the shader, 2 when a case could not
- * run. A watchdog ends a run that has not finished within WATCHDOG_SECONDS
- * with 2. Build it against the Vulkan headers (-I) the loader was built
- * with.
+ * A third run reads a sparse image of 11x37 texels, all with memory, on a
+ * device with nullDescriptor off. Metal's command queue timed out there on an
+ * M5 Max with macOS 27.3, and the results stayed unwritten (#463).
+ *
+ * Prints a line per run and exits with 0 when all gave these values, 1 when
+ * one gave another value or refused the shader, 2 when a case could not run.
+ * A watchdog ends a run that has not finished within WATCHDOG_SECONDS with 2.
+ * Build it against the Vulkan headers (-I) the loader was built with.
  */
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
@@ -43,9 +46,14 @@
 #define WATCHDOG_SECONDS 5
 #define WAIT_NS 3000000000ull
 #define INVOCATIONS 4
+#define SMALL_WIDTH 11
+#define SMALL_HEIGHT 37
 #define FORMAT VK_FORMAT_R32_SFLOAT
 #define USAGE                                                                                      \
     (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+
+#define SPARSE_FLAGS                                                                               \
+    (VK_IMAGE_CREATE_SPARSE_BINDING_BIT | VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT)
 
 #define FUNCS(X)                                                                                   \
     X(vkEnumeratePhysicalDevices)                                                                  \
@@ -60,6 +68,7 @@
     X(vkBindBufferMemory)                                                                          \
     X(vkCreateImage)                                                                               \
     X(vkGetImageMemoryRequirements)                                                                \
+    X(vkGetImageSparseMemoryRequirements)                                                          \
     X(vkBindImageMemory)                                                                           \
     X(vkCreateImageView)                                                                           \
     X(vkCreateSampler)                                                                             \
@@ -264,6 +273,13 @@ static bool create_view(VkImage image, VkFormat format, VkImageAspectFlags aspec
     return ok(vkCreateImageView(device, &info, NULL, view), "vkCreateImageView");
 }
 
+static bool bind_sparse(const VkBindSparseInfo *info, VkFence fence)
+{
+    return ok(vkQueueBindSparse(queue, 1, info, fence), "vkQueueBindSparse") &&
+           ok(vkWaitForFences(device, 1, &fence, VK_TRUE, WAIT_NS), "vkWaitForFences of the bind") &&
+           ok(vkResetFences(device, 1, &fence), "vkResetFences");
+}
+
 /* A sparse image of two tiles side by side, memory bound to the first. The
  * same call binds memory to another such image and to a sparse buffer. */
 static bool create_sparse_image(VkFence fence, VkImage *image)
@@ -290,8 +306,8 @@ static bool create_sparse_image(VkFence fence, VkImage *image)
         binds[i] = (VkSparseImageMemoryBind){ .subresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0 },
                                               .extent = tile };
         image_binds[i] = (VkSparseImageMemoryBindInfo){ .bindCount = 1, .pBinds = &binds[i] };
-        if (!create_image(VK_IMAGE_CREATE_SPARSE_BINDING_BIT | VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT,
-                          FORMAT, 2 * tile.width, tile.height, USAGE, &image_binds[i].image))
+        if (!create_image(SPARSE_FLAGS, FORMAT, 2 * tile.width, tile.height, USAGE,
+                          &image_binds[i].image))
             return false;
         vkGetImageMemoryRequirements(device, image_binds[i].image, &req);
         /* The alignment of a sparse image is the size of its tiles. */
@@ -302,10 +318,34 @@ static bool create_sparse_image(VkFence fence, VkImage *image)
         return false;
     vkGetBufferMemoryRequirements(device, buffer_bind.buffer, &req);
     memory_bind.size = req.size;
-    return allocate(&req, req.size, 0, &memory_bind.memory) &&
-           ok(vkQueueBindSparse(queue, 1, &info, fence), "vkQueueBindSparse") &&
-           ok(vkWaitForFences(device, 1, &fence, VK_TRUE, WAIT_NS), "vkWaitForFences of the bind") &&
-           ok(vkResetFences(device, 1, &fence), "vkResetFences");
+    return allocate(&req, req.size, 0, &memory_bind.memory) && bind_sparse(&info, fence);
+}
+
+/* A sparse image that is smaller than a tile, so all of it is its mip tail,
+ * with memory. */
+static bool create_small_image(VkFence fence, VkImage *image)
+{
+    VkSparseMemoryBind bind = { 0 };
+    VkSparseImageOpaqueMemoryBindInfo image_bind = { .bindCount = 1, .pBinds = &bind };
+    VkBindSparseInfo info = { .sType = VK_STRUCTURE_TYPE_BIND_SPARSE_INFO,
+                              .imageOpaqueBindCount = 1,
+                              .pImageOpaqueBinds = &image_bind };
+    VkSparseImageMemoryRequirements sparse;
+    VkMemoryRequirements req;
+    uint32_t count = 1;
+
+    if (!create_image(SPARSE_FLAGS, FORMAT, SMALL_WIDTH, SMALL_HEIGHT, USAGE, image)) return false;
+    vkGetImageMemoryRequirements(device, *image, &req);
+    vkGetImageSparseMemoryRequirements(device, *image, &count, &sparse);
+    if (!count || sparse.imageMipTailFirstLod)
+    {
+        printf("vksparse: the small image has no mip tail\n");
+        return false;
+    }
+    image_bind.image = *image;
+    bind.resourceOffset = sparse.imageMipTailOffset;
+    bind.size = sparse.imageMipTailSize;
+    return allocate(&req, req.size, 0, &bind.memory) && bind_sparse(&info, fence);
 }
 
 static void image_barrier(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags aspect, bool upload)
@@ -328,9 +368,9 @@ static void image_barrier(VkCommandBuffer cmd, VkImage image, VkImageAspectFlags
         0, NULL, 1, &barrier);
 }
 
-static bool check(const char *name, uint32_t i, const struct result *r)
+static bool check(const char *name, bool small, uint32_t i, const struct result *r)
 {
-    const bool bound = !(i & 1), first = !(i & 2);
+    const bool bound = small || !(i & 1), first = !(i & 2);
     const float red = bound ? (first ? 1.0f : 2.0f) : 0.0f;
     const float compared = first ? 1.0f : 0.0f;
     const uint32_t resident = bound ? 7 : 4;
@@ -354,10 +394,12 @@ static bool check(const char *name, uint32_t i, const struct result *r)
     return good;
 }
 
-/* Returns the exit status of one device. */
-static int run(bool null_descriptor)
+/* Returns the exit status of one run. */
+static int run(bool null_descriptor, bool small)
 {
-    const char *name = null_descriptor ? "nullDescriptor on" : "nullDescriptor off";
+    const char *name = small ? "small image"
+                             : null_descriptor ? "nullDescriptor on" : "nullDescriptor off";
+    const VkExtent3D bound = small ? (VkExtent3D){ SMALL_WIDTH, SMALL_HEIGHT, 1 } : tile;
     const VkDescriptorType types[4] = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                                         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                                         VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
@@ -404,14 +446,15 @@ static int run(bool null_descriptor)
                                        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
     VkFenceCreateInfo fence_info = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
     VkBufferImageCopy region = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-                                 .imageExtent = tile };
+                                 .imageExtent = bound };
     VkClearDepthStencilValue half = { 0.5f, 0 };
     VkImageSubresourceRange depth_range = { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 };
     VkMemoryBarrier to_host = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                                 .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT,
                                 .dstAccessMask = VK_ACCESS_HOST_READ_BIT };
     VkSubmitInfo submit = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1 };
-    const int32_t tile_width = (int32_t)tile.width;
+    /* Where the odd invocations read: the tile without memory, or the first. */
+    const int32_t tile_width = small ? 0 : (int32_t)tile.width;
     VkDescriptorBufferInfo buffer_desc = { .range = VK_WHOLE_SIZE };
     VkDescriptorImageInfo image_desc[4] = { { 0 } };
     VkWriteDescriptorSet writes[4];
@@ -437,7 +480,7 @@ static int run(bool null_descriptor)
 
     if (!create_device(null_descriptor) ||
         !ok(vkCreateFence(device, &fence_info, NULL, &fence), "vkCreateFence") ||
-        !create_sparse_image(fence, &color) ||
+        !(small ? create_small_image(fence, &color) : create_sparse_image(fence, &color)) ||
         !create_view(color, FORMAT, VK_IMAGE_ASPECT_COLOR_BIT, &color_view) ||
         !create_image(0, VK_FORMAT_D32_SFLOAT, 4, 4,
                       VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, &depth))
@@ -447,13 +490,13 @@ static int run(bool null_descriptor)
         !ok(vkBindImageMemory(device, depth, depth_memory, 0), "vkBindImageMemory") ||
         !create_view(depth, VK_FORMAT_D32_SFLOAT, VK_IMAGE_ASPECT_DEPTH_BIT, &depth_view) ||
         !ok(vkCreateSampler(device, &sampler_info, NULL, &sampler), "vkCreateSampler") ||
-        !create_host_buffer((VkDeviceSize)tile.width * tile.height * sizeof(float),
+        !create_host_buffer((VkDeviceSize)bound.width * bound.height * sizeof(float),
                             VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &upload, &upload_map) ||
         !create_host_buffer(sizeof(copy), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &results,
                             &results_map))
         return 2;
-    for (i = 0; i < tile.width * tile.height; i++)
-        ((float *)upload_map)[i] = 1.0f + (float)(i % tile.width);
+    for (i = 0; i < bound.width * bound.height; i++)
+        ((float *)upload_map)[i] = 1.0f + (float)(i % bound.width);
     memset(results_map, 0xff, sizeof(copy));
 
     for (i = 0; i < 4; i++)
@@ -520,7 +563,7 @@ static int run(bool null_descriptor)
         !ok(vkWaitForFences(device, 1, &fence, VK_TRUE, WAIT_NS), "vkWaitForFences"))
         return 2;
     memcpy(copy, results_map, sizeof(copy));
-    for (i = 0; i < INVOCATIONS; i++) good = check(name, i, &copy[i]) && good;
+    for (i = 0; i < INVOCATIONS; i++) good = check(name, small, i, &copy[i]) && good;
     if (good) printf("vksparse: %s: ok\n", name);
     return good ? 0 : 1;
 }
@@ -536,7 +579,7 @@ int main(int argc, char **argv)
     PFN_vkGetInstanceProcAddr get_instance_proc;
     PFN_vkCreateInstance create_instance;
     void *loader;
-    int off, on;
+    int off, on, small;
 
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc != 2)
@@ -570,9 +613,11 @@ int main(int argc, char **argv)
     FUNCS(LOAD)
 #undef LOAD
     if (!pick_device()) return 2;
-    off = run(false);
-    on = run(true);
+    off = run(false, false);
+    on = run(true, false);
+    small = run(false, true);
     /* The process exit frees what the devices hold. */
     fflush(stdout);
-    _exit(off > on ? off : on);
+    if (on > off) off = on;
+    _exit(small > off ? small : off);
 }
