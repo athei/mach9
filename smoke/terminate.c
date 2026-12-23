@@ -77,20 +77,30 @@
  *
  * msync registers a wait on several objects, and an alertable wait, with
  * the wineserver and raises a waiter count in each object's shared memory.
- * A thread killed in such a wait left both behind (mach9 #132). A
- * PulseEvent() of an auto-reset event then counted the dead thread as a
- * waiter and kept its pulse for a thread whose wait started before the
- * pulse but was not asleep on the event when it came. On Windows such a
- * thread, one suspended in its wait for example, misses the pulse. In
- * alertable and two-auto the main thread therefore lets the thread fall
- * asleep in its wait before it terminates it. Then a second thread waits
- * on the event alone, and the main thread suspends it, pulses the event
- * and resumes it: its wait must not return. The kill is asynchronous: the
- * wait for the terminated thread ends when the wineserver marks it dead,
- * before the thread has handled the signal and taken its wait back, so a
- * round counts as failed only when the check still fails after a few
- * pauses. Without the fix the waiter count stays raised for good, and both
- * cases fail in their first round with msync on, on every architecture.
+ * A thread killed in such a wait left both behind (mach9 #132), and every
+ * later signal of the object sent the wineserver a message. An auto-reset
+ * event also counts the threads that wait on it, so that two sets in a row
+ * release two of them (mach9 #438). In alertable and two-auto the main
+ * thread therefore lets the thread fall asleep in its wait before it
+ * terminates it, and then checks the event:
+ *
+ *   - Two sets release one later wait, not two: the event does not count the
+ *     dead thread.
+ *   - SetEvent() and ResetEvent() take as long as on an event that no thread
+ *     ever waited on: no wait is registered. They count as slower when the
+ *     fastest of a few batches takes over 200 ns more per pair. The message
+ *     to the wineserver adds 490 to 790 ns, in the native and the x86
+ *     programs alike, and without it the difference stays under 80 ns. The
+ *     calls themselves take over twice as long under FEX, so a factor could
+ *     miss the message there.
+ *   - A second thread waits on the event alone, and the main thread suspends
+ *     it, pulses the event and resumes it: its wait must not return. A thread
+ *     does not wait while it is suspended, so it misses the pulse.
+ *
+ * The kill is asynchronous: the wait for the terminated thread ends when the
+ * wineserver marks it dead, before the thread has handled the signal and
+ * taken its wait back, so a round counts as failed only when a check still
+ * fails after a few pauses.
  *
  * A thread that the wineserver kills while it is in a server call under
  * ntdll's fd_cache_mutex died with the mutex held, and the next thread that
@@ -188,8 +198,8 @@
 #endif
 
 #define ROUNDS 300
-/* the rounds of the cases that sleep before the kill and check a pulse */
-#define PULSE_ROUNDS 10
+/* the rounds of the cases that sleep before the kill and check the event */
+#define WAIT_ROUNDS 10
 /* the calls of a batch of reset_ticks() */
 #define RESET_CALLS 64
 /* an msync slot takes 16 bytes of a 16K page */
@@ -197,7 +207,7 @@
 #define NEW_PAGES 32
 
 static volatile LONG started;
-static HANDLE other_event, other_auto_event;
+static HANDLE other_event, other_auto_event, unused_event;
 static HANDLE fillers[NEW_PAGES * PAGE_SLOTS];
 /* the thread that sets started stores the allocation base of its stack here */
 static void *volatile stack_base;
@@ -935,7 +945,7 @@ static const struct
     const char *name;
     LPTHREAD_START_ROUTINE proc;
     int by_default;
-    int check_pulse;  /* auto-reset event; checked with pulse_missed() after the kill */
+    int check_wait;  /* auto-reset event; checked with left_behind() after the kill */
     int (*prepare)(void);
     int rounds;  /* 0 for the default */
     int check_cached;  /* the event of each round is cached; checked with reset_uncached() */
@@ -959,8 +969,7 @@ static DWORD WINAPI single_wait_thread(void *arg)
     return 0;
 }
 
-/* whether a thread suspended in its wait on the auto-reset event misses a
- * pulse, as on Windows */
+/* whether a thread suspended in its wait on the auto-reset event misses a pulse */
 static int pulse_missed(HANDLE event)
 {
     CONTEXT context;
@@ -985,6 +994,55 @@ static int pulse_missed(HANDLE event)
     WaitForSingleObject(thread, INFINITE);
     CloseHandle(thread);
     return ret == WAIT_TIMEOUT;
+}
+
+/* the nanoseconds per pair of a batch of SetEvent() and ResetEvent() */
+static double set_reset_ns(HANDLE event)
+{
+    LARGE_INTEGER freq, start, end;
+    int n;
+
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&start);
+    for (n = 0; n < RESET_CALLS; n++)
+    {
+        SetEvent(event);
+        ResetEvent(event);
+    }
+    QueryPerformanceCounter(&end);
+    return (end.QuadPart - start.QuadPart) * 1e9 / freq.QuadPart / RESET_CALLS;
+}
+
+/* what a thread that was terminated in its wait on the auto-reset event left
+ * behind, or NULL. Sets *added to the nanoseconds by which a set and a reset
+ * take longer than on an unused event. */
+static const char *left_behind(HANDLE event, double *added)
+{
+    static char slow[80];
+    double ns = 1e9, ref = 1e9, batch_ns, batch_ref;
+    int batch;
+
+    ResetEvent(event);
+    SetEvent(event);
+    SetEvent(event);
+    if (WaitForSingleObject(event, 0)) return "two sets released no wait";
+    if (!WaitForSingleObject(event, 0)) return "two sets released two later waits";
+    /* in turns, so that a move to a slower core slows both events */
+    for (batch = 0; batch < 5; batch++)
+    {
+        batch_ns = set_reset_ns(event);
+        batch_ref = set_reset_ns(unused_event);
+        if (batch_ns < ns) ns = batch_ns;
+        if (batch_ref < ref) ref = batch_ref;
+    }
+    *added = ns - ref;
+    if (ns > ref + 200)
+    {
+        snprintf(slow, sizeof(slow), "a set and a reset take %.0f ns, %.0f on an unused event", ns, ref);
+        return slow;
+    }
+    if (!pulse_missed(event)) return "a suspended waiter got a pulse";
+    return NULL;
 }
 
 /* the fastest of a few batches of ResetEvent() calls on the event, in
@@ -1034,12 +1092,14 @@ static int reset_uncached(HANDLE event, struct reset_stats *stats)
     return ticks > 12 * ref && ticks * 1000000 > 3 * RESET_CALLS * freq.QuadPart;
 }
 
-static int run_case(const char *name, LPTHREAD_START_ROUTINE proc, int check_pulse,
+static int run_case(const char *name, LPTHREAD_START_ROUTINE proc, int check_wait,
                     int (*prepare)(void), int rounds, int check_cached)
 {
     HANDLE event, thread;
     volatile unsigned int spin;
     struct reset_stats stats = { 0 };
+    const char *left = NULL;
+    double added = 0, most_added = 0;
     int i, tries, uncached = 0;
 
     printf("wine-build smoke test: %s case %s\n", ARCH, name);
@@ -1050,10 +1110,10 @@ static int run_case(const char *name, LPTHREAD_START_ROUTINE proc, int check_pul
         printf("wine-build smoke test: %s %s failed: setup error %lu\n", ARCH, name, GetLastError());
         return 0;
     }
-    if (!rounds) rounds = check_pulse ? PULSE_ROUNDS : ROUNDS;
+    if (!rounds) rounds = check_wait ? WAIT_ROUNDS : ROUNDS;
     for (i = 0; i < rounds; i++)
     {
-        if (!(event = CreateEventA(NULL, !check_pulse, FALSE, NULL)))
+        if (!(event = CreateEventA(NULL, !check_wait, FALSE, NULL)))
         {
             printf("wine-build smoke test: %s %s failed: CreateEvent error %lu\n", ARCH, name, GetLastError());
             return 0;
@@ -1070,20 +1130,25 @@ static int run_case(const char *name, LPTHREAD_START_ROUTINE proc, int check_pul
         while (!started) YieldProcessor();
         /* the wait is registered within a few microseconds; a kill while it
          * registers can still leave it behind */
-        if (check_pulse) Sleep(1);
+        if (check_wait) Sleep(1);
         else for (spin = next_random() % 20000; spin; spin--) YieldProcessor();
 
         TerminateThread(thread, 0);
         WaitForSingleObject(thread, INFINITE);
         CloseHandle(thread);
-        for (tries = 0; check_pulse && tries < 5 && !pulse_missed(event); tries++) Sleep(50);
-        if (check_pulse && tries == 5)
+        for (tries = 0; check_wait && tries < 5 && (left = left_behind(event, &added)); tries++) Sleep(50);
+        if (left)
         {
-            printf("wine-build smoke test: %s %s failed: round %d: a suspended waiter got a pulse\n", ARCH, name, i);
+            printf("wine-build smoke test: %s %s failed: round %d: %s\n", ARCH, name, i, left);
             return 0;
         }
         CloseHandle(event);
+        /* of the try that passed */
+        if (added > most_added) most_added = added;
     }
+    if (check_wait)
+        printf("wine-build smoke test: %s %s: a set and a reset take up to %.0f ns more than on an unused event\n",
+               ARCH, name, most_added);
     if (check_cached)
         printf("wine-build smoke test: %s %s: %d of %d rounds uncached; reused handle value "
                "%.2f to %.2f us per call, %.1f to %.1f times the open event\n", ARCH, name, uncached, rounds - 1,
@@ -1116,13 +1181,15 @@ int main(int argc, char **argv)
 
     other_event = CreateEventA(NULL, TRUE, FALSE, NULL);
     other_auto_event = CreateEventA(NULL, FALSE, FALSE, NULL);
+    unused_event = CreateEventA(NULL, FALSE, FALSE, NULL);
     /* map their msync pages now; only new-page has its thread map pages */
     ResetEvent(other_event);
     ResetEvent(other_auto_event);
+    ResetEvent(unused_event);
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
     {
         if (!is_selected(cases[i].name, cases[i].by_default, argc, argv)) continue;
-        if (!run_case(cases[i].name, cases[i].proc, cases[i].check_pulse, cases[i].prepare, cases[i].rounds,
+        if (!run_case(cases[i].name, cases[i].proc, cases[i].check_wait, cases[i].prepare, cases[i].rounds,
                       cases[i].check_cached))
             return 1;
         ran++;
