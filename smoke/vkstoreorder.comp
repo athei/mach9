@@ -1,26 +1,39 @@
 #version 450
 // The stores of smoke/vkstoreorder.c: every invocation stores FIRST and then
 // LAST to eight texels of its own, through an image the shader never reads.
-// vkstoreorder.comp.h is its SPIR-V, and vkstoreorder.frag.h that of the same
-// stores in a fragment shader:
+// vkstoreorder.comp.h is its SPIR-V, and that of the same stores in other
+// stages is in vkstoreorder.frag.h, in vkstoreorder.points.h for a vertex
+// shader and in vkstoreorder.tese.h:
 // glslangValidator -V --target-env vulkan1.3 --vn vkstoreorder_comp -o vkstoreorder.comp.h vkstoreorder.comp
 // glslangValidator -V --target-env vulkan1.3 -S frag -DFRAGMENT --vn vkstoreorder_frag -o vkstoreorder.frag.h vkstoreorder.comp
+// glslangValidator -V --target-env vulkan1.3 -S vert -DVERTEX --vn vkstoreorder_points -o vkstoreorder.points.h vkstoreorder.comp
+// glslangValidator -V --target-env vulkan1.3 -S tese -DTESS_EVAL --vn vkstoreorder_tese -o vkstoreorder.tese.h vkstoreorder.comp
 
+// Keep & and >> here: with % and / SHAPE_BRANCH lost hardly any store without
+// the fence, so it showed nothing.
 #ifdef FRAGMENT
 #define INVOCATION gl_FragCoord.xy
+#elif defined(VERTEX)
+#define INVOCATION ivec2(gl_VertexIndex & 255, gl_VertexIndex >> 8)
+#elif defined(TESS_EVAL)
+// one invocation for each corner of a patch
+layout(quads, point_mode) in;
+#define INVOCATION ivec2(gl_PrimitiveID & 127, gl_PrimitiveID >> 7) * 2 + ivec2(gl_TessCoord.xy)
 #else
 #define INVOCATION gl_GlobalInvocationID.xy
 layout(local_size_x = 8, local_size_y = 8) in;
 #endif
 
 layout(set = 0, binding = 0) uniform writeonly image2D image;
+// the same image for SHAPE_INDEXED
+layout(set = 0, binding = 0) uniform writeonly image2D images[1];
 
 layout(push_constant) uniform Push
 {
     // 0: added to coordinates, so no compiler sees that two stores share a
-    // texel
+    // texel, and the index of SHAPE_INDEXED, as vkd3d-proton gets its indices
     int zero;
-    // 1: the branch of SHAPE_BRANCH is taken
+    // 1: the branches of SHAPE_BRANCH and SHAPE_NESTED are taken
     int one;
 };
 
@@ -30,6 +43,8 @@ const uint SHAPE_LOOPS = 0u;    // a loop of stores over the texels of another
 const uint SHAPE_REPEAT = 1u;   // one store in a loop, to a texel twice
 const uint SHAPE_STRAIGHT = 2u; // two stores, no control flow
 const uint SHAPE_BRANCH = 3u;   // the first store in a branch
+const uint SHAPE_INDEXED = 4u;  // SHAPE_LOOPS on an image of an array
+const uint SHAPE_NESTED = 5u;   // SHAPE_BRANCH with a loop in the first loop
 
 const int ROWS = 8;
 const vec4 FIRST = vec4(1, 0, 1, 0);
@@ -42,6 +57,12 @@ ivec2 texel(int row)
 
 void main()
 {
+#if defined(VERTEX) || defined(TESS_EVAL)
+    gl_Position = vec4(2.0, 2.0, 0.0, 1.0); // a point outside the view
+#endif
+#ifdef VERTEX
+    gl_PointSize = 1.0;
+#endif
     if (SHAPE == SHAPE_LOOPS)
     {
         for (int i = 0; i < ROWS; i++) imageStore(image, texel(i), FIRST);
@@ -63,6 +84,22 @@ void main()
         imageStore(image, texel(2 + zero), LAST);
         imageStore(image, texel(3 + zero), LAST);
         for (int i = 4; i < ROWS; i++) imageStore(image, texel(i), LAST);
+    }
+    else if (SHAPE == SHAPE_INDEXED)
+    {
+        for (int i = 0; i < ROWS; i++) imageStore(images[zero], texel(i), FIRST);
+        for (int i = 0; i < ROWS; i++) imageStore(images[zero], texel(i + zero), LAST);
+    }
+    else if (SHAPE == SHAPE_NESTED)
+    {
+        if (one == 1)
+            for (int i = 0; i < ROWS * one; i += 4)
+                for (int j = 0; j < ROWS; j++)
+                {
+                    imageStore(image, texel(i + j), FIRST);
+                    if (j == 4 * one - 1) break;
+                }
+        for (int i = 0; i < ROWS; i++) imageStore(image, texel(i + zero), LAST);
     }
     else
     {

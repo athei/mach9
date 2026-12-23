@@ -4237,11 +4237,12 @@ check_vknest_host() {
 
 # check_vkstoreorder_host: build smoke/vkstoreorder.c for the host and run it
 # on the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
-# smoke/vkalias.c. Exit unless the last of a compute or fragment shader
-# invocation's stores to a texel stays, in images of four formats the shader
-# only writes. Metal can keep the first of two such stores unless a texture
-# fence is between them, which KosmicKrisp puts there (#417). The program's
-# watchdog ends it 20 s after the start, and the limit is 2 s above that.
+# smoke/vkalias.c. Exit unless the last of a shader invocation's stores to a
+# texel stays, in compute, fragment, vertex and tessellation evaluation shaders
+# and in images of four formats the shader only writes. Metal can keep the
+# first of two such stores unless a texture fence is between them, which
+# KosmicKrisp puts there (#417, #491). The program's watchdog ends it 20 s
+# after the start, and the limit is 2 s above that.
 # Skipped like check_vkalias_host on a Mac without a Metal 4 GPU.
 check_vkstoreorder_host() {
     local log="$TMP_DIR/vkstoreorder.log"
@@ -4265,7 +4266,7 @@ check_vkstoreorder_host() {
     elif [ "$RUN_STATUS" -ne 0 ]; then
         echo "Error: smoke/vkstoreorder.c could not run a case on the bundle's KosmicKrisp, a missing feature, a failed setup, submit or wait or its watchdog included (status $RUN_STATUS)"
     else
-        echo "    KosmicKrisp: the last of a compute or fragment shader invocation's stores to a texel stays"
+        echo "    KosmicKrisp: the last of a shader invocation's stores to a texel stays, in every stage it runs"
         return 0
     fi
     cat "$log"

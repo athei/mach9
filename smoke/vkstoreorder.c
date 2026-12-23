@@ -1,16 +1,25 @@
 /*
- * vkstoreorder <libvulkan.1.dylib>: check that the last of a compute or
- * fragment shader invocation's stores to a texel stays, with no barrier
- * between them, in an image the shader only writes. Vulkan orders an
- * invocation's accesses to one location by program order. Metal can keep the
- * first of two such stores unless a texture fence is between them (#417), so
- * KosmicKrisp has to put one there.
+ * vkstoreorder <libvulkan.1.dylib>: check that the last of a shader
+ * invocation's stores to a texel stays, with no barrier between them, in an
+ * image the shader only writes, in compute, fragment, vertex and tessellation
+ * evaluation shaders. Vulkan orders an invocation's accesses to one location by
+ * program order. Metal can keep the first of two such stores unless a texture
+ * fence is between them (#417, #491), so KosmicKrisp has to put one there.
  *
  * Every invocation of vkstoreorder.comp stores one value and then another to
  * eight texels of its own: with one loop after another, with one store in a
- * loop, with stores in a row and with the first ones in a branch. Each shape
- * runs ROUNDS dispatches of 256x256 invocations on an image of each format,
- * and as many draws that run the same stores in a fragment shader.
+ * loop, with stores in a row, with the first ones in a branch, with two loops
+ * on an image of an array and with the first ones in a loop in a loop in a
+ * branch. Each shape runs ROUNDS dispatches of 256x256 invocations on an image
+ * of each format, and as many draws for each other stage.
+ *
+ * The last two stages run as Metal vertex functions, which Metal aborts when
+ * they take long. So KosmicKrisp puts no fence into their loops over an image
+ * they only write, and "repeat" passes there only because Metal keeps that
+ * order on its own. A fence in the outer loop of "nested" would pass here too:
+ * only loops long enough for Metal to abort them would show it. For "branch"
+ * and "nested" only the vertex stage shows a missing fence reliably: in
+ * tessellation evaluation shaders "nested" passed 14 of 20 cases without it.
  *
  * Prints a line per case. Exits with 2 as soon as a case cannot run (a
  * missing feature, a failed setup, submit or wait), else with 1 when a texel
@@ -30,13 +39,16 @@
 
 #include "vkstoreorder.comp.h"
 #include "vkstoreorder.frag.h"
+#include "vkstoreorder.points.h"
+#include "vkstoreorder.tesc.h"
+#include "vkstoreorder.tese.h"
 #include "vkstoreorder.vert.h"
 
 #define WIDTH 256u
 #define HEIGHT 2048u /* 256 rows of invocations, eight texels each */
 #define ROUNDS 4
-#define SHAPES 4u
-#define STAGES 2u
+#define SHAPES 6u
+#define STAGES 4u
 #define FORMATS 4u
 /* KosmicKrisp loses the device after 10 s in one submit. A longer wait has a
  * hang reported as that, and leaves time for the GPU's other work. */
@@ -94,14 +106,17 @@ FUNCS(DECLARE)
 #undef DECLARE
 
 /* The SHAPE values of vkstoreorder.comp. */
-static const char *const shapes[SHAPES] = { "loops", "repeat", "straight", "branch" };
+static const char *const shapes[SHAPES] = { "loops",  "repeat",  "straight",
+                                            "branch", "indexed", "nested" };
 
 enum stage
 {
     COMPUTE,
-    FRAGMENT
+    FRAGMENT,
+    VERTEX,
+    TESS_EVAL
 };
-static const char *const stages[STAGES] = { "compute", "fragment" };
+static const char *const stages[STAGES] = { "compute", "fragment", "vertex", "tess_eval" };
 
 /* What a texel holds after FIRST and after LAST of vkstoreorder.comp. The
  * last two are not on Metal's list of formats for read_write textures. */
@@ -128,10 +143,11 @@ static VkPipeline pipelines[STAGES][SHAPES];
 static VkImage images[FORMATS];
 static VkDescriptorSet sets[FORMATS];
 static VkBuffer readback;
-/* A fragment for each of the 256x256 invocations. */
+/* A fragment for each of the 256x256 invocations of a fragment shader. */
 static const VkRect2D draw_area = { { 0, 0 }, { WIDTH, 256 } };
 static const VkShaderStageFlags store_stages =
-    VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_VERTEX_BIT |
+    VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
 static const uint32_t *texels;
 
 static bool ok(VkResult result, const char *what)
@@ -172,8 +188,11 @@ static bool allocate(VkMemoryRequirements req, VkMemoryPropertyFlags flags, VkDe
 static bool create_device(void)
 {
     VkPhysicalDeviceFeatures features;
-    VkPhysicalDeviceFeatures enable = { .fragmentStoresAndAtomics = VK_TRUE,
-                                        .shaderStorageImageWriteWithoutFormat = VK_TRUE };
+    VkPhysicalDeviceFeatures enable = { .tessellationShader = VK_TRUE,
+                                        .vertexPipelineStoresAndAtomics = VK_TRUE,
+                                        .fragmentStoresAndAtomics = VK_TRUE,
+                                        .shaderStorageImageWriteWithoutFormat = VK_TRUE,
+                                        .shaderStorageImageArrayDynamicIndexing = VK_TRUE };
     VkPhysicalDeviceVulkan13Features enable13 = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
         .dynamicRendering = VK_TRUE
@@ -201,10 +220,13 @@ static bool create_device(void)
     vkGetPhysicalDeviceFeatures(physical, &features);
     vkGetPhysicalDeviceMemoryProperties(physical, &memory_properties);
     printf("vkstoreorder: device %s, driverVersion %#x\n", props.deviceName, props.driverVersion);
-    if (!features.shaderStorageImageWriteWithoutFormat || !features.fragmentStoresAndAtomics)
+    if (!features.shaderStorageImageWriteWithoutFormat || !features.fragmentStoresAndAtomics ||
+        !features.vertexPipelineStoresAndAtomics || !features.tessellationShader ||
+        !features.shaderStorageImageArrayDynamicIndexing)
     {
-        printf("vkstoreorder: the device lacks shaderStorageImageWriteWithoutFormat or "
-               "fragmentStoresAndAtomics\n");
+        printf("vkstoreorder: the device lacks shaderStorageImageWriteWithoutFormat, "
+               "fragmentStoresAndAtomics, vertexPipelineStoresAndAtomics, tessellationShader or "
+               "shaderStorageImageArrayDynamicIndexing\n");
         return false;
     }
     vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, families);
@@ -307,25 +329,50 @@ static bool create_module(const uint32_t *code, size_t size, VkShaderModule *mod
     return ok(vkCreateShaderModule(device, &info, NULL, module), "vkCreateShaderModule");
 }
 
-/* The pipeline of a draw without attachments whose fragment shader has the
- * specialization spec. */
-static bool create_draw_pipeline(const VkSpecializationInfo *spec, VkPipeline *pipeline)
+/* The pipeline of a draw without attachments whose shader of the stage has the
+ * stores and the specialization spec: a triangle for a fragment shader, a point
+ * for each invocation of a vertex shader, a patch for each four invocations of
+ * a tessellation evaluation shader. The points are clipped, not dropped by
+ * rasterizer discard: with it "straight" lost about 800 texels in a vertex
+ * shader that has no fence, clipped it loses about 75000. */
+static bool create_draw_pipeline(enum stage stage, const VkSpecializationInfo *spec,
+                                 VkPipeline *pipeline)
 {
-    VkPipelineShaderStageCreateInfo shaders[2] = {
-        { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-          .stage = VK_SHADER_STAGE_VERTEX_BIT,
-          .pName = "main" },
-        { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
-          .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-          .pName = "main",
-          .pSpecializationInfo = spec },
+#define SHADER(bit, name, specialization)                                                          \
+    {                                                                                              \
+        VK_SHADER_STAGE_##bit##_BIT, name, sizeof(name), specialization                            \
+    }
+    static const VkPrimitiveTopology topologies[STAGES] = {
+        [FRAGMENT] = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+        [VERTEX] = VK_PRIMITIVE_TOPOLOGY_POINT_LIST,
+        [TESS_EVAL] = VK_PRIMITIVE_TOPOLOGY_PATCH_LIST,
+    };
+    const struct
+    {
+        VkShaderStageFlagBits bit;
+        const uint32_t *code;
+        size_t size;
+        const VkSpecializationInfo *spec;
+    } sources[STAGES][3] = {
+        [FRAGMENT] = { SHADER(VERTEX, vkstoreorder_vert, NULL),
+                       SHADER(FRAGMENT, vkstoreorder_frag, spec) },
+        [VERTEX] = { SHADER(VERTEX, vkstoreorder_points, spec) },
+        [TESS_EVAL] = { SHADER(VERTEX, vkstoreorder_vert, NULL),
+                        SHADER(TESSELLATION_CONTROL, vkstoreorder_tesc, NULL),
+                        SHADER(TESSELLATION_EVALUATION, vkstoreorder_tese, spec) },
+    };
+#undef SHADER
+    VkPipelineShaderStageCreateInfo shaders[3];
+    VkPipelineTessellationStateCreateInfo tessellation = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO,
+        .patchControlPoints = 1
     };
     VkPipelineVertexInputStateCreateInfo vertex_input = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO
     };
     VkPipelineInputAssemblyStateCreateInfo assembly = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-        .topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+        .topology = topologies[stage]
     };
     VkViewport viewport = { 0.0f, 0.0f, WIDTH, 256.0f, 0.0f, 1.0f };
     VkPipelineViewportStateCreateInfo viewport_state = {
@@ -350,18 +397,30 @@ static bool create_draw_pipeline(const VkSpecializationInfo *spec, VkPipeline *p
     };
     VkGraphicsPipelineCreateInfo info = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
                                           .pNext = &rendering,
-                                          .stageCount = 2,
                                           .pStages = shaders,
                                           .pVertexInputState = &vertex_input,
                                           .pInputAssemblyState = &assembly,
+                                          .pTessellationState = &tessellation,
                                           .pViewportState = &viewport_state,
                                           .pRasterizationState = &raster,
                                           .pMultisampleState = &multisample,
                                           .layout = pipeline_layout };
+    uint32_t count;
 
-    return create_module(vkstoreorder_vert, sizeof(vkstoreorder_vert), &shaders[0].module) &&
-           create_module(vkstoreorder_frag, sizeof(vkstoreorder_frag), &shaders[1].module) &&
-           ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, pipeline),
+    for (count = 0; count < 3 && sources[stage][count].code; count++)
+    {
+        shaders[count] = (VkPipelineShaderStageCreateInfo){
+            .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+            .stage = sources[stage][count].bit,
+            .pName = "main",
+            .pSpecializationInfo = sources[stage][count].spec
+        };
+        if (!create_module(sources[stage][count].code, sources[stage][count].size,
+                           &shaders[count].module))
+            return false;
+    }
+    info.stageCount = count;
+    return ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, pipeline),
               "vkCreateGraphicsPipelines");
 }
 
@@ -389,7 +448,7 @@ static bool create_pipelines(void)
     VkDescriptorSetAllocateInfo alloc = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
                                           .descriptorSetCount = FORMATS,
                                           .pSetLayouts = set_layouts };
-    uint32_t shape, i;
+    uint32_t stage, shape, i;
     VkSpecializationMapEntry entry = { 0, 0, sizeof(uint32_t) };
     VkSpecializationInfo spec = { 1, &entry, sizeof(uint32_t), &shape };
     VkComputePipelineCreateInfo info = {
@@ -413,11 +472,14 @@ static bool create_pipelines(void)
         return false;
     info.layout = pipeline_layout;
     for (shape = 0; shape < SHAPES; shape++)
+    {
         if (!ok(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, NULL,
                                          &pipelines[COMPUTE][shape]),
-                "vkCreateComputePipelines") ||
-            !create_draw_pipeline(&spec, &pipelines[FRAGMENT][shape]))
+                "vkCreateComputePipelines"))
             return false;
+        for (stage = FRAGMENT; stage < STAGES; stage++)
+            if (!create_draw_pipeline(stage, &spec, &pipelines[stage][shape])) return false;
+    }
     return true;
 }
 
@@ -438,6 +500,9 @@ static void barrier(void)
  * value no store has, and the image copied to the readback buffer. */
 static bool run_round(enum stage stage, uint32_t shape, uint32_t i)
 {
+    static const uint32_t vertices[STAGES] = {
+        [FRAGMENT] = 3, [VERTEX] = WIDTH * 256, [TESS_EVAL] = WIDTH * 256 / 4
+    };
     const VkPipelineBindPoint point =
         stage == COMPUTE ? VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS;
     VkRenderingInfo rendering = { .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
@@ -477,7 +542,7 @@ static bool run_round(enum stage stage, uint32_t shape, uint32_t i)
     else
     {
         vkCmdBeginRendering(cmd, &rendering);
-        vkCmdDraw(cmd, 3, 1, 0, 0);
+        vkCmdDraw(cmd, vertices[stage], 1, 0, 0);
         vkCmdEndRendering(cmd);
     }
     barrier();
