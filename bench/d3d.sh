@@ -1,7 +1,7 @@
 #!/bin/bash
 # d3d.sh [<bundle>] --prefix <dir> --out <dir> --seconds <n> [--trees <a>,<b>]
 #     [--rounds <n>] [--runs <n>] [--drop <first>,<last>] [--exe <name.exe>]
-#     [--limit <seconds>] [--skip <seconds>]
+#     [--limit <seconds>] [--skip <seconds>] [--part <seconds>]
 #     [--record <file> --name <program> --api <api> --noise <dir> --noise <dir>]
 #     -- <program> [<argument>...]:
 # run a Direct3D benchmark in turns on two dxgi trees of one bundle (by
@@ -27,6 +27,11 @@
 #   instead, and --limit then ends the program without an error. It measures a
 #   part of a long benchmark whose camera follows the time. Skip more than the
 #   slowest loading takes, and set --limit above both and the start.
+# - --part is for a program with menus or a long loading before its benchmark,
+#   which lasts that many seconds: --skip then counts from the benchmark's start.
+#   The run's log has to name the benchmark's process and times, as d3d.pl
+#   describes; a run without them, of another length, or that reaches --limit is
+#   an error. A run's line ends with the length.
 # - Each tree first runs once outside the table. That run says whether each of
 #   the tree's two shader caches of the program was empty or warm. Both trees
 #   keep one, Metal's included, in app.mach9/<tree>/<exe> of the user's cache
@@ -72,14 +77,14 @@ SCRIPT_DIR="$(cd "$(dirname "$0")/../bin" && pwd)"
 usage() {
     echo "Usage: $0 [<bundle>] --prefix <dir> --out <dir> --seconds <n> [--trees <a>,<b>]"
     echo "       [--rounds <n>] [--runs <n>] [--drop <first>,<last>] [--exe <name.exe>]"
-    echo "       [--limit <seconds>] [--skip <seconds>]"
+    echo "       [--limit <seconds>] [--skip <seconds>] [--part <seconds>]"
     echo "       [--record <file> --name <program> --api <api> --noise <dir> --noise <dir>]"
     echo "       -- <program> [<argument>...]"
     exit 2
 }
 
 wine="$BUNDLE_DEST/wine"
-prefix="" out="" seconds="" trees=dxmt,mullion rounds=6 runs="" drop="" exe="" limit=600 skip=""
+prefix="" out="" seconds="" trees=dxmt,mullion rounds=6 runs="" drop="" exe="" limit=600 skip="" part=""
 record="" name="" api="" noise=()
 if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then
     wine="$1"
@@ -98,6 +103,7 @@ while [ $# -gt 0 ] && [ "$1" != -- ]; do
         --exe) exe="$2" ;;
         --limit) limit="$2" ;;
         --skip) skip="$2" ;;
+        --part) part="$2" ;;
         --record) record="$2" ;;
         --name) name="$2" ;;
         --api) api="$2" ;;
@@ -108,9 +114,10 @@ while [ $# -gt 0 ] && [ "$1" != -- ]; do
 done
 [ $# -gt 1 ] && [ -n "$prefix" ] && [ -n "$out" ] && [ -n "$seconds" ] || usage
 shift
-case "$rounds$runs$limit$seconds$skip" in *[!0-9]*) usage ;; esac
+case "$rounds$runs$limit$seconds$skip$part" in *[!0-9]*) usage ;; esac
 case "$trees" in *,*,*|,*|*,) usage ;; *,*) ;; *) usage ;; esac
 a="${trees%,*}" b="${trees#*,}"
+[ -z "$part" ] || skip="${skip:-0}"
 case "$drop" in "") ;; *,*,*|,*|*,|*[!0-9,]*) usage ;; *,*) ;; *) usage ;; esac
 if [ -n "$record" ]; then
     [ -n "$name" ] && [ -n "$api" ] && [ "${#noise[@]}" -eq 2 ] && [ "$rounds" -gt 0 ] || usage
@@ -132,7 +139,7 @@ wine="$(cd "$wine" && pwd)"
 prefix="$(cd "$prefix" && pwd)"
 mkdir -p "$out/cache/$a" "$out/cache/$b"
 out="$(cd "$out" && pwd)"
-setup="$(printf '%s\n' "$trees" "$seconds" "$skip" "$exe" "$@"; cat "$components")"
+setup="$(printf '%s\n' "$trees" "$seconds" "$skip${part:+ of $part}" "$exe" "$@"; cat "$components")"
 if [ -e "$out/setup" ] && [ "$setup" != "$(cat "$out/setup")" ]; then
     echo "Error: $out holds a comparison of something else"
     exit 2
@@ -172,7 +179,7 @@ end_session() {
 # run <run> <tree> <program> [<argument>...]: one run in a session of its
 # own, then its line. <run> names its files.
 run() {
-    local run="$1" tree="$2" start status=0
+    local run="$1" tree="$2" start cause status=0
     shift 2
     if ! free_prefix 2>/dev/null; then
         echo "Error: $prefix is in use"
@@ -193,16 +200,19 @@ run() {
         "$wine/bin/wine" "$@" > "$out/$run.log" 2>&1 || status=$?
     end_session
     trap - EXIT
-    if [ "$status" -ne 0 ] && { [ -z "$skip" ] || [ "$status" -ne 142 ]; }; then
-        echo "Error: $run ended with status $status (142: the limit of $limit s); see $out/$run.log"
+    # The alarm ends a program with status 142.
+    cause="status $status"
+    [ "$status" -ne 142 ] || cause="the limit of $limit s"
+    if [ "$status" -ne 0 ] && { [ -z "$skip" ] || [ -n "$part" ] || [ "$status" -ne 142 ]; }; then
+        echo "Error: $run ended with $cause; see $out/$run.log"
         exit 1
     fi
     if ! grep -A1 -F "compatdb: $exe [" "$out/$run.log" | grep -qF "dxgi = $tree (from "; then
-        echo "Error: $run: $exe did not run on the $tree tree; see $out/$run.log"
+        echo "Error: $run: $exe did not run on the $tree tree, and the run ended with $cause; see $out/$run.log"
         exit 1
     fi
     metalperftrace collect --start "@$start" --prefix "$run" "$out/$run.trace" > /dev/null || exit 1
-    perl "$REPO_DIR/bench/d3d.pl" frames "$out/$run.trace" "$seconds" "$out/$run.json" ${skip:+"$skip"} || exit 1
+    perl "$REPO_DIR/bench/d3d.pl" frames "$out/$run.trace" "$seconds" "$out/$run.json" ${skip:+"$skip"} ${part:+"$part"} || exit 1
     perl "$REPO_DIR/bench/d3d.pl" run "$run" "$out/$run.json" || exit 1
 }
 

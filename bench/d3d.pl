@@ -4,11 +4,12 @@
 # d3d.pl load <file> <prefix>: until it is killed, write every 5 s how many
 #   cores the whole machine used, and how many of them the prefix's Wine
 #   processes and Metal's compiler.
-# d3d.pl frames <trace directory> <seconds> <run>.json [<skip>]: take the last
-#   <seconds> of the Metal layer with the most frames in the trace, or with
-#   <skip> the <seconds> that begin <skip> seconds after its first frame, and
-#   write what the other two commands read. <run>.load is the run's file from
-#   load, if there is one.
+# d3d.pl frames <trace directory> <seconds> <run>.json [<skip> [<part>]]: take
+#   the last <seconds> of the Metal layer with the most frames in the trace, or
+#   with <skip> the <seconds> that begin <skip> seconds after its first frame,
+#   and write what the other two commands read. With <part>, <skip> counts from
+#   the start of the benchmark that <run>.log names, and which has to last
+#   <part> seconds. <run>.load is the run's file from load, if there is one.
 # d3d.pl run <name> <file.json>: print one run.
 # d3d.pl table <a> <b> <rounds> <out>: print, for the runs a1 to a<rounds> on
 #   the tree <a> and b1 to b<rounds> on <b>, the median and the range per
@@ -42,6 +43,16 @@
 # A pause that reaches over an end of the measured time counts with its part
 # inside, for both numbers.
 #
+# A program with menus and a loading screen before its benchmark has no fixed
+# time from its first frame to it, and a pause in the frames is no mark either: a
+# stutter looks the same. With <part> the run's log has to have one line
+# "d3d: benchmark <process> <start> <end>", with the id of the process that draws
+# and both times in seconds since 1970, from the program's own record of its
+# benchmark. The benchmark may be PART_TOLERANCE seconds longer or shorter than
+# <part>, so both trees measure the same scenes of a benchmark whose camera
+# follows the time. Anything else is an error, and so is a benchmark that the
+# frames of that process do not cover.
+#
 # The counters also have the time each frame spent on the GPU. "GPU" in a run's
 # line is its mean per frame, and the share of the run the GPU was busy with
 # such frames: near 100 % the GPU limits the frame rate, well below it the
@@ -73,6 +84,7 @@ use Time::Local qw(timegm);
 
 use constant MAX_HIDDEN => 0.05;
 use constant MAX_OTHERS => 2;
+use constant PART_TOLERANCE => 1;
 use constant PINS => qw(mesa dxmt vkd3d-proton mullion fex);
 use constant COLUMNS => qw(day machine macos program api size tree wine), PINS,
     qw(rounds average slowest gpu_ms gpu_busy ratio_average ratio_slowest noise_average noise_slowest);
@@ -180,32 +192,59 @@ sub epoch {
     return timegm($s, $min, $h, $d, $mon - 1, $y) + ($fraction // 0);
 }
 
-# The layer with the most frames of the one trace in the directory. A layer
-# that never showed a frame has no list of them.
+# The layer with the most frames of the one trace in the directory, or of one
+# process in it. A layer that never showed a frame has no list of them.
 sub busiest_layer {
-    my ($dir) = @_;
+    my ($dir, $process) = @_;
     my @traces = glob "\Q$dir\E/*.atrc";
     die "d3d.pl: $dir does not hold one trace\n" if @traces != 1;
     open(my $in, '-|', 'metalperftrace', 'overview', '--json-include-timeline', $traces[0])
         or die "d3d.pl: metalperftrace: $!\n";
     my $trace = eval { local $SIG{__DIE__}; decode_json(do { local $/; <$in> }) };
     my ($layer) = sort { @{ $b->{'On-Glass Drawable Timeline'} } <=> @{ $a->{'On-Glass Drawable Timeline'} } }
-        grep { $_->{'On-Glass Drawable Timeline'} } map { @{ $_->{Layers} // [] } } ref $trace eq 'ARRAY' ? @$trace : ();
-    die "d3d.pl: $traces[0] has no frames\n" if !$layer;
+        grep { $_->{'On-Glass Drawable Timeline'} } map { @{ $_->{Layers} // [] } }
+        grep { !defined $process || $_->{PID} == $process } ref $trace eq 'ARRAY' ? @$trace : ();
+    die "d3d.pl: $traces[0] has no frames" . (defined $process ? " of process $process" : '') . "\n" if !$layer;
     return $layer;
 }
 
+# The process, the start and the end of the benchmark that a run's log names.
+sub benchmark {
+    my ($log, $part) = @_;
+    my @lines = slurp($log) =~ /^d3d: benchmark (\d+) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?)$/mg;
+    die "d3d.pl: $log does not name one benchmark\n" if @lines != 3;
+    my ($process, $start, $end) = @lines;
+    die sprintf("d3d.pl: the benchmark in %s lasted %.1f s, not %d s\n", $log, $end - $start, $part)
+        if abs($end - $start - $part) > PART_TOLERANCE;
+    return ($process, $start, $end);
+}
+
+# The difference between the date and the clock of a layer's times. Both run at
+# the same rate, so one counter's date gives every date.
+sub clock_shift {
+    my ($counter) = @_;
+    my $date = epoch($counter->{'End Date'} // '');
+    return defined $date ? $date - $counter->{'End MCT Seconds'} : undef;
+}
+
 sub frames {
-    my ($dir, $seconds, $out, $skip) = @_;
-    my $layer = busiest_layer($dir);
+    my ($dir, $seconds, $out, $skip, $part) = @_;
+    my ($process, @marks) = defined $part ? benchmark($out =~ s/\.json$/.log/r, $part) : ();
+    my $layer = busiest_layer($dir, $process);
     my @presents = map { $_->{'In-Flight Drawable Info'}{'CPU End-to-End Walltime Interval'}{'End MCT Seconds'} }
         @{ $layer->{'On-Glass Drawable Timeline'} };
+    my @all = @{ $layer->{'Stats Timeline'} };
+    my ($begin, $finish) = @presents[0, -1];
+    if (defined $part) {
+        my $shift = clock_shift($all[-1]) // die "d3d.pl: $dir has no dates\n";
+        ($begin, $finish) = map { $_ - $shift } @marks;
+        die "d3d.pl: the frames in $dir do not cover the benchmark\n" if $presents[0] > $begin || $presents[-1] < $finish - PART_TOLERANCE;
+    }
     die "d3d.pl: $dir covers less than " . ($seconds + ($skip // 0)) . " s\n"
-        if @presents < 2 || $presents[-1] - $presents[0] < $seconds + ($skip // 0);
-    my $start = defined $skip ? $presents[0] + $skip : $presents[-1] - $seconds;
+        if @presents < 2 || $finish - $begin < $seconds + ($skip // 0);
+    my $start = defined $skip ? $begin + $skip : $finish - $seconds;
     my $end = $start + $seconds;
 
-    my @all = @{ $layer->{'Stats Timeline'} };
     my @counters = grep { $_->{'Start MCT Seconds'} >= $start && $_->{'End MCT Seconds'} <= $end } @all;
     die "d3d.pl: $dir has no counters in the measured time\n" if !@counters;
     # A counter that reaches over an end is left out with its time, but not the
@@ -225,9 +264,7 @@ sub frames {
     my $slowest = int(@times / 100) || 1;
     my $hidden = 1 - @shown / ($fps * $seconds);
     my $size = $layer->{'Configuration Timeline'}[-1];
-    # Both clocks run at the same rate, so one counter's date gives every date.
-    my $date = epoch($counters[-1]{'End Date'} // '');
-    my $shift = defined $date ? $date - $counters[-1]{'End MCT Seconds'} : undef;
+    my $shift = clock_shift($counters[-1]);
     my $load = $out =~ s/\.json$/.load/r;
     my ($others, $compiler) = defined $shift ? others($load, $start + $shift, $end + $shift) : ();
     open(my $file, '>', $out) or die "d3d.pl: $out: $!\n";
@@ -241,6 +278,7 @@ sub frames {
         gpu_busy => $gpu_ms / 1000 / ($to - $from),
         others => $others,
         compiler => $compiler,
+        part => defined $part ? $finish - $begin : undef,
     });
     close($file) or die "d3d.pl: $out: $!\n";
 }
@@ -254,11 +292,12 @@ sub read_run {
 sub print_run {
     my ($name, $file) = @_;
     my $run = read_run($file);
-    printf "d3d: %-14s %9s  average %6.1f fps  slowest 1 %% %7s fps  longest %6.1f ms  not shown %4.1f %%  GPU %5.2f ms, %3.0f %%  others %s\n",
+    printf "d3d: %-14s %9s  average %6.1f fps  slowest 1 %% %7s fps  longest %6.1f ms  not shown %4.1f %%  GPU %5.2f ms, %3.0f %%  others %s%s\n",
         $name, $run->{size}, $run->{average},
         $run->{hidden} > MAX_HIDDEN ? 'invalid' : sprintf('%.1f', $run->{slowest}),
         $run->{longest_ms}, 100 * $run->{hidden}, $run->{gpu_ms}, 100 * $run->{gpu_busy},
-        defined $run->{others} ? sprintf('%.1f cores, %.1f of them Metal\'s compiler', @$run{qw(others compiler)}) : 'unknown';
+        defined $run->{others} ? sprintf('%.1f cores, %.1f of them Metal\'s compiler', @$run{qw(others compiler)}) : 'unknown',
+        defined $run->{part} ? sprintf('  benchmark of %.1f s', $run->{part}) : '';
 }
 
 sub table {
@@ -418,8 +457,8 @@ sub history {
     die "d3d.pl: $table has no program that begins with $program\n" if !@order;
     for my $group (@order) {
         print "\n$group\n";
-        printf "%-10s | %-17s | %-17s | %-16s | %-17s | %-17s | %s\n",
-            'day', 'average fps', 'slowest 1 %', 'GPU ms/frame', 'ratio average', 'ratio slowest 1 %', 'noise';
+        printf "%-10s | %-6s | %-17s | %-17s | %-16s | %-17s | %-17s | %s\n",
+            'day', 'rounds', 'average fps', 'slowest 1 %', 'GPU ms/frame', 'ratio average', 'ratio slowest 1 %', 'noise';
         my (%last, $previous);
         for my $line (@{ $groups{$group} }) {
             my $before = $last{ $line->{machine} };
@@ -428,8 +467,8 @@ sub history {
             # DXMT's dxgi.dll presents vkd3d-proton's swapchains.
             my %default = map { $_ => 1 } 'dxmt', $line->{api} eq 'D3D12' ? qw(mesa vkd3d-proton) : ();
             my $ratios = $same || $before && !grep { $default{$_} } @changed;
-            printf "%-10s | %-17s | %-17s | %-16s | %-17s | %-17s | %s, %s\n",
-                $line->{day}, (map { change($line, $same ? $before : undef, $_) } qw(average slowest gpu_ms)),
+            printf "%-10s | %-6s | %-17s | %-17s | %-16s | %-17s | %-17s | %s, %s\n",
+                @$line{qw(day rounds)}, (map { change($line, $same ? $before : undef, $_) } qw(average slowest gpu_ms)),
                 (map { change($line, $ratios ? $before : undef, $_) } qw(ratio_average ratio_slowest)), @$line{qw(noise_average noise_slowest)};
             if (!$previous || $previous->{machine} ne $line->{machine}) {
                 print "  on $line->{machine}, macOS $line->{macos}\n";
@@ -450,7 +489,7 @@ sub history {
 my $mode = shift // '';
 if ($mode eq 'load' && @ARGV == 2) {
     load(@ARGV);
-} elsif ($mode eq 'frames' && (@ARGV == 3 || @ARGV == 4)) {
+} elsif ($mode eq 'frames' && @ARGV >= 3 && @ARGV <= 5) {
     frames(@ARGV);
 } elsif ($mode eq 'run' && @ARGV == 2) {
     print_run(@ARGV);
@@ -463,6 +502,6 @@ if ($mode eq 'load' && @ARGV == 2) {
 } elsif ($mode eq 'history' && @ARGV == 2) {
     history(@ARGV);
 } else {
-    die "Usage: d3d.pl load <file> <prefix> | frames <trace directory> <seconds> <run>.json [<skip>] | run <name> <file.json> | table <a> <b> <rounds> <out>"
+    die "Usage: d3d.pl load <file> <prefix> | frames <trace directory> <seconds> <run>.json [<skip> [<part>]] | run <name> <file.json> | table <a> <b> <rounds> <out>"
         . " | about <VERSION> | record <table> <program> <api> <rounds> <out> <noise> <noise> | history <table> <program>\n";
 }
