@@ -1189,8 +1189,8 @@ the average frame rate, the slowest 1 % and the GPU time per frame. The last
 column has the median ratio: each round gives one ratio, `mullion` divided by
 `dxmt`.
 
-Compare every program below at each Mullion bump, on AC power and with no
-build beside it:
+Compare every program below at each Mullion bump, and after each change that
+is meant to make Mullion faster, on AC power and with no build beside it:
 
 1. `--trees dxmt,mullion` with `--rounds 2`, then the same call with 4 and 6.
    Each call adds two rounds.
@@ -1210,15 +1210,64 @@ Judge the average and the slowest 1 % each by its median ratio:
 | more than 5 % from 1, and more than the noise | a difference |
 | more than 5 % from 1, but within the noise | add two rounds to all three comparisons, up to 10; then report it as undecided |
 
-To compare two Mullion pins, make the same comparisons with a bundle of the
-old one. Report the first run on each tree apart when its cache was empty.
+Report the first run on each tree apart when its cache was empty.
 
-| Program | API | Where from | Settings |
+Record the comparison once the rule above asks for no more rounds. Repeat its
+`dxmt,mullion` call with all its rounds and these options:
+
+- `--record <repository>/bench/results.tsv`, with the full path, because
+  Godot runs in the demo's directory
+- `--name` and `--api` from the table of programs below
+- `--noise` twice, with the `--out` of each comparison of step 2
+
+It starts no program and adds one line per tree, with the medians, the Mac, its
+macOS and the bundle's commits. Commit the file with the bump or the change. No
+line is written by hand. One bundle has one comparison per program, Mac and
+macOS: to record a longer or a repeated one, first remove the two old lines.
+
+This prints a program's lines with the change from each to the next:
+
+    bench/d3d.pl history bench/results.tsv GravityMark
+
+- A change counts by the same rule as above, with the larger noise of the two
+  lines.
+- Lines of two Macs do not compare, the ratios included: the GPU can limit one
+  tree and the processor the other.
+- After another macOS only the ratios compare, and only while the default
+  tree has the same commits: `dxmt` for D3D11, and `dxmt`, `mesa` and
+  `vkd3d-proton` for D3D12, whose swapchains DXMT's `dxgi.dll` presents.
+
+To measure an old pin again, build a bundle of it. Its full commit is in the
+table: set `MULLION_REF=<commit>` for both `bin/build-mullion.sh` and
+`bin/bundle-wine.sh`, and `MESA_REF`, `DXMT_REF`, `VKD3D_PROTON_REF` and
+`FEX_REF` the same way for the other forks. Then make the comparisons of both
+bundles in one session, each with `--out` directories of its own, and record
+the old pin first, because `history` compares each line with the one before it.
+
+Wine's column ends in `-g<short commit>`.
+`gh api repos/athei/wine/commits/<short commit> --jq .sha` prints the full one:
+fetch it, check it out in `WINE_SRC` and run `bin/build-wine.sh`. To compare
+two Mullion pins, keep today's Wine and other forks and change only
+`MULLION_REF`.
+
+| Program (`--name`) | API (`--api`) | Where from | Settings |
 |---------|-----|------------|----------|
-| Godot 4.8 with its third-person shooter demo | D3D12 | godotengine.org; github.com/godotengine/tps-demo at `a82f154` | in the demo's directory: `--seconds 19 -- Godot_v4.8-stable_win64.exe --path . --script <repository>/bench/tps-demo.gd --rendering-driver d3d12 --audio-driver Dummy --windowed --resolution 1600x900` |
-| The same demo through ANGLE | D3D11 | as above | as above, with `--rendering-method gl_compatibility --rendering-driver opengl3_angle` instead of `--rendering-driver d3d12` |
-| GravityMark 1.89 | D3D11 | gravitymark.tellusim.com, free for evaluation only | `--skip 25 --seconds 20 --limit 75 -- GravityMark.exe -d3d11 -temporal 1 -width 3840 -height 2160 -fullscreen 0 -vsync 0 -benchmark 1 -count 1 -close 1` |
+| Godot 4.8 with its third-person shooter demo (`Godot 4.8 tps-demo`) | D3D12 | godotengine.org; github.com/godotengine/tps-demo at `a82f154` | in the demo's directory: `--seconds 19 -- Godot_v4.8-stable_win64.exe --path . --script <repository>/bench/tps-demo.gd --rendering-driver d3d12 --audio-driver Dummy --windowed --resolution 1600x900` |
+| The same demo through ANGLE (`Godot 4.8 tps-demo ANGLE`) | D3D11 | as above | as above, with `--rendering-method gl_compatibility --rendering-driver opengl3_angle` instead of `--rendering-driver d3d12` |
+| GravityMark 1.89 (`GravityMark 1.89`) | D3D11 | gravitymark.tellusim.com, free for evaluation only | `--skip 25 --seconds 20 --limit 75 -- GravityMark.exe -d3d11 -temporal 1 -width 3840 -height 2160 -fullscreen 0 -vsync 0 -benchmark 1 -count 1 -close 1` |
 
+Results compare only between the same files. Another version, or other
+settings, is another program: give it a `--name` of its own.
+
+| File | SHA-256 |
+|------|---------|
+| `Godot_v4.8-stable_win64.exe.zip` | `a7e86c1dcbf8a1846f5f26c3d35a2bdd222459b5fc74c52f13f4422941e38001` |
+| `Godot_v4.8-stable_win64.exe` | `8c7728414c31641c0ce9411dc0e00f2f06915890d7fbf94e63b6592379ee491c` |
+| `GravityMark_1.89.msi` | `38e32b475cf93eca2085334f7421fc738fb605c5b37f35e90e06d73a54169c8f` |
+| `GravityMark.exe` | `a712e4a20dfe45446715810b817c4513c7e22827a00e7c57a65f5483c8789f1c` |
+
+- The demo's commit names its files. Import them once with the measured
+  Godot, in the demo's directory, with `--headless --path . --import`.
 - No vsync, upscaler, frame generation or frame limit, and the same
   resolution on both trees.
 - `d3d.sh` prints the slowest 1 % as invalid when the program runs faster
@@ -1226,6 +1275,9 @@ old one. Report the first run on each tree apart when its cache was empty.
 
 What they do not cover:
 
+- Godot's download is the editor, built with debug checks ("(DEBUG)" in the
+  window title). Both trees pay for them; a shipped game uses the release
+  template.
 - Godot's demo compiles its shaders before the measured part and streams
   nothing, unlike a large game.
 - Through ANGLE the demo has fewer effects, and ANGLE's own work is part of
@@ -1238,8 +1290,9 @@ What they do not cover:
 - D3D12 has one program. Another one has to run at feature level 12_0, end by
   itself and have terms that allow the run.
 - These programs are not part of the conformance suites or of CI, and their
-  files do not go into the repository. Published GravityMark numbers need the
-  line "Powered by Tellusim: Tellusim Software, Inc."
+  files do not go into the repository.
+- Published GravityMark numbers, those in `bench/results.tsv` included, need
+  this line: Powered by Tellusim: Tellusim Software, Inc.
 
 ### Rust toolchains
 

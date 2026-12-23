@@ -14,6 +14,16 @@
 #   the tree <a> and b1 to b<rounds> on <b>, the median and the range per
 #   tree, and the median and the range of the rounds' ratios b/a. Runs of
 #   different sizes are an error.
+# d3d.pl about <VERSION>: print the Mac, its macOS and the Wine of the bundle
+#   whose lib/wine/tests/VERSION it is.
+# d3d.pl record <table> <program> <api> <rounds> <out> <noise> <noise>: add the
+#   comparison in <out> to a table of results. <out> and the two comparisons
+#   of dxmt with itself are directories of d3d.sh with <rounds> rounds each.
+# d3d.pl history <table> <program>: print the lines of the programs whose name
+#   begins with <program>, each with its change against the line before it on
+#   the same Mac, and the components whose commits changed. Lines of two Macs
+#   do not compare, because the trees can have different limits. After another
+#   macOS the ratios compare, while the default tree has the same commits.
 #
 # macOS records two things per layer, and neither is enough alone:
 #
@@ -42,6 +52,18 @@
 # apart, because nothing says which program one of its processes works for.
 # The WindowServer is in it, and so are processes that live shorter than 5 s,
 # the run's own included.
+#
+# A table of results has one line per tree and comparison, with the medians of
+# the rounds. "ratio" is the tree's median ratio to dxmt, and "noise" how far
+# the median ratio of dxmt to itself was from 1, the larger of two comparisons.
+# record refuses a comparison
+#
+# - with a round in which other processes used more than MAX_OTHERS cores, or
+#   with runs of different sizes,
+# - of a bundle that does not name the commit of every component, or
+# - whose noise was measured with other settings, another bundle, Mac or macOS,
+#   or in more or fewer rounds, or
+# - that the table has, from the same Mac, macOS and commits.
 use strict;
 use warnings;
 use JSON::PP;
@@ -50,6 +72,10 @@ use Time::HiRes;
 use Time::Local qw(timegm);
 
 use constant MAX_HIDDEN => 0.05;
+use constant MAX_OTHERS => 2;
+use constant PINS => qw(mesa dxmt vkd3d-proton mullion fex);
+use constant COLUMNS => qw(day machine macos program api size tree wine), PINS,
+    qw(rounds average slowest gpu_ms gpu_busy ratio_average ratio_slowest noise_average noise_slowest);
 
 $SIG{__DIE__} = sub { print STDERR @_; exit 1 };
 
@@ -255,6 +281,172 @@ sub table {
     }
 }
 
+sub slurp {
+    my ($file) = @_;
+    open(my $in, '<', $file) or die "d3d.pl: $file: $!\n";
+    return do { local $/; <$in> };
+}
+
+sub about {
+    my ($version) = @_;
+    my ($wine) = split /\n/, slurp($version);
+    my ($gpu) = `ioreg -rd1 -c IOAccelerator -k gpu-core-count` =~ /"gpu-core-count" = (\d+)/
+        or die "d3d.pl: ioreg names no GPU cores\n";
+    chomp(my ($chip, $memory, $macos, $build) =
+        (`sysctl -n machdep.cpu.brand_string`, `sysctl -n hw.memsize`, `sw_vers -productVersion`, `sw_vers -buildVersion`));
+    printf "machine=%s, %d GPU cores, %d GB\nmacos=%s %s\nwine=%s\n", $chip, $gpu, $memory / 2**30, $macos, $build, $wine;
+}
+
+# A comparison of d3d.sh for record: its trees, what was compared, and per tree
+# its rounds, which have to be all it has.
+sub comparison {
+    my ($dir, $rounds) = @_;
+    my $most = max(0, map { m{/[ab](\d+)\.json$} ? $1 : () } glob "\Q$dir\E/*.json");
+    die "d3d.pl: $dir has $most rounds, not $rounds\n" if $most > $rounds;
+    my ($trees, $setup) = split /\n/, slurp("$dir/setup"), 2;
+    my %runs;
+    for my $side ('a', 'b') {
+        for my $round (1 .. $rounds) {
+            my $run = "$dir/$side$round";
+            die "d3d.pl: $dir has fewer than $rounds rounds\n" if !-e "$run.json";
+            push @{ $runs{$side} }, my $numbers = read_run("$run.json");
+            die "d3d.pl: other processes used " . ($numbers->{others} // 'an unknown number of') . " cores in $run\n"
+                if ($numbers->{others} // MAX_OTHERS + 1) > MAX_OTHERS;
+        }
+    }
+    return { trees => $trees, setup => $setup . slurp("$dir/about"), %runs };
+}
+
+# The median ratio b/a of the rounds, or undef where the number is invalid.
+sub ratio {
+    my ($comparison, $key) = @_;
+    my ($a_runs, $b_runs) = @$comparison{qw(a b)};
+    return undef if $key eq 'slowest' && grep { $_->{hidden} > MAX_HIDDEN } @$a_runs, @$b_runs;
+    return (spread(map { $b_runs->[$_]{$key} / $a_runs->[$_]{$key} } 0 .. $#$a_runs))[0];
+}
+
+sub noise {
+    my ($key, @selves) = @_;
+    my @ratios = map { ratio($_, $key) } @selves;
+    return undef if grep { !defined } @ratios;
+    return max(map { abs($_ - 1) } @ratios);
+}
+
+sub number {
+    my ($format, $value) = @_;
+    return defined $value ? sprintf($format, $value) : 'invalid';
+}
+
+# The lines of a table of results.
+sub rows {
+    my ($table) = @_;
+    my ($head, @rows) = split /\n/, slurp($table);
+    die "d3d.pl: $table has other columns\n" if ($head // '') ne join("\t", COLUMNS);
+    return map { my %row; @row{ (COLUMNS) } = split /\t/; \%row } @rows;
+}
+
+sub record {
+    my ($table, $program, $api, $rounds, $out, @noise) = @_;
+    die "d3d.pl: a program's name and API have no tab, slash or line break\n" if grep { m{[\t\n/\\]} } $program, $api;
+    my ($compared, @selves) = map { comparison($_, $rounds) } $out, @noise;
+    my ($tree) = $compared->{trees} =~ /^dxmt,(.+)$/ or die "d3d.pl: $out does not compare a tree to dxmt\n";
+    for (0, 1) {
+        die "d3d.pl: $noise[$_] does not compare dxmt to itself\n" if $selves[$_]{trees} ne 'dxmt,dxmt';
+        die "d3d.pl: $noise[$_] has other settings, or another bundle, Mac or macOS\n" if $selves[$_]{setup} ne $compared->{setup};
+    }
+    my @dirs = map { join ':', (stat $_)[0, 1] } @noise;
+    die "d3d.pl: the two comparisons of dxmt with itself are the same one\n" if $dirs[0] eq $dirs[1];
+    my %sizes = map { $_->{size} => 1 } map { @{ $_->{a} }, @{ $_->{b} } } $compared, @selves;
+    die "d3d.pl: the runs have different sizes: @{[sort keys %sizes]}\n" if keys %sizes > 1;
+
+    my %line = $compared->{setup} =~ /^(machine|macos|wine|@{[join '|', PINS]})=(.+)$/mg;
+    for (PINS) {
+        die "d3d.pl: the bundle does not name the full commit of $_\n" if ($line{$_} // '') !~ /^[0-9a-f]{40}$/;
+    }
+    die "d3d.pl: the bundle's Wine, $line{wine}, names no commit\n" if $line{wine} !~ /-g[0-9a-f]{7,40}$/;
+    my @day = localtime((stat "$out/b$rounds.json")[9]);
+    @line{qw(day program api size rounds)} =
+        (sprintf('%04d-%02d-%02d', $day[5] + 1900, $day[4] + 1, $day[3]), $program, $api, keys %sizes, $rounds);
+    @line{qw(noise_average noise_slowest)} = map { number('%.3f', noise($_, @selves)) } qw(average slowest);
+
+    my @lines;
+    for my $side (['dxmt', 'a'], [$tree, 'b']) {
+        my @runs = @{ $compared->{ $side->[1] } };
+        my $median = sub { my ($key) = @_; (spread(map { $_->{$key} } @runs))[0] };
+        my $hidden = grep { $_->{hidden} > MAX_HIDDEN } @runs;
+        my @ratios = $side->[1] eq 'a' ? (1, 1) : map { ratio($compared, $_) } qw(average slowest);
+        @line{qw(tree average slowest gpu_ms gpu_busy ratio_average ratio_slowest)} = (
+            $side->[0], sprintf('%.1f', $median->('average')), number('%.1f', $hidden ? undef : $median->('slowest')),
+            sprintf('%.2f', $median->('gpu_ms')), sprintf('%.2f', $median->('gpu_busy')), map { number('%.3f', $_) } @ratios,
+        );
+        push @lines, join("\t", @line{ (COLUMNS) }) . "\n";
+    }
+    my @old = -s $table ? rows($table) : ();
+    # %line is the compared tree's.
+    my @key = (qw(program api size tree machine macos wine), PINS);
+    my ($same) = grep { my $row = $_; !grep { $row->{$_} ne $line{$_} } @key } @old;
+    die "d3d.pl: $table has $program on $tree from the same Mac, macOS and commits, of $same->{day} with $same->{rounds} rounds;"
+        . " remove both lines of that comparison by hand first\n" if $same;
+    open(my $file, '>>', $table) or die "d3d.pl: $table: $!\n";
+    print $file join("\t", COLUMNS) . "\n" if !-s $table;
+    print $file @lines;
+    close($file) or die "d3d.pl: $table: $!\n";
+    print "d3d: 2 lines added to $table\n";
+}
+
+# The number of a line, with its change in percent against the line before it.
+sub change {
+    my ($line, $before, $key) = @_;
+    return $line->{$key} if !$before || grep { $_ eq 'invalid' } $line->{$key}, $before->{$key};
+    return sprintf '%s (%+.1f %%)', $line->{$key}, 100 * ($line->{$key} / $before->{$key} - 1);
+}
+
+# A commit in short. Wine's version string stays as it is.
+sub short {
+    return $_[0] =~ s/^([0-9a-f]{12})[0-9a-f]{28}$/$1/r;
+}
+
+sub history {
+    my ($table, $program) = @_;
+    my (%groups, @order);
+    for my $line (rows($table)) {
+        next if index(lc $line->{program}, lc $program) != 0;
+        my $group = join ', ', @$line{qw(program api size tree)};
+        push @order, $group if !$groups{$group};
+        push @{ $groups{$group} }, $line;
+    }
+    die "d3d.pl: $table has no program that begins with $program\n" if !@order;
+    for my $group (@order) {
+        print "\n$group\n";
+        printf "%-10s | %-17s | %-17s | %-16s | %-17s | %-17s | %s\n",
+            'day', 'average fps', 'slowest 1 %', 'GPU ms/frame', 'ratio average', 'ratio slowest 1 %', 'noise';
+        my (%last, $previous);
+        for my $line (@{ $groups{$group} }) {
+            my $before = $last{ $line->{machine} };
+            my $same = $before && $before->{macos} eq $line->{macos};
+            my @changed = $before ? grep { $before->{$_} ne $line->{$_} } 'wine', PINS : ();
+            # DXMT's dxgi.dll presents vkd3d-proton's swapchains.
+            my %default = map { $_ => 1 } 'dxmt', $line->{api} eq 'D3D12' ? qw(mesa vkd3d-proton) : ();
+            my $ratios = $same || $before && !grep { $default{$_} } @changed;
+            printf "%-10s | %-17s | %-17s | %-16s | %-17s | %-17s | %s, %s\n",
+                $line->{day}, (map { change($line, $same ? $before : undef, $_) } qw(average slowest gpu_ms)),
+                (map { change($line, $ratios ? $before : undef, $_) } qw(ratio_average ratio_slowest)), @$line{qw(noise_average noise_slowest)};
+            if (!$previous || $previous->{machine} ne $line->{machine}) {
+                print "  on $line->{machine}, macOS $line->{macos}\n";
+            }
+            print "  changed: ", join(', ', map { "$_ " . short($before->{$_}) . ' to ' . short($line->{$_}) } @changed), "\n" if @changed;
+            if ($before && !$same) {
+                print "  warning: macOS was $before->{macos} in this Mac's line before: ",
+                    $ratios ? "only the ratios compare\n" : "nothing compares, because the default tree changed too\n";
+            }
+            if ($previous && $previous->{machine} ne $line->{machine}) {
+                print "  warning: another Mac than in the line above: the two do not compare\n";
+            }
+            $last{ $line->{machine} } = $previous = $line;
+        }
+    }
+}
+
 my $mode = shift // '';
 if ($mode eq 'load' && @ARGV == 2) {
     load(@ARGV);
@@ -264,6 +456,13 @@ if ($mode eq 'load' && @ARGV == 2) {
     print_run(@ARGV);
 } elsif ($mode eq 'table' && @ARGV == 4) {
     table(@ARGV);
+} elsif ($mode eq 'about' && @ARGV == 1) {
+    about(@ARGV);
+} elsif ($mode eq 'record' && @ARGV == 7) {
+    record(@ARGV);
+} elsif ($mode eq 'history' && @ARGV == 2) {
+    history(@ARGV);
 } else {
-    die "Usage: d3d.pl load <file> <prefix> | frames <trace directory> <seconds> <run>.json [<skip>] | run <name> <file.json> | table <a> <b> <rounds> <out>\n";
+    die "Usage: d3d.pl load <file> <prefix> | frames <trace directory> <seconds> <run>.json [<skip>] | run <name> <file.json> | table <a> <b> <rounds> <out>"
+        . " | about <VERSION> | record <table> <program> <api> <rounds> <out> <noise> <noise> | history <table> <program>\n";
 }

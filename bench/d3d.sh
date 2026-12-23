@@ -2,6 +2,7 @@
 # d3d.sh [<bundle>] --prefix <dir> --out <dir> --seconds <n> [--trees <a>,<b>]
 #     [--rounds <n>] [--runs <n>] [--drop <first>,<last>] [--exe <name.exe>]
 #     [--limit <seconds>] [--skip <seconds>]
+#     [--record <file> --name <program> --api <api> --noise <dir> --noise <dir>]
 #     -- <program> [<argument>...]:
 # run a Direct3D benchmark in turns on two dxgi trees of one bundle (by
 # default dist/wine) and print the frame rates of each run and a table of
@@ -45,8 +46,16 @@
 #   needs settings that keep the program below the display's refresh rate;
 #   d3d.pl says why and how the numbers are made.
 #
+# --record adds the comparison to a table of results, one line per tree, for
+# d3d.pl history. The call has to be the one that made the comparison, with
+# --trees dxmt,<tree> and all its --rounds; its runs are there, so it starts
+# nothing. --name is the program with its version ("GravityMark 1.89"), --api
+# the API it draws with, and the two --noise are the --out of two comparisons
+# of dxmt with itself. d3d.pl says what it refuses.
+#
 # <out> gets, per run, the log (<run>.log), the trace (<run>.trace), the use
-# of the processors (<run>.load) and the numbers (<run>.json). A run whose
+# of the processors (<run>.load) and the numbers (<run>.json). It belongs to
+# one comparison (setup) on one Mac, macOS and Wine (about). A run whose
 # numbers are there already is not repeated, so the same call with more
 # --rounds goes on with a comparison: --rounds 0 makes only the first runs,
 # --rounds 1 adds one round, and so on. --runs ends a call after that many new
@@ -63,12 +72,15 @@ SCRIPT_DIR="$(cd "$(dirname "$0")/../bin" && pwd)"
 usage() {
     echo "Usage: $0 [<bundle>] --prefix <dir> --out <dir> --seconds <n> [--trees <a>,<b>]"
     echo "       [--rounds <n>] [--runs <n>] [--drop <first>,<last>] [--exe <name.exe>]"
-    echo "       [--limit <seconds>] [--skip <seconds>] -- <program> [<argument>...]"
+    echo "       [--limit <seconds>] [--skip <seconds>]"
+    echo "       [--record <file> --name <program> --api <api> --noise <dir> --noise <dir>]"
+    echo "       -- <program> [<argument>...]"
     exit 2
 }
 
 wine="$BUNDLE_DEST/wine"
 prefix="" out="" seconds="" trees=dxmt,mullion rounds=6 runs="" drop="" exe="" limit=600 skip=""
+record="" name="" api="" noise=()
 if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then
     wine="$1"
     shift
@@ -86,6 +98,10 @@ while [ $# -gt 0 ] && [ "$1" != -- ]; do
         --exe) exe="$2" ;;
         --limit) limit="$2" ;;
         --skip) skip="$2" ;;
+        --record) record="$2" ;;
+        --name) name="$2" ;;
+        --api) api="$2" ;;
+        --noise) noise+=("$2") ;;
         *) usage ;;
     esac
     shift 2
@@ -96,12 +112,17 @@ case "$rounds$runs$limit$seconds$skip" in *[!0-9]*) usage ;; esac
 case "$trees" in *,*,*|,*|*,) usage ;; *,*) ;; *) usage ;; esac
 a="${trees%,*}" b="${trees#*,}"
 case "$drop" in "") ;; *,*,*|,*|*,|*[!0-9,]*) usage ;; *,*) ;; *) usage ;; esac
+if [ -n "$record" ]; then
+    [ -n "$name" ] && [ -n "$api" ] && [ "${#noise[@]}" -eq 2 ] && [ "$rounds" -gt 0 ] || usage
+elif [ -n "$name$api" ] || [ "${#noise[@]}" -gt 0 ]; then
+    usage
+fi
 if [ -z "$exe" ]; then
     exe="${1##*/}"
     exe="${exe##*\\}"
 fi
-components="$wine/lib/wine/tests/COMPONENTS"
-for f in "$wine/bin/wine" "$components" "$wine/lib/wine/dxgi/$a" "$wine/lib/wine/dxgi/$b" "$prefix/system.reg"; do
+components="$wine/lib/wine/tests/COMPONENTS" version="$wine/lib/wine/tests/VERSION"
+for f in "$wine/bin/wine" "$components" "$version" "$wine/lib/wine/dxgi/$a" "$wine/lib/wine/dxgi/$b" "$prefix/system.reg"; do
     if [ ! -e "$f" ]; then
         echo "Error: $f is missing"
         exit 2
@@ -117,6 +138,12 @@ if [ -e "$out/setup" ] && [ "$setup" != "$(cat "$out/setup")" ]; then
     exit 2
 fi
 echo "$setup" > "$out/setup"
+about="$(perl "$REPO_DIR/bench/d3d.pl" about "$version")"
+if [ -e "$out/about" ] && [ "$about" != "$(cat "$out/about")" ]; then
+    echo "Error: $out holds runs of another Wine, Mac or macOS"
+    exit 2
+fi
+echo "$about" > "$out/about"
 
 clean=(env)
 for var in $(compgen -e | grep -E '^(WINE|FEX_|VK_|VKD3D_|DXMT_|MULLION_|MESA_|MTL_|METAL_|GST_|DYLD_)'); do
@@ -223,3 +250,4 @@ for ((round = 1; round <= rounds; round++)); do
     fi
 done
 [ "$rounds" -eq 0 ] || perl "$REPO_DIR/bench/d3d.pl" table "$a" "$b" "$rounds" "$out"
+[ -z "$record" ] || perl "$REPO_DIR/bench/d3d.pl" record "$record" "$name" "$api" "$rounds" "$out" "${noise[@]}"
