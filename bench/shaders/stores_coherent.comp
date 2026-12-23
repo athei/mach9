@@ -1,0 +1,63 @@
+#version 450
+
+// The stores of the dispatch-stores-coherent case: each iteration writes one
+// vec4 of each of the coherent buffers of loads_coherent.comp, at the indices
+// that shader reads. After a barrier each invocation reads one of each back.
+layout(local_size_x = 32) in;
+
+layout(std430, set = 0, binding = 0) coherent buffer Source0
+{
+    vec4 source0[];
+};
+
+layout(std430, set = 0, binding = 1) coherent buffer Source1
+{
+    vec4 source1[];
+};
+
+layout(std430, set = 0, binding = 2) coherent buffer Source2
+{
+    vec4 source2[];
+};
+
+layout(std430, set = 0, binding = 3) coherent buffer Source3
+{
+    vec4 source3[];
+};
+
+layout(std140, set = 0, binding = 4) uniform Weights0
+{
+    vec4 weights0[256];
+};
+
+layout(std140, set = 0, binding = 5) uniform Weights1
+{
+    vec4 weights1[256];
+};
+
+layout(std430, set = 0, binding = 6) writeonly buffer Result
+{
+    vec4 result[];
+};
+
+layout(push_constant) uniform Params
+{
+    uint iterations;
+    uint mask;
+};
+
+void main()
+{
+    uint lane = gl_LocalInvocationID.x;
+    for (uint i = 0u; i < iterations; i++)
+    {
+        uint j = (lane + i * 32u) & mask;
+        source0[j] = weights0[i & 255u];
+        source1[j ^ 1u] = weights1[(i + 1u) & 255u];
+        source2[(j * 3u) & mask] = weights0[(i + 2u) & 255u];
+        source3[(j + 7u) & mask] = weights1[(i + 3u) & 255u];
+    }
+    memoryBarrierBuffer();
+    barrier();
+    result[lane] = (source0[lane] + source1[lane] + source2[lane] + source3[lane]) * float(iterations);
+}

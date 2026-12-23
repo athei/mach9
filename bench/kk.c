@@ -77,6 +77,8 @@
  * | draw-indexed-count-half | the same | CALLS vkCmdDrawIndexedIndirectCount whose count is half the maxDrawCount |
  * | dispatch-loads | robustness off, robustBufferAccess, robustBufferAccess2 | DISPATCHES single-workgroup dispatches of 32 threads, LOAD_ITERATIONS iterations of one storage and one uniform buffer load each |
  * | dispatch-loads-wide | the same | the same with four storage and two uniform buffer loads per iteration, each from a buffer of its own |
+ * | dispatch-loads-coherent | robustness off, robustBufferAccess2 | the loads of dispatch-loads-wide from coherent storage buffers that the shader also writes (#170) |
+ * | dispatch-stores-coherent | the same | DISPATCHES single-workgroup dispatches of 32 threads, LOAD_ITERATIONS iterations of four vec4 stores, each of a uniform buffer load to a coherent buffer of its own |
  * | barrier-chain | barriers on, off | CHAIN_LENGTH single-workgroup dispatches, with a compute-to-compute vkCmdPipelineBarrier2 between each or none |
  * | timestamps | TIMESTAMP_COUNT timestamps, 1 timestamp | vkCmdWriteTimestamp into each query of a pool of that size, in order, then one vkCmdCopyQueryPoolResults of them all |
  * | timestamps-none | 4096 and 16384 timestamps | vkCmdResetQueryPool of a pool of that size, vkCmdWriteTimestamp2 at NONE into each query, in order, then one vkCmdCopyQueryPoolResults of them all: how vkd3d-proton sets up a D3D12 timestamp query heap |
@@ -188,6 +190,8 @@
 #include "shaders/draw.vert.h"
 #include "shaders/loads.comp.h"
 #include "shaders/loads_wide.comp.h"
+#include "shaders/loads_coherent.comp.h"
+#include "shaders/stores_coherent.comp.h"
 
 /* The draw cases. Enshrouded issues 13 robust indexed indirect-count calls
  * per frame with 1,024 slots or more, and 125,058 slots in all, 99.3 % of them
@@ -217,7 +221,8 @@
 #define PASS_DRAWS 16
 #define PASS_WIDTH 1920
 #define PASS_HEIGHT 1080
-/* The bindings of loads_wide.comp, the most of any shader here. */
+/* The bindings of loads_wide.comp and the coherent shaders, the most of any
+ * shader here. */
 #define MAX_BINDINGS 7
 /* The load before each timed interval: about 29 ms of GPU time on an M5 Max,
  * against the 16 ms of work the GPU took from idle to its highest
@@ -398,6 +403,9 @@ struct arm
     bool barriers;
     /* dispatch-loads-wide: loads_wide.comp instead of loads.comp. */
     bool wide;
+    /* dispatch-loads-coherent and dispatch-stores-coherent, which are wide:
+     * loads_coherent.comp or, with stores, stores_coherent.comp. */
+    bool coherent, stores;
     enum pattern pattern;
     /* atomic64-one-texel-sizes: the draw's size instead of the case's. */
     uint32_t width, height;
@@ -459,6 +467,9 @@ struct arm
       .draws = count }
 #define LOADS(case_name, robust, is_wide)                                                          \
     { .name = case_name, .kind = KIND_LOADS, .robustness = robust, .wide = is_wide }
+#define COHERENT(case_name, robust, is_store)                                                      \
+    { .name = case_name, .kind = KIND_LOADS, .robustness = robust, .wide = true, .coherent = true, \
+      .stores = is_store }
 #define CHAIN(on) { .name = "barrier-chain", .kind = KIND_CHAIN, .barriers = on }
 #define TIMESTAMPS(n) { .name = "timestamps", .kind = KIND_TIMESTAMPS, .timestamps = n }
 #define TIMESTAMPS_NONE(n)                                                                         \
@@ -502,6 +513,10 @@ static struct arm arms[] = {
     LOADS("dispatch-loads-wide", ROBUST_OFF, true),
     LOADS("dispatch-loads-wide", ROBUST_RBA, true),
     LOADS("dispatch-loads-wide", ROBUST_RBA2, true),
+    COHERENT("dispatch-loads-coherent", ROBUST_OFF, false),
+    COHERENT("dispatch-loads-coherent", ROBUST_RBA2, false),
+    COHERENT("dispatch-stores-coherent", ROBUST_OFF, true),
+    COHERENT("dispatch-stores-coherent", ROBUST_RBA2, true),
     CHAIN(true),
     CHAIN(false),
     TIMESTAMPS(TIMESTAMP_COUNT),
@@ -1197,6 +1212,14 @@ static bool setup_loads(struct arm *arm)
     if (!create_buffer(dev, result_size(arm), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, NULL,
                        &arm->result))
         return false;
+    if (arm->coherent)
+        return create_set(arm, wide, MAX_BINDINGS) &&
+               (arm->stores ? create_compute_pipeline(arm, stores_coherent_comp,
+                                                      sizeof(stores_coherent_comp),
+                                                      2 * sizeof(uint32_t))
+                            : create_compute_pipeline(arm, loads_coherent_comp,
+                                                      sizeof(loads_coherent_comp),
+                                                      2 * sizeof(uint32_t)));
     if (arm->wide)
         return create_set(arm, wide, MAX_BINDINGS) &&
                create_compute_pipeline(arm, loads_wide_comp, sizeof(loads_wide_comp),
@@ -1886,7 +1909,7 @@ static bool run(struct arm *arm, bool check, double *ms)
                 if (arm->kind == KIND_LOADS)
                 {
                     /* Each iteration adds 1 per term: one in loads.comp, four
-                     * in loads_wide.comp. */
+                     * in the others; stores_coherent.comp multiplies four ones. */
                     const float want = (arm->wide ? 4.0f : 1.0f) * LOAD_ITERATIONS;
                     const float *sum = (const float *)arm->result.map + 4 * i;
                     good = sum[0] == want && sum[1] == want && sum[2] == want && sum[3] == want;

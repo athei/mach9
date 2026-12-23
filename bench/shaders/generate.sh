@@ -7,7 +7,8 @@
 set -euo pipefail
 
 cd "$(dirname "$0")"
-for src in draw.vert draw.frag count.frag loads.comp loads_wide.comp chain.comp \
+for src in draw.vert draw.frag count.frag loads.comp loads_wide.comp loads_coherent.comp \
+    stores_coherent.comp chain.comp \
     atomic64_exchange.frag atomic64_texel.frag atomic64_words.comp; do
     glslangValidator -V --target-env vulkan1.3 --vn "${src/./_}" -o "$src.h" "$src"
 done
