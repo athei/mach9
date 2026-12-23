@@ -465,17 +465,23 @@ fn the_builtin_table_pins_the_cef_helpers_to_dxmt() -> TestResult {
 }
 
 #[test]
-fn only_the_cef_helpers_set_env_and_it_turns_the_metal_hud_off() -> TestResult {
+fn only_the_cef_helpers_and_superposition_set_env() -> TestResult {
     // Every rule that matches a launcher or a game must leave the
     // environment alone, or the games started from it would inherit the
-    // entries. The `*` env rule is the exception: it is meant for every
+    // entries. The `*` env rule is an exception: it is meant for every
     // process, so a child that inherits it gets what it would get
-    // anyway.
+    // anyway. So is Superposition's launcher, whose one child has a rule
+    // that removes the entry
+    // (`superpositions_launcher_gets_amds_vendor_id_and_the_benchmark_does_not`).
     let hud_off = vec![env("MTL_HUD_ENABLED", "0")];
     let helpers = ["steamwebhelper.exe", "SocialClubHelper.exe"];
+    let superposition = ["launcher.exe", "superposition.exe"];
     let table = Table::builtin();
     for rule in &table.rules {
-        if helpers.contains(&rule.exe.as_str()) {
+        if superposition.contains(&rule.exe.as_str()) {
+            let names: Vec<&str> = rule.env.iter().map(|e| e.name().as_str()).collect();
+            assert_eq!(names, ["DXMT_CONFIG"], "{}", rule.matchers());
+        } else if helpers.contains(&rule.exe.as_str()) {
             assert_eq!(rule.env, hud_off, "{}", rule.matchers());
         } else if rule.exe.is_any() && !rule.env.is_empty() {
             assert_eq!(rule.env, fex_env(), "{}", rule.matchers());
@@ -1749,6 +1755,8 @@ fn the_rules_for_one_program_match_the_real_binaries_resources() {
         "msedgewebview2.exe",
         "OctoLauncher.exe",
         "DungeonSiege2.exe",
+        "launcher.exe",
+        "superposition.exe",
     ] {
         assert_eq!(
             table.resolve(exe, &VersionInfo::default(), None),
@@ -2216,6 +2224,93 @@ fn dungeon_siege_2_keeps_wines_no_execute_and_nothing_else_changes() {
     ] {
         assert_eq!(table.resolve("DungeonSiege2.exe", &other, None), plain());
     }
+}
+
+/// The version resource of `launcher.exe`, `superposition.exe` and the
+/// top-level `Superposition.exe` of Unigine Superposition 1.1, which has no
+/// original file name.
+fn superposition_version() -> VersionInfo {
+    VersionInfo {
+        company: "UNIGINE".into(),
+        product: "UNIGINE Superposition Benchmark".into(),
+        original_filename: String::new(),
+        arch: Some(Arch::X86_64),
+    }
+}
+
+#[test]
+fn superpositions_launcher_gets_amds_vendor_id_and_the_benchmark_does_not() {
+    let table = Table::builtin();
+    let vendor = env("DXMT_CONFIG", "dxgi.customVendorId=1002");
+    let fex = "FEX_X87REDUCEDPRECISION=1";
+    for (exe, entry) in [
+        ("launcher.exe", vendor),
+        ("superposition.exe", env("DXMT_CONFIG", "")),
+        ("Superposition.exe", env("DXMT_CONFIG", "")),
+    ] {
+        let mut resolution = table.resolve(exe, &superposition_version(), None);
+        assert_eq!(
+            resolution.env,
+            wildcard_env_and(std::slice::from_ref(&entry)),
+            "{exe}"
+        );
+        // It applies whether or not the process has the variable, as the
+        // benchmark has it from its launcher.
+        assert_eq!(
+            applied(&resolution, &["DXMT_CONFIG"]).0,
+            [fex, &entry.to_string()],
+            "{exe}"
+        );
+        // Nothing but the environment changes.
+        resolution.env = plain().env;
+        resolution.env_from = plain().env_from;
+        assert_eq!(resolution, plain(), "{exe}");
+    }
+    // Another program of UNIGINE's, and one of the same name from another
+    // company or with another product, gets only the `*` rules.
+    assert_eq!(
+        table.resolve("superposition_cli.exe", &superposition_version(), None),
+        plain()
+    );
+    for other in [
+        VersionInfo {
+            company: "Some Vendor".into(),
+            ..superposition_version()
+        },
+        VersionInfo {
+            product: "Some Product".into(),
+            ..superposition_version()
+        },
+    ] {
+        for exe in ["launcher.exe", "superposition.exe"] {
+            assert_eq!(table.resolve(exe, &other, None), plain(), "{exe}");
+        }
+    }
+}
+
+#[test]
+fn superpositions_benchmark_loses_the_variable_its_launcher_was_given() -> TestResult {
+    let table = Table::builtin();
+    let run = |exe: &str, block: &[u16]| {
+        let steps = table
+            .resolve(exe, &superposition_version(), None)
+            .env_steps(|name| crate::runtime::env_value(block, name).is_some());
+        let entries = crate::runtime::env_to_apply(&steps, block, |_| None);
+        crate::runtime::merge_env(block, &entries)
+    };
+    let launcher = run("launcher.exe", &utf16("A=1\0\0")).ok_or("the launcher's block")?;
+    let config = |block: &[u16]| crate::runtime::env_value(block, "DXMT_CONFIG");
+    assert_eq!(
+        config(&launcher).as_deref(),
+        Some("dxgi.customVendorId=1002")
+    );
+    let benchmark = run("superposition.exe", &launcher).ok_or("the benchmark's block")?;
+    assert_eq!(config(&benchmark), None);
+    assert_eq!(
+        crate::runtime::env_value(&benchmark, "A").as_deref(),
+        Some("1")
+    );
+    Ok(())
 }
 
 /// `text` in UTF-16, as a process's command line or environment block holds

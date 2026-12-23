@@ -58,6 +58,13 @@
   loads. The built-in rule
   [`builtin::world_of_warcraft_x64`][wow-x64] does so for the x64 World of
   Warcraft client.
+- DXMT's `dxgi.dll` reports Apple's vendor ID, `0x106B`, Mullion's AMD's,
+  `0x1002`. A program that accepts only NVIDIA, AMD and Intel finds no GPU
+  on DXMT; `env=DXMT_CONFIG=dxgi.customVendorId=1002` in a rule for it
+  makes DXMT report AMD's. The programs it starts inherit the variable.
+  The built-in rule [`builtin::superposition_launcher`][superposition]
+  does so for the launcher of Unigine Superposition, and a second one
+  removes it from the benchmark the launcher starts.
 - Only an i386 process gets a `d3d8` tree, after its `d3d9` tree: neither
   implementation has a 64-bit `d3d8.dll`. The built-in rule
   [`builtin::d3d8_mtld3d`][d3d8-mtld3d] gives every process mtld3d's.
@@ -292,6 +299,7 @@ proves it.
 [d3d8]: https://mach9.app/compatdb_core/struct.Rule.html#method.d3d8
 [d3d8-mtld3d]: https://mach9.app/compatdb_core/builtin/fn.d3d8_mtld3d.html
 [wow-x64]: https://mach9.app/compatdb_core/builtin/fn.world_of_warcraft_x64.html
+[superposition]: https://mach9.app/compatdb_core/builtin/fn.superposition_launcher.html
 [env]: https://mach9.app/compatdb_core/struct.Rule.html#method.env
 [nvext]: https://mach9.app/compatdb_core/struct.Rule.html#method.nvext
 [emulate-modeset]: https://mach9.app/compatdb_core/struct.Rule.html#method.emulate_modeset

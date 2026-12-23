@@ -92,6 +92,8 @@ pub fn programs() -> Vec<Rule> {
         world_of_warcraft_x64(),
         half_life_2(),
         team_fortress_2(),
+        superposition_launcher(),
+        superposition_benchmark(),
     ]
     .into_iter()
     .chain(ea_app_no_overlay())
@@ -753,6 +755,60 @@ fn source_noassert(app: &str) -> Rule {
     Rule {
         exe: Exe::literal(app),
         arguments: vec![Argument::literal("-noassert")],
+        ..Rule::default()
+    }
+}
+
+/// AMD's vendor ID on DXMT for the launcher of Unigine Superposition.
+///
+/// The launcher lists the adapters of DXGI and skips each whose vendor is
+/// not NVIDIA, AMD or Intel. DXMT reports Apple's vendor ID, `0x106B`, so
+/// the list stays empty, and the launcher then writes through the first
+/// entry of it without a check and stops with an access violation before
+/// its window can be used. With `dxgi.customVendorId=1002` DXMT reports
+/// AMD's.
+///
+/// Mullion reports AMD's vendor ID by default, so the launcher needs
+/// nothing there.
+///
+/// The entry replaces a `DXMT_CONFIG` the launcher was started with, and one
+/// from a caller's `*` rule: a frame cap set there is lost for the launcher
+/// and the benchmark. A user's rule for `launcher.exe` with a `DXMT_CONFIG`
+/// of its own replaces this whole value, so it has to repeat
+/// `dxgi.customVendorId=1002`. A `dxmt.conf` in the working directory still
+/// applies.
+///
+/// The benchmark, which the launcher starts, does not need the entry and has
+/// a rule that takes it away again ([`superposition_benchmark`]). The
+/// version resource has no original file name to pin.
+#[must_use]
+pub fn superposition_launcher() -> Rule {
+    superposition("launcher.exe", "dxgi.customVendorId=1002")
+}
+
+/// No `DXMT_CONFIG` from its launcher for Unigine Superposition.
+///
+/// The benchmark would inherit the vendor ID that [`superposition_launcher`]
+/// gives the launcher. Without the variable it gets the adapter every other
+/// program gets. A `DXMT_CONFIG` exported where Wine starts, or set by a
+/// caller's `*` rule, goes too; a `WINE_COMPATDB` rule for the program with
+/// an `env` entry sets one.
+///
+/// `Superposition.exe` in the program's top directory has the same version
+/// strings, so the rule matches it as well. It only starts the launcher.
+#[must_use]
+pub fn superposition_benchmark() -> Rule {
+    superposition("superposition.exe", "")
+}
+
+/// The rule that sets `DXMT_CONFIG` to `config` for the executable `exe` of
+/// Unigine Superposition, or removes it when `config` is empty.
+fn superposition(exe: &str, config: &str) -> Rule {
+    Rule {
+        exe: Exe::literal(exe),
+        company: Some(Fingerprint::literal("UNIGINE")),
+        product: Some(Fingerprint::literal("UNIGINE Superposition Benchmark")),
+        env: vec![EnvEntry::literal("DXMT_CONFIG", config)],
         ..Rule::default()
     }
 }
