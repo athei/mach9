@@ -58,6 +58,18 @@
  *              kernel's write found the page executable, and the read failed,
  *              only when the other thread flipped it back in between (mach9
  *              #196).
+ *   watch-reply  NtQueryValueKey() of a value of REPLY_SMALL and of
+ *              REPLY_LARGE bytes into memory with a write watch that was just
+ *              reset. The data has to be right, exactly the pages it covers
+ *              count as written, and a plain query after it gives its own
+ *              data. macOS maps such pages read-only, the read of the
+ *              wineserver's reply failed on them and ended the thread. The
+ *              large reply is in more than one piece in the pipe, and a
+ *              failed read there also loses a part of it (mach9 #526).
+ *   exec-reply  the same queries into a page whose native code ran after it
+ *              was made writable and executable (aarch64 only), and into a
+ *              read-only page, which has to give STATUS_ACCESS_VIOLATION
+ *              (mach9 #526).
  *   work-list  two entries put on a cross-process work list whose flush was
  *              requested while it was empty, then all taken off it, which has
  *              to give the two entries in their order and nothing else. A
@@ -67,12 +79,14 @@
  *              so the list's header came out as one more entry.
  *
  * An i686 program reaches no native code through its pointers, and its ntdll
- * has no work list functions, so only selectors and grow are built there.
+ * has no work list functions, so only selectors, grow and watch-reply are
+ * built there.
  *
  * The cases run in order, or just those named on the command line. Each
  * prints its name first. A failed case prints why and ends the process with
  * 1; the exit code is 0 only when every case passed. */
 
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <windows.h>
@@ -91,6 +105,10 @@
 #define STATUS_UNSUCCESSFUL ((LONG)0xc0000001)
 #define STATUS_INFO_LENGTH_MISMATCH ((LONG)0xc0000004)
 #define STATUS_NO_LDT ((LONG)0xc0000117)
+#define STATUS_ACCESS_VIOLATION_ ((LONG)0xc0000005)
+#define REPLY_SMALL 300
+#define REPLY_LARGE 70000
+#define REPLY_PAGES 32
 #define WRITE_ROUNDS 3
 #define READ_ROUNDS 2000
 #define SPLIT_SIZE 32
@@ -462,6 +480,123 @@ static void own_read(void)
 }
 #endif
 
+/* KEY_VALUE_PARTIAL_INFORMATION and UNICODE_STRING of Wine's winternl.h */
+struct value_info
+{
+    ULONG title;
+    ULONG type;
+    ULONG size;
+    BYTE data[1];
+};
+
+struct unicode_string
+{
+    USHORT length;
+    USHORT max_length;
+    const WCHAR *buffer;
+};
+
+static HKEY reply_key;
+
+/* sets the value the queries read; its bytes differ from page to page */
+static void set_value(DWORD size)
+{
+    static BYTE data[REPLY_LARGE];
+    LSTATUS ret;
+    DWORD i;
+
+    for (i = 0; i < size; i++) data[i] = (BYTE)(i * 7 + (i >> 8) * 13 + size);
+    if (!reply_key && (ret = RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\wine-build-smoke", 0, NULL,
+                                             REG_OPTION_VOLATILE, KEY_ALL_ACCESS, NULL, &reply_key, NULL)))
+        FAIL("RegCreateKeyExW: error %ld", ret);
+    if ((ret = RegSetValueExW(reply_key, L"reply", 0, REG_BINARY, data, size)))
+        FAIL("RegSetValueExW of %lu bytes: error %ld", size, ret);
+}
+
+static LONG query_value(struct value_info *info, DWORD size)
+{
+    static const struct unicode_string name = { 10, 12, L"reply" };
+    LONG (WINAPI *query)(HANDLE, const struct unicode_string *, int, void *, ULONG, ULONG *) =
+        ntdll_proc("NtQueryValueKey");
+    ULONG len;
+
+    return query(reply_key, &name, 2 /* KeyValuePartialInformation */, info,
+                 offsetof(struct value_info, data) + size, &len);
+}
+
+static void check_value(const struct value_info *info, DWORD size)
+{
+    DWORD i;
+
+    if (info->type != REG_BINARY || info->size != size)
+        FAIL("%lu bytes into %p: type %lu, size %lu", size, info, info->type, info->size);
+    for (i = 0; i < size; i++)
+        if (info->data[i] != (BYTE)(i * 7 + (i >> 8) * 13 + size))
+            FAIL("%lu bytes into %p: byte %lu is %#x", size, info, i, info->data[i]);
+}
+
+/* queries the value into info, then into plain memory, which fails when a part of the first reply
+ * is still in the pipe */
+static void query_twice(struct value_info *info, DWORD size)
+{
+    static union
+    {
+        struct value_info info;
+        BYTE data[offsetof(struct value_info, data) + REPLY_LARGE];
+    } plain;
+    LONG status;
+
+    set_value(size);
+    if ((status = query_value(info, size))) FAIL("%lu bytes into %p: status %#lx", size, info, status);
+    check_value(info, size);
+    if ((status = query_value(&plain.info, size))) FAIL("%lu bytes, plain query: status %#lx", size, status);
+    check_value(&plain.info, size);
+}
+
+static void watch_reply(void)
+{
+    static const DWORD sizes[] = { REPLY_SMALL, REPLY_LARGE };
+    BYTE *base = VirtualAlloc(NULL, REPLY_PAGES * 0x1000, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE);
+    BYTE *info = base + 0x1100;
+    void *pages[REPLY_PAGES];
+    ULONG_PTR count, want;
+    ULONG page_size;
+    int i;
+
+    if (!base) FAIL("VirtualAlloc: error %lu", GetLastError());
+    for (i = 0; i < 2; i++)
+    {
+        memset(base, 1, REPLY_PAGES * 0x1000);
+        if (ResetWriteWatch(base, REPLY_PAGES * 0x1000)) FAIL("ResetWriteWatch: error %lu", GetLastError());
+        query_twice((struct value_info *)info, sizes[i]);
+        count = REPLY_PAGES;
+        if (GetWriteWatch(0, base, REPLY_PAGES * 0x1000, pages, &count, &page_size))
+            FAIL("GetWriteWatch: error %lu", GetLastError());
+        want = (0x100 + offsetof(struct value_info, data) + sizes[i] + 0xfff) / 0x1000;
+        if (count != want || pages[0] != base + 0x1000)
+            FAIL("%lu bytes: %lu pages from %p count as written, wanted %lu from %p", sizes[i], (ULONG)count,
+                 count ? pages[0] : NULL, (ULONG)want, base + 0x1000);
+    }
+    VirtualFree(base, 0, MEM_RELEASE);
+}
+
+#if defined(__aarch64__) && !defined(__arm64ec__)
+static void exec_reply(void)
+{
+    UINT32 *page = new_code_page();
+    LONG status;
+    DWORD old;
+
+    query_twice((struct value_info *)(page + 0x200), REPLY_SMALL);
+    run_code(page, 0);
+    if (!VirtualProtect(page, 0x1000, PAGE_READONLY, &old)) FAIL("VirtualProtect: error %lu", GetLastError());
+    status = query_value((struct value_info *)(page + 0x200), REPLY_SMALL);
+    if (status != STATUS_ACCESS_VIOLATION_)
+        FAIL("a query into a read-only page: status %#lx, wanted %#lx", status, STATUS_ACCESS_VIOLATION_);
+    VirtualFree(page, 0, MEM_RELEASE);
+}
+#endif
+
 static HPALETTE (WINAPI *pCreatePalette)(const LOGPALETTE *);
 static BOOL (WINAPI *pResizePalette)(HPALETTE, UINT);
 static BOOL (WINAPI *pDeleteObject)(HGDIOBJ);
@@ -572,12 +707,14 @@ static const struct
 {
     { "selectors", selectors },
     { "grow", grow },
+    { "watch-reply", watch_reply },
 #ifndef __i386__
     { "own-write", own_write },
     { "own-write-handle", own_write_handle },
 #if defined(__aarch64__) && !defined(__arm64ec__)
     { "own-write-split", own_write_split },
     { "own-write-split-below", own_write_split_below },
+    { "exec-reply", exec_reply },
 #endif
     { "own-read", own_read },
     { "work-list", work_list },

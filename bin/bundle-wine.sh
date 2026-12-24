@@ -5079,7 +5079,9 @@ check_terminate_runs() {
 # NtWriteVirtualMemory() from a source overlapping from above and from below
 # into a range that runs from a writable page into such a page, and on aarch64
 # and x86_64 ntdll's cross-process work list with a flush requested while it was
-# empty (smoke/ntdll.c says how). A failed case prints why and ends the program.
+# empty, and replies of the wineserver into pages with a write watch, and on
+# aarch64 into a page that native code ran on (smoke/ntdll.c says how). A failed
+# case prints why and ends the program.
 # It has no waits, and clean runs took about 0.1 seconds on a current Mac. One
 # whose block is copied on every step took 0.6 seconds, and up to 2.1 on a busy
 # Mac, so the limit of 5 seconds lets such a run print its ratio on a hosted
@@ -5089,7 +5091,7 @@ check_ntdll_runs() {
     for arch in $SMOKE_PE_ARCHS; do
         exe="$TMP_DIR/ntdll-$arch.exe"
         log="$TMP_DIR/ntdll-$arch.log"
-        "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/ntdll.c"
+        "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/ntdll.c" -ladvapi32
         time_mark "smoke: ntdll.exe $arch"
         echo "  Running ntdll.exe for $arch..."
         run_limited 5 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
