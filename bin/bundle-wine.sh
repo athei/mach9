@@ -2581,7 +2581,11 @@ check_streamout_runs() {
 # through them (typed-buffers), and depth and stencil survive copies from and
 # to staging textures (depth-copy), and a Flush returns only once the GPU has
 # written what the device wrote to a texture it shares with another one, and
-# at once without such a write (shared-flush);
+# at once without such a write (shared-flush), textures keep their initial data however many are created before
+# a flush (initial-data), a texture bound as an output leaves its shader
+# resource slots (view-hazard), and a dynamic
+# buffer that a command list maps too keeps what each copy was to read
+# (list-discard);
 # smoke/dxmt.c says how. Each case is a process of its
 # own, so a case that crashes cannot hide the result of another, and each
 # has to get DXMT's tree from compatdb.so, since Wine's own d3d11
@@ -2604,7 +2608,10 @@ check_streamout_runs() {
 # runs add about 6 seconds; the limits of 5 and 10 seconds leave room for a
 # loaded machine and for winedbg's backtrace of a case that crashes.
 check_dxmt_runs() {
-    local arch exe log name
+    local arch exe log name cases
+    cases=(bytecode swap-state deferred depth-bias geometry-index tessellation-index
+           release-after-draw pass-through swap-chain-detach factory7 cube-layers query-end
+           typed-buffers depth-copy shared-flush initial-data view-hazard list-discard)
     for arch in x86_64 i686 aarch64; do
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/dxmt-$arch.exe" \
             "$REPO_DIR/smoke/dxmt.c" -ld3d11 -ldxgi
@@ -2620,9 +2627,7 @@ check_dxmt_runs() {
         exe="$TMP_DIR/dxmt-$arch.exe"
         dxgi_rule "$DXGI_DEFAULT" "$(basename "$exe")"
         time_mark "smoke: dxmt.exe $arch"
-        for name in bytecode swap-state deferred depth-bias geometry-index tessellation-index \
-                    release-after-draw pass-through swap-chain-detach factory7 cube-layers query-end \
-                    typed-buffers depth-copy shared-flush; do
+        for name in "${cases[@]}"; do
             log="$TMP_DIR/dxmt-$arch-$name.log"
             echo "  Running dxmt.exe $name for $arch..."
             run_limited 5 "$log" "$@" "${DXGI_RULE[@]}" DXMT_SHADER_CACHE=0 "$WINE_DIR/bin/wine" "$exe" "$name"

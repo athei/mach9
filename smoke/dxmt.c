@@ -125,6 +125,16 @@
  *   return while its work runs, and also with one once the context has
  *   waited for a fence (ID3D11DeviceContext4::Wait): a later fence may be
  *   signaled only after the Flush, which would then never return.
+ * - initial-data: every subresource gets its initial data, however many are
+ *   created before the next Flush. Forty array textures with 320
+ *   subresources each hold another value in every one, and staging copies
+ *   must read all of them back. DXMT collects the uploads in a heap that
+ *   some 9300 to 9700 fill.
+ * - view-hazard: a texture that becomes a render target or an unordered
+ *   access view leaves the shader resource slots it is bound to, also when
+ *   its view replaced one of a texture that can only be read.
+ * - list-discard: a dynamic buffer mapped with DISCARD after each run of one
+ *   command list, which maps it too, keeps what each copy was to read.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -3173,6 +3183,237 @@ static int check_depth_copy(ID3D11Device *device, ID3D11DeviceContext *context)
     return !ok;
 }
 
+/* create_buffer: a buffer of the size for the usage. */
+static HRESULT create_buffer(ID3D11Device *device, UINT size, D3D11_USAGE usage, UINT bind, UINT cpu,
+                             ID3D11Buffer **buffer)
+{
+    D3D11_BUFFER_DESC desc = {0};
+
+    desc.ByteWidth = size;
+    desc.Usage = usage;
+    desc.BindFlags = bind;
+    desc.CPUAccessFlags = cpu;
+    return ID3D11Device_CreateBuffer(device, &desc, NULL, buffer);
+}
+
+#define DATA_SIZE 16
+#define DATA_MIPS 5
+#define DATA_LAYERS 64
+#define DATA_TEXTURES 40
+#define DATA_SUBRESOURCES (DATA_LAYERS * DATA_MIPS)
+
+static int check_initial_data(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    static UINT texels[DATA_SUBRESOURCES][DATA_SIZE * DATA_SIZE];
+    ID3D11Texture2D *textures[DATA_TEXTURES] = {0}, *staging = NULL;
+    D3D11_SUBRESOURCE_DATA initial[DATA_SUBRESOURCES];
+    D3D11_TEXTURE2D_DESC desc = {0};
+    D3D11_MAPPED_SUBRESOURCE map;
+    UINT i, sub, x, y, size, want, wrong, bad = 0;
+    HRESULT hr = S_OK;
+
+    desc.Width = desc.Height = DATA_SIZE;
+    desc.MipLevels = DATA_MIPS;
+    desc.ArraySize = DATA_LAYERS;
+    desc.Format = DXGI_FORMAT_R32_UINT;
+    desc.SampleDesc.Count = 1;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    for (i = 0; i < DATA_TEXTURES && SUCCEEDED(hr); i++)
+    {
+        for (sub = 0; sub < DATA_SUBRESOURCES; sub++)
+        {
+            for (x = 0; x < DATA_SIZE * DATA_SIZE; x++)
+                texels[sub][x] = i * DATA_SUBRESOURCES + sub + 1;
+            initial[sub].pSysMem = texels[sub];
+            initial[sub].SysMemPitch = (DATA_SIZE >> sub % DATA_MIPS) * sizeof(UINT);
+            initial[sub].SysMemSlicePitch = 0;
+        }
+        hr = ID3D11Device_CreateTexture2D(device, &desc, initial, &textures[i]);
+    }
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &staging);
+    for (i = 0; i < DATA_TEXTURES && SUCCEEDED(hr); i++)
+    {
+        ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)staging, (ID3D11Resource *)textures[i]);
+        for (sub = 0; sub < DATA_SUBRESOURCES; sub++)
+        {
+            if (FAILED(hr = ID3D11DeviceContext_Map(context, (ID3D11Resource *)staging, sub, D3D11_MAP_READ, 0, &map)))
+                break;
+            size = DATA_SIZE >> sub % DATA_MIPS;
+            want = i * DATA_SUBRESOURCES + sub + 1;
+            for (y = 0, wrong = 0; y < size; y++)
+                for (x = 0; x < size; x++)
+                    wrong += ((const UINT *)((const BYTE *)map.pData + y * map.RowPitch))[x] != want;
+            if (wrong && bad < 4)
+                printf(PREFIX "initial-data: texture %u subresource %u: %u of %u texels wrong, the first is %#x\n", i,
+                       sub, wrong, size * size, *(const UINT *)map.pData);
+            bad += wrong != 0;
+            ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, sub);
+        }
+    }
+    printf(PREFIX "initial-data: %u of %u subresources without their data, %#lx\n", bad,
+           DATA_TEXTURES * DATA_SUBRESOURCES, (unsigned long)hr);
+    printf(PREFIX "initial-data check %s\n", bad || FAILED(hr) ? "FAILED" : "ok");
+
+    for (i = 0; i < DATA_TEXTURES; i++)
+        if (textures[i])
+            ID3D11Texture2D_Release(textures[i]);
+    if (staging)
+        ID3D11Texture2D_Release(staging);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return FAILED(hr) ? 3 : bad != 0;
+}
+
+static int check_view_hazard(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    ID3D11ShaderResourceView *plain_srv = NULL, *srv = NULL, *ps_bound = NULL, *cs_bound = NULL;
+    ID3D11Texture2D *plain = NULL, *texture = NULL;
+    ID3D11UnorderedAccessView *uav = NULL;
+    ID3D11RenderTargetView *rtv = NULL;
+    D3D11_TEXTURE2D_DESC desc = {0};
+    int bad = 1;
+    HRESULT hr;
+
+    desc.Width = desc.Height = 16;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &plain);
+    desc.BindFlags |= D3D11_BIND_RENDER_TARGET | D3D11_BIND_UNORDERED_ACCESS;
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &texture);
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)plain, NULL, &plain_srv);
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)texture, NULL, &srv);
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)texture, NULL, &rtv);
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateUnorderedAccessView(device, (ID3D11Resource *)texture, NULL, &uav);
+    if (FAILED(hr))
+    {
+        printf(PREFIX "view-hazard: setup failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+
+    ID3D11DeviceContext_PSSetShaderResources(context, 0, 1, &plain_srv);
+    ID3D11DeviceContext_PSSetShaderResources(context, 0, 1, &srv);
+    ID3D11DeviceContext_OMSetRenderTargets(context, 1, &rtv, NULL);
+    ID3D11DeviceContext_PSGetShaderResources(context, 0, 1, &ps_bound);
+    ID3D11DeviceContext_ClearState(context);
+    ID3D11DeviceContext_CSSetShaderResources(context, 0, 1, &plain_srv);
+    ID3D11DeviceContext_CSSetShaderResources(context, 0, 1, &srv);
+    ID3D11DeviceContext_CSSetUnorderedAccessViews(context, 0, 1, &uav, NULL);
+    ID3D11DeviceContext_CSGetShaderResources(context, 0, 1, &cs_bound);
+    bad = ps_bound || cs_bound;
+    printf(PREFIX "view-hazard: the render target is %sbound to the pixel shader, the unordered access view %sto the "
+                  "compute shader\n", ps_bound ? "still " : "not ", cs_bound ? "still " : "not ");
+    printf(PREFIX "view-hazard check %s\n", bad ? "FAILED" : "ok");
+
+    ID3D11DeviceContext_ClearState(context);
+    if (ps_bound)
+        ID3D11ShaderResourceView_Release(ps_bound);
+    if (cs_bound)
+        ID3D11ShaderResourceView_Release(cs_bound);
+    ID3D11UnorderedAccessView_Release(uav);
+    ID3D11RenderTargetView_Release(rtv);
+    ID3D11ShaderResourceView_Release(srv);
+    ID3D11ShaderResourceView_Release(plain_srv);
+    ID3D11Texture2D_Release(texture);
+    ID3D11Texture2D_Release(plain);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad;
+}
+
+#define LIST_ROUNDS 32
+#define LIST_SIZE 256
+#define LIST_VALUE 0x11111111
+
+/* copy_discarded: fill the dynamic buffer with the value after a DISCARD and
+   copy it to the slot of the other buffer. */
+static HRESULT copy_discarded(ID3D11DeviceContext *context, ID3D11Buffer *dynamic, ID3D11Buffer *copies, UINT slot,
+                              UINT value)
+{
+    D3D11_BOX box = {0, 0, 0, LIST_SIZE, 1, 1};
+    D3D11_MAPPED_SUBRESOURCE map;
+    HRESULT hr;
+    UINT i;
+
+    if (FAILED(hr = ID3D11DeviceContext_Map(context, (ID3D11Resource *)dynamic, 0, D3D11_MAP_WRITE_DISCARD, 0, &map)))
+        return hr;
+    for (i = 0; i < LIST_SIZE / sizeof(UINT); i++)
+        ((UINT *)map.pData)[i] = value;
+    ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)dynamic, 0);
+    ID3D11DeviceContext_CopySubresourceRegion(context, (ID3D11Resource *)copies, 0, slot * LIST_SIZE, 0, 0,
+                                              (ID3D11Resource *)dynamic, 0, &box);
+    return S_OK;
+}
+
+static int check_list_discard(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    ID3D11Buffer *dynamic = NULL, *copies = NULL, *readback = NULL;
+    ID3D11DeviceContext *deferred = NULL;
+    ID3D11CommandList *list = NULL;
+    D3D11_MAPPED_SUBRESOURCE map;
+    UINT i, got, want, bad = 0;
+    HRESULT hr;
+
+    hr = create_buffer(device, LIST_SIZE, D3D11_USAGE_DYNAMIC, D3D11_BIND_VERTEX_BUFFER, D3D11_CPU_ACCESS_WRITE,
+                       &dynamic);
+    if (SUCCEEDED(hr))
+        hr = create_buffer(device, (LIST_ROUNDS + 1) * LIST_SIZE, D3D11_USAGE_DEFAULT, D3D11_BIND_VERTEX_BUFFER, 0,
+                           &copies);
+    if (SUCCEEDED(hr))
+        hr = create_buffer(device, (LIST_ROUNDS + 1) * LIST_SIZE, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ,
+                           &readback);
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateDeferredContext(device, 0, &deferred);
+    if (SUCCEEDED(hr))
+        hr = copy_discarded(deferred, dynamic, copies, LIST_ROUNDS, LIST_VALUE);
+    if (SUCCEEDED(hr))
+        hr = ID3D11DeviceContext_FinishCommandList(deferred, FALSE, &list);
+    for (i = 0; i < LIST_ROUNDS && SUCCEEDED(hr); i++)
+    {
+        ID3D11DeviceContext_ExecuteCommandList(context, list, FALSE);
+        hr = copy_discarded(context, dynamic, copies, i, i + 1);
+    }
+    if (SUCCEEDED(hr))
+    {
+        ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)readback, (ID3D11Resource *)copies);
+        hr = ID3D11DeviceContext_Map(context, (ID3D11Resource *)readback, 0, D3D11_MAP_READ, 0, &map);
+    }
+    if (FAILED(hr))
+    {
+        printf(PREFIX "list-discard: a call failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    for (i = 0; i <= LIST_ROUNDS; i++)
+    {
+        got = ((const UINT *)map.pData)[i * LIST_SIZE / sizeof(UINT)];
+        want = i < LIST_ROUNDS ? i + 1 : LIST_VALUE;
+        if (got != want && bad < 4)
+            printf(PREFIX "list-discard: copy %u has %#x, not %#x\n", i, got, want);
+        bad += got != want;
+    }
+    ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)readback, 0);
+    printf(PREFIX "list-discard: %u of %u copies wrong\n", bad, LIST_ROUNDS + 1);
+    printf(PREFIX "list-discard check %s\n", bad ? "FAILED" : "ok");
+
+    ID3D11CommandList_Release(list);
+    ID3D11DeviceContext_Release(deferred);
+    ID3D11Buffer_Release(readback);
+    ID3D11Buffer_Release(copies);
+    ID3D11Buffer_Release(dynamic);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
 static const struct
 {
     const char *name;
@@ -3193,6 +3434,9 @@ static const struct
     {"typed-buffers", check_typed_buffers},
     {"depth-copy", check_depth_copy},
     {"shared-flush", check_shared_flush},
+    {"initial-data", check_initial_data},
+    {"view-hazard", check_view_hazard},
+    {"list-discard", check_list_discard},
 };
 
 int main(int argc, char **argv)
@@ -3210,7 +3454,7 @@ int main(int argc, char **argv)
     {
         printf(PREFIX "usage: dxmt.exe bytecode|swap-state|deferred|depth-bias|geometry-index|tessellation-index"
                       "|release-after-draw|pass-through|swap-chain-detach|factory7|cube-layers|query-end"
-                      "|typed-buffers|depth-copy|shared-flush\n");
+                      "|typed-buffers|depth-copy|shared-flush|initial-data|view-hazard|list-discard\n");
         return 4;
     }
 
