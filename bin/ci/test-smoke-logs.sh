@@ -7,9 +7,9 @@
 #   bin/ci/test-smoke-logs.sh
 #
 # mullion_d3d12_log_problems must take the log of a d3d12.exe run on the
-# mullion tree and refuse, naming the line, one without the compatdb line
+# dxmt-mullion tree and refuse, naming the line, one without the compatdb line
 # of the tree or with another tree's, one without the +loaddll line of
-# d3d12.dll, d3d12core.dll or winemetal.dll, and one with the +loaddll line
+# d3d12.dll, d3d12core.dll or mullionmetal.dll, and one with the +loaddll line
 # of winevulkan.dll or vulkan-1.dll.
 #
 # complete_lines must leave out a last line without a newline, and give it
@@ -32,8 +32,8 @@ FAILED=0
 pass() { echo "ok:   $*"; }
 fail() { echo "FAIL: $*"; FAILED=1; }
 
-TREE="/Users/u/dist/wine/wine.app/Contents/lib/wine/dxgi"
-COMPATDB="compatdb:   dxgi = mullion (from $TREE/mullion), WINE_COMPATDB line 1"
+TREE="/Users/u/dist/wine/wine.app/Contents/lib/wine"
+COMPATDB="compatdb:   dxgi = dxmt-mullion (from $TREE/d3d12/mullion and $TREE/dxgi/dxmt), WINE_COMPATDB line 1"
 # loaded <dll>: the +loaddll line of <dll> as Wine writes it, with the
 # backslashes debugstr_w doubles.
 loaded() {
@@ -60,22 +60,22 @@ check() {
 
 D3D12="$(loaded d3d12.dll)"
 CORE="$(loaded d3d12core.dll)"
-METAL="$(loaded winemetal.dll)"
+METAL="$(loaded mullionmetal.dll)"
 WORKS="wine-build smoke test: x86_64 d3d12 works on Apple M4"
 
 check passes 0 "" "$COMPATDB" "$METAL" "$D3D12" "$CORE" "$WORKS"
 check "passes on a name in capitals" 0 "" "$COMPATDB" "$METAL" "$(loaded D3D12.dll)" "$CORE"
 check "refuses the built-in dxmt tree" 1 "no compatdb line" \
-  "compatdb:   dxgi = dxmt (from $TREE/dxmt), built-in" "$METAL" "$D3D12" "$CORE"
+  "compatdb:   dxgi = dxmt-vkd3d (from $TREE/dxgi/dxmt), built-in" "$METAL" "$D3D12" "$CORE"
 check "refuses a rule for another tree" 1 "no compatdb line" \
-  "compatdb:   dxgi = mullion (from $TREE/dxmt), WINE_COMPATDB line 1" "$METAL" "$D3D12" "$CORE"
+  "compatdb:   dxgi = dxmt-vkd3d (from $TREE/dxgi/dxmt), WINE_COMPATDB line 1" "$METAL" "$D3D12" "$CORE"
 check "refuses a run without d3d12.dll" 1 "no +loaddll line of d3d12.dll" \
   "$COMPATDB" "$METAL" "$CORE"
 check "takes the dot of a name as a dot" 1 "no +loaddll line of d3d12.dll" \
   "$COMPATDB" "$METAL" "$(loaded d3d12xdll)" "$CORE"
 check "refuses a run without d3d12core.dll" 1 "no +loaddll line of d3d12core.dll" \
   "$COMPATDB" "$METAL" "$D3D12"
-check "refuses a run without winemetal.dll" 1 "no +loaddll line of winemetal.dll" \
+check "refuses a run without mullionmetal.dll" 1 "no +loaddll line of mullionmetal.dll" \
   "$COMPATDB" "$D3D12" "$CORE"
 check "refuses winevulkan.dll" 1 "a +loaddll line of winevulkan.dll, which only vkd3d-proton loads: 0024:trace" \
   "$COMPATDB" "$METAL" "$D3D12" "$CORE" "$(loaded winevulkan.dll)"

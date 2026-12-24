@@ -1,14 +1,12 @@
 /* The console program bundle-wine.sh runs, for x86_64 and aarch64, to test
- * the NVIDIA extensions of DXMT and of Mullion, which the compatdb key nvext
- * turns on. An optional first argument names the dxgi tree the run got,
- * "dxmt" (the default) or "mullion"; the arguments after it are the mode,
- * the untrusted copy and the APIs below. The mode says whether the run's
- * rule turned the extensions on ("on") or the process has no rule for them
+ * the NVIDIA extensions of DXMT, and of Mullion on the dxmt-mullion tree,
+ * which the compatdb key nvext turns on. Its arguments are the mode, the
+ * untrusted copy and the APIs below. The mode says whether the run's rule
+ * turned the extensions on ("on") or the process has no rule for them
  * ("off"), and it checks what the tree does in either case:
  *
- *   - the vendor ID of DXGI's first adapter: NVIDIA's (0x10de) on; off,
- *     Apple's (0x106b) on DXMT and AMD's (0x1002) on Mullion, whose default
- *     is a PC vendor because some games exit on any other;
+ *   - the vendor ID of DXGI's first adapter: NVIDIA's (0x10de) on,
+ *     Apple's (0x106b) off;
  *   - HKLM\SOFTWARE\NVIDIA Corporation\Global\NGXCore's FullPath, where the
  *     DLSS SDK looks for nvngx.dll: C:\Windows\System32 on, and still there
  *     off, after an "on" run in the same prefix wrote it, since a process
@@ -21,7 +19,13 @@
  *     ("d3d11" or "d3d11,d3d12"), on: NVSDK_NGX_D3D11_Init, and with d3d12
  *     NVSDK_NGX_D3D12_Init and the D3D12 entry points Mullion has as well,
  *     accept a device of that API (NVSDK_NGX_Result_Success), as a game's
- *     DLSS SDK calls them once it has loaded nvngx.dll;
+ *     DLSS SDK calls them once it has loaded nvngx.dll. Then DLSS Super
+ *     Resolution with each: the feature is offered and created, and frames of
+ *     two colors side by side come out at twice the size with each color on
+ *     its side;
+ *   - with d3d12 in that argument, the vendor ID of the adapter a D3D12
+ *     device is on, found by the device's LUID: as the first one, in either
+ *     mode;
  *   - nvapi64.dll: loads on, and NvAPI_Initialize, which a game reaches
  *     through nvapi_QueryInterface, returns NVAPI_OK; fails its
  *     initialisation off;
@@ -32,21 +36,20 @@
  *     whose certificate the prefix does not trust: rejected with
  *     CERT_E_UNTRUSTEDROOT;
  *   - Microsoft's root and disallowed lists that the bundle ships: Wine
- *     verifies and applies both;
- *   - the Root stores of the user and of the machine: neither holds a
- *     certificate named after Mullion, whose own dxgi.dll would add its
- *     signing certificate there, where it would be trusted for everything.
+ *     verifies and applies both.
  *
  * It prints a line for each, then "<arch> nvext <mode> ok" when each was as
  * expected, and exits with 1 otherwise. */
 
 #define COBJMACROS
+#define WIDL_C_INLINE_WRAPPERS
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 #include <windows.h>
 #include <initguid.h>
-#include <dxgi.h>
+#include <dxgi1_4.h>
 #include <d3d11.h>
 #include <d3d12.h>
 #include <wintrust.h>
@@ -62,7 +65,6 @@
 
 #define NVIDIA_VENDOR 0x10de
 #define APPLE_VENDOR 0x106b
-#define AMD_VENDOR 0x1002
 #define NVAPI_OK 0
 #define NVAPI_INITIALIZE_ID 0x0150e828u
 
@@ -80,6 +82,50 @@ typedef int (__cdecl *ngx_d3d11_init_fn)(unsigned long long id, const WCHAR *pat
 typedef int (__cdecl *ngx_d3d12_init_fn)(unsigned long long id, const WCHAR *path,
                                          ID3D12Device *device, const void *feature_info,
                                          unsigned int sdk_version);
+
+/* The size of a frame DLSS gets, and of the picture it makes. */
+#define RENDER_WIDTH 256
+#define RENDER_HEIGHT 144
+#define OUT_WIDTH (2 * RENDER_WIDTH)
+#define OUT_HEIGHT (2 * RENDER_HEIGHT)
+#define DLSS_FRAMES 8
+
+#define NGX_FEATURE_SUPERSAMPLING 1
+#define NGX_DLSS_FLAG_MV_LOWRES 2
+
+/* NVSDK_NGX_Parameter, in the order of its functions in both nvngx.dll. */
+typedef struct ngx_parameters ngx_parameters;
+struct ngx_parameters_vtbl
+{
+    void (__cdecl *set_pointer)(ngx_parameters *, const char *, void *);
+    void (__cdecl *set_d3d12)(ngx_parameters *, const char *, ID3D12Resource *);
+    void (__cdecl *set_d3d11)(ngx_parameters *, const char *, ID3D11Resource *);
+    void (__cdecl *set_int)(ngx_parameters *, const char *, int);
+    void (__cdecl *set_uint)(ngx_parameters *, const char *, unsigned int);
+    void (__cdecl *set_double)(ngx_parameters *, const char *, double);
+    void (__cdecl *set_float)(ngx_parameters *, const char *, float);
+    void (__cdecl *set_uint64)(ngx_parameters *, const char *, unsigned long long);
+    int (__cdecl *get_pointer)(const ngx_parameters *, const char *, void **);
+    int (__cdecl *get_d3d12)(const ngx_parameters *, const char *, ID3D12Resource **);
+    int (__cdecl *get_double)(const ngx_parameters *, const char *, double *);
+    int (__cdecl *get_uint)(const ngx_parameters *, const char *, unsigned int *);
+};
+struct ngx_parameters
+{
+    const struct ngx_parameters_vtbl *vtbl;
+};
+
+typedef int (__cdecl *ngx_get_parameters_fn)(ngx_parameters **parameters);
+typedef int (__cdecl *ngx_destroy_parameters_fn)(ngx_parameters *parameters);
+/* The context is an ID3D11DeviceContext or an ID3D12GraphicsCommandList. */
+typedef int (__cdecl *ngx_create_fn)(void *context, unsigned int feature, ngx_parameters *parameters,
+                                     unsigned int **handle);
+typedef int (__cdecl *ngx_evaluate_fn)(void *context, const unsigned int *handle,
+                                       ngx_parameters *parameters, void *callback);
+typedef int (__cdecl *ngx_release_fn)(unsigned int *handle);
+
+/* A frame's left and right half, R8G8B8A8. */
+static const BYTE halves[2][4] = { { 200, 100, 50, 255 }, { 40, 80, 160, 255 } };
 
 static const char *const ngx_exports[] = {
     "NVSDK_NGX_D3D11_Init",
@@ -397,18 +443,323 @@ static BOOL check_untrusted_signer(const char *path)
     return status == CERT_E_UNTRUSTEDROOT;
 }
 
+/* A feature of module's DLSS Super Resolution for an API ("D3D11" or
+ * "D3D12") and its parameters without the textures; FALSE when it is not
+ * offered or not created. */
+struct dlss
+{
+    ngx_parameters *parameters;
+    unsigned int *handle;
+    ngx_evaluate_fn evaluate;
+    ngx_release_fn release;
+    ngx_destroy_parameters_fn destroy;
+};
+
+static FARPROC ngx_proc(HMODULE module, const char *api, const char *name)
+{
+    char full[64];
+
+    snprintf(full, sizeof(full), "NVSDK_NGX_%s_%s", api, name);
+    return GetProcAddress(module, full);
+}
+
+static BOOL create_dlss(HMODULE module, const char *api, void *context, struct dlss *dlss)
+{
+    ngx_get_parameters_fn capabilities, allocate;
+    ngx_create_fn create;
+    ngx_parameters *offered = NULL;
+    unsigned int available = 0;
+    int result;
+
+    capabilities = (ngx_get_parameters_fn)(void *)ngx_proc(module, api, "GetCapabilityParameters");
+    allocate = (ngx_get_parameters_fn)(void *)ngx_proc(module, api, "AllocateParameters");
+    create = (ngx_create_fn)(void *)ngx_proc(module, api, "CreateFeature");
+    dlss->evaluate = (ngx_evaluate_fn)(void *)ngx_proc(module, api, "EvaluateFeature");
+    dlss->release = (ngx_release_fn)(void *)ngx_proc(module, api, "ReleaseFeature");
+    dlss->destroy = (ngx_destroy_parameters_fn)(void *)ngx_proc(module, api, "DestroyParameters");
+
+    if (capabilities(&offered) != NGX_SUCCESS || !offered) return FALSE;
+    offered->vtbl->get_uint(offered, "SuperSampling.Available", &available);
+    dlss->destroy(offered);
+    if (!available)
+    {
+        printf("wine-build smoke test: %s %s DLSS is not offered\n", ARCH, api);
+        return FALSE;
+    }
+    if (allocate(&dlss->parameters) != NGX_SUCCESS || !dlss->parameters) return FALSE;
+    dlss->parameters->vtbl->set_uint(dlss->parameters, "Width", RENDER_WIDTH);
+    dlss->parameters->vtbl->set_uint(dlss->parameters, "Height", RENDER_HEIGHT);
+    dlss->parameters->vtbl->set_uint(dlss->parameters, "OutWidth", OUT_WIDTH);
+    dlss->parameters->vtbl->set_uint(dlss->parameters, "OutHeight", OUT_HEIGHT);
+    dlss->parameters->vtbl->set_uint(dlss->parameters, "DLSS.Render.Subrect.Dimensions.Width", RENDER_WIDTH);
+    dlss->parameters->vtbl->set_uint(dlss->parameters, "DLSS.Render.Subrect.Dimensions.Height", RENDER_HEIGHT);
+    dlss->parameters->vtbl->set_int(dlss->parameters, "DLSS.Feature.Create.Flags", NGX_DLSS_FLAG_MV_LOWRES);
+    result = create(context, NGX_FEATURE_SUPERSAMPLING, dlss->parameters, &dlss->handle);
+    if (result == NGX_SUCCESS && dlss->handle) return TRUE;
+    printf("wine-build smoke test: %s NVSDK_NGX_%s_CreateFeature returns %#x\n", ARCH, api, result);
+    dlss->destroy(dlss->parameters);
+    return FALSE;
+}
+
+/* TRUE when the outer quarters of a picture of OUT_WIDTH by OUT_HEIGHT have
+ * the color of their half of the frame. */
+static BOOL check_picture(const char *api, const BYTE *bits, UINT pitch)
+{
+    unsigned int x, y, c, wrong = 0;
+
+    for (y = 0; y < OUT_HEIGHT; y++)
+        for (x = 0; x < OUT_WIDTH; x++)
+        {
+            const BYTE *texel = bits + y * pitch + 4 * x;
+            if (x >= OUT_WIDTH / 4 && x < OUT_WIDTH - OUT_WIDTH / 4) continue;
+            for (c = 0; c < 3; c++)
+                if (abs(texel[c] - halves[x >= OUT_WIDTH / 2][c]) > 2)
+                {
+                    if (!wrong++)
+                        printf("wine-build smoke test: %s %s DLSS texel %u,%u is %u,%u,%u\n", ARCH, api,
+                               x, y, texel[0], texel[1], texel[2]);
+                    break;
+                }
+        }
+    printf("wine-build smoke test: %s %s DLSS of %ux%u to %ux%u, %u wrong texels\n", ARCH, api,
+           RENDER_WIDTH, RENDER_HEIGHT, OUT_WIDTH, OUT_HEIGHT, wrong);
+    return !wrong;
+}
+
+static ID3D11Texture2D *texture11(ID3D11Device *device, DXGI_FORMAT format, UINT width, UINT height,
+                                  UINT bind, const void *data, UINT pitch)
+{
+    D3D11_TEXTURE2D_DESC desc = { width, height, 1, 1, format, { 1, 0 }, D3D11_USAGE_DEFAULT, bind };
+    D3D11_SUBRESOURCE_DATA initial = { data, pitch };
+    ID3D11Texture2D *texture = NULL;
+
+    if (!bind)
+    {
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    }
+    ID3D11Device_CreateTexture2D(device, &desc, data ? &initial : NULL, &texture);
+    return texture;
+}
+
+/* DLSS Super Resolution on a D3D11 device; TRUE when the picture is right. */
+static BOOL check_dlss_d3d11(HMODULE module, ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    static BYTE color[RENDER_HEIGHT][RENDER_WIDTH][4];
+    static float depth[RENDER_HEIGHT][RENDER_WIDTH];
+    static const float motion[RENDER_HEIGHT][RENDER_WIDTH];
+    ID3D11Texture2D *inputs[3], *output, *staging;
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    struct dlss dlss;
+    unsigned int x, y, i;
+    BOOL ok = TRUE;
+
+    for (y = 0; y < RENDER_HEIGHT; y++)
+        for (x = 0; x < RENDER_WIDTH; x++)
+        {
+            memcpy(color[y][x], halves[x >= RENDER_WIDTH / 2], 4);
+            depth[y][x] = 0.5f;
+        }
+    inputs[0] = texture11(device, DXGI_FORMAT_R8G8B8A8_UNORM, RENDER_WIDTH, RENDER_HEIGHT,
+                          D3D11_BIND_SHADER_RESOURCE, color, sizeof(color[0]));
+    inputs[1] = texture11(device, DXGI_FORMAT_R32_FLOAT, RENDER_WIDTH, RENDER_HEIGHT,
+                          D3D11_BIND_SHADER_RESOURCE, depth, sizeof(depth[0]));
+    inputs[2] = texture11(device, DXGI_FORMAT_R16G16_FLOAT, RENDER_WIDTH, RENDER_HEIGHT,
+                          D3D11_BIND_SHADER_RESOURCE, motion, sizeof(motion[0]));
+    output = texture11(device, DXGI_FORMAT_R8G8B8A8_UNORM, OUT_WIDTH, OUT_HEIGHT,
+                       D3D11_BIND_UNORDERED_ACCESS, NULL, 0);
+    staging = texture11(device, DXGI_FORMAT_R8G8B8A8_UNORM, OUT_WIDTH, OUT_HEIGHT, 0, NULL, 0);
+    if (!inputs[0] || !inputs[1] || !inputs[2] || !output || !staging)
+    {
+        printf("wine-build smoke test: %s no D3D11 textures for DLSS\n", ARCH);
+        return FALSE;
+    }
+    if (!create_dlss(module, "D3D11", context, &dlss)) return FALSE;
+    dlss.parameters->vtbl->set_d3d11(dlss.parameters, "Color", (ID3D11Resource *)inputs[0]);
+    dlss.parameters->vtbl->set_d3d11(dlss.parameters, "Depth", (ID3D11Resource *)inputs[1]);
+    dlss.parameters->vtbl->set_d3d11(dlss.parameters, "MotionVectors", (ID3D11Resource *)inputs[2]);
+    dlss.parameters->vtbl->set_d3d11(dlss.parameters, "Output", (ID3D11Resource *)output);
+    for (i = 0; i < DLSS_FRAMES; i++)
+    {
+        dlss.parameters->vtbl->set_int(dlss.parameters, "Reset", !i);
+        ok &= dlss.evaluate(context, dlss.handle, dlss.parameters, NULL) == NGX_SUCCESS;
+    }
+    if (!ok) printf("wine-build smoke test: %s NVSDK_NGX_D3D11_EvaluateFeature failed\n", ARCH);
+    ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)staging, (ID3D11Resource *)output);
+    if (SUCCEEDED(ID3D11DeviceContext_Map(context, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &mapped)))
+    {
+        ok &= check_picture("D3D11", mapped.pData, mapped.RowPitch);
+        ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
+    }
+    else
+        ok = FALSE;
+    ok &= dlss.release(dlss.handle) == NGX_SUCCESS;
+    dlss.destroy(dlss.parameters);
+    for (i = 0; i < 3; i++) ID3D11Texture2D_Release(inputs[i]);
+    ID3D11Texture2D_Release(output);
+    ID3D11Texture2D_Release(staging);
+    return ok;
+}
+
+static void transition(ID3D12GraphicsCommandList *list, ID3D12Resource *resource,
+                       D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after)
+{
+    D3D12_RESOURCE_BARRIER barrier = { D3D12_RESOURCE_BARRIER_TYPE_TRANSITION };
+
+    barrier.Transition.pResource = resource;
+    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    barrier.Transition.StateBefore = before;
+    barrier.Transition.StateAfter = after;
+    ID3D12GraphicsCommandList_ResourceBarrier(list, 1, &barrier);
+}
+
+/* DLSS Super Resolution on a D3D12 device; TRUE when the picture is right. The
+ * inputs are cleared to their contents, the colors each in its half. */
+static BOOL check_dlss_d3d12(HMODULE module, ID3D12Device *device)
+{
+    static const DXGI_FORMAT formats[4] = { DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R32_FLOAT,
+                                            DXGI_FORMAT_R16G16_FLOAT, DXGI_FORMAT_R8G8B8A8_UNORM };
+    static const char *const names[4] = { "Color", "Depth", "MotionVectors", "Output" };
+    static const float clears[3][4] = { { 0 }, { 0.5f, 0.5f, 0.5f, 0.5f }, { 0 } };
+    const D3D12_RESOURCE_STATES input = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    const UINT pitch = OUT_WIDTH * 4;
+    D3D12_COMMAND_QUEUE_DESC queue_desc = { D3D12_COMMAND_LIST_TYPE_DIRECT };
+    D3D12_DESCRIPTOR_HEAP_DESC heap_desc = { D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 3 };
+    D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT }, readback_heap = { D3D12_HEAP_TYPE_READBACK };
+    D3D12_RESOURCE_DESC desc = { D3D12_RESOURCE_DIMENSION_TEXTURE2D };
+    D3D12_TEXTURE_COPY_LOCATION from = { 0 }, to = { 0 };
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv;
+    ID3D12Resource *textures[4] = { NULL }, *readback = NULL;
+    ID3D12GraphicsCommandList *list = NULL;
+    ID3D12CommandAllocator *allocator = NULL;
+    ID3D12DescriptorHeap *rtvs = NULL;
+    ID3D12CommandQueue *queue = NULL;
+    ID3D12Fence *fence = NULL;
+    struct dlss dlss;
+    unsigned int i, c;
+    HANDLE event;
+    void *bits;
+    UINT step;
+    BOOL ok = TRUE;
+
+    ID3D12Device_CreateCommandQueue(device, &queue_desc, &IID_ID3D12CommandQueue, (void **)&queue);
+    ID3D12Device_CreateCommandAllocator(device, D3D12_COMMAND_LIST_TYPE_DIRECT, &IID_ID3D12CommandAllocator,
+                                        (void **)&allocator);
+    if (allocator)
+        ID3D12Device_CreateCommandList(device, 0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator, NULL,
+                                       &IID_ID3D12GraphicsCommandList, (void **)&list);
+    ID3D12Device_CreateFence(device, 0, D3D12_FENCE_FLAG_NONE, &IID_ID3D12Fence, (void **)&fence);
+    ID3D12Device_CreateDescriptorHeap(device, &heap_desc, &IID_ID3D12DescriptorHeap, (void **)&rtvs);
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.SampleDesc.Count = 1;
+    for (i = 0; i < 4; i++)
+    {
+        desc.Width = i == 3 ? OUT_WIDTH : RENDER_WIDTH;
+        desc.Height = i == 3 ? OUT_HEIGHT : RENDER_HEIGHT;
+        desc.Format = formats[i];
+        desc.Flags = i == 3 ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+        ID3D12Device_CreateCommittedResource(device, &heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                             i == 3 ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS
+                                                    : D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                             NULL, &IID_ID3D12Resource, (void **)&textures[i]);
+    }
+    memset(&desc, 0, sizeof(desc));
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    desc.Width = pitch * OUT_HEIGHT;
+    desc.Height = desc.DepthOrArraySize = desc.MipLevels = 1;
+    desc.SampleDesc.Count = 1;
+    desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    ID3D12Device_CreateCommittedResource(device, &readback_heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                         D3D12_RESOURCE_STATE_COPY_DEST, NULL, &IID_ID3D12Resource,
+                                         (void **)&readback);
+    if (!queue || !list || !fence || !rtvs || !textures[0] || !textures[1] || !textures[2] || !textures[3]
+        || !readback)
+    {
+        printf("wine-build smoke test: %s no D3D12 objects for DLSS\n", ARCH);
+        return FALSE;
+    }
+
+    step = ID3D12Device_GetDescriptorHandleIncrementSize(device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+    rtv = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(rtvs);
+    for (i = 0; i < 3; i++, rtv.ptr += step)
+    {
+        ID3D12Device_CreateRenderTargetView(device, textures[i], NULL, rtv);
+        if (!i)
+            for (c = 0; c < 2; c++)
+            {
+                const float color[4] = { halves[c][0] / 255.0f, halves[c][1] / 255.0f, halves[c][2] / 255.0f, 1 };
+                const D3D12_RECT half = { c * RENDER_WIDTH / 2, 0, (c + 1) * RENDER_WIDTH / 2, RENDER_HEIGHT };
+                ID3D12GraphicsCommandList_ClearRenderTargetView(list, rtv, color, 1, &half);
+            }
+        else
+            ID3D12GraphicsCommandList_ClearRenderTargetView(list, rtv, clears[i], 0, NULL);
+        transition(list, textures[i], D3D12_RESOURCE_STATE_RENDER_TARGET, input);
+    }
+
+    if (!create_dlss(module, "D3D12", list, &dlss)) return FALSE;
+    for (i = 0; i < 4; i++) dlss.parameters->vtbl->set_d3d12(dlss.parameters, names[i], textures[i]);
+    for (i = 0; i < DLSS_FRAMES; i++)
+    {
+        dlss.parameters->vtbl->set_int(dlss.parameters, "Reset", !i);
+        ok &= dlss.evaluate(list, dlss.handle, dlss.parameters, NULL) == NGX_SUCCESS;
+    }
+    if (!ok) printf("wine-build smoke test: %s NVSDK_NGX_D3D12_EvaluateFeature failed\n", ARCH);
+
+    transition(list, textures[3], D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    from.pResource = textures[3];
+    to.pResource = readback;
+    to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    to.PlacedFootprint.Footprint.Format = formats[3];
+    to.PlacedFootprint.Footprint.Width = OUT_WIDTH;
+    to.PlacedFootprint.Footprint.Height = OUT_HEIGHT;
+    to.PlacedFootprint.Footprint.Depth = 1;
+    to.PlacedFootprint.Footprint.RowPitch = pitch;
+    ID3D12GraphicsCommandList_CopyTextureRegion(list, &to, 0, 0, 0, &from, NULL);
+    ok &= SUCCEEDED(ID3D12GraphicsCommandList_Close(list));
+    ID3D12CommandQueue_ExecuteCommandLists(queue, 1, (ID3D12CommandList **)&list);
+    ID3D12CommandQueue_Signal(queue, fence, 1);
+    event = CreateEventA(NULL, FALSE, FALSE, NULL);
+    ID3D12Fence_SetEventOnCompletion(fence, 1, event);
+    if (WaitForSingleObject(event, 10000) != WAIT_OBJECT_0)
+    {
+        printf("wine-build smoke test: %s the D3D12 DLSS frames did not finish within 10 seconds\n", ARCH);
+        return FALSE;
+    }
+    CloseHandle(event);
+    if (SUCCEEDED(ID3D12Resource_Map(readback, 0, NULL, &bits)))
+    {
+        ok &= check_picture("D3D12", bits, pitch);
+        ID3D12Resource_Unmap(readback, 0, NULL);
+    }
+    else
+        ok = FALSE;
+    ok &= dlss.release(dlss.handle) == NGX_SUCCESS;
+    dlss.destroy(dlss.parameters);
+    for (i = 0; i < 4; i++) ID3D12Resource_Release(textures[i]);
+    ID3D12Resource_Release(readback);
+    ID3D12DescriptorHeap_Release(rtvs);
+    ID3D12Fence_Release(fence);
+    ID3D12GraphicsCommandList_Release(list);
+    ID3D12CommandAllocator_Release(allocator);
+    ID3D12CommandQueue_Release(queue);
+    return ok;
+}
+
 /* NVSDK_NGX_D3D11_Init of module with a hardware D3D11 device on the
- * default adapter; TRUE when it succeeds. */
+ * default adapter, and DLSS on it; TRUE when both succeed. */
 static BOOL check_ngx_d3d11(HMODULE module, const WCHAR *data_path)
 {
     ngx_d3d11_init_fn init = (ngx_d3d11_init_fn)(void *)GetProcAddress(module, "NVSDK_NGX_D3D11_Init");
+    ID3D11DeviceContext *context;
     ID3D11Device *device;
     HRESULT hr;
     int result;
+    BOOL ok;
 
     if (!init) return FALSE;
     hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, NULL, 0, D3D11_SDK_VERSION,
-                           &device, NULL, NULL);
+                           &device, NULL, &context);
     if (FAILED(hr))
     {
         printf("wine-build smoke test: %s D3D11CreateDevice failed, %#lx\n", ARCH, hr);
@@ -417,45 +768,80 @@ static BOOL check_ngx_d3d11(HMODULE module, const WCHAR *data_path)
     result = init(NGX_APP_ID, data_path, device, NULL, NGX_SDK_VERSION);
     printf("wine-build smoke test: %s NVSDK_NGX_D3D11_Init with a D3D11 device returns %#x\n", ARCH,
            result);
+    ok = result == NGX_SUCCESS && check_dlss_d3d11(module, device, context);
+    ID3D11DeviceContext_Release(context);
     ID3D11Device_Release(device);
-    return result == NGX_SUCCESS;
+    return ok;
 }
 
-/* The D3D12 entry points of module, and NVSDK_NGX_D3D12_Init with a D3D12
- * device on the default adapter; TRUE when it has them all and that
- * succeeds. */
-static BOOL check_ngx_d3d12(HMODULE module, const WCHAR *data_path)
+/* A D3D12 device on the default adapter, or NULL. */
+static ID3D12Device *create_d3d12_device(void)
 {
     PFN_D3D12_CREATE_DEVICE create_device;
-    ngx_d3d12_init_fn init;
     ID3D12Device *device;
     HMODULE d3d12;
     HRESULT hr;
+
+    if (!(d3d12 = LoadLibraryA("d3d12.dll"))
+        || !(create_device = (PFN_D3D12_CREATE_DEVICE)(void *)GetProcAddress(d3d12, "D3D12CreateDevice")))
+    {
+        printf("wine-build smoke test: %s cannot load d3d12.dll, error %lu\n", ARCH, GetLastError());
+        return NULL;
+    }
+    if (SUCCEEDED(hr = create_device(NULL, D3D_FEATURE_LEVEL_11_0, &IID_ID3D12Device, (void **)&device)))
+        return device;
+    printf("wine-build smoke test: %s D3D12CreateDevice failed, %#lx\n", ARCH, hr);
+    return NULL;
+}
+
+/* The D3D12 entry points of module, and NVSDK_NGX_D3D12_Init with a D3D12
+ * device on the default adapter, and DLSS on it; TRUE when it has them all
+ * and both succeed. */
+static BOOL check_ngx_d3d12(HMODULE module, const WCHAR *data_path)
+{
+    ngx_d3d12_init_fn init;
+    ID3D12Device *device;
     int result;
+    BOOL ok;
 
     if (!has_exports(module, ngx_d3d12_exports,
                      sizeof(ngx_d3d12_exports) / sizeof(ngx_d3d12_exports[0])))
         return FALSE;
     init = (ngx_d3d12_init_fn)(void *)GetProcAddress(module, "NVSDK_NGX_D3D12_Init");
-    if (!(d3d12 = LoadLibraryA("d3d12.dll"))
-        || !(create_device = (PFN_D3D12_CREATE_DEVICE)(void *)GetProcAddress(d3d12, "D3D12CreateDevice")))
-    {
-        printf("wine-build smoke test: %s cannot load d3d12.dll, error %lu\n", ARCH, GetLastError());
-        return FALSE;
-    }
-    if (FAILED(hr = create_device(NULL, D3D_FEATURE_LEVEL_11_0, &IID_ID3D12Device, (void **)&device)))
-    {
-        printf("wine-build smoke test: %s D3D12CreateDevice failed, %#lx\n", ARCH, hr);
-        return FALSE;
-    }
+    if (!(device = create_d3d12_device())) return FALSE;
     result = init(NGX_APP_ID, data_path, device, NULL, NGX_SDK_VERSION);
     printf("wine-build smoke test: %s NVSDK_NGX_D3D12_Init with a D3D12 device returns %#x\n", ARCH,
            result);
+    ok = result == NGX_SUCCESS && check_dlss_d3d12(module, device);
     ID3D12Device_Release(device);
-    return result == NGX_SUCCESS;
+    return ok;
 }
 
-/* NGX's initialisation with a device of each API in apis ("d3d11" or
+/* The vendor ID of the adapter that has the LUID of a D3D12 device, or 0. */
+static UINT d3d12_adapter_vendor(void)
+{
+    ID3D12Device *device = create_d3d12_device();
+    IDXGIFactory4 *factory;
+    IDXGIAdapter1 *adapter;
+    DXGI_ADAPTER_DESC1 desc;
+    UINT vendor = 0;
+
+    if (!device) return 0;
+    if (SUCCEEDED(CreateDXGIFactory1(&IID_IDXGIFactory4, (void **)&factory)))
+    {
+        if (SUCCEEDED(IDXGIFactory4_EnumAdapterByLuid(factory, ID3D12Device_GetAdapterLuid(device),
+                                                      &IID_IDXGIAdapter1, (void **)&adapter)))
+        {
+            if (SUCCEEDED(IDXGIAdapter1_GetDesc1(adapter, &desc))) vendor = desc.VendorId;
+            IDXGIAdapter1_Release(adapter);
+        }
+        IDXGIFactory4_Release(factory);
+    }
+    ID3D12Device_Release(device);
+    return vendor;
+}
+
+/* NGX's initialisation and DLSS with a device of each API in apis ("d3d11" or
  * "d3d11,d3d12"), through the nvngx.dll in dir that check_ngx loaded; TRUE
  * when each succeeds. */
 static BOOL check_ngx_devices(const char *apis, const char *dir)
@@ -473,61 +859,28 @@ static BOOL check_ngx_devices(const char *apis, const char *dir)
     return ok;
 }
 
-/* The certificates in the Root store at location whose subject or issuer
- * names Mullion; each gets a line. Returns how many there are, or -1 when the
- * store does not open. */
-static int mullion_roots(DWORD location, const char *label)
-{
-    PCCERT_CONTEXT cert = NULL;
-    HCERTSTORE store;
-    char subject[256], issuer[256];
-    int found = 0, total = 0;
-
-    if (!(store = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, location | CERT_STORE_READONLY_FLAG,
-                                L"Root")))
-    {
-        printf("wine-build smoke test: %s cannot open the %s Root store, error %lu\n", ARCH, label,
-               GetLastError());
-        return -1;
-    }
-    while ((cert = CertEnumCertificatesInStore(store, cert)))
-    {
-        total++;
-        CertGetNameStringA(cert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, NULL, subject, sizeof(subject));
-        CertGetNameStringA(cert, CERT_NAME_SIMPLE_DISPLAY_TYPE, CERT_NAME_ISSUER_FLAG, NULL, issuer,
-                           sizeof(issuer));
-        if (!strstr(subject, "Mullion") && !strstr(issuer, "Mullion")) continue;
-        printf("wine-build smoke test: %s the %s Root store holds \"%s\"\n", ARCH, label, subject);
-        found++;
-    }
-    CertCloseStore(store, 0);
-    printf("wine-build smoke test: %s %d certificates in the %s Root store, %d of Mullion\n", ARCH,
-           total, label, found);
-    return found;
-}
-
 int main(int argc, char **argv)
 {
     char dir[MAX_PATH];
-    BOOL on, on_mullion = FALSE, has_path, ngx_loaded, ok = TRUE;
+    BOOL on, has_path, ngx_loaded, ok = TRUE;
     UINT vendor;
 
-    if (argc > 1 && (!strcmp(argv[1], "dxmt") || !strcmp(argv[1], "mullion")))
-    {
-        on_mullion = !strcmp(argv[1], "mullion");
-        argc--;
-        argv++;
-    }
     if ((argc != 3 && argc != 4) || (strcmp(argv[1], "on") && strcmp(argv[1], "off")))
     {
-        printf("usage: nvext.exe [dxmt|mullion] on|off <nvngx.dll signed by an untrusted key> [d3d11|d3d11,d3d12]\n");
+        printf("usage: nvext.exe on|off <nvngx.dll signed by an untrusted key> [d3d11|d3d11,d3d12]\n");
         return 2;
     }
     on = !strcmp(argv[1], "on");
 
     vendor = adapter_vendor();
     printf("wine-build smoke test: %s adapter vendor 0x%04x\n", ARCH, vendor);
-    ok &= vendor == (on ? NVIDIA_VENDOR : on_mullion ? AMD_VENDOR : APPLE_VENDOR);
+    ok &= vendor == (on ? NVIDIA_VENDOR : APPLE_VENDOR);
+    if (argc == 4 && strstr(argv[3], "d3d12"))
+    {
+        vendor = d3d12_adapter_vendor();
+        printf("wine-build smoke test: %s vendor 0x%04x of the D3D12 device's adapter\n", ARCH, vendor);
+        ok &= vendor == (on ? NVIDIA_VENDOR : APPLE_VENDOR);
+    }
 
     has_path = ngx_full_path(dir, sizeof(dir));
     printf("wine-build smoke test: %s NGXCore FullPath %s\n", ARCH, has_path ? dir : "absent");
@@ -540,8 +893,6 @@ int main(int argc, char **argv)
     ok &= check_signature();
     ok &= check_untrusted_signer(argv[2]);
     ok &= check_trust_lists();
-    ok &= !mullion_roots(CERT_SYSTEM_STORE_CURRENT_USER, "user's");
-    ok &= !mullion_roots(CERT_SYSTEM_STORE_LOCAL_MACHINE, "machine's");
     if (!ok) return 1;
     printf("wine-build smoke test: %s nvext %s ok\n", ARCH, argv[1]);
     return 0;

@@ -3,16 +3,20 @@ use super::*;
 #[test]
 fn dxgi_values_parse_and_print() {
     assert_eq!(Dxgi::Wined3d.as_str(), "wined3d");
-    assert_eq!("DXMT".parse(), Ok(Dxgi::Dxmt));
-    assert_eq!("Mullion".parse(), Ok(Dxgi::Mullion));
-    assert_eq!(Dxgi::Mullion.as_str(), "mullion");
+    assert_eq!("DXMT-vkd3d".parse(), Ok(Dxgi::DxmtVkd3d));
+    assert_eq!("DXMT-Mullion".parse(), Ok(Dxgi::DxmtMullion));
+    // The spelling of the default before D3D12 had a choice; the new one is
+    // printed.
+    assert_eq!("DXMT".parse(), Ok(Dxgi::DxmtVkd3d));
+    assert_eq!(Dxgi::DxmtVkd3d.as_str(), "dxmt-vkd3d");
+    assert!("mullion".parse::<Dxgi>().is_err());
     // `default` resets a setting; it is no implementation.
     assert_eq!(
         "default".parse::<Dxgi>(),
         Err(FieldError::BadValue {
             key: Key::Dxgi,
             value: "default".into(),
-            expected: &["dxmt", "wined3d", "mullion"],
+            expected: &["dxmt-vkd3d", "dxmt-mullion", "wined3d"],
         })
     );
 }
@@ -86,9 +90,9 @@ fn metal_hud_sets_its_three_variables_or_removes_them() {
 }
 
 #[test]
-fn nvext_sets_the_variables_of_both_trees_or_turns_them_off() {
+fn nvext_sets_dxmts_variable_or_removes_it() {
     let shown: Vec<String> = nvext_env(true).iter().map(ToString::to_string).collect();
-    assert_eq!(shown, ["DXMT_ENABLE_NVEXT=1", "MULLION_ENABLE_NVEXT=1"]);
+    assert_eq!(shown, ["DXMT_ENABLE_NVEXT=1"]);
     let off: Vec<(String, Option<String>)> = nvext_env(false)
         .iter()
         .map(|entry| {
@@ -98,12 +102,6 @@ fn nvext_sets_the_variables_of_both_trees_or_turns_them_off() {
             )
         })
         .collect();
-    assert_eq!(
-        off,
-        [
-            ("DXMT_ENABLE_NVEXT".to_owned(), None),
-            ("MULLION_ENABLE_NVEXT".to_owned(), Some("0".to_owned())),
-        ]
-    );
+    assert_eq!(off, [("DXMT_ENABLE_NVEXT".to_owned(), None)]);
     assert_eq!(off.len(), NVEXT_VARS.len());
 }

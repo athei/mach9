@@ -86,7 +86,7 @@ started with `-d3d12`; a program that starts it can ask for D3D11:
 [process."wow"]
 exe = "Wow.exe"
 company = "Blizzard Entertainment"
-dxgi = "mullion"
+dxgi = "dxmt-mullion"
 dll_overrides = ["d3d12,d3d12core=default", "dxcore=default"]
 ```
 

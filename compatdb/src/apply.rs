@@ -20,31 +20,42 @@ use compatdb_core::{
 
 use crate::{Process, log, ntdll::Ntdll};
 
-/// Prepend `lib/wine/<family>/<name>` to the builtin search path, where
-/// `family` is `dxgi`, `d3d9` or `d3d8` and `name` the implementation's tree.
-/// The tree counts as present when it has the process's builtin directory,
-/// `pe_dir` ([`Arch::pe_dir`](compatdb_core::runtime::Arch::pe_dir)).
+/// Prepend each of `trees`, below `lib/wine`, to the builtin search path, so
+/// the last one is searched first: the trees of the implementation `name` of
+/// `family`, which is `dxgi`, `d3d9` or `d3d8`. A tree counts as present when
+/// it has the process's builtin directory, `pe_dir`
+/// ([`Arch::pe_dir`](compatdb_core::runtime::Arch::pe_dir)).
 ///
-/// Every process gets one tree per family, an i386 one also of `d3d8`. The
-/// default dirs hold only fake-module markers for these DLLs, so this is
-/// purely additive and nothing is ever disabled. If the tree is missing the
-/// process falls back to whatever the default dir holds, which is a load
-/// failure for that API. `source` says in the log where the choice came
-/// from, and `note`, empty or starting with `: `, follows it on the line of
-/// a prepended tree.
-pub fn tree(nt: &Ntdll, pe_dir: &str, family: &str, name: &str, source: &str, note: &str) {
+/// Every process gets the trees of one implementation per family, an i386
+/// one also of `d3d8`. The default dirs hold only fake-module markers for
+/// these DLLs, so this is purely additive and nothing is ever disabled. If a
+/// tree is missing none is prepended, and the process falls back to whatever
+/// the default dir holds, which is a load failure for that API. `source` says
+/// in the log where the choice came from, and `note`, empty or starting with
+/// `: `, follows it on the line of the prepended trees.
+pub fn tree(
+    nt: &Ntdll,
+    pe_dir: &str,
+    family: &str,
+    (name, trees): (&str, &[&str]),
+    source: &str,
+    note: &str,
+) {
     let Some(lib_wine) = lib_wine_dir() else {
         log::line(&format!(
             "  {family} = {name}, {source}: cannot locate lib/wine"
         ));
         return;
     };
-    let side = lib_wine.join(family).join(name);
-    let side_pe = side.join(pe_dir);
-    if !side_pe.is_dir() {
+    let trees: Vec<PathBuf> = trees.iter().map(|tree| lib_wine.join(tree)).collect();
+    let missing = trees
+        .iter()
+        .map(|tree| tree.join(pe_dir))
+        .find(|dir| !dir.is_dir());
+    if let Some(missing) = missing {
         log::line(&format!(
             "  {family} = {name}, {source}: {} missing, using the default dir",
-            side_pe.display()
+            missing.display()
         ));
         return;
     }
@@ -54,15 +65,33 @@ pub fn tree(nt: &Ntdll, pe_dir: &str, family: &str, name: &str, source: &str, no
         ));
         return;
     }
-    let Ok(c_side) = CString::new(side.as_os_str().as_bytes()) else {
+    let paths: Result<Vec<CString>, _> = trees
+        .iter()
+        .map(|tree| CString::new(tree.as_os_str().as_bytes()))
+        .collect();
+    let Ok(paths) = paths else {
         return;
     };
-    // ntdll keeps the pointer without copying, so it must outlive the process.
-    nt.prepend_dll_path(c_side.into_raw());
-    log::line(&format!(
+    for path in paths {
+        // ntdll keeps the pointer without copying, so it must outlive the
+        // process.
+        nt.prepend_dll_path(path.into_raw());
+    }
+    log::line(&tree_line(family, name, &trees, source, note));
+}
+
+/// The log line of `trees`, prepended in this order for the implementation
+/// `name` of `family`: it names them in the order ntdll searches them.
+fn tree_line(family: &str, name: &str, trees: &[PathBuf], source: &str, note: &str) -> String {
+    let from: Vec<String> = trees
+        .iter()
+        .rev()
+        .map(|tree| tree.display().to_string())
+        .collect();
+    format!(
         "  {family} = {name} (from {}), {source}{note}",
-        side.display()
-    ));
+        from.join(" and ")
+    )
 }
 
 /// Add each `names=order` load-order override.

@@ -117,7 +117,7 @@ fn set_reads_each_scalar_in_any_case_and_default_resets_it() -> TestResult {
 
 #[test]
 fn dxgi_gptk_is_ignored_with_a_warning_and_d3d9_gptk_is_an_error() -> TestResult {
-    let mut rule = game()?.with_dxgi(Dxgi::Dxmt);
+    let mut rule = game()?.with_dxgi(Dxgi::DxmtVkd3d);
     let before = rule.clone();
     for text in ["gptk", "GPTK"] {
         let error = rule.set(Key::Dxgi, text);
@@ -143,6 +143,27 @@ fn dxgi_gptk_is_ignored_with_a_warning_and_d3d9_gptk_is_an_error() -> TestResult
         "{error:?}"
     );
     assert_eq!(error.map_err(|e| e.severity()), Err(Severity::Error));
+    Ok(())
+}
+
+#[test]
+fn dxgi_mullion_is_an_error_that_names_the_new_value() -> TestResult {
+    let mut rule = game()?.with_dxgi(Dxgi::DxmtVkd3d);
+    let before = rule.clone();
+    let error = rule.set(Key::Dxgi, "Mullion");
+    assert_eq!(
+        error.as_ref().map_err(FieldError::severity),
+        Err(Severity::Error)
+    );
+    assert_eq!(rule, before);
+    assert_eq!(
+        error.map_err(|e| e.to_string()),
+        Err(
+            "dxgi value \"Mullion\" is no longer read: Mullion now has D3D12 only, and D3D10 and \
+             D3D11 are DXMT's; use dxmt-mullion"
+                .to_owned()
+        )
+    );
     Ok(())
 }
 
@@ -675,7 +696,13 @@ fn the_retired_lists_are_what_the_settings_layer_refuses() -> TestResult {
         assert_eq!(error.map_err(|e| e.severity()), Err(severity), "{name}");
     }
     let values: Vec<_> = retired_values().collect();
-    assert_eq!(values, [(Key::Dxgi, "gptk", Severity::Warning)]);
+    assert_eq!(
+        values,
+        [
+            (Key::Dxgi, "gptk", Severity::Warning),
+            (Key::Dxgi, "mullion", Severity::Error),
+        ]
+    );
     for (key, value, severity) in values {
         let error = game()?.set(key, value);
         assert!(

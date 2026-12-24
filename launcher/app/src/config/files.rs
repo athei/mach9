@@ -431,7 +431,11 @@ mod tests {
         let executable = support.executable();
         let game = support.game(
             "Game",
-            &[executable_line(&executable), text(Key::Dxgi, Dxgi::Dxmt)].concat(),
+            &[
+                executable_line(&executable),
+                text(Key::Dxgi, Dxgi::DxmtVkd3d),
+            ]
+            .concat(),
         );
         let defaults = support.defaults(&text(Key::D3d9, "bogus"));
         let error = Config::load_or_setup(support.path(), Settings::default())
@@ -542,7 +546,7 @@ mod tests {
             &[
                 executable_line(&executable),
                 list(Key::DllOverrides, &["b=n"]),
-                text(Key::Dxgi, Dxgi::Dxmt),
+                text(Key::Dxgi, Dxgi::DxmtVkd3d),
                 block("p", &[text(capital(Key::Arguments), "--y")]),
             ]
             .concat(),
@@ -552,7 +556,7 @@ mod tests {
 
         let own = &config.rules.table.rules()[0];
         assert_eq!(own.dll_overrides(), ["a=n", "b=n"]);
-        assert_eq!(own.dxgi(), Setting::Set(Dxgi::Dxmt));
+        assert_eq!(own.dxgi(), Setting::Set(Dxgi::DxmtVkd3d));
         assert_eq!(config.rules.table.rules()[1].arguments(), ["--x", "--y"]);
 
         // `ARGUMENTS` at the top level is no setting: the launcher's own

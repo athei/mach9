@@ -1,5 +1,5 @@
-# Notes on the tests of the baselines in this directory, the dxgi=mullion
-# ones of `run --dxgi mullion`, kept by hand.
+# Notes on the tests of the baselines in this directory, the dxgi=dxmt-mullion
+# ones of `run --dxgi dxmt-mullion`, kept by hand.
 #
 # One line per test: <exe>/<unit>/<key>, then any of
 #   issue=<n>  the mach9 issue that tracks the test
@@ -15,18 +15,14 @@
 #
 # A unit test fails on a line whose test no baseline here has.
 
-# Failing on the dxmt tree too, with its triage.
-d3d10core/d3d10core/test_depth_bias issue=80  # the D16 lines
-d3d11/d3d11/test_depth_bias issue=80  # the D16 lines
-d3d11/d3d11/test_quad_tessellation issue=75
-d3d11/d3d11/test_video_support  # accepted: VIDEO_SUPPORT for Media Foundation games, no ID3D11VideoDevice, as on dxmt
+# Failing on the default tree too, with its triage.
 dxgi/dxgi/d3d10:test_create_swapchain issue=113  # AppKit moves the restored window below the menu bar; line 2164 is #97
 dxgi/dxgi/d3d12:test_create_swapchain issue=113  # AppKit moves the restored window below the menu bar; line 2164 is #97
 dxgi/dxgi/d3d10:test_resize_target issue=97
 dxgi/dxgi/d3d12:test_resize_target issue=97
 vkd3d-proton/d3d12/test_custom_border_color_srgb  # accepted: wants a custom border color swizzled by the view, an order D3D leaves undefined; both drivers return it unswizzled
 vkd3d-proton/d3d12/test_depth_bias_formats issue=489  # a D24 clear is rounded to 24 bits and a draw's depth is not; the bias is right
-vkd3d-proton/d3d12/test_multithread_fence_wait_duplicate_handle issue=438  # msync loses the second SetEvent; stalls on the dxmt tree too
+vkd3d-proton/d3d12/test_multithread_fence_wait_duplicate_handle issue=438  # msync loses the second SetEvent; stalls on the default tree too
 
 # vkd3d-proton, worse than on vkd3d-proton.
 vkd3d-proton/d3d12/test_suballocate_small_textures_size issue=374  # 1650 failures at line 2301: arrays padded to Metal's 16 KiB array alignment; the same contexts fail on the default tree
@@ -43,41 +39,28 @@ mullion/native_metal3/d3d12_attachments_dxil issue=414 slow  # passes, in 67 to 
 # once mullion aarch64 mullion/native/d3d12_persistent_dxil: failed=1 "the dispatch took 2.208 s, more than 1 s" in its first dispatch of a full record; its second run passed with 0.014 s VERSION=wine-12.0-rc3-113-ga25001c6138 mesa=353b75a027ca4c5624f618e4db4c1d0f812ab265 vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b dxmt=d505458e0aafbe106a2dd7a3880b9b020844995b vkd3d-proton=91190923cf40c06cf7cbecff1553f6b3da6d14b5 mullion=fb5e73f06c0b1373e9d299052bc9caffd5eff988 fex=0d4222b68e057d3e0c94de7035224ddeb782cfa0
 mullion/native/d3d12_blending_dxbc issue=414 flaky  # 384 wrong results, or a failed submit after the compiler service crash
 mullion/native_metal3/d3d12_blending_dxbc issue=414 flaky  # 384 wrong results, or a failed submit after the compiler service crash
-mullion/native/dxgi_resize_queues issue=420 flaky  # failed=90 to 106: two checks race the present
-mullion/native/d3d11_view_creation issue=428  # access violation on the encode thread
 mullion/native/d3d12_raster_samples_dxbc  # accepted: 768 wrong in the far-corner triangles of Apple's rasterizer
 mullion/native/d3d12_raster_samples_dxil  # accepted: 768 wrong in the far-corner triangles of Apple's rasterizer
 mullion/native_metal3/d3d12_raster_samples_dxbc  # accepted: 768 wrong in the far-corner triangles of Apple's rasterizer
 mullion/native_metal3/d3d12_raster_samples_dxil  # accepted: 768 wrong in the far-corner triangles of Apple's rasterizer
-mullion/native/d3d11_raster_samples issue=398  # known limits, 640 wrong: 512 in the far-corner triangles of Apple's rasterizer, 128 in quadrilateral lines at a forced count of 16
 mullion/native/d3d12_metal4_passes_dxbc  # accepted: crash, the test makes counter heaps past Metal's 4096 entries to find the limit, which API validation refuses
 mullion/native/d3d12_metal4_passes_dxil  # accepted: crash, the test makes counter heaps past Metal's 4096 entries to find the limit, which API validation refuses
 mullion/native_metal3/d3d12_metal4_passes_dxbc  # accepted: crash, the test makes counter heaps past Metal's 4096 entries to find the limit, which API validation refuses
 mullion/native_metal3/d3d12_metal4_passes_dxil  # accepted: crash, the test makes counter heaps past Metal's 4096 entries to find the limit, which API validation refuses
-mullion/native/d3d10_blending  # accepted: Metal's float blender loses NaN and signed zero
-mullion/native/d3d11_blending  # accepted: Metal's float blender loses NaN and signed zero
-mullion/native/d3d10_format_blend  # accepted: Metal's float blender loses NaN and signed zero
-mullion/native/d3d11_format_blend  # accepted: Metal's float blender loses NaN and signed zero
 mullion/native/d3d12_blending_dxil  # accepted: Metal's float blender loses NaN and signed zero
 mullion/native_metal3/d3d12_blending_dxil issue=414 flaky  # 384 wrong results, or a failed submit after the compiler service crash
 mullion/native/d3d12_format_blend_dxbc  # accepted: Metal's float blender loses NaN and signed zero
 mullion/native/d3d12_format_blend_dxil  # accepted: Metal's float blender loses NaN and signed zero
 mullion/native_metal3/d3d12_format_blend_dxbc  # accepted: Metal's float blender loses NaN and signed zero
 mullion/native_metal3/d3d12_format_blend_dxil  # accepted: Metal's float blender loses NaN and signed zero
-mullion/native/d3d10_block_values  # accepted: Apple's BC4 and BC5 SNORM decoder is up to 93/8128 off
-mullion/native/d3d11_block_values  # accepted: Apple's BC4 and BC5 SNORM decoder is up to 93/8128 off
 mullion/native/d3d12_block_values_dxbc  # accepted: Apple's BC4 and BC5 SNORM decoder is up to 93/8128 off
 mullion/native/d3d12_block_values_dxil  # accepted: Apple's BC4 and BC5 SNORM decoder is up to 93/8128 off
 mullion/native_metal3/d3d12_block_values_dxbc  # accepted: Apple's BC4 and BC5 SNORM decoder is up to 93/8128 off
 mullion/native_metal3/d3d12_block_values_dxil  # accepted: Apple's BC4 and BC5 SNORM decoder is up to 93/8128 off
-mullion/native/d3d10_depth_stencil  # accepted: D24 is a float depth on Apple GPUs, whose compare does not round to 24 bits
-mullion/native/d3d11_depth_stencil  # accepted: D24 is a float depth on Apple GPUs, whose compare does not round to 24 bits
 mullion/native/d3d12_depth_stencil_dxbc  # accepted: D24 is a float depth on Apple GPUs, whose compare does not round to 24 bits
 mullion/native/d3d12_depth_stencil_dxil  # accepted: D24 is a float depth on Apple GPUs, whose compare does not round to 24 bits
 mullion/native_metal3/d3d12_depth_stencil_dxbc  # accepted: D24 is a float depth on Apple GPUs, whose compare does not round to 24 bits
 mullion/native_metal3/d3d12_depth_stencil_dxil  # accepted: D24 is a float depth on Apple GPUs, whose compare does not round to 24 bits
-mullion/native/d3d10_raster_bias  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range
-mullion/native/d3d11_raster_bias  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range
 mullion/native/d3d12_raster_bias_dxbc  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range
 mullion/native/d3d12_raster_bias_dxil  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range
 mullion/native/d3d12_raster_bias_views_dxbc  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range

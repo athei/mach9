@@ -4,7 +4,7 @@
 //!
 //! The baselines of the DXGI-family suites on another tree than the
 //! default, which `--dxgi` selects, are in a directory per tree
-//! ([`dxgi_dir`]), such as `conformance/baselines/mullion/<exe>.txt`. Their
+//! ([`dxgi_dir`]), such as `conformance/baselines/dxmt-mullion/<exe>.txt`. Their
 //! header names the tree in a `# dxgi: <impl>` line, which the default
 //! tree's baselines do not have, so `run` can refuse to compare a run on
 //! one tree with the baselines of another ([`Baseline::check_dxgi`]).
@@ -62,13 +62,13 @@ pub fn dir() -> PathBuf {
 
 /// The DXGI-family tree compatdb's built-in rule gives every process: the
 /// tree of the baselines in [`dir`] itself.
-pub const DEFAULT_DXGI: Dxgi = Dxgi::Dxmt;
+pub const DEFAULT_DXGI: Dxgi = Dxgi::DxmtVkd3d;
 
 /// The directory of the baselines of the tree `dxgi` under `base`.
 ///
 /// That is `base` itself for no tree and for [`DEFAULT_DXGI`], so `--dxgi
 /// dxmt` compares with the baselines a run without the option records, and
-/// `<base>/<impl>` for another tree, such as `baselines/mullion`.
+/// `<base>/<impl>` for another tree, such as `baselines/dxmt-mullion`.
 #[must_use]
 pub fn dxgi_dir(base: &Path, dxgi: Option<Dxgi>) -> PathBuf {
     other_tree(dxgi).map_or_else(|| base.to_path_buf(), |dxgi| base.join(dxgi.as_str()))

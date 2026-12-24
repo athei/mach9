@@ -272,7 +272,7 @@ impl MullionTests {
 
     /// The tests that run in Wine, in the order of `TESTS`.
     pub fn in_wine(&self) -> impl Iterator<Item = &Listed> {
-        self.tests.iter().filter(|test| test.runs_in_wine())
+        self.tests.iter().filter(|test| test.in_suite())
     }
 }
 

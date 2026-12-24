@@ -407,7 +407,7 @@
 //!     ..VersionInfo::default()
 //! };
 //! let steam = table.preview("steamwebhelper.exe", &helper);
-//! assert_eq!(steam.dxgi(), Some(Dxgi::Dxmt));
+//! assert_eq!(steam.dxgi(), Some(Dxgi::DxmtVkd3d));
 //! assert!(matches!(
 //!     steam.scalar(Scalar::Dxgi).set_by,
 //!     Some(Origin::BuiltInFor(_))

@@ -148,7 +148,7 @@ fn the_values_of_arch_are_its_spellings_without_default() {
 fn a_scalar_reads_its_values_in_any_case_and_names_the_ones_it_takes() {
     assert_eq!(
         Scalar::Dxgi.parse_value("DXMT"),
-        Ok(ScalarValue::Dxgi(Dxgi::Dxmt))
+        Ok(ScalarValue::Dxgi(Dxgi::DxmtVkd3d))
     );
     assert_eq!(
         Scalar::Wined3d.parse_value("Vulkan"),
@@ -192,7 +192,7 @@ fn a_scalar_reads_its_values_in_any_case_and_names_the_ones_it_takes() {
 #[test]
 fn a_scalar_value_prints_in_lowercase() {
     for (value, text) in [
-        (ScalarValue::Dxgi(Dxgi::Dxmt), "dxmt"),
+        (ScalarValue::Dxgi(Dxgi::DxmtVkd3d), "dxmt-vkd3d"),
         (ScalarValue::D3d9(D3d9::Mtld3d), "mtld3d"),
         (ScalarValue::D3d8(D3d8::Wined3d), "wined3d"),
         (ScalarValue::Wined3d(Wined3d::Gl), "gl"),

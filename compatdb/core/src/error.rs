@@ -239,7 +239,8 @@ impl fmt::Display for Diagnostic {
             FieldError::Nul
             | FieldError::InvalidUtf8
             | FieldError::EmptyArgument
-            | FieldError::EmptyDebugChannel => {
+            | FieldError::EmptyDebugChannel
+            | FieldError::RetiredValue { .. } => {
                 write!(f, "ignoring field {field:?}: {}", self.error)
             }
             error => write!(f, "ignoring {error}"),

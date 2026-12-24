@@ -6,7 +6,7 @@
 //!
 //! A run of run.py ([`run_py_args`]) gets the session's prefix and the
 //! bundle as its Wine, `--no-install`, so the tests load the bundle's
-//! Mullion that the `--dxgi mullion` rule gives them, `--fresh`, so it takes
+//! Mullion that the `--dxgi dxmt-mullion` rule gives them, `--fresh`, so it takes
 //! no result from its cache, and `--compilers` with the cache of
 //! Microsoft's shader compilers ([`fetch_compilers`]). The batches of a pass
 //! share one prefix, as the tests of one run of run.py do; the pass starts
@@ -313,7 +313,7 @@ pub fn first_runs<'t>(
     skipped: &BTreeSet<(String, Key)>,
     recorded: &BTreeSet<(String, Key)>,
 ) -> Result<Vec<FamilyRun<'t>>, String> {
-    let in_wine = || tests.iter().filter(|test| test.runs_in_wine());
+    let in_wine = || tests.iter().filter(|test| test.in_suite());
     let Some(only) = only else {
         let slot =
             |family: &str, test: &Listed| (unit_of(family), Key::Function(test.name.clone()));
@@ -370,7 +370,7 @@ pub fn skipped_tests<'s, T>(
             id.leg == leg
                 && tests
                     .iter()
-                    .any(|test| test.runs_in_wine() && test.name == id.key.as_str())
+                    .any(|test| test.in_suite() && test.name == id.key.as_str())
         })
         .collect()
 }
@@ -826,7 +826,7 @@ impl<'a> Runner<'a> {
                 let test = tests
                     .tests
                     .iter()
-                    .find(|test| test.runs_in_wine() && test.name == id.key.as_str())
+                    .find(|test| test.in_suite() && test.name == id.key.as_str())
                     .ok_or_else(|| {
                         Failure::Setup(format!("{id}: Mullion's tests have no such test"))
                     })?;

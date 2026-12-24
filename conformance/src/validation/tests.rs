@@ -210,5 +210,5 @@ fn only_mullion_never_reaches_vulkan() {
         .copied()
         .filter(|&dxgi| !reaches_vulkan(dxgi))
         .collect();
-    assert_eq!(metal_only, [Dxgi::Mullion]);
+    assert_eq!(metal_only, [Dxgi::DxmtMullion]);
 }

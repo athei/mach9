@@ -8,31 +8,32 @@ use crate::{EnvEntry, FieldError, Key};
 /// Which implementation of the DXGI family a process loads.
 ///
 /// D3D10, D3D10.1, D3D11 and D3D12 travel together because they all create
-/// their device through one `dxgi.dll`, and each implementation's modules only
-/// work with its own.
+/// their device through one `dxgi.dll`. DXMT's serves both D3D12
+/// implementations, so the two values with DXMT differ in D3D12 alone.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Dxgi {
-    /// DXMT, which a built-in rule gives every program.
-    Dxmt,
+    /// DXMT for D3D10 and D3D11 and vkd3d-proton for D3D12, which a built-in
+    /// rule gives every program.
+    DxmtVkd3d,
+    /// DXMT for D3D10 and D3D11 and Mullion for D3D12.
+    DxmtMullion,
     /// Wine's own wined3d, what upstream Wine loads, and so what a process
     /// gets when no rule names an implementation.
     Wined3d,
-    /// Mullion, a fork of DXMT with a D3D12 of its own. No built-in rule
-    /// selects it.
-    Mullion,
 }
 
 impl Dxgi {
     /// Every implementation.
-    pub const ALL: &'static [Self] = &[Self::Dxmt, Self::Wined3d, Self::Mullion];
+    pub const ALL: &'static [Self] = &[Self::DxmtVkd3d, Self::DxmtMullion, Self::Wined3d];
 
-    /// The wire spelling, which is also the `lib/wine/dxgi/<name>` tree.
+    /// The wire spelling. [`dxgi_trees`](crate::runtime::dxgi_trees) names
+    /// the trees.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Dxmt => "dxmt",
+            Self::DxmtVkd3d => "dxmt-vkd3d",
+            Self::DxmtMullion => "dxmt-mullion",
             Self::Wined3d => "wined3d",
-            Self::Mullion => "mullion",
         }
     }
 }
@@ -179,29 +180,19 @@ pub fn metal_hud_env(on: bool) -> Vec<EnvEntry> {
         .collect()
 }
 
-/// The variables that turn on the NVIDIA extensions of the trees that have
-/// them, DXMT's and Mullion's, which `nvext` sets to `1`.
-pub const NVEXT_VARS: &[&str] = &["DXMT_ENABLE_NVEXT", "MULLION_ENABLE_NVEXT"];
+/// The variables that turn on the NVIDIA extensions, which `nvext` sets to
+/// `1`. DXMT's `dxgi.dll` reads its variable and answers for Mullion's
+/// D3D12 too.
+pub const NVEXT_VARS: &[&str] = &["DXMT_ENABLE_NVEXT"];
 
 /// The environment entries `nvext` stands for: each of [`NVEXT_VARS`] set to
-/// `1` with `on`, and turned off otherwise.
-///
-/// Off, `DXMT_ENABLE_NVEXT` is removed and `MULLION_ENABLE_NVEXT` set to
-/// `0`, so a process does not get the extensions that the process which
-/// started it asked for. Mullion also turns them on for a `mullion.conf`
-/// that sets `dxgi.customVendorId` to NVIDIA's, unless its variable is `0`.
+/// `1` with `on`, and removed otherwise, so a process does not get the
+/// extensions that the process which started it asked for.
 #[must_use]
 pub fn nvext_env(on: bool) -> Vec<EnvEntry> {
     NVEXT_VARS
         .iter()
-        .map(|&name| {
-            let value = match (on, name) {
-                (true, _) => "1",
-                (false, "MULLION_ENABLE_NVEXT") => "0",
-                (false, _) => "",
-            };
-            EnvEntry::literal(name, value)
-        })
+        .map(|&name| EnvEntry::literal(name, if on { "1" } else { "" }))
         .collect()
 }
 
@@ -230,8 +221,13 @@ fn parse_word<T: Copy>(
 impl FromStr for Dxgi {
     type Err = FieldError;
 
-    /// The implementation spelled `s`, ASCII-case-insensitively.
+    /// The implementation spelled `s`, ASCII-case-insensitively. `dxmt` is
+    /// a second spelling of [`Self::DxmtVkd3d`], its only one before
+    /// [`Self::DxmtMullion`] existed.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if s.eq_ignore_ascii_case("dxmt") {
+            return Ok(Self::DxmtVkd3d);
+        }
         parse_word(Key::Dxgi, Self::ALL, Self::as_str, s)
     }
 }

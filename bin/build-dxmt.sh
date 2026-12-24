@@ -10,6 +10,9 @@ set -e
 #   aarch64-windows/{nvngx,nvapi64}.dll                    ARM64X
 #   i386-windows/{dxgi,d3d10core,d3d11,winemetal}.dll      i386
 #   aarch64-unix/winemetal.so
+#   d3d12_contract.hpp
+#                what these dxgi.dll and d3d11.dll and Mullion's D3D12 ask of
+#                each other; bundle-wine.sh compares it with Mullion's
 #   share/licenses/dxmt/
 #                the licences of DXMT, of the code it carries from elsewhere
 #                and of the LLVM winemetal.so links (LICENSES below), which
@@ -344,6 +347,7 @@ if ! strings -a "$DXMT_DIST/$PE64_DIR/d3d11.dll" | grep -xF "$DXMT_DESCRIBE" >/d
     echo "Error: d3d11.dll does not carry the version $DXMT_DESCRIBE"
     exit 1
 fi
+cp "$DXMT_SRC/src/dxgi/d3d12_contract.hpp" "$DXMT_DIST/"
 stage_licenses "$DXMT_SRC" "$DXMT_DIST/share/licenses/dxmt" "$LICENSES"
 stage_licenses "$DXMT_LLVM" "$DXMT_DIST/share/licenses/dxmt" "llvm.txt=LICENSE.TXT"
 echo "    licences: $(cd "$DXMT_DIST/share/licenses/dxmt" && echo *)"

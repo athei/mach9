@@ -10,7 +10,7 @@
  *   - once GetDesktopWindow has waited for the desktop: Wine's in either
  *     mode, DriverVersion 35.0.10.1000 (Apple's GPU) and no ProviderName;
  *   - after it loads dxgi.dll: NVIDIA's on, DriverVersion 35.0.15.6094 and
- *     ProviderName NVIDIA, which the dxgi.dll of DXMT and of Mullion writes
+ *     ProviderName NVIDIA, which DXMT's dxgi.dll writes
  *     when it loads with the extension; Wine's off;
  *   - after ChangeDisplaySettingsExW(NULL, NULL, NULL, 0, NULL), with which
  *     the process rebuilds its display devices, and win32u empties and

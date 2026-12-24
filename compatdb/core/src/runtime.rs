@@ -52,6 +52,21 @@ pub const fn effective_dxgi(requested: Option<Dxgi>, arch: Arch) -> Dxgi {
     }
 }
 
+/// The trees of `dxgi` for a process of `arch`, below `lib/wine`, in the
+/// order `compatdb.so` prepends them: ntdll searches the last one first.
+///
+/// [`Dxgi::DxmtMullion`] is DXMT's tree with Mullion's D3D12 before it,
+/// which has no `dxgi.dll` or D3D11 of its own. Mullion has no 32-bit build,
+/// so a 32-bit process gets DXMT's tree alone, which has no 32-bit D3D12.
+#[must_use]
+pub const fn dxgi_trees(dxgi: Dxgi, arch: Arch) -> &'static [&'static str] {
+    match (dxgi, arch) {
+        (Dxgi::Wined3d, _) => &["dxgi/wined3d"],
+        (Dxgi::DxmtMullion, Arch::Aarch64 | Arch::X86_64) => &["dxgi/dxmt", "d3d12/mullion"],
+        (Dxgi::DxmtMullion, Arch::I386) | (Dxgi::DxmtVkd3d, _) => &["dxgi/dxmt"],
+    }
+}
+
 /// The D3D9 implementation a process loads when no rule names one.
 ///
 /// That is wined3d, as in upstream Wine, for every arch. Either tree serves

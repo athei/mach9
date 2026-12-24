@@ -147,7 +147,7 @@ pub fn wine_env(
 /// caller's: one `*` rule that sets `dxgi`.
 ///
 /// compatdb folds the `*` rules of the variable after its built-in `*`
-/// rules, so the rule replaces the built-in `dxgi = dxmt`. A rule for each
+/// rules, so the rule replaces the built-in `dxgi = dxmt-vkd3d`. A rule for each
 /// test executable would beat a built-in rule for a program too, but none
 /// names a test, and the `*` rule also reaches the child processes a test
 /// starts under another image name.

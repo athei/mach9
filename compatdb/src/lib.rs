@@ -46,9 +46,9 @@ use compatdb_core::{
     APP_PID_VAR, ArgumentsDropped, D3d8, D3d9, DllOverrideReset, EnvEntry, EnvStep, Key, Origin,
     Resolution, Scalar, Table, VersionInfo, Wined3d,
     runtime::{
-        Arch, STEAM_APP_VAR, append_cmdline_each, basename_of, d3d8_tree, effective_d3d8,
-        effective_d3d9, effective_dxgi, env_to_apply, env_value, is_crashpad_handler, steam_app,
-        wined3d_renderer_in,
+        Arch, STEAM_APP_VAR, append_cmdline_each, basename_of, d3d8_tree, dxgi_trees,
+        effective_d3d8, effective_d3d9, effective_dxgi, env_to_apply, env_value,
+        is_crashpad_handler, steam_app, wined3d_renderer_in,
     },
 };
 
@@ -186,11 +186,12 @@ extern "C" fn run() {
 
 /// Prepend the Direct3D trees of a process of `arch`, each with its log line.
 ///
-/// Every process gets one tree of each family prepended: a rule's choice,
-/// which for most is a built-in `*` rule's, or wined3d, upstream Wine's,
-/// when no rule names one. The dxgi and d3d9 trees serve every arch; the
-/// d3d8 trees only i386. Purely additive: the default dirs hold nothing that
-/// could conflict, so nothing is ever disabled.
+/// Every process gets the trees of one implementation of each family
+/// prepended: a rule's choice, which for most is a built-in `*` rule's, or
+/// wined3d, upstream Wine's, when no rule names one. The dxgi and d3d9 trees
+/// serve every arch, Mullion's D3D12 only 64-bit ones and the d3d8 trees only
+/// i386. Purely additive: the default dirs hold nothing that could conflict,
+/// so nothing is ever disabled.
 ///
 /// Every key gets a line, with where its value came from or, unset, what
 /// upstream Wine does instead, so the block is the whole configuration of
@@ -202,7 +203,7 @@ fn apply_trees(nt: &Ntdll, arch: Arch, resolution: &Resolution) {
         nt,
         pe_dir,
         Scalar::Dxgi.as_str(),
-        dxgi.as_str(),
+        (dxgi.as_str(), dxgi_trees(dxgi, arch)),
         &scalar_source(resolution, Scalar::Dxgi),
         "",
     );
@@ -211,7 +212,7 @@ fn apply_trees(nt: &Ntdll, arch: Arch, resolution: &Resolution) {
         nt,
         pe_dir,
         Scalar::D3d9.as_str(),
-        d3d9.as_str(),
+        (d3d9.as_str(), &[&format!("d3d9/{d3d9}")]),
         &scalar_source(resolution, Scalar::D3d9),
         "",
     );
@@ -225,7 +226,7 @@ fn apply_trees(nt: &Ntdll, arch: Arch, resolution: &Resolution) {
             nt,
             pe_dir,
             Scalar::D3d8.as_str(),
-            tree.as_str(),
+            (tree.as_str(), &[&format!("d3d8/{tree}")]),
             &source,
             &d3d8_note(d3d8, tree, d3d9),
         );

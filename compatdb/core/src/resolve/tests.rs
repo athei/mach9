@@ -470,7 +470,7 @@ fn a_steam_rule_folds_with_the_rules_that_name_an_executable() {
 fn default_resets_a_scalar_from_that_rule_on() -> TestResult {
     let base = Table::of_builtin(vec![Rule {
         exe: Exe::Any,
-        dxgi: Setting::Set(Dxgi::Dxmt),
+        dxgi: Setting::Set(Dxgi::DxmtVkd3d),
         wined3d: Setting::Set(Wined3d::Vulkan),
         dpi_aware: Setting::Set(true),
         ..Rule::default()
@@ -699,7 +699,7 @@ fn resolve_matches_case_insensitively_and_folds_in_order() {
     let table = Table::of_builtin(vec![
         Rule {
             exe: Exe::literal("game.exe"),
-            dxgi: Setting::Set(Dxgi::Dxmt),
+            dxgi: Setting::Set(Dxgi::DxmtVkd3d),
             dll_overrides: vec![DllOverride::literal("a=")],
             ..Rule::default()
         },
@@ -728,7 +728,7 @@ fn the_resolution_says_where_every_value_came_from() {
         },
         Rule {
             exe: Exe::Any,
-            dxgi: Setting::Set(Dxgi::Dxmt),
+            dxgi: Setting::Set(Dxgi::DxmtVkd3d),
             dpi_aware: Setting::Set(true),
             dll_overrides: vec![DllOverride::literal("a=")],
             arguments: vec![Argument::literal("-a")],
@@ -1035,13 +1035,13 @@ fn a_rule_for_the_same_exe_does_not_take_another_rules_fingerprint() {
     };
     // Another program of that name gets the new rule alone.
     let other = table.resolve("Launcher.exe", &VersionInfo::default(), None);
-    assert_eq!(other.dxgi(), Some(Dxgi::Dxmt));
+    assert_eq!(other.dxgi(), Some(Dxgi::DxmtVkd3d));
     assert_eq!(other.dll_overrides, ["b="]);
     // The Rockstar launcher gets both. The line names the executable and
     // folds after the built-in rule naming one, fingerprint or not, so it
     // takes the scalar, and the lists accumulate.
     let launcher = table.resolve("Launcher.exe", &rockstar, None);
-    assert_eq!(launcher.dxgi(), Some(Dxgi::Dxmt));
+    assert_eq!(launcher.dxgi(), Some(Dxgi::DxmtVkd3d));
     assert_eq!(
         launcher.scalar(Scalar::Dxgi).set_by.as_ref(),
         Some(&Origin::Line(1))
@@ -1050,7 +1050,7 @@ fn a_rule_for_the_same_exe_does_not_take_another_rules_fingerprint() {
     // A fingerprint keeps a line to the Rockstar launcher alone.
     let table = with_lines(&base, "exe=Launcher.exe;company=Rockstar;dxgi=dxmt");
     let launcher = table.resolve("Launcher.exe", &rockstar, None);
-    assert_eq!(launcher.dxgi(), Some(Dxgi::Dxmt));
+    assert_eq!(launcher.dxgi(), Some(Dxgi::DxmtVkd3d));
     assert!(
         table
             .resolve("Launcher.exe", &VersionInfo::default(), None)
@@ -1204,7 +1204,7 @@ fn a_wildcard_rule_is_the_least_specific_and_a_process_rule_beats_it() {
     let table = Table::of_builtin(vec![
         Rule {
             exe: Exe::Any,
-            dxgi: Setting::Set(Dxgi::Dxmt),
+            dxgi: Setting::Set(Dxgi::DxmtVkd3d),
             dll_overrides: vec![DllOverride::literal("global=")],
             ..Rule::default()
         },
@@ -1217,7 +1217,7 @@ fn a_wildcard_rule_is_the_least_specific_and_a_process_rule_beats_it() {
     ]);
     // The wildcard alone reaches an unrelated process.
     let other = table.resolve("Other.exe", &VersionInfo::default(), None);
-    assert_eq!(other.dxgi(), Some(Dxgi::Dxmt));
+    assert_eq!(other.dxgi(), Some(Dxgi::DxmtVkd3d));
     assert_eq!(other.dll_overrides, ["global="]);
     // Both match Launcher.exe; the more specific rule takes the scalar and
     // the lists accumulate least-specific-first.
@@ -1241,7 +1241,7 @@ fn a_process_rule_wins_however_the_rules_are_ordered() {
     };
     let wildcard = Rule {
         exe: Exe::Any,
-        dxgi: Setting::Set(Dxgi::Dxmt),
+        dxgi: Setting::Set(Dxgi::DxmtVkd3d),
         ..Rule::default()
     };
     let table = Table::of_builtin(vec![specific, wildcard]);
@@ -1265,7 +1265,7 @@ fn two_rules_for_one_basename_resolve_independently() {
         Rule {
             exe: Exe::literal("Launcher.exe"),
             company: Some(Fingerprint::literal("Acme")),
-            dxgi: Setting::Set(Dxgi::Dxmt),
+            dxgi: Setting::Set(Dxgi::DxmtVkd3d),
             ..Rule::default()
         },
     ]);
@@ -1285,7 +1285,7 @@ fn two_rules_for_one_basename_resolve_independently() {
     );
     assert_eq!(
         table.resolve("Launcher.exe", &acme, None).dxgi(),
-        Some(Dxgi::Dxmt)
+        Some(Dxgi::DxmtVkd3d)
     );
     // A third program of that name matches neither.
     assert!(

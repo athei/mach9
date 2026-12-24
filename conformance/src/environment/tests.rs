@@ -283,10 +283,10 @@ fn a_group_s_driconf_options_replace_the_caller_s() {
 
 #[test]
 fn the_dxgi_rule_gives_every_process_the_tree() {
-    let (name, value) = dxgi_rule(Dxgi::Mullion);
+    let (name, value) = dxgi_rule(Dxgi::DxmtMullion);
     assert_eq!(name, "WINE_COMPATDB");
-    assert_eq!(value, "exe=*;dxgi=mullion");
+    assert_eq!(value, "exe=*;dxgi=dxmt-mullion");
     let table: Table = value.to_str().unwrap().parse().unwrap();
     let got = table.preview("d3d11_test.exe", &compatdb_core::VersionInfo::default());
-    assert_eq!(got.dxgi(), Some(Dxgi::Mullion));
+    assert_eq!(got.dxgi(), Some(Dxgi::DxmtMullion));
 }

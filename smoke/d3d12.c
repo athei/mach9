@@ -1,8 +1,9 @@
 /* The Direct3D 12 program bundle-wine.sh builds for each PE architecture it
- * tests and runs under the bundled wine. On the dxmt tree compatdb.so gives
- * every process by default, D3D12 is vkd3d-proton on KosmicKrisp, and its
- * swapchains are presented by DXMT's dxgi.dll. On the mullion tree, under a
- * dxgi=mullion rule, D3D12 and DXGI are Mullion's own. The program goes
+ * tests and runs under the bundled wine. With the dxmt-vkd3d value compatdb.so
+ * gives every process by default, D3D12 is vkd3d-proton on KosmicKrisp, and
+ * its swapchains are presented by DXMT's dxgi.dll. Under a
+ * dxgi=dxmt-mullion rule D3D12 and its swapchains are Mullion's, made by the
+ * factory of DXMT's dxgi.dll. The program goes
  * through what a game does: it prints the first DXGI adapter and its LUID,
  * creates a device on that adapter and one without an adapter, checks that
  * both report the adapter's LUID, creates a direct queue and a flip-model
@@ -29,7 +30,7 @@
  * texture, which vkd3d-proton therefore backs in full, and one has to stay
  * sparse, so that a tile without memory reads zero, and to keep its tile
  * mappings when some are copied from a texture that has none. The argument
- * "mullion" says that the D3D12 is Mullion's own, which may give queries
+ * "dxmt-mullion" says that the D3D12 is Mullion's own, which may give queries
  * written with no work between them one value, so a heap whose timestamps
  * are all the same passes there.
  * It counts the bits of sign-extended 16-bit values and of the masks of a
@@ -1486,7 +1487,7 @@ int main(int argc, char **argv)
     DestroyWindow(window);
     say("swapchains on a compute queue and for the desktop window are refused");
 
-    ticks_may_repeat = argc > 1 && !strcmp(argv[1], "mullion");
+    ticks_may_repeat = argc > 1 && !strcmp(argv[1], "dxmt-mullion");
     timestamp_heaps();
     reserved_fallbacks();
     reserved_mips();

@@ -64,7 +64,7 @@ enum Command {
 
 #[derive(Args)]
 struct CompareArgs {
-    /// The two trees, in compatdb's spelling: `--dxgi dxmt mullion`.
+    /// The two trees, in compatdb's spelling: `--dxgi dxmt-vkd3d dxmt-mullion`.
     #[arg(long, num_args = 2, required = true, value_names = ["A", "B"],
           value_parser = parse_dxgi)]
     dxgi: Vec<Dxgi>,
@@ -163,8 +163,8 @@ struct WineMacros {
 struct RunArgs {
     /// Test executables as wine-tests.toml names them (d3d11, dxgi, ddraw,
     /// vulkan-1, ...), `vkd3d-proton` for vkd3d-proton's d3d12 tests,
-    /// `mullion` for Mullion's own tests (with `--dxgi mullion`), or `all`,
-    /// the Wine tests, and Mullion's with `--dxgi mullion`.
+    /// `mullion` for Mullion's own tests (with `--dxgi dxmt-mullion`), or `all`,
+    /// the Wine tests, and Mullion's with `--dxgi dxmt-mullion`.
     #[arg(required = true, value_name = "SUITE")]
     suites: Vec<String>,
     /// Run this leg only; by default every leg the executable is built for.
@@ -214,11 +214,12 @@ struct RunArgs {
     /// traces go into the raw logs.
     #[arg(long, value_name = "CHANNELS")]
     winedebug: Option<String>,
-    /// Run every test process on this DXGI-family tree (dxmt, wined3d or
-    /// mullion) through a `WINE_COMPATDB` rule, and compare with or record
-    /// that tree's baselines: `baselines/<impl>/`, or `baselines/` itself
-    /// for dxmt, the default. `all` then names the suites on a DXGI-family
-    /// tree.
+    /// Run every test process on this DXGI-family tree (dxmt-vkd3d,
+    /// dxmt-mullion or wined3d) through a `WINE_COMPATDB` rule, and compare
+    /// with or record that tree's baselines: `baselines/<impl>/`, or
+    /// `baselines/` itself for dxmt-vkd3d, the default. `all` then names the
+    /// suites on a DXGI-family tree, for dxmt-mullion those with D3D12
+    /// tests.
     #[arg(long, value_name = "IMPL", value_parser = parse_dxgi)]
     dxgi: Option<Dxgi>,
     /// The test program of the vkd3d-proton suite, which

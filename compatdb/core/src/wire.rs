@@ -19,7 +19,7 @@ use std::{
 use crate::{
     Argument, DEFAULT_VALUE, DebugChannel, Diagnostic, DllOverride, EnvEntry, EnvName, Exe,
     FieldError, Fingerprint, Key, KeyKind, ParseError, Rule, RulesText, Scalar, Setting, Source,
-    Table,
+    Table, settings::scalar_setting,
 };
 #[cfg(doc)]
 use crate::{ENV_VAR, FILE_ENV_VAR};
@@ -313,14 +313,7 @@ fn read_field(
 ) -> Result<(), FieldError> {
     if let Some(scalar) = key.scalar() {
         let text = decoder.decode(value)?;
-        // `default`, in any case, resets the setting (see
-        // [`Setting::Reset`]); anything else is read as a value of it.
-        let setting = if text.eq_ignore_ascii_case(DEFAULT_VALUE) {
-            Setting::Reset
-        } else {
-            Setting::Set(scalar.parse_value(&text)?)
-        };
-        rule.put_scalar(scalar, setting);
+        rule.put_scalar(scalar, scalar_setting(scalar, &text)?);
         return Ok(());
     }
     match key {

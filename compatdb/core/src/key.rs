@@ -205,9 +205,9 @@ pub enum Key {
     /// `nvext`, through the variables [`NVEXT_VARS`] and ntdll's
     /// `set_compat_nvext`, with which win32u writes the driver values of an
     /// NVIDIA GPU for the display adapters (see [`Rule::nvext`]). Unset: the
-    /// process keeps the variables it was started with, and without them
-    /// DXMT reports Apple's vendor ID, Mullion AMD's, and neither has NVAPI
-    /// or DLSS; win32u writes Wine's driver values.
+    /// process keeps the variable it was started with, and without it DXMT
+    /// reports Apple's vendor ID and there is no NVAPI or DLSS; win32u
+    /// writes Wine's driver values.
     Nvext,
     #[doc = summary!(DllOverrides)]
     ///
@@ -431,7 +431,7 @@ impl Key {
     pub const fn values(self) -> &'static [&'static str] {
         match self {
             Self::Arch => &["aarch64", "x86_64", "i386"],
-            Self::Dxgi => &["dxmt", "wined3d", "mullion", DEFAULT_VALUE],
+            Self::Dxgi => &["dxmt-vkd3d", "dxmt-mullion", "wined3d", DEFAULT_VALUE],
             Self::D3d9 | Self::D3d8 => &["mtld3d", "wined3d", DEFAULT_VALUE],
             Self::Wined3d => &["gl", "vulkan", DEFAULT_VALUE],
             Self::OpenGl => &["egl", "cgl", DEFAULT_VALUE],
@@ -679,8 +679,8 @@ impl Scalar {
             Self::VulkanCapture => "no capture layer",
             Self::MetalCapture => "no Metal capture layer",
             Self::Nvext => {
-                "the DXMT_ENABLE_NVEXT and MULLION_ENABLE_NVEXT of the environment the process \
-                 was started with, otherwise off"
+                "the DXMT_ENABLE_NVEXT of the environment the process was started with, \
+                 otherwise off"
             }
         }
     }

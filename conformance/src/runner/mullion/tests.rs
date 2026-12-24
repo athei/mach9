@@ -13,6 +13,7 @@ fn tests() -> Vec<Listed> {
     vec![
         listed("d3d12_clear", 600, "/t/d3d12_clear.exe"),
         listed("host_airconv", 30, "/t/host_airconv"),
+        listed("d3d12_streamout", 300, "/t/d3d12_streamout.exe"),
         listed("d3d11_streamout", 300, "/t/d3d11_streamout.exe"),
     ]
 }
@@ -334,12 +335,12 @@ fn a_first_pass_runs_the_tests_in_wine_or_those_selected() {
         names(&all),
         [(
             None,
-            vec![String::from("d3d12_clear"), String::from("d3d11_streamout")]
+            vec![String::from("d3d12_clear"), String::from("d3d12_streamout")]
         )]
     );
     let only: BTreeSet<(String, Key)> = [
         ("native_metal3", "d3d12_clear"),
-        ("native", "d3d11_streamout"),
+        ("native", "d3d12_streamout"),
         ("native", "d3d12_clear"),
     ]
     .into_iter()
@@ -351,7 +352,7 @@ fn a_first_pass_runs_the_tests_in_wine_or_those_selected() {
         [
             (
                 Some(String::from("native")),
-                vec![String::from("d3d12_clear"), String::from("d3d11_streamout")]
+                vec![String::from("d3d12_clear"), String::from("d3d12_streamout")]
             ),
             (
                 Some(String::from("native-metal3")),
@@ -388,7 +389,7 @@ fn slots(keys: &[(&str, &str)]) -> BTreeSet<(String, Key)> {
 fn a_first_pass_hands_run_py_no_stalled_key() {
     let tests = [
         listed("plain", 600, "/t/plain.exe"),
-        listed("d3d11_only", 600, "/t/d3d11_only.exe"),
+        listed("native_only", 600, "/t/native_only.exe"),
         listed("native_stalls", 600, "/t/native_stalls.exe"),
         listed("metal3_stalls", 600, "/t/metal3_stalls.exe"),
         listed("both_stall", 600, "/t/both_stall.exe"),
@@ -397,7 +398,7 @@ fn a_first_pass_hands_run_py_no_stalled_key() {
     let recorded = slots(&[
         (EVERY, "plain"),
         (METAL3, "plain"),
-        (EVERY, "d3d11_only"),
+        (EVERY, "native_only"),
         (EVERY, "native_stalls"),
         (METAL3, "native_stalls"),
         (EVERY, "metal3_stalls"),
@@ -406,7 +407,7 @@ fn a_first_pass_hands_run_py_no_stalled_key() {
         (METAL3, "both_stall"),
     ]);
     let stalled = slots(&[
-        (EVERY, "d3d11_only"),
+        (EVERY, "native_only"),
         (EVERY, "native_stalls"),
         (METAL3, "metal3_stalls"),
         (EVERY, "both_stall"),

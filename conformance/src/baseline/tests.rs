@@ -183,7 +183,7 @@ fn each_mistake_is_an_error_with_its_line() {
 fn a_bad_dxgi_line_is_an_error_with_its_line() {
     for (text, expected) in [
         (
-            "# dxgi: mullion\n# wine: w\n# dxgi: wined3d\n",
+            "# dxgi: dxmt-mullion\n# wine: w\n# dxgi: wined3d\n",
             "d3d8.txt:3: a second `# dxgi:` line",
         ),
         (
@@ -196,7 +196,11 @@ fn a_bad_dxgi_line_is_an_error_with_its_line() {
         ),
         (
             "# wine: w\n# dxgi: dxmt\n",
-            "d3d8.txt:2: `# dxgi: dxmt` names the default tree",
+            "d3d8.txt:2: \"dxmt\" is not a dxgi tree",
+        ),
+        (
+            "# wine: w\n# dxgi: dxmt-vkd3d\n",
+            "d3d8.txt:2: `# dxgi: dxmt-vkd3d` names the default tree",
         ),
     ] {
         let error = parse(text).unwrap_err();
@@ -211,8 +215,8 @@ fn a_mistyped_header_field_is_an_error() {
         ("# wine:w\n", 1),
         ("# wine: w\n# component:x=y\n", 2),
         ("# wine: w\n#  component: x=y\n", 2),
-        ("# wine: w\n# dxgi:mullion\n", 2),
-        ("#dxgi: mullion\n# wine: w\n", 1),
+        ("# wine: w\n# dxgi:dxmt-mullion\n", 2),
+        ("#dxgi: dxmt-mullion\n# wine: w\n", 1),
     ] {
         let error = parse(text).unwrap_err();
         assert!(
@@ -286,16 +290,19 @@ fn the_default_tree_s_baselines_are_those_of_the_directory() {
     assert_eq!(preview.dxgi(), Some(DEFAULT_DXGI));
     let base = Path::new("/b");
     assert_eq!(dxgi_dir(base, None), base);
-    assert_eq!(dxgi_dir(base, Some(Dxgi::Dxmt)), base);
-    assert_eq!(dxgi_dir(base, Some(Dxgi::Mullion)), base.join("mullion"));
+    assert_eq!(dxgi_dir(base, Some(Dxgi::DxmtVkd3d)), base);
+    assert_eq!(
+        dxgi_dir(base, Some(Dxgi::DxmtMullion)),
+        base.join("dxmt-mullion")
+    );
     assert_eq!(dxgi_dir(base, Some(Dxgi::Wined3d)), base.join("wined3d"));
 }
 
-/// [`TEXT`] recorded with `--dxgi mullion`.
+/// [`TEXT`] recorded with `--dxgi dxmt-mullion`.
 const MULLION_TEXT: &str = "\
 # Conformance baseline of d3d8_test.exe, one line per test.
-# Written by `cargo run -p conformance -- record --dxgi mullion d3d8`: do not edit.
-# dxgi: mullion
+# Written by `cargo run -p conformance -- record --dxgi dxmt-mullion d3d8`: do not edit.
+# dxgi: dxmt-mullion
 # wine: wine-11.21-37-g53def89293a
 ";
 
@@ -303,12 +310,12 @@ const MULLION_TEXT: &str = "\
 fn a_baseline_of_another_tree_names_it_and_its_record_command() {
     let mut baseline = parse(TEXT).unwrap();
     assert_eq!(baseline.dxgi, None);
-    baseline.dxgi = Some(Dxgi::Mullion);
+    baseline.dxgi = Some(Dxgi::DxmtMullion);
     let text = baseline.to_text();
     assert!(text.starts_with(MULLION_TEXT), "{text}");
     assert_eq!(parse(&text).unwrap(), baseline);
-    assert_eq!(other_tree(Some(Dxgi::Mullion)), Some(Dxgi::Mullion));
-    assert_eq!(other_tree(Some(Dxgi::Dxmt)), None);
+    assert_eq!(other_tree(Some(Dxgi::DxmtMullion)), Some(Dxgi::DxmtMullion));
+    assert_eq!(other_tree(Some(Dxgi::DxmtVkd3d)), None);
     assert_eq!(other_tree(None), None);
 }
 
@@ -316,25 +323,25 @@ fn a_baseline_of_another_tree_names_it_and_its_record_command() {
 /// tree's, without a `# dxgi:` line, for no `--dxgi` and for `--dxgi dxmt`.
 #[test]
 fn a_run_takes_only_the_baselines_of_its_tree() {
-    let path = Path::new("/b/mullion/d3d8.txt");
+    let path = Path::new("/b/dxmt-mullion/d3d8.txt");
     let default = parse(TEXT).unwrap();
     let mut mullion = parse(TEXT).unwrap();
-    mullion.dxgi = Some(Dxgi::Mullion);
+    mullion.dxgi = Some(Dxgi::DxmtMullion);
     assert_eq!(default.check_dxgi(None, path), Ok(()));
-    assert_eq!(default.check_dxgi(Some(Dxgi::Dxmt), path), Ok(()));
-    assert_eq!(mullion.check_dxgi(Some(Dxgi::Mullion), path), Ok(()));
+    assert_eq!(default.check_dxgi(Some(Dxgi::DxmtVkd3d), path), Ok(()));
+    assert_eq!(mullion.check_dxgi(Some(Dxgi::DxmtMullion), path), Ok(()));
     assert_eq!(
-        default.check_dxgi(Some(Dxgi::Mullion), path),
+        default.check_dxgi(Some(Dxgi::DxmtMullion), path),
         Err(String::from(
-            "/b/mullion/d3d8.txt: a baseline of the default tree, dxgi=dxmt, not of \
-             dxgi=mullion, which its directory and this command expect"
+            "/b/dxmt-mullion/d3d8.txt: a baseline of the default tree, dxgi=dxmt-vkd3d, not of \
+             dxgi=dxmt-mullion, which its directory and this command expect"
         ))
     );
     assert_eq!(
         mullion.check_dxgi(None, path),
         Err(String::from(
-            "/b/mullion/d3d8.txt: a baseline of dxgi=mullion, not of the default tree, \
-             dxgi=dxmt, which its directory and this command expect"
+            "/b/dxmt-mullion/d3d8.txt: a baseline of dxgi=dxmt-mullion, not of the default tree, \
+             dxgi=dxmt-vkd3d, which its directory and this command expect"
         ))
     );
     assert!(mullion.check_dxgi(Some(Dxgi::Wined3d), path).is_err());

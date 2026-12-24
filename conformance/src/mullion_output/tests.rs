@@ -167,6 +167,35 @@ fn a_list_gives_each_test() {
 }
 
 #[test]
+fn the_suite_has_only_the_dxgi_tests_of_d3d12_swap_chains() {
+    let tests = parse_list(
+        "d3d12_clear 600 /t/d3d12_clear.exe\n\
+         d3d11_clear 600 /t/d3d11_clear.exe\n\
+         d3d10_device 600 /t/d3d10_device.exe\n\
+         dxgi_factory 600 /t/dxgi_factory.exe\n\
+         dxgi_replace 600 /t/dxgi_replace.exe\n\
+         dxgi_resize_queues 600 /t/dxgi_resize_queues.exe\n\
+         nvapi_driver 600 /t/nvapi_driver.exe\n\
+         host_airconv 30 /t/host_airconv\n",
+    )
+    .unwrap();
+    let suite: Vec<&str> = tests
+        .iter()
+        .filter(|test| test.in_suite())
+        .map(|test| test.name.as_str())
+        .collect();
+    assert_eq!(
+        suite,
+        [
+            "d3d12_clear",
+            "dxgi_replace",
+            "dxgi_resize_queues",
+            "nvapi_driver"
+        ]
+    );
+}
+
+#[test]
 fn a_bad_list_is_an_error() {
     for text in [
         "",

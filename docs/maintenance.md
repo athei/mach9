@@ -29,11 +29,16 @@ variable; the loader app is the only entry point
 
 ## Direct3D trees
 
-Each tree under `lib/wine/dxgi/`, `lib/wine/d3d9/` and `lib/wine/d3d8/`
-holds one implementation; `DXGI_IMPLS`, `D3D9_IMPLS` and `D3D8_IMPLS` in
-[`profile.sh`](../bin/lib/profile.sh) list them, and Step 4 of
-[`bundle-wine.sh`](../bin/bundle-wine.sh) fills them. The `d3d8` trees
-have only `i386-windows`.
+Each tree under `lib/wine/dxgi/`, `lib/wine/d3d12/`, `lib/wine/d3d9/` and
+`lib/wine/d3d8/` holds one implementation; `DXGI_IMPLS`, `D3D12_IMPLS`,
+`D3D9_IMPLS` and `D3D8_IMPLS` in [`profile.sh`](../bin/lib/profile.sh) list
+them, and Step 4 of [`bundle-wine.sh`](../bin/bundle-wine.sh) fills them. The
+`d3d8` trees have only `i386-windows`, the `d3d12` tree no `i386-windows`.
+
+- The key `dxgi` picks the `dxgi` and the `d3d12` tree of a process. Its
+  values are `DXGI_VALUES` in `profile.sh`, and `dxgi_trees` in
+  `bundle-wine.sh` names the trees of each, as `dxgi_trees` in
+  [`runtime.rs`](../compatdb/core/src/runtime.rs) prepends them.
 
 - Every module a family's trees supply is replaced in the default
   `<arch>-windows/` directory by a fake-module marker, which wineboot
@@ -1147,17 +1152,20 @@ upgraded together when the swapchain interface between them changes.
   tree with the [conformance runner](internals.md#conformance-runner).
   Explain every regression before the bundle takes the new build, and
   record the suites again once the differences are understood.
-- A change to another DXGI-family tree, such as Mullion, is checked the
-  same way with `--dxgi <impl>`, against `conformance/baselines/<impl>/`:
-  `cargo run -p conformance -- run --dxgi mullion all`, and
-  `record --dxgi mullion all` once the differences are understood.
-  `compare --dxgi dxmt mullion` then lists the tests that pass on one tree
-  and not on the other.
+- A change to another value of `dxgi` is checked the same way with
+  `--dxgi <impl>`, against `conformance/baselines/<impl>/`. For Mullion:
+  `cargo run -p conformance -- run --dxgi dxmt-mullion all`, and
+  `record --dxgi dxmt-mullion all` once the differences are understood.
+  `compare --dxgi dxmt-vkd3d dxmt-mullion` then lists the tests that pass on
+  one and not on the other.
+- A change to DXMT's DXGI or shared fences also reaches Mullion's D3D12: run
+  `run --dxgi dxmt-mullion all` for it too.
 - A vkd3d-proton upgrade also moves the
   [vkd3d-proton suite](internals.md#vkd3d-proton-suite): rebuild its
   x86_64 program with `build-vkd3d-proton-tests.sh`, run
   `cargo run -p conformance -- run vkd3d-proton`, and record it again on
-  each tree (`record vkd3d-proton`, `record --dxgi mullion vkd3d-proton`):
+  each tree (`record vkd3d-proton`,
+  `record --dxgi dxmt-mullion vkd3d-proton`):
   the baselines name the commit of the program, so the new tests need a
   new record.
 
@@ -1184,9 +1192,13 @@ an upstream commit of dttdrv/mullion plus our commits.
 - Our commit that draws into the windows of another process resolves
   `macdrv_create_remote_metal_layer` from winemac.drv at run time; check it
   against our Wine as for DXMT's `macdrv_functions`.
-- Run a full bundle step, whose smoke test runs the D3D10 to D3D12
-  programs on the `mullion` tree too, then the conformance suites with
-  `--dxgi mullion`, and record its baselines again once the differences
+- `src/dxgi/d3d12_contract.hpp` holds the interfaces between Mullion's
+  D3D12 and DXMT's `dxgi.dll` and `d3d11.dll`. Change it in both forks
+  together, with a new ID for an interface whose methods change; the bundle
+  step refuses two builds with different ones.
+- Run a full bundle step, whose smoke test runs the D3D12 programs with
+  `dxgi=dxmt-mullion` too, then the conformance suites with
+  `--dxgi dxmt-mullion`, and record its baselines again once the differences
   are understood. Rebuild Mullion's own tests for the new commit first
   (`build-mullion-tests.sh`): the
   [Mullion suite](internals.md#mullion-suite) refuses tests of another

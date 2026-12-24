@@ -514,7 +514,7 @@ mod tests {
             "Game",
             &[
                 executable_line(&executable),
-                text(Key::Dxgi, Dxgi::Dxmt),
+                text(Key::Dxgi, Dxgi::DxmtVkd3d),
                 list(Key::DllOverrides, &["b=n"]),
                 block(
                     "tool",
@@ -538,7 +538,7 @@ mod tests {
 
         // A scalar is replaced, a list keeps the defaults' entries first.
         let global = own(&config);
-        assert_eq!(global.dxgi(), Setting::Set(Dxgi::Dxmt));
+        assert_eq!(global.dxgi(), Setting::Set(Dxgi::DxmtVkd3d));
         assert_eq!(
             global.d3d9(),
             Setting::Set(D3d9::Wined3d),
@@ -563,7 +563,7 @@ mod tests {
             .rules
             .table
             .resolve("Other.exe", &VersionInfo::default(), None);
-        assert_eq!(other.dxgi(), Some(Dxgi::Dxmt));
+        assert_eq!(other.dxgi(), Some(Dxgi::DxmtVkd3d));
         assert_eq!(other.d3d9(), Some(D3d9::Wined3d));
         assert_eq!(other.d3d8(), None);
         assert_eq!(other.wined3d(), Some(Wined3d::Gl));
@@ -664,7 +664,7 @@ mod tests {
         let key = Key::Dxgi;
         let upper = key.as_str().to_ascii_uppercase();
         let duplicate = |written: &str| rules::describe(written, &FieldError::Duplicate(key));
-        let twice = [text(key, Dxgi::Dxmt), text(&upper, Dxgi::Wined3d)].concat();
+        let twice = [text(key, Dxgi::DxmtVkd3d), text(&upper, Dxgi::Wined3d)].concat();
         let document: DocumentMut = twice.parse().unwrap();
         let error = Raw::from_document(&document, Source::Game).unwrap_err();
         assert_eq!(error, duplicate(&upper));
@@ -672,7 +672,7 @@ mod tests {
             "a",
             &[
                 text(Key::Exe, "a.exe"),
-                text(&upper, Dxgi::Dxmt),
+                text(&upper, Dxgi::DxmtVkd3d),
                 text(key, Dxgi::Wined3d),
             ],
         )
@@ -704,8 +704,8 @@ mod tests {
                 lists(Key::DllOverrides),
             ),
             (
-                list(Key::Dxgi, &[Dxgi::Dxmt.as_str()]),
-                string(Key::Dxgi, &format!("[\"{}\"]", Dxgi::Dxmt)),
+                list(Key::Dxgi, &[Dxgi::DxmtVkd3d.as_str()]),
+                string(Key::Dxgi, &format!("[\"{}\"]", Dxgi::DxmtVkd3d)),
             ),
             (flag(Key::Wined3d, true), string(Key::Wined3d, "true")),
             (format!("{} = 1", Key::OpenGl), string(Key::OpenGl, "1")),

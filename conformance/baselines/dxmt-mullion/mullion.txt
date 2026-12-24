@@ -1,6 +1,6 @@
 # Conformance baseline of mullion_test.exe, one line per test.
-# Written by `cargo run -p conformance -- record --dxgi mullion mullion`: do not edit.
-# dxgi: mullion
+# Written by `cargo run -p conformance -- record --dxgi dxmt-mullion mullion`: do not edit.
+# dxgi: dxmt-mullion
 # wine: wine-12.0-rc3-120-gd1cd4904548
 # component: dxmt=b73ebbbd0dc0e21439dc080f27dc44fb72991fdd
 # component: fex=0272cec28263666dd799d007f795f56d3855921d

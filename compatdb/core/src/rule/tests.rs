@@ -165,7 +165,7 @@ fn the_rule_with_an_arch_folds_after_the_one_without() -> TestResult {
     table.push(
         Rule::new(Exe::new("Game.exe")?)
             .with_arch(Arch::Aarch64)
-            .with_dxgi(Dxgi::Dxmt),
+            .with_dxgi(Dxgi::DxmtVkd3d),
     );
     table.push(Rule::new(Exe::new("Game.exe")?).with_dxgi(Dxgi::Wined3d));
     let arm = VersionInfo {
@@ -174,7 +174,7 @@ fn the_rule_with_an_arch_folds_after_the_one_without() -> TestResult {
     };
     assert_eq!(
         table.resolve("Game.exe", &arm, None).dxgi(),
-        Some(Dxgi::Dxmt)
+        Some(Dxgi::DxmtVkd3d)
     );
     assert_eq!(
         table
@@ -267,7 +267,10 @@ fn a_built_rule_equals_the_same_rule_read_from_text() -> TestResult {
 #[test]
 fn a_setting_is_unset_a_value_or_a_reset() {
     assert_eq!(Setting::<bool>::default(), Setting::Unset);
-    assert_eq!(Setting::from(Dxgi::Dxmt), Setting::Set(Dxgi::Dxmt));
+    assert_eq!(
+        Setting::from(Dxgi::DxmtVkd3d),
+        Setting::Set(Dxgi::DxmtVkd3d)
+    );
     assert_eq!(Setting::Set(true).value(), Some(true));
     assert_eq!(Setting::<bool>::Reset.value(), None);
     assert!(Setting::<bool>::Unset.is_unset());
@@ -298,7 +301,7 @@ fn a_rule_reads_and_writes_each_scalar_by_its_key() {
         assert_eq!(rule.scalar(scalar), Setting::Set(value), "{scalar}");
         // A value of another setting changes nothing.
         let other = if matches!(value, ScalarValue::Bool(_)) {
-            ScalarValue::Dxgi(Dxgi::Dxmt)
+            ScalarValue::Dxgi(Dxgi::DxmtVkd3d)
         } else {
             ScalarValue::Bool(true)
         };
@@ -321,7 +324,7 @@ fn a_rule_with_matchers_alone_sets_nothing() -> TestResult {
     let any = || Rule::new(Exe::Any);
     let name = EnvName::new("A")?;
     let set = [
-        any().with_dxgi(Dxgi::Dxmt),
+        any().with_dxgi(Dxgi::DxmtVkd3d),
         any().with_dpi_aware(Setting::Reset),
         any().with_metal_hud(false),
         any().with_dll_override(DllOverride::new("a=")?),

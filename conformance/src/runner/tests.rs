@@ -329,7 +329,7 @@ fn the_expected_implementations_are_checked() {
     let exe = "d3d11_test.exe";
     check_expect(&expect(None, None, None), PASS, exe).unwrap();
     check_expect(
-        &expect(Some(Dxgi::Dxmt), Some(OpenGl::Egl), Some(Wined3d::Gl)),
+        &expect(Some(Dxgi::DxmtVkd3d), Some(OpenGl::Egl), Some(Wined3d::Gl)),
         PASS,
         exe,
     )
@@ -337,7 +337,7 @@ fn the_expected_implementations_are_checked() {
     for (expected, error) in [
         (
             expect(Some(Dxgi::Wined3d), None, None),
-            "d3d11_test.exe runs with dxgi = dxmt, not wined3d",
+            "d3d11_test.exe runs with dxgi = dxmt-vkd3d, not wined3d",
         ),
         (
             expect(None, Some(OpenGl::Cgl), None),
@@ -354,7 +354,7 @@ fn the_expected_implementations_are_checked() {
         );
     }
     let error = check_expect(
-        &expect(Some(Dxgi::Dxmt), None, None),
+        &expect(Some(Dxgi::DxmtVkd3d), None, None),
         PASS,
         "d3d12_test.exe",
     )
@@ -920,7 +920,7 @@ fn a_scope_under_shader_validation_differs_from_one_without() {
 fn shader_validation_is_for_runs_of_the_mullion_suite() {
     let config = config();
     let check = |mode, shaders, names: &[&str]| {
-        let plans = plan_on(&config, &suites(names), None, None, Some(Dxgi::Mullion)).unwrap();
+        let plans = plan_on(&config, &suites(names), None, None, Some(Dxgi::DxmtMullion)).unwrap();
         check_shader_validation(mode, shaders, &plans)
     };
     for shaders in [ShaderValidation::Full, ShaderValidation::NoGlobalMemory] {
@@ -928,11 +928,11 @@ fn shader_validation_is_for_runs_of_the_mullion_suite() {
         assert_eq!(check(Mode::Run, Some(shaders), &["all"]), Ok(()));
         let error = check(Mode::Record, Some(shaders), &[MULLION]).unwrap_err();
         assert!(error.contains("a baseline is the result"), "{error}");
-        let error = check(Mode::Run, Some(shaders), &["d3d11"]).unwrap_err();
+        let error = check(Mode::Run, Some(shaders), &["d3d12"]).unwrap_err();
         assert!(error.contains("for the mullion suite"), "{error}");
     }
     assert_eq!(check(Mode::Record, None, &[MULLION]), Ok(()));
-    assert_eq!(check(Mode::Run, None, &["d3d11"]), Ok(()));
+    assert_eq!(check(Mode::Run, None, &["d3d12"]), Ok(()));
 }
 
 /// The key `key` of the unit `unit` of `one_leg_config`'s `both` on `leg`.
@@ -1059,7 +1059,10 @@ fn a_first_pass_skips_the_function_keys_whose_baseline_stalls() {
             ),
         ])
     );
-    assert_eq!(keys(Some(&old), &all[0], Some(Dxgi::Dxmt), false), skipped);
+    assert_eq!(
+        keys(Some(&old), &all[0], Some(Dxgi::DxmtVkd3d), false),
+        skipped
+    );
 
     let leg = plan(&config, &suites(&["both"]), Some(PeDir::I386), None).unwrap();
     assert_eq!(
@@ -1074,9 +1077,9 @@ fn a_first_pass_skips_the_function_keys_whose_baseline_stalls() {
     assert!(keys(None, &all[0], None, false).is_empty());
     let only = plan(&config, &suites(&["both"]), None, Some("both/test_a")).unwrap();
     assert!(keys(Some(&old), &only[0], None, false).is_empty());
-    assert!(keys(Some(&old), &all[0], Some(Dxgi::Mullion), false).is_empty());
+    assert!(keys(Some(&old), &all[0], Some(Dxgi::DxmtMullion), false).is_empty());
     let other_tree = Baseline {
-        dxgi: Some(Dxgi::Mullion),
+        dxgi: Some(Dxgi::DxmtMullion),
         ..stalled_baseline()
     };
     assert!(keys(Some(&other_tree), &all[0], None, false).is_empty());
@@ -1362,10 +1365,10 @@ fn the_vkd3d_proton_suite_runs_when_named_where_the_tree_has_d3d12() {
     let default = named(None).unwrap();
     assert_eq!(default[0].exe.program, Program::Vkd3dProton);
     assert_eq!(default[0].legs, [PeDir::X86_64]);
-    let mullion = named(Some(Dxgi::Mullion)).unwrap();
+    let mullion = named(Some(Dxgi::DxmtMullion)).unwrap();
     assert_eq!(mullion[0].legs, [PeDir::X86_64]);
     assert!(matches!(mullion[0].scope, Scope::All));
-    assert_eq!(mullion[0].expect.dxgi, Some(Dxgi::Mullion));
+    assert_eq!(mullion[0].expect.dxgi, Some(Dxgi::DxmtMullion));
     let error = named(Some(Dxgi::Wined3d)).err().unwrap();
     assert!(error.contains("needs D3D12"), "{error}");
     let only = plan(
@@ -1382,7 +1385,7 @@ fn the_vkd3d_proton_suite_runs_when_named_where_the_tree_has_d3d12() {
 fn no_d3d12_suite_has_an_i386_leg_on_any_tree() {
     let config = config();
     for suite in ["d3d12", "vkd3d-proton"] {
-        for dxgi in [None, Some(Dxgi::Dxmt), Some(Dxgi::Mullion)] {
+        for dxgi in [None, Some(Dxgi::DxmtVkd3d), Some(Dxgi::DxmtMullion)] {
             let plans = plan_on(&config, &suites(&[suite]), None, None, dxgi).unwrap();
             assert_eq!(plans[0].legs, [PeDir::X86_64], "{suite} {dxgi:?}");
             let error = plan_on(&config, &suites(&[suite]), Some(PeDir::I386), None, dxgi)
@@ -1488,25 +1491,28 @@ fn the_vkd3d_proton_suite_s_header_names_its_programs() {
 }
 
 #[test]
-fn the_mullion_suite_runs_on_the_mullion_tree_only() {
+fn the_mullion_suite_runs_on_the_dxmt_mullion_tree_only() {
     let config = config();
     let named = |dxgi| plan_on(&config, &suites(&["mullion"]), None, None, dxgi);
-    for dxgi in [None, Some(Dxgi::Dxmt), Some(Dxgi::Wined3d)] {
+    for dxgi in [None, Some(Dxgi::DxmtVkd3d), Some(Dxgi::Wined3d)] {
         let error = named(dxgi).err().unwrap_or_default();
-        assert!(error.contains("add --dxgi mullion"), "{dxgi:?}: {error}");
+        assert!(
+            error.contains("add --dxgi dxmt-mullion"),
+            "{dxgi:?}: {error}"
+        );
         let all = plan_on(&config, &suites(&["all"]), None, None, dxgi).unwrap();
         assert!(all.iter().all(|plan| plan.exe.name != MULLION), "{dxgi:?}");
     }
-    let plans = named(Some(Dxgi::Mullion)).unwrap();
+    let plans = named(Some(Dxgi::DxmtMullion)).unwrap();
     assert_eq!(plans[0].exe.program, Program::Mullion);
     assert_eq!(plans[0].legs, [PeDir::Aarch64]);
-    assert_eq!(plans[0].expect.dxgi, Some(Dxgi::Mullion));
+    assert_eq!(plans[0].expect.dxgi, Some(Dxgi::DxmtMullion));
     let error = plan_on(
         &config,
         &suites(&["mullion"]),
         Some(PeDir::X86_64),
         None,
-        Some(Dxgi::Mullion),
+        Some(Dxgi::DxmtMullion),
     )
     .err()
     .unwrap_or_default();
@@ -1516,7 +1522,7 @@ fn the_mullion_suite_runs_on_the_mullion_tree_only() {
         &suites(&["mullion"]),
         None,
         Some("native_metal3/d3d12_clear"),
-        Some(Dxgi::Mullion),
+        Some(Dxgi::DxmtMullion),
     )
     .unwrap();
     assert!(matches!(&only[0].scope, Scope::Tests(tests) if tests.len() == 1));
@@ -1525,7 +1531,7 @@ fn the_mullion_suite_runs_on_the_mullion_tree_only() {
         &suites(&["all"]),
         Some(PeDir::X86_64),
         None,
-        Some(Dxgi::Mullion),
+        Some(Dxgi::DxmtMullion),
     )
     .unwrap();
     assert!(all.iter().all(|plan| plan.exe.name != MULLION));
@@ -1552,7 +1558,7 @@ fn the_mullion_suite_s_tests_are_the_bundle_s_mullion() {
         &suites(&["d3d12", "mullion"]),
         None,
         None,
-        Some(Dxgi::Mullion),
+        Some(Dxgi::DxmtMullion),
     )
     .unwrap();
     let bundle = Header::parse("wine-11.22\n", "mullion=9b78f8fe\n").unwrap();
@@ -1575,32 +1581,31 @@ fn the_mullion_suite_s_tests_are_the_bundle_s_mullion() {
 #[test]
 fn a_tree_takes_the_suites_on_dxgi_and_expects_itself() {
     let config = config();
-    let plans = plan_on(&config, &suites(&["all"]), None, None, Some(Dxgi::Mullion)).unwrap();
+    let plans = plan_on(
+        &config,
+        &suites(&["all"]),
+        None,
+        None,
+        Some(Dxgi::DxmtMullion),
+    )
+    .unwrap();
     let names: Vec<&str> = plans.iter().map(|plan| plan.exe.name.as_str()).collect();
     assert_eq!(
         names,
-        [
-            "d3d10",
-            "d3d10_1",
-            "d3d10core",
-            "d3d11",
-            "d3d12",
-            "dxgi",
-            "d2d1",
-            "mullion"
-        ]
+        ["d3d12", "dxgi", "mullion"],
+        "dxmt-mullion differs from the default in D3D12 alone"
     );
     assert!(
         plans
             .iter()
-            .all(|plan| plan.expect.dxgi == Some(Dxgi::Mullion))
+            .all(|plan| plan.expect.dxgi == Some(Dxgi::DxmtMullion))
     );
     let error = plan_on(
         &config,
         &suites(&["ddraw"]),
         None,
         None,
-        Some(Dxgi::Mullion),
+        Some(Dxgi::DxmtMullion),
     )
     .err()
     .unwrap();
@@ -1608,8 +1613,31 @@ fn a_tree_takes_the_suites_on_dxgi_and_expects_itself() {
         error.contains("ddraw does not run on a DXGI-family tree"),
         "{error}"
     );
+    let error = plan_on(
+        &config,
+        &suites(&["d3d11"]),
+        None,
+        None,
+        Some(Dxgi::DxmtMullion),
+    )
+    .err()
+    .unwrap();
+    assert!(error.contains("d3d11 has no D3D12 test"), "{error}");
+    let dxgi = &plans[1];
+    assert_eq!(dxgi.exe.name, "dxgi");
+    assert!(!dxgi.legs.contains(&PeDir::I386), "{:?}", dxgi.legs);
+    let error = plan_on(
+        &config,
+        &suites(&["dxgi"]),
+        Some(PeDir::I386),
+        None,
+        Some(Dxgi::DxmtMullion),
+    )
+    .err()
+    .unwrap();
+    assert!(error.contains("no i386-windows leg"), "{error}");
     let default = plan(&config, &suites(&["d3d11", "ddraw"]), None, None).unwrap();
-    assert_eq!(default[0].expect.dxgi, Some(Dxgi::Dxmt));
+    assert_eq!(default[0].expect.dxgi, Some(Dxgi::DxmtVkd3d));
     assert_eq!(default[1].expect, default[1].exe.expect);
 }
 
@@ -1620,11 +1648,11 @@ fn the_tree_is_part_of_the_resume_scope() {
         "legs=x only=all"
     );
     assert_eq!(
-        dxgi_scope(String::from("legs=x only=all"), Some(Dxgi::Mullion)),
-        "legs=x only=all dxgi=mullion"
+        dxgi_scope(String::from("legs=x only=all"), Some(Dxgi::DxmtMullion)),
+        "legs=x only=all dxgi=dxmt-mullion"
     );
     assert_eq!(
-        dxgi_scope(String::from("legs=x only=all"), Some(Dxgi::Dxmt)),
+        dxgi_scope(String::from("legs=x only=all"), Some(Dxgi::DxmtVkd3d)),
         "legs=x only=all"
     );
 }
@@ -1633,10 +1661,10 @@ fn the_tree_is_part_of_the_resume_scope() {
 fn a_d3d12_suite_runs_where_the_tree_has_d3d12() {
     let config = config();
     let d3d12 = |dxgi, leg| plan_on(&config, &suites(&["d3d12"]), leg, None, Some(dxgi));
-    let mullion = d3d12(Dxgi::Mullion, None).unwrap();
+    let mullion = d3d12(Dxgi::DxmtMullion, None).unwrap();
     assert_eq!(mullion[0].legs, [PeDir::X86_64]);
     assert!(matches!(mullion[0].scope, Scope::All));
-    let dxmt = d3d12(Dxgi::Dxmt, None).unwrap();
+    let dxmt = d3d12(Dxgi::DxmtVkd3d, None).unwrap();
     assert_eq!(dxmt[0].legs, [PeDir::X86_64]);
     let error = d3d12(Dxgi::Wined3d, None).err().unwrap();
     assert!(error.contains("needs D3D12"), "{error}");
@@ -1648,11 +1676,14 @@ fn a_d3d12_suite_runs_where_the_tree_has_d3d12() {
             .collect()
     };
     assert!(!names(Dxgi::Wined3d, None).contains(&String::from("d3d12")));
-    assert!(names(Dxgi::Mullion, None).contains(&String::from("d3d12")));
-    for dxgi in [Dxgi::Dxmt, Dxgi::Mullion] {
-        assert!(!names(dxgi, Some(PeDir::I386)).contains(&String::from("d3d12")));
-        assert!(names(dxgi, Some(PeDir::I386)).contains(&String::from("d3d11")));
-    }
+    assert!(names(Dxgi::DxmtMullion, None).contains(&String::from("d3d12")));
+    let i386 = names(Dxgi::DxmtVkd3d, Some(PeDir::I386));
+    assert!(!i386.contains(&String::from("d3d12")));
+    assert!(i386.contains(&String::from("d3d11")));
+    assert_eq!(
+        names(Dxgi::DxmtMullion, Some(PeDir::I386)),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
@@ -1660,11 +1691,11 @@ fn a_tree_s_raw_logs_and_triage_have_a_directory_of_their_own() {
     let dir = Scratch::new("runner", "tree-dirs");
     let state = State::claim(&dir.join("state")).unwrap();
     assert_eq!(
-        state.baseline_raw_on("d3d11", Some(Dxgi::Mullion)),
-        state.dir.join("baseline-raw/mullion/d3d11")
+        state.baseline_raw_on("d3d11", Some(Dxgi::DxmtMullion)),
+        state.dir.join("baseline-raw/dxmt-mullion/d3d11")
     );
     assert_eq!(
-        state.baseline_raw_on("d3d11", Some(Dxgi::Dxmt)),
+        state.baseline_raw_on("d3d11", Some(Dxgi::DxmtVkd3d)),
         state.baseline_raw("d3d11")
     );
     let empty = dir.join("baselines");
@@ -1674,7 +1705,7 @@ fn a_tree_s_raw_logs_and_triage_have_a_directory_of_their_own() {
             .notes
             .is_empty()
     );
-    assert!(load_triage(&empty, Some(Dxgi::Dxmt)).is_err());
+    assert!(load_triage(&empty, Some(Dxgi::DxmtVkd3d)).is_err());
     assert!(load_triage(&empty, None).is_err());
 }
 
@@ -1726,8 +1757,8 @@ fn run_env_gives_every_process_the_rule_of_the_tree() {
             .collect()
     };
     for (dxgi, want) in [
-        (Dxgi::Mullion, "exe=*;dxgi=mullion"),
-        (Dxgi::Dxmt, "exe=*;dxgi=dxmt"),
+        (Dxgi::DxmtMullion, "exe=*;dxgi=dxmt-mullion"),
+        (Dxgi::DxmtVkd3d, "exe=*;dxgi=dxmt-vkd3d"),
     ] {
         let env = run_env(&tree_options(&dir, Some(dxgi)), &state, caller());
         assert_eq!(rules(&env), [OsString::from(want)], "{dxgi}");
@@ -1746,29 +1777,29 @@ fn validation_on_a_tree_without_vulkan_is_skipped() {
     let skip = |mode, validation, names: &[&str], dxgi| {
         skip_validation(&config, mode, validation, &suites(names), None, None, dxgi)
     };
-    let Some(Ok(line)) = skip(Mode::Run, true, &["d3d11"], Some(Dxgi::Mullion)) else {
-        panic!("validation on mullion was not skipped");
+    let Some(Ok(line)) = skip(Mode::Run, true, &["d3d12"], Some(Dxgi::DxmtMullion)) else {
+        panic!("validation on dxmt-mullion was not skipped");
     };
     assert!(
-        line.starts_with("conformance: validation skipped: dxgi=mullion "),
+        line.starts_with("conformance: validation skipped: dxgi=dxmt-mullion "),
         "{line}"
     );
-    for (mode, names) in [(Mode::Record, &["d3d11"][..]), (Mode::Run, &["nosuch"][..])] {
-        let Some(Err(failure)) = skip(mode, true, names, Some(Dxgi::Mullion)) else {
+    for (mode, names) in [(Mode::Record, &["d3d12"][..]), (Mode::Run, &["nosuch"][..])] {
+        let Some(Err(failure)) = skip(mode, true, names, Some(Dxgi::DxmtMullion)) else {
             panic!("a bad invocation was skipped: {names:?}");
         };
         assert_eq!(failure.exit_code(), 2, "{failure}");
     }
-    assert!(skip(Mode::Run, false, &["d3d11"], Some(Dxgi::Mullion)).is_none());
+    assert!(skip(Mode::Run, false, &["d3d11"], Some(Dxgi::DxmtMullion)).is_none());
     assert!(skip(Mode::Run, true, &["d3d11"], None).is_none());
-    assert!(skip(Mode::Run, true, &["d3d11"], Some(Dxgi::Dxmt)).is_none());
+    assert!(skip(Mode::Run, true, &["d3d11"], Some(Dxgi::DxmtVkd3d)).is_none());
     assert!(skip(Mode::Run, true, &["d3d11"], Some(Dxgi::Wined3d)).is_none());
 }
 
-/// A record on mullion writes its baseline, which names the tree and its
+/// A record on dxmt-mullion writes its baseline, which names the tree and its
 /// `record` command, and its raw logs under the tree's `baseline-raw`,
-/// leaving the default tree's alone; `--dxgi dxmt` records the default
-/// tree's.
+/// leaving the default tree's alone; `--dxgi dxmt-vkd3d` records the
+/// default tree's.
 #[test]
 fn a_record_on_a_tree_writes_the_tree_s_baseline_and_raw_logs() {
     let dir = Scratch::new("runner", "tree-record");
@@ -1796,12 +1827,15 @@ fn a_record_on_a_tree_writes_the_tree_s_baseline_and_raw_logs() {
         let runs = BTreeMap::from([(a.clone(), vec![String::from(RUN_A)])]);
         Pending::new(&state, baselines, dxgi, &plans[0], merge, runs)
     };
-    let default = pending(Some(Dxgi::Dxmt), &base);
+    let default = pending(Some(Dxgi::DxmtVkd3d), &base);
     assert_eq!(default.raw, state.baseline_raw("d3d12"));
     assert_eq!(default.merge.baseline.dxgi, None);
 
-    let mullion = pending(Some(Dxgi::Mullion), &base.join("mullion"));
-    assert_eq!(mullion.raw, state.dir.join("baseline-raw/mullion/d3d12"));
+    let mullion = pending(Some(Dxgi::DxmtMullion), &base.join("dxmt-mullion"));
+    assert_eq!(
+        mullion.raw,
+        state.dir.join("baseline-raw/dxmt-mullion/d3d12")
+    );
     finalize(
         &state,
         &state.runs().join(RUN_A),
@@ -1811,11 +1845,11 @@ fn a_record_on_a_tree_writes_the_tree_s_baseline_and_raw_logs() {
     .unwrap();
     let text = fs::read_to_string(&mullion.path).unwrap();
     assert!(
-        text.contains("record --dxgi mullion d3d12`: do not edit.\n# dxgi: mullion\n"),
+        text.contains("record --dxgi dxmt-mullion d3d12`: do not edit.\n# dxgi: dxmt-mullion\n"),
         "{text}"
     );
     let written = Baseline::load(&mullion.path, "d3d12").unwrap().unwrap();
-    assert_eq!(written.dxgi, Some(Dxgi::Mullion));
+    assert_eq!(written.dxgi, Some(Dxgi::DxmtMullion));
     assert_eq!(written.entries, map(&[(&a, FAIL)]));
     let copied = mullion.raw.join("x86_64-windows/d3d12/test_a.log");
     assert_eq!(fs::read_to_string(copied).unwrap(), "a log\n");
@@ -1831,7 +1865,7 @@ fn a_run_refuses_the_baseline_of_another_tree() {
     let path = Path::new("/b/d3d12.txt");
     let default = baseline(&[]);
     let mut mullion = baseline(&[]);
-    mullion.dxgi = Some(Dxgi::Mullion);
+    mullion.dxgi = Some(Dxgi::DxmtMullion);
     let check = |mode, only: Option<&str>, dxgi, old: Option<&Baseline>| {
         let plans = plan_on(&config, &suites(&["d3d12"]), None, only, dxgi).unwrap();
         check_old(mode, &plans[0], &header(), dxgi, path, old)
@@ -1844,21 +1878,26 @@ fn a_run_refuses_the_baseline_of_another_tree() {
             partial
         };
         assert_eq!(check(mode, only, None, Some(&default)), Ok(()));
-        assert_eq!(check(mode, only, Some(Dxgi::Dxmt), Some(&default)), Ok(()));
         assert_eq!(
-            check(mode, only, Some(Dxgi::Mullion), Some(&mullion)),
+            check(mode, only, Some(Dxgi::DxmtVkd3d), Some(&default)),
             Ok(())
         );
-        let error = check(mode, only, Some(Dxgi::Mullion), Some(&default)).unwrap_err();
+        assert_eq!(
+            check(mode, only, Some(Dxgi::DxmtMullion), Some(&mullion)),
+            Ok(())
+        );
+        let error = check(mode, only, Some(Dxgi::DxmtMullion), Some(&default)).unwrap_err();
         assert!(
-            error.contains("a baseline of the default tree, dxgi=dxmt, not of dxgi=mullion"),
+            error.contains(
+                "a baseline of the default tree, dxgi=dxmt-vkd3d, not of dxgi=dxmt-mullion"
+            ),
             "{error}"
         );
         let error = check(mode, only, None, Some(&mullion)).unwrap_err();
-        assert!(error.contains("a baseline of dxgi=mullion"), "{error}");
+        assert!(error.contains("a baseline of dxgi=dxmt-mullion"), "{error}");
     }
     assert_eq!(
-        check(Mode::Record, None, Some(Dxgi::Mullion), Some(&default)),
+        check(Mode::Record, None, Some(Dxgi::DxmtMullion), Some(&default)),
         Ok(())
     );
     assert_eq!(check(Mode::Record, partial, None, None), Ok(()));

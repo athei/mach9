@@ -16,10 +16,10 @@ fn lines_are_the_compatdb_lines_without_prefix() {
 #[test]
 fn each_process_has_its_trees_and_opengl() {
     let processes = Processes::parse(PASS);
-    assert_eq!(processes.dxgi("d3d11_test.exe"), Ok(Dxgi::Dxmt));
+    assert_eq!(processes.dxgi("d3d11_test.exe"), Ok(Dxgi::DxmtVkd3d));
     assert_eq!(processes.d3d9("D3D11_TEST.EXE"), Ok(D3d9::Mtld3d));
     assert_eq!(processes.opengl("d3d11_test.exe"), Ok(OpenGl::Egl));
-    assert_eq!(processes.dxgi("services.exe"), Ok(Dxgi::Dxmt));
+    assert_eq!(processes.dxgi("services.exe"), Ok(Dxgi::DxmtVkd3d));
     assert_eq!(processes.opengl("services.exe"), Err(ImplError::NoLine));
     assert_eq!(processes.dxgi("explorer.exe"), Err(ImplError::NoProcess));
 
@@ -30,7 +30,7 @@ fn each_process_has_its_trees_and_opengl() {
 #[test]
 fn a_parent_and_its_child_must_agree() {
     let processes = Processes::parse(CHILD_FAILURES);
-    assert_eq!(processes.dxgi("vulkan-1_test.exe"), Ok(Dxgi::Dxmt));
+    assert_eq!(processes.dxgi("vulkan-1_test.exe"), Ok(Dxgi::DxmtVkd3d));
     let text = CHILD_FAILURES.replacen(
         "compatdb:   opengl = egl, built-in",
         "compatdb:   opengl = cgl, WINE_COMPATDB line 1",

@@ -1,6 +1,6 @@
 # Conformance baseline of vkd3d-proton_test.exe, one line per test.
-# Written by `cargo run -p conformance -- record --dxgi mullion vkd3d-proton`: do not edit.
-# dxgi: mullion
+# Written by `cargo run -p conformance -- record --dxgi dxmt-mullion vkd3d-proton`: do not edit.
+# dxgi: dxmt-mullion
 # wine: wine-12.0-rc3-125-g3341135948e
 # component: dxmt=02641d88831fc19066e2303e84d09eb054af0fda
 # component: fex=0272cec28263666dd799d007f795f56d3855921d

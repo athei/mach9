@@ -370,7 +370,7 @@ pub fn skipped_keys(
 /// `--dxgi` marked, so invocations on two trees never continue each other's
 /// state.
 ///
-/// `--dxgi dxmt` is unmarked: the rule sets the tree the built-in
+/// `--dxgi dxmt-vkd3d` is unmarked: the rule sets the tree the built-in
 /// rules give, and both write the same baselines, so an invocation with it
 /// continues one without it, and the other way round.
 #[must_use]
@@ -588,16 +588,22 @@ impl Plan<'_> {
 ///
 /// They are its `pe_dirs`, but for a suite that needs D3D12
 /// ([`Exe::needs_d3d12`]) only the 64-bit ones, on every tree
-/// ([`NO_32BIT_D3D12`]; Mullion's D3D12 is 64-bit only anyway), and none
-/// on wined3d, which has no D3D12: a run there would load another tree's
-/// `d3d12.dll` or none, so its results would not be the tree's.
+/// ([`NO_32BIT_D3D12`]), and none on wined3d, which has no D3D12: a run
+/// there would load another tree's `d3d12.dll` or none, so its results would
+/// not be the tree's. On `dxmt-mullion`, which differs from the default in
+/// D3D12 alone, they are the 64-bit ones of a suite with D3D12 tests
+/// ([`Exe::has_d3d12`]) and none of another one.
 #[must_use]
 pub fn tree_legs(exe: &Exe, dxgi: Option<Dxgi>) -> Vec<PeDir> {
     let has_d3d12 = |leg: PeDir| leg != PeDir::I386 && dxgi != Some(Dxgi::Wined3d);
     exe.pe_dirs
         .iter()
         .copied()
-        .filter(|&leg| !exe.needs_d3d12() || has_d3d12(leg))
+        .filter(|&leg| {
+            let as_default = dxgi == Some(Dxgi::DxmtMullion) && !exe.has_d3d12();
+            let only_d3d12 = exe.needs_d3d12() || dxgi == Some(Dxgi::DxmtMullion);
+            !as_default && (!only_d3d12 || has_d3d12(leg))
+        })
         .collect()
 }
 
@@ -653,9 +659,10 @@ fn named_suite<'c>(
     {
         return Err(format!("{suite} is not built for {}", leg.as_str()));
     }
-    if exe.program == Program::Mullion && dxgi != Some(Dxgi::Mullion) {
+    if exe.program == Program::Mullion && dxgi != Some(Dxgi::DxmtMullion) {
         return Err(format!(
-            "{suite} tests Mullion, so it runs on the mullion tree only: add --dxgi mullion"
+            "{suite} tests Mullion, so it runs on the dxmt-mullion tree only: add --dxgi \
+             dxmt-mullion"
         ));
     }
     let Some(dxgi) = dxgi else {
@@ -667,7 +674,20 @@ fn named_suite<'c>(
              --dxgi takes the suites whose expect in wine-tests.toml names a dxgi"
         ));
     }
-    if tree_legs(exe, Some(dxgi)).is_empty() {
+    if dxgi == Dxgi::DxmtMullion && !exe.has_d3d12() {
+        return Err(format!(
+            "{suite} has no D3D12 test, and {dxgi} differs from the default tree in D3D12 alone: \
+             run it without --dxgi"
+        ));
+    }
+    let legs = tree_legs(exe, Some(dxgi));
+    if let Some(leg) = leg
+        && !legs.is_empty()
+        && !legs.contains(&leg)
+    {
+        return Err(format!("{suite} has no {} leg on {dxgi}", leg.as_str()));
+    }
+    if legs.is_empty() {
         return Err(format!(
             "{suite} needs D3D12, which the {dxgi} tree does not have"
         ));
@@ -693,7 +713,7 @@ pub fn plan<'c>(
 
 /// [`plan`] on the DXGI-family tree `dxgi` of `--dxgi`.
 ///
-/// `all` names the Wine tests, and on the mullion tree the mullion suite
+/// `all` names the Wine tests, and on the dxmt-mullion tree the mullion suite
 /// ([`Program::Mullion`]), which runs there only: the vkd3d-proton suite
 /// ([`Program::Vkd3dProton`]) needs a dist of its own and runs when it is
 /// named.
@@ -708,7 +728,8 @@ pub fn plan<'c>(
 ///
 /// As [`plan`], and for a suite without `expect.dxgi` under a tree, for
 /// one that needs D3D12 on a tree without it or with `--leg i386`, for the
-/// mullion suite on another tree than mullion, and for
+/// mullion suite on another tree than dxmt-mullion, for a suite without
+/// D3D12 tests on dxmt-mullion, and for
 /// an `--only` none of whose keys runs on the plan's legs
 /// ([`runs_on_leg`]). A plan with `--only` keeps only the legs it selects
 /// keys on.
@@ -732,7 +753,7 @@ pub fn plan_on<'c>(
                 .filter(|exe| match exe.program {
                     Program::Wine => true,
                     Program::Vkd3dProton => false,
-                    Program::Mullion => dxgi == Some(Dxgi::Mullion),
+                    Program::Mullion => dxgi == Some(Dxgi::DxmtMullion),
                 })
                 .filter(|exe| on_tree(exe))
                 .filter(|exe| {

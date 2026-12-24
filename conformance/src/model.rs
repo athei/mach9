@@ -58,14 +58,16 @@ pub enum Program {
     Vkd3dProton,
     /// Mullion's own tests, which its `tests/run.py` runs from the tree
     /// `bin/build-mullion-tests.sh` builds ([`crate::mullion_output`]). It
-    /// runs on the mullion tree only, where `all` takes it.
+    /// runs on the dxmt-mullion tree only, where `all` takes it.
     Mullion,
 }
 
 /// The name of the mullion suite, [`Program::Mullion`].
 pub const MULLION: &str = "mullion";
 
-/// The mullion suite: Mullion's tests that run in Wine, a key each, in the
+/// The mullion suite: Mullion's tests that run in Wine, without those of the
+/// D3D10, D3D11 and DXGI the bundle leaves out
+/// ([`crate::mullion_output::Listed::in_suite`]), a key each, in the
 /// units `native` and `native_metal3`, the GPU families its `run.py` runs
 /// them as ([`crate::mullion_output::FAMILIES`]). Its programs are ARM64,
 /// so its leg is `aarch64`. `run.py` puts Microsoft's shader compilers into
@@ -86,7 +88,7 @@ fn mullion() -> Exe {
         dir: String::from("tests"),
         pe_dirs: vec![PeDir::Aarch64],
         expect: Expect {
-            dxgi: Some(Dxgi::Mullion),
+            dxgi: Some(Dxgi::DxmtMullion),
             opengl: None,
             wined3d: None,
         },
@@ -120,7 +122,7 @@ fn vkd3d_proton() -> Exe {
         dir: String::from("tests"),
         pe_dirs: vec![PeDir::X86_64],
         expect: Expect {
-            dxgi: Some(Dxgi::Dxmt),
+            dxgi: Some(Dxgi::DxmtVkd3d),
             opengl: None,
             wined3d: None,
         },
@@ -151,6 +153,15 @@ impl Exe {
     #[must_use]
     pub fn needs_d3d12(&self) -> bool {
         self.name == D3D12 || self.program == Program::Vkd3dProton
+    }
+
+    /// Whether any of its tests runs on D3D12: the suites that need it, the
+    /// mullion suite, and `dxgi`, whose tests run on D3D10 and on D3D12.
+    #[must_use]
+    pub fn has_d3d12(&self) -> bool {
+        self.needs_d3d12()
+            || self.program == Program::Mullion
+            || self.units.iter().any(Unit::has_d3d12)
     }
 }
 
@@ -267,6 +278,17 @@ impl Unit {
                 .dispatch
                 .iter()
                 .any(|dispatch| dispatch.d3d12 && key.starts_with(&dispatch.prefix)),
+        }
+    }
+}
+
+impl Unit {
+    /// Whether any key of the unit runs on D3D12 ([`Self::runs_on_d3d12`]).
+    #[must_use]
+    pub fn has_d3d12(&self) -> bool {
+        match &self.selection {
+            Selection::Whole => false,
+            Selection::Wrapped(wrapping) => wrapping.dispatch.iter().any(|dispatch| dispatch.d3d12),
         }
     }
 }

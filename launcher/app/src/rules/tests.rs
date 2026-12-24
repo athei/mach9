@@ -426,6 +426,22 @@ fn a_key_the_settings_layer_refuses_is_an_error() {
     );
 }
 
+/// A value the settings layer refuses names what replaced it, whatever else
+/// the block sets.
+#[test]
+fn a_value_the_settings_layer_refuses_is_an_error() {
+    let (key, old) = retired_value(Severity::Error);
+    let error = error_of(&block(
+        "a",
+        &[exe_line("a.exe"), company_line("Acme"), text(key, old)],
+    ));
+    let refused = Rule::new(exe("a.exe")).set(key, old).unwrap_err();
+    assert_eq!(
+        error,
+        format!("process rule `a`: {}", describe(key.as_str(), &refused))
+    );
+}
+
 /// The variable matches in any case, as in a process environment.
 #[test]
 fn a_variable_a_setting_replaced_is_an_error_in_a_rules_env() {
@@ -737,7 +753,7 @@ fn warnings_are_kept_for_the_caller() {
     let rules = parsed(
         &[
             block("off", &[flag("enabled", false), exe_line("a.exe")]),
-            block("extends", &[text(Key::Dxgi, Dxgi::Dxmt)]),
+            block("extends", &[text(Key::Dxgi, Dxgi::DxmtVkd3d)]),
             block("bare", &[exe_line("Tool.exe")]),
             block("pinned", &[exe_line("Tool.exe"), company_line("Acme")]),
         ]

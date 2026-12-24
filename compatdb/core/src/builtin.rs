@@ -114,7 +114,7 @@ pub fn programs() -> Vec<Rule> {
 pub fn dxgi_dxmt() -> Rule {
     Rule {
         exe: Exe::Any,
-        dxgi: Setting::Set(Dxgi::Dxmt),
+        dxgi: Setting::Set(Dxgi::DxmtVkd3d),
         ..Rule::default()
     }
 }
@@ -389,7 +389,7 @@ pub fn social_club_helper() -> Rule {
         exe: Exe::literal("SocialClubHelper.exe"),
         company: Some(Fingerprint::literal("Take-Two Interactive Software")),
         product: Some(Fingerprint::literal("Social Club UI")),
-        dxgi: Setting::Set(Dxgi::Dxmt),
+        dxgi: Setting::Set(Dxgi::DxmtVkd3d),
         metal_hud: Setting::Set(false),
         env: vec![EnvEntry::literal("MTL_HUD_ENABLED", "0")],
         ..Rule::default()
@@ -413,7 +413,7 @@ pub fn steam_web_helper() -> Rule {
         exe: Exe::literal("steamwebhelper.exe"),
         company: Some(Fingerprint::literal("Valve Corporation")),
         product: Some(Fingerprint::literal("Steam Client WebHelper")),
-        dxgi: Setting::Set(Dxgi::Dxmt),
+        dxgi: Setting::Set(Dxgi::DxmtVkd3d),
         metal_hud: Setting::Set(false),
         env: vec![EnvEntry::literal("MTL_HUD_ENABLED", "0")],
         ..Rule::default()
@@ -767,9 +767,6 @@ fn source_noassert(app: &str) -> Rule {
 /// entry of it without a check and stops with an access violation before
 /// its window can be used. With `dxgi.customVendorId=1002` DXMT reports
 /// AMD's.
-///
-/// Mullion reports AMD's vendor ID by default, so the launcher needs
-/// nothing there.
 ///
 /// The entry replaces a `DXMT_CONFIG` the launcher was started with, and one
 /// from a caller's `*` rule: a frame cap set there is lost for the launcher

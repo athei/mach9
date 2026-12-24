@@ -27,41 +27,52 @@
 
 | Family | APIs | Rule value | Tree |
 |--------|------|------------|------|
-| `dxgi` | D3D10, D3D11, and D3D12 in 64-bit processes | `dxmt` ([DXMT](internals.md#dxmt), D3D12 from [vkd3d-proton](internals.md#vkd3d-proton)) | `lib/wine/dxgi/dxmt/` |
+| `dxgi` | D3D10, D3D11, and D3D12 in 64-bit processes | `dxmt-vkd3d` ([DXMT](internals.md#dxmt), D3D12 from [vkd3d-proton](internals.md#vkd3d-proton)) | `lib/wine/dxgi/dxmt/` |
 | `dxgi` | D3D10, D3D10.1, D3D11 | `wined3d` | `lib/wine/dxgi/wined3d/` |
-| `dxgi` | D3D10, D3D11, and D3D12 in 64-bit processes | `mullion` ([Mullion](internals.md#mullion)) | `lib/wine/dxgi/mullion/` |
+| `dxgi` | D3D10, D3D11, and D3D12 in 64-bit processes | `dxmt-mullion` (DXMT, D3D12 from [Mullion](internals.md#mullion)) | `lib/wine/d3d12/mullion/`, then `lib/wine/dxgi/dxmt/` |
 | `d3d9` | D3D9 | `mtld3d` ([mtld3d](internals.md#mtld3d)) | `lib/wine/d3d9/mtld3d/` |
 | `d3d9` | D3D9 | `wined3d` | `lib/wine/d3d9/wined3d/` |
 | `d3d8` | D3D8, 32-bit only | `mtld3d` ([mtld3d](internals.md#mtld3d)) | `lib/wine/d3d8/mtld3d/` |
 | `d3d8` | D3D8, 32-bit only | `wined3d` | `lib/wine/d3d8/wined3d/` |
 
 - Which tree a process gets is [`Rule::dxgi`][dxgi], [`Rule::d3d9`][d3d9]
-  and [`Rule::d3d8`][d3d8]. compatdb.so prepends one tree per family to
+  and [`Rule::d3d8`][d3d8]. compatdb.so prepends the family's tree to
   the process's builtin search path, so a process sees one coherent set of
   modules.
+- `dxmt-mullion` prepends two trees in a 64-bit process, Mullion's D3D12 in
+  front of DXMT's tree. A 32-bit process gets DXMT's alone, without D3D12.
+- `dxmt` is another name for `dxmt-vkd3d`. The log and the launcher print the
+  latter. `mullion`, which selected Mullion for every API, is an error that
+  names `dxmt-mullion`.
 - The default directories hold only fake-module markers for these DLLs
   ([Direct3D trees](maintenance.md#direct3d-trees)), so a process gets
   Direct3D only through the tree compatdb.so prepends, and a process
   without compatdb.so has none.
 - D3D10, D3D11 and D3D12 form one family because they create their device
-  or swapchain through one `dxgi.dll` and only work with their own
-  implementation's copy.
-- `mullion` is never the default, and no built-in rule names it: a user's
-  rule does, per program or for every process.
+  or swapchain through one `dxgi.dll`. DXMT's makes the swapchains of its own
+  D3D11, of vkd3d-proton and of Mullion.
+- Under `dxmt-mullion` a program can use D3D11 and D3D12 at once, but cannot
+  share a texture or a fence between the two, and has no D3D11On12.
+- A second D3D12 swapchain on a window that has one fails with
+  `E_ACCESSDENIED` under `dxmt-mullion`, as on Windows, and works under
+  `dxmt-vkd3d`. DXMT's D3D11 allows a second one under both
+  ([#583](https://github.com/athei/mach9/issues/583)).
+- `dxmt-mullion` is never the default, and no built-in rule names it: a
+  user's rule does, per program or for every process.
 - A tree the bundle lacks is not replaced by another one: the process gets
   no Direct3D of that family, and its line in the log says that the tree is
   missing. Every bundle `bundle-wine.sh` makes has all of them.
 - A game that can use both D3D12 and D3D11 and prefers D3D12 gets
-  vkd3d-proton instead of DXMT's D3D11, unless a [recipe][recipes] hides
+  the tree's D3D12 instead of DXMT's D3D11, unless a [recipe][recipes] hides
   D3D12 from it. Under that rule `d3d12.dll` fails to load with error
   126; the smoke test checks that it does and that `dxgi.dll` still
   loads. The built-in rule
   [`builtin::world_of_warcraft_x64`][wow-x64] does so for the x64 World of
   Warcraft client.
-- DXMT's `dxgi.dll` reports Apple's vendor ID, `0x106B`, Mullion's AMD's,
-  `0x1002`. A program that accepts only NVIDIA, AMD and Intel finds no GPU
-  on DXMT; `env=DXMT_CONFIG=dxgi.customVendorId=1002` in a rule for it
-  makes DXMT report AMD's. The programs it starts inherit the variable.
+- DXMT's `dxgi.dll` reports Apple's vendor ID, `0x106B`. A program that
+  accepts only NVIDIA, AMD and Intel finds no GPU on DXMT;
+  `env=DXMT_CONFIG=dxgi.customVendorId=1002` in a rule for it makes DXMT
+  report AMD's. The programs it starts inherit the variable.
   The built-in rule [`builtin::superposition_launcher`][superposition]
   does so for the launcher of Unigine Superposition, and a second one
   removes it from the benchmark the launcher starts.
@@ -75,26 +86,25 @@
 
 ### DLSS and NVAPI
 
-- The 64-bit dxmt and mullion trees each have their own `nvngx.dll`
-  (DLSS on MetalFX) and `nvapi64.dll`. A rule turns them on with
-  [`Rule::nvext`][nvext], which compatdb.so turns into
-  `DXMT_ENABLE_NVEXT=1` and `MULLION_ENABLE_NVEXT=1` in the process's
-  environment, placed as the Metal HUD's variables. Without them, both
-  DLLs fail to load.
-- Under `dxgi=dxmt` DLSS is D3D11 only: D3D12 games run on vkd3d-proton,
-  which DXMT's `nvngx.dll` does not serve. Mullion's serves D3D11 and its
-  own D3D12.
-- The variable also makes the tree's `dxgi.dll` report NVIDIA's vendor ID,
-  `0x10DE`, to every caller in the process, instead of Apple's on dxmt and
-  AMD's on mullion, so put the key on the game that uses DLSS, not on `*`.
+- DXMT and Mullion each have a 64-bit `nvngx.dll` (DLSS on MetalFX) and
+  `nvapi64.dll`; under `dxmt-mullion` a process gets Mullion's. A rule turns
+  them on with [`Rule::nvext`][nvext], which compatdb.so turns into
+  `DXMT_ENABLE_NVEXT=1` in the process's environment, placed as the Metal
+  HUD's variables. DXMT's `dxgi.dll` reads it and answers both DLLs, which
+  fail to load without it.
+- Under `dxmt-vkd3d` DLSS is D3D11 only: D3D12 games run on vkd3d-proton,
+  which DXMT's `nvngx.dll` does not serve. Under `dxmt-mullion` Mullion's
+  serves DXMT's D3D11 and its own D3D12.
+- The variable also makes `dxgi.dll` report NVIDIA's vendor ID, `0x10DE`, to
+  every caller in the process, instead of Apple's, so put the key on the game
+  that uses DLSS, not on `*`.
 - A game that checks the driver against its minimum for NVIDIA reads
   `DriverVersion` and `ProviderName` from the display adapter's key under
   `HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}`.
   With `nvext` they are `35.0.15.6094`, the version Wine gives an NVIDIA
   GPU, and `NVIDIA`; without it Wine writes Apple's `35.0.10.1000` and no
   `ProviderName`.
-  - The 64-bit `dxgi.dll` of the dxmt and mullion trees writes them when
-    it loads.
+  - DXMT's 64-bit `dxgi.dll` writes them when it loads.
   - win32u writes the keys again each time the process rebuilds its display
     devices: on its activation and after its display mode changes. It takes
     the values from the rule, which compatdb.so hands to ntdll's
@@ -103,20 +113,15 @@
   - The keys are the prefix's. A process without the key reads the values
     of the last process that rebuilt them; the desktop writes Wine's when it
     starts and when the Mac's display changes.
-- Unset, the process keeps the two variables it was started with. No
-  built-in rule sets it.
-- `nvext=false` removes `DXMT_ENABLE_NVEXT` and sets
-  `MULLION_ENABLE_NVEXT=0`. Mullion also turns the extensions on for a
-  `mullion.conf` with `dxgi.customVendorId = 10de`, unless the variable is
-  `0`.
+- Unset, the process keeps the variable it was started with. No built-in
+  rule sets it.
+- `nvext=false` removes `DXMT_ENABLE_NVEXT`.
 - An existing prefix gets the `system32` placeholders of the two DLLs from
   `wineboot -u`, as for any new name in a tree
   ([Direct3D trees](maintenance.md#direct3d-trees)).
 - The DLSS SDK accepts only a signed `nvngx.dll`. The certificate the
-  bundle signs both trees' copies with is a trusted root in every prefix
+  bundle signs both copies with is a trusted root in every prefix
   and process, with or without `nvext` ([internals](internals.md#dxmt)).
-  Mullion's `dxgi.dll` does not add a certificate of its own to the
-  prefix's `Root` store.
 - The NVIDIA registry values a game with `nvext` writes stay in the prefix.
   A program without the key that finds them gets a `nvngx.dll` that fails
   to load.
@@ -258,13 +263,13 @@ with `compatdb:`.
 | `warning: WINE_COMPATDB_FILE not read: <reason>; ...` | The file cannot be used and adds no rules; `WINE_COMPATDB` and the built-in rules still apply |
 | `warning: WINE_COMPATDB line <n>: ...`, `warning: WINE_COMPATDB_FILE line <n>: ...` | A field or line of the rules it ignored, in the variable or the file; a matcher field it cannot read drops the whole line ([parsing][parsing]) |
 | `WINE_PROF_SERVICE = <name>: ...` | Whether the process [checked in](#profiler-check-in), or why it did not; only when the variable is set |
-| `dxgi = <impl> (from <path>), <source>`, `d3d9 = ...`, `d3d8 = ...` | The trees it prepended; a family no rule chose gets `wined3d` |
+| `dxgi = <impl> (from <path>), <source>`, `d3d9 = ...`, `d3d8 = ...` | The trees it prepended; a family no rule chose gets `wined3d`. `dxgi = dxmt-mullion` names two paths, `(from <path> and <path>)`, in the order they are searched |
 | `d3d8 = wined3d (from <path>), <source>: mtld3d needs d3d9 = mtld3d, ...` | The built-in rule or the caller's asked for mtld3d's D3D8, which the process's wined3d D3D9 cannot run |
 | `d3d8 = <impl>, <source>: no tree, ...` | A 64-bit process, which gets no `d3d8` tree |
 | `wined3d = ...` | The wined3d renderer a rule set, or the one a `WINE_D3D_CONFIG` from a rule's `env` or inherited asks for; unset, wined3d's registry settings or its default decide |
 | `metal_hud = <value>, <source>` | The HUD setting; its variables are in the `env` lines |
-| `nvext = <value>, <source>` | The NVIDIA extensions of DXMT and Mullion and the display adapters' driver values ([DLSS and NVAPI](#dlss-and-nvapi)); its `DXMT_ENABLE_NVEXT` and `MULLION_ENABLE_NVEXT` are in the `env` lines |
-| `nvext = <value>, <source>: ntdll lacks set_compat_nvext, ...` | The variables apply, but win32u writes Wine's driver values when the process rebuilds its display devices |
+| `nvext = <value>, <source>` | The NVIDIA extensions of DXMT and Mullion and the display adapters' driver values ([DLSS and NVAPI](#dlss-and-nvapi)); its `DXMT_ENABLE_NVEXT` is in the `env` lines |
+| `nvext = <value>, <source>: ntdll lacks set_compat_nvext, ...` | The variable applies, but win32u writes Wine's driver values when the process rebuilds its display devices |
 | `vulkan_capture = true, <source>: Ctrl+Shift+P records into <folder>` | The capture layer is loaded and the chord armed; its variables are in the `env` lines ([Vulkan capture](internals.md#vulkan-capture)) |
 | `vulkan_capture = true, <source>: error: <reason>; no capture` | The folder cannot be made or written to, the layer is missing, or ntdll lacks a hook; the process runs without the layer |
 | `vulkan_capture = unset ...; GFXRECON_CAPTURE_PROCESS_NAME=<name> inherited: ...` | The process inherited the capture variables from the program that started it: the layer loads and records nothing |
@@ -283,7 +288,8 @@ with `compatdb:`.
 To confirm a tree took effect, look at the running process's mapped files,
 for example `lsof -p <pid> | grep -i dxgi.dll`. A path under
 `lib/wine/dxgi/<impl>/`, `lib/wine/d3d9/<impl>/` or `lib/wine/d3d8/<impl>/`
-proves it.
+proves it, and for Mullion's `d3d12core.dll` one under
+`lib/wine/d3d12/mullion/`.
 
 [spec]: https://mach9.app/compatdb_core/
 [format]: https://mach9.app/compatdb_core/#format

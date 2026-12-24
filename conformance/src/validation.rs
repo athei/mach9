@@ -37,19 +37,19 @@ use crate::deqp::groups::glob;
 /// Whether the DXGI-family tree `dxgi` draws through Vulkan in any of the
 /// suites `--dxgi` takes, so that the layers see its calls.
 ///
-/// - `dxmt`: DXMT draws D3D10 and D3D11 through Metal, but its D3D12 is
+/// - `dxmt-vkd3d`: DXMT draws D3D10 and D3D11 through Metal, but its D3D12 is
 ///   vkd3d-proton on Vulkan (`d3d12`, the `d3d12:` keys of `dxgi`, the
 ///   vkd3d-proton suite).
 /// - `wined3d`: its OpenGL renderer, the default, runs on Zink, and its
 ///   Vulkan renderer on Vulkan directly.
-/// - `mullion`: Metal only, D3D12 included. No test process creates a
-///   Vulkan instance, so `run --validation --dxgi mullion` has nothing to
+/// - `dxmt-mullion`: Metal only, D3D12 included. No test process creates a
+///   Vulkan instance, so `run --validation --dxgi dxmt-mullion` has nothing to
 ///   check and skips the run instead of failing each leg for want of one.
 #[must_use]
 pub const fn reaches_vulkan(dxgi: Dxgi) -> bool {
     match dxgi {
-        Dxgi::Dxmt | Dxgi::Wined3d => true,
-        Dxgi::Mullion => false,
+        Dxgi::DxmtVkd3d | Dxgi::Wined3d => true,
+        Dxgi::DxmtMullion => false,
     }
 }
 

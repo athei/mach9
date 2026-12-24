@@ -10,6 +10,19 @@ fn without_a_rule_every_arch_gets_wined3d_and_otherwise_what_it_asks_for() {
     for arch in ARCHES {
         assert_eq!(default_dxgi(arch), Dxgi::Wined3d, "{arch:?}");
         assert_eq!(effective_dxgi(None, arch), Dxgi::Wined3d, "{arch:?}");
+        // DXMT's tree is the last one searched under both of its values.
+        assert_eq!(dxgi_trees(Dxgi::DxmtVkd3d, arch), ["dxgi/dxmt"], "{arch:?}");
+        assert_eq!(
+            dxgi_trees(Dxgi::Wined3d, arch),
+            ["dxgi/wined3d"],
+            "{arch:?}"
+        );
+        let mullion: &[&str] = if arch == Arch::I386 {
+            &["dxgi/dxmt"]
+        } else {
+            &["dxgi/dxmt", "d3d12/mullion"]
+        };
+        assert_eq!(dxgi_trees(Dxgi::DxmtMullion, arch), mullion, "{arch:?}");
         for &dxgi in Dxgi::ALL {
             assert_eq!(effective_dxgi(Some(dxgi), arch), dxgi);
         }

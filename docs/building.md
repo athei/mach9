@@ -103,7 +103,7 @@ The paths below other than `wine.app/` are those of the links at the root.
 | `include/` | Full bundle only: Wine's headers |
 | `lib/wine/aarch64-windows/`, `lib/wine/i386-windows/` | Wine's PE modules, FEX's emulator DLLs (also as `xtajit.dll` and `xtajit64.dll`, the names Wine loads), and fake-module markers for the Direct3D DLLs |
 | `lib/wine/aarch64-unix/` | Wine's unix modules, `compatdb.so`, DXMT's `winemetal.so` and FEX's unix halves; `wine` is a symlink to the loader in `wine.app` |
-| `lib/wine/dxgi/<impl>/`, `lib/wine/d3d9/<impl>/`, `lib/wine/d3d8/<impl>/` | One tree per Direct3D implementation ([Direct3D backends](compatdb.md#direct3d-backends)) |
+| `lib/wine/dxgi/<impl>/`, `lib/wine/d3d12/<impl>/`, `lib/wine/d3d9/<impl>/`, `lib/wine/d3d8/<impl>/` | One tree per Direct3D implementation ([Direct3D backends](compatdb.md#direct3d-backends)) |
 | `lib/wine/x86_64-windows/` | Full bundle only: the x86_64 link libraries of the [Wine SDK](internals.md#wine-sdk). Nothing reads the directory at run time |
 | `lib/wine/tests/<pe-dir>/` | Full bundle only: Wine's graphics, DirectInput and user32 conformance tests as `<name>_test.exe` ([graphics tests](internals.md#graphics-tests)) |
 | `lib/wine/tests/VERSION` | Full bundle only: the Wine version the tests were built from ([graphics tests](internals.md#graphics-tests)) |

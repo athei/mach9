@@ -57,10 +57,11 @@ mtld3d; the [format][format] and the [recipes][recipes] show the rest.
   ([`builtin::fex_reduced_x87_precision`][x87]).
 - D3D10 and D3D11 run on [DXMT](docs/internals.md#dxmt), D3D12 on
   [vkd3d-proton](docs/internals.md#vkd3d-proton). A rule with
-  `dxgi=mullion` gives a program [Mullion](docs/internals.md#mullion)
-  instead, which runs D3D10, D3D11 and D3D12 on Metal. D3D12 is 64-bit
-  only. x64 programs run as ARM64EC: Wine and the graphics stack are
-  ARM64X and run natively, and only the game's own code is emulated.
+  `dxgi=dxmt-mullion` gives a program D3D12 on
+  [Mullion](docs/internals.md#mullion) instead, which translates it to Metal
+  directly. D3D12 is 64-bit only. x64 programs run as ARM64EC: Wine and
+  the graphics stack are ARM64X and run natively, and only the game's own
+  code is emulated.
   Unlike upstream FEX, our FEX runs the x86_64 code of these programs
   without AFP: AFP needs a floating-point mode switch at every call
   between x86 and native code, and measurements showed that switch costs

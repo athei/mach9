@@ -196,8 +196,8 @@ fn the_builtin_config_expects_the_default_implementations() {
         let got = (expect.dxgi, expect.opengl, expect.wined3d);
         let wanted = match exe.name.as_str() {
             "d3d10" | "d3d10_1" | "d3d10core" | "d3d11" | "d3d12" | "dxgi" | "d2d1"
-            | VKD3D_PROTON => (Some(Dxgi::Dxmt), None, None),
-            MULLION => (Some(Dxgi::Mullion), None, None),
+            | VKD3D_PROTON => (Some(Dxgi::DxmtVkd3d), None, None),
+            MULLION => (Some(Dxgi::DxmtMullion), None, None),
             "ddraw" => (None, Some(OpenGl::Egl), Some(Wined3d::Gl)),
             "opengl32" => (None, Some(OpenGl::Egl), None),
             "vulkan-1" | "dinput" | "user32" => (None, None, None),
@@ -244,7 +244,7 @@ fn expect_takes_compatdb_values_only() {
     assert_eq!(config.exes[0].expect.wined3d, Some(Wined3d::Vulkan));
     assert_eq!(config.exes[0].expect.dxgi, None);
     let config = with("{ dxgi = \"DXMT\" }").unwrap();
-    assert_eq!(config.exes[0].expect.dxgi, Some(Dxgi::Dxmt));
+    assert_eq!(config.exes[0].expect.dxgi, Some(Dxgi::DxmtVkd3d));
     for (expect, error) in [
         ("{ dxgi = \"metal\" }", "exe x: `expect.dxgi`: "),
         ("{ d3d9 = \"mtld3d\" }", "unknown key `expect.d3d9`"),

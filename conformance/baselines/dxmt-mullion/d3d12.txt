@@ -1,6 +1,6 @@
 # Conformance baseline of d3d12_test.exe, one line per test.
-# Written by `cargo run -p conformance -- record --dxgi mullion d3d12`: do not edit.
-# dxgi: mullion
+# Written by `cargo run -p conformance -- record --dxgi dxmt-mullion d3d12`: do not edit.
+# dxgi: dxmt-mullion
 # wine: wine-12.0-rc3-113-ga25001c6138
 # component: dxmt=d505458e0aafbe106a2dd7a3880b9b020844995b
 # component: fex=0d4222b68e057d3e0c94de7035224ddeb782cfa0

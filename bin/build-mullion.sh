@@ -1,43 +1,46 @@
 #!/bin/bash
 set -e
 
-# Builds Mullion for the bundle from athei/mullion (upstream Mullion with our
+# Builds Mullion's D3D12 for the bundle from athei/mullion (upstream Mullion with our
 # commits on top; MULLION_REPO names another repository) at the ref in
 # mullion-src.ref (a branch, tag or commit; MULLION_REF names another one)
 # and stages it in MULLION_DIST, in the layout of a Wine install's lib/wine:
 #
-#   aarch64-windows/{dxgi,d3d10core,d3d11,winemetal}.dll   ARM64X
 #   aarch64-windows/{d3d12,d3d12core}.dll                  ARM64X
 #   aarch64-windows/{nvngx,nvapi64}.dll                    ARM64X
-#   aarch64-unix/winemetal.so
+#   aarch64-windows/mullionmetal.dll                       ARM64X
+#   aarch64-unix/mullionmetal.so
+#   d3d12_contract.hpp
+#                what this D3D12 and DXMT's dxgi.dll and d3d11.dll ask of
+#                each other; bundle-wine.sh compares it with DXMT's
 #   share/licenses/mullion/
 #                the licences of Mullion, of the code it carries from
-#                elsewhere and of the LLVM winemetal.so links (LICENSES
+#                elsewhere and of the LLVM mullionmetal.so links (LICENSES
 #                below), which the bundle step installs
 #   KEY          what the dist was built from (dist_key in profile.sh)
 #   COMMIT       the source commit
 #   DESCRIBE     its `git describe`, the version string Mullion builds into
-#                d3d11.dll and d3d12core.dll
+#                d3d12core.dll
 #   WINE_COMMIT  the Wine source commit it was linked against
 #
 # Called by build-wine.sh, after the Wine build, which this links against.
-# bundle-wine.sh installs from MULLION_DIST into the mullion tree.
+# bundle-wine.sh installs from MULLION_DIST into lib/wine/d3d12/mullion.
 #
 # Mullion is a fork of DXMT and builds as DXMT's 64-bit half does
-# (build-dxmt.sh): the DLLs and winemetal.so come out of one meson tree with
-# Mullion's build-arm64ec.txt, whose -marm64x makes the DLLs ARM64X, linked
-# against the Wine build tree. Mullion has no 32-bit build. Unlike DXMT it
-# has D3D12 of its own, and it presents its swapchains itself.
+# (build-dxmt.sh): the DLLs and mullionmetal.so come out of one meson tree
+# with Mullion's build-arm64ec.txt, whose -marm64x makes the DLLs ARM64X,
+# linked against the Wine build tree. Mullion has no 32-bit build. Its own
+# dxgi.dll, d3d10core.dll and d3d11.dll are not built for the bundle, which
+# has DXMT's.
 #
-# Its winemetal.so does not go into the default unix dir, where DXMT's lies
-# under the same name: Wine looks up the unix library of a builtin in the
-# <unix> dir beside the <pe> dir it loaded the DLL from, here the mullion
-# tree's. Mullion links it against winemac.so and ntdll.so by @rpath, with
-# the rpaths @loader_path/ and @loader_path/../../, which find them only from
-# the default unix dir, so the link adds MULLION_RPATH, the default unix dir
-# seen from the tree's.
+# Its mullionmetal.so does not go into the default unix dir: Wine looks up
+# the unix library of a builtin in the <unix> dir beside the <pe> dir it
+# loaded the DLL from, here the mullion tree's. Mullion links it against
+# winemac.so and ntdll.so by @rpath, with the rpaths @loader_path/ and
+# @loader_path/../../, which find them only from the default unix dir, so
+# the link adds MULLION_RPATH, the default unix dir seen from the tree's.
 #
-# winemetal.so's shader compiler links LLVM 23 statically, from the
+# mullionmetal.so's shader compiler links LLVM 23 statically, from the
 # libraries in MULLION_LLVM (redist.env pins them; ensure_llvm23 in
 # lib/llvm.sh builds them when they are missing). DXMT's stays on LLVM 15.
 # Mullion takes only Clang 23, for its macOS code too, which llvm-mingw's
@@ -95,9 +98,9 @@ if [ -z "$MULLION_REF" ]; then
 fi
 
 MULLION_SRC="$MULLION_BUILD_DIR/src"
-PE_DLLS="dxgi d3d10core d3d11 winemetal d3d12 d3d12core nvngx nvapi64"
-# The default unix dir as winemetal.so sees it from the mullion tree,
-# lib/wine/dxgi/mullion/<unix>.
+PE_DLLS="d3d12 d3d12core nvngx nvapi64 mullionmetal"
+# The default unix dir as mullionmetal.so sees it from the mullion tree,
+# lib/wine/d3d12/mullion/<unix>.
 MULLION_RPATH="@loader_path/../../../$UNIX_DIR"
 
 # ── Preflight ───────────────────────────────────────────────────────────
@@ -214,19 +217,19 @@ mullion_setup() {
 # srcdir <dll>: print the directory of <dll> in Mullion's src.
 srcdir() {
     case $1 in
-        d3d10core) echo d3d10 ;;
         d3d12core) echo d3d12 ;;
         nvapi64) echo nvapi ;;
+        mullionmetal) echo winemetal ;;
         *) echo "$1" ;;
     esac
 }
 # The custom targets that run `winebuild --builtin` on the DLLs, and
-# winemetal.so, a native target whose link gets NATIVE_RT and MULLION_RPATH.
-targets=(src/winemetal/unix/winemetal.so)
+# mullionmetal.so, a native target whose link gets NATIVE_RT and MULLION_RPATH.
+targets=(src/winemetal/unix/mullionmetal.so)
 for dll in $PE_DLLS; do
     targets+=("src/$(srcdir "$dll")/$dll.dll.postproc")
 done
-echo "==> Building Mullion's ARM64X PE DLLs and arm64 winemetal.so..."
+echo "==> Building Mullion's ARM64X PE DLLs and arm64 mullionmetal.so..."
 mullion_setup "$MULLION_BUILD_DIR/arm64x" build-arm64ec.txt -Dwine_build_path="$BUILD_DIR" \
     -Denable_d3d12=true -Denable_nvngx=true -Denable_nvapi=true \
     -Dbuild.c_link_args="$NATIVE_RT -Wl,-rpath,$MULLION_RPATH" \
@@ -243,10 +246,10 @@ mkdir -p "$part/$PE64_DIR" "$part/$UNIX_DIR"
 for dll in $PE_DLLS; do
     cp "$MULLION_BUILD_DIR/arm64x/src/$(srcdir "$dll")/$dll.dll" "$part/$PE64_DIR/"
 done
-cp "$MULLION_BUILD_DIR/arm64x/src/winemetal/unix/winemetal.so" "$part/$UNIX_DIR/"
+cp "$MULLION_BUILD_DIR/arm64x/src/winemetal/unix/mullionmetal.so" "$part/$UNIX_DIR/"
 
 # The checks of build-dxmt.sh: each DLL ARM64X and a Wine builtin,
-# winemetal.so arm64 only. winemetal.so must also carry MULLION_RPATH,
+# mullionmetal.so arm64 only. mullionmetal.so must also carry MULLION_RPATH,
 # without which it does not load from the tree.
 for dll in $PE_DLLS; do
     f="$part/$PE64_DIR/$dll.dll"
@@ -281,22 +284,21 @@ for dll in d3d12 d3d12core; do
     done
     echo "    $dll.dll exports $syms in both views"
 done
-if [ "$(lipo -archs "$part/$UNIX_DIR/winemetal.so")" != arm64 ]; then
-    echo "Error: $UNIX_DIR/winemetal.so is not an arm64-only Mach-O"
+if [ "$(lipo -archs "$part/$UNIX_DIR/mullionmetal.so")" != arm64 ]; then
+    echo "Error: $UNIX_DIR/mullionmetal.so is not an arm64-only Mach-O"
     exit 1
 fi
-if ! otool -l "$part/$UNIX_DIR/winemetal.so" | grep -qxE " +path $MULLION_RPATH \(offset [0-9]+\)"; then
-    echo "Error: $UNIX_DIR/winemetal.so has no rpath $MULLION_RPATH"
+if ! otool -l "$part/$UNIX_DIR/mullionmetal.so" | grep -qxE " +path $MULLION_RPATH \(offset [0-9]+\)"; then
+    echo "Error: $UNIX_DIR/mullionmetal.so has no rpath $MULLION_RPATH"
     exit 1
 fi
-# The DLLs carry the describe output as their version string; checked here so
-# the record and the build cannot disagree.
-for f in "$PE64_DIR/d3d11.dll" "$PE64_DIR/d3d12core.dll"; do
-    if ! strings -a "$part/$f" | grep -xF "$MULLION_DESCRIBE" >/dev/null; then
-        echo "Error: $f does not carry the version $MULLION_DESCRIBE"
-        exit 1
-    fi
-done
+# d3d12core.dll carries the describe output as its version string; checked
+# here so the record and the build cannot disagree.
+if ! strings -a "$part/$PE64_DIR/d3d12core.dll" | grep -xF "$MULLION_DESCRIBE" >/dev/null; then
+    echo "Error: $PE64_DIR/d3d12core.dll does not carry the version $MULLION_DESCRIBE"
+    exit 1
+fi
+cp "$MULLION_SRC/src/dxgi/d3d12_contract.hpp" "$part/"
 stage_licenses "$MULLION_SRC" "$part/share/licenses/mullion" "$LICENSES"
 stage_licenses "$MULLION_LLVM" "$part/share/licenses/mullion" "llvm.txt=LICENSE.TXT"
 echo "    licences: $(cd "$part/share/licenses/mullion" && echo *)"

@@ -361,8 +361,19 @@ fn a_field_that_cannot_be_read_is_ignored_and_the_rest_applies() -> TestResult {
     for (field, said) in [
         ("bogus=1", "unknown key \"bogus\""),
         ("dxgi=vulkan", "unknown dxgi value \"vulkan\""),
-        // The retired D3DMetal value is a value like any other unknown one.
-        ("dxgi=gptk", "unknown dxgi value \"gptk\""),
+        // A retired value says what to do instead.
+        (
+            "dxgi=gptk",
+            "field \"dxgi=gptk\": dxgi value \"gptk\" asks for Apple's D3DMetal, which this Wine \
+             does not have, so it is ignored as if it were not there: without another dxgi value \
+             the built-in rules decide, which give DXMT unless they pin the program to another \
+             tree; remove it",
+        ),
+        (
+            "dxgi=mullion",
+            "field \"dxgi=mullion\": dxgi value \"mullion\" is no longer read: Mullion now has \
+             D3D12 only, and D3D10 and D3D11 are DXMT's; use dxmt-mullion",
+        ),
         ("d3d9=gptk", "unknown d3d9 value \"gptk\""),
         ("wined3d=opengl", "unknown wined3d value \"opengl\""),
         ("dpi_aware=yes", "unknown dpi_aware value \"yes\""),
@@ -752,7 +763,7 @@ fn every_field_a_record_can_carry_is_a_key_in_the_order_of_key_all() -> TestResu
         product: Some(Fingerprint::literal("p")),
         original_filename: Some(Fingerprint::literal("o")),
         arch: Some(Arch::Aarch64),
-        dxgi: Setting::Set(Dxgi::Dxmt),
+        dxgi: Setting::Set(Dxgi::DxmtVkd3d),
         d3d9: Setting::Set(D3d9::Mtld3d),
         d3d8: Setting::Set(D3d8::Mtld3d),
         wined3d: Setting::Set(Wined3d::Gl),
@@ -1063,7 +1074,7 @@ fn awkward() -> Result<Table, FieldError> {
             .with_company(Fingerprint::new(text)?)
             .with_product(Fingerprint::new("")?)
             .with_original_filename(Fingerprint::new("%25")?)
-            .with_dxgi(Dxgi::Dxmt)
+            .with_dxgi(Dxgi::DxmtVkd3d)
             .with_d3d9(Setting::Reset)
             .with_wined3d(Wined3d::Gl)
             .with_opengl(Setting::Reset)
@@ -1152,7 +1163,7 @@ fn one_bad_field_gives_one_diagnostic() {
             FieldError::BadValue {
                 key: Key::Dxgi,
                 value: "50%".into(),
-                expected: &["dxmt", "wined3d", "mullion", "default"],
+                expected: &["dxmt-vkd3d", "dxmt-mullion", "wined3d", "default"],
             },
         ),
         ("exe=x.exe;arguments=%%00", FieldError::Nul),

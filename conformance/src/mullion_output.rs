@@ -47,6 +47,11 @@ pub fn family_of(unit: &str) -> Option<&'static str> {
     FAMILIES.into_iter().find(|family| unit_of(family) == unit)
 }
 
+/// The `dxgi_` tests the suite runs: they test the D3D12 queues of a swap
+/// chain and its release, which are Mullion's part of a swap chain that
+/// DXMT's DXGI makes.
+const DXGI_TESTS: [&str; 2] = ["dxgi_replace", "dxgi_resize_queues"];
+
 /// One test of the tree, a line of its `TESTS`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Listed {
@@ -66,6 +71,20 @@ impl Listed {
         Path::new(&self.program)
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"))
+    }
+
+    /// Whether the mullion suite runs it: in Wine, and not for the D3D10,
+    /// D3D11 or DXGI of Mullion, which its name starts with. The bundle has
+    /// only Mullion's D3D12, on DXMT's DXGI, so those tests would test DXMT
+    /// against what Mullion promises. `dxgi_replace` and
+    /// `dxgi_resize_queues` stay: they test its D3D12 queues.
+    #[must_use]
+    pub fn in_suite(&self) -> bool {
+        self.runs_in_wine()
+            && (DXGI_TESTS.contains(&self.name.as_str())
+                || !["d3d10_", "d3d11_", "dxgi_"]
+                    .iter()
+                    .any(|api| self.name.starts_with(api)))
     }
 
     /// The file name of its program, which the `compatdb:` block of its

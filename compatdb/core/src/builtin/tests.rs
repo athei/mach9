@@ -458,7 +458,7 @@ fn the_builtin_table_pins_the_cef_helpers_to_dxmt() -> TestResult {
     let table = Table::builtin();
     for exe in ["steamwebhelper.exe", "SocialClubHelper.exe"] {
         let helper = rule(&table, exe)?;
-        assert_eq!(helper.dxgi, Setting::Set(Dxgi::Dxmt), "{exe}");
+        assert_eq!(helper.dxgi, Setting::Set(Dxgi::DxmtVkd3d), "{exe}");
         assert_eq!(helper.arguments, [] as [&str; 0], "{exe}");
     }
     Ok(())
@@ -598,7 +598,7 @@ fn every_process_gets_the_wildcard_defaults() {
     assert_eq!(resolution.force_nx(), Some(true));
     assert_eq!(resolution.opengl(), Some(OpenGl::Egl));
     assert_eq!(resolution.env, wildcard_env());
-    assert_eq!(resolution.dxgi(), Some(Dxgi::Dxmt));
+    assert_eq!(resolution.dxgi(), Some(Dxgi::DxmtVkd3d));
     assert_eq!(resolution.d3d9(), Some(D3d9::Mtld3d));
     assert_eq!(resolution.d3d8(), Some(D3d8::Mtld3d));
     assert_eq!(resolution.arguments, [] as [&str; 0]);
@@ -675,7 +675,7 @@ fn the_pins_for_one_program_beat_the_builtin_direct3d_rules() -> TestResult {
     // other program off.
     assert_eq!(
         rule(&table, "SocialClubHelper.exe")?.dxgi,
-        Setting::Set(Dxgi::Dxmt)
+        Setting::Set(Dxgi::DxmtVkd3d)
     );
     Ok(())
 }
@@ -841,7 +841,7 @@ fn a_star_rule_gives_every_process_wined3d() {
     assert_eq!(game.d3d9(), Some(D3d9::Mtld3d));
     let table = with_lines("exe=*;d3d9=wined3d");
     let game = table.resolve("game.exe", &VersionInfo::default(), None);
-    assert_eq!(game.dxgi(), Some(Dxgi::Dxmt));
+    assert_eq!(game.dxgi(), Some(Dxgi::DxmtVkd3d));
     assert_eq!(game.d3d9(), Some(D3d9::Wined3d));
     assert_eq!(game.d3d8(), Some(D3d8::Mtld3d));
     let table = with_lines("exe=*;d3d8=wined3d");
@@ -854,19 +854,19 @@ fn a_star_rule_gives_every_process_wined3d() {
     assert_eq!(game.dxgi(), Some(Dxgi::Wined3d));
     assert_eq!(game.d3d9(), Some(D3d9::Wined3d));
     let other = table.resolve("other.exe", &VersionInfo::default(), None);
-    assert_eq!(other.dxgi(), Some(Dxgi::Dxmt));
+    assert_eq!(other.dxgi(), Some(Dxgi::DxmtVkd3d));
 }
 
-/// The rule the conformance runner's `--dxgi mullion` sets beats the
-/// built-in `*` rule that gives every process dxmt, for each test program,
+/// The rule the conformance runner's `--dxgi dxmt-mullion` sets beats the
+/// built-in `*` rule that gives every process dxmt-vkd3d, for each test program,
 /// and leaves the other families to the built-in rules.
 #[test]
-fn a_star_rule_gives_every_process_mullion() {
-    assert_eq!(plain().dxgi(), Some(Dxgi::Dxmt));
-    let table = with_lines("exe=*;dxgi=mullion");
+fn a_star_rule_gives_every_process_mullions_d3d12() {
+    assert_eq!(plain().dxgi(), Some(Dxgi::DxmtVkd3d));
+    let table = with_lines("exe=*;dxgi=dxmt-mullion");
     for exe in ["d3d11_test.exe", "d3d12_test.exe", "vkd3d-proton_test.exe"] {
         let test = table.resolve(exe, &VersionInfo::default(), None);
-        assert_eq!(test.dxgi(), Some(Dxgi::Mullion), "{exe}");
+        assert_eq!(test.dxgi(), Some(Dxgi::DxmtMullion), "{exe}");
         assert_eq!(
             test.scalar(Scalar::Dxgi).set_by.as_ref(),
             Some(&Origin::Line(1)),
@@ -1208,7 +1208,7 @@ fn only_the_x64_world_of_warcraft_client_loses_d3d12() {
 #[test]
 fn the_x64_world_of_warcraft_client_keeps_the_default_tree() {
     let client = Table::builtin().resolve("Wow.exe", &wow_version_of(Arch::X86_64), None);
-    assert_eq!(client.dxgi(), Some(Dxgi::Dxmt));
+    assert_eq!(client.dxgi(), Some(Dxgi::DxmtVkd3d));
 }
 
 #[test]
@@ -1646,7 +1646,7 @@ fn a_steam_rule_beats_the_builtin_pins_of_every_program_that_holds_the_id() -> T
     );
     assert_eq!(
         table.resolve("SocialClubHelper.exe", &helper, None).dxgi(),
-        Some(crate::Dxgi::Dxmt)
+        Some(crate::Dxgi::DxmtVkd3d)
     );
 
     let hud = |text: &str, version: &VersionInfo, exe: &str| {

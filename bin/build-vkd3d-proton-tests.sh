@@ -22,9 +22,9 @@ set -e
 # A Windows build of the program loads d3d12.dll by name (LoadLibraryA in
 # get_d3d12_pfn_ of tests/d3d12_crosstest.h; the import of mingw's
 # libd3d12.a names the same DLL) and links mingw's dxgi. So under Wine it
-# gets the d3d12.dll and dxgi.dll of the process's DXGI-family tree, which
-# compatdb prepends to the search path: vkd3d-proton on the dxmt tree,
-# Mullion on the mullion one. Nothing else may sit beside the executable,
+# gets the d3d12.dll and dxgi.dll of the trees compatdb prepends to the
+# search path: DXMT's dxgi.dll with vkd3d-proton under dxgi=dxmt-vkd3d and
+# with Mullion's D3D12 under dxgi=dxmt-mullion. Nothing else may sit beside the executable,
 # which is why its directory holds it alone: Wine loads a DLL found in the
 # executable's directory as a native DLL before any tree.
 #

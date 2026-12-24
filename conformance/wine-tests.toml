@@ -102,7 +102,7 @@ whole = true
 [[exe]]
 name = "d3d10"
 dir = "dlls/d3d10/tests"
-expect = { dxgi = "dxmt" }
+expect = { dxgi = "dxmt-vkd3d" }
 
 [[exe.unit]]
 name = "device"
@@ -117,7 +117,7 @@ file = "dlls/d3dcompiler_43/tests/reflection.c"
 [[exe]]
 name = "d3d10_1"
 dir = "dlls/d3d10_1/tests"
-expect = { dxgi = "dxmt" }
+expect = { dxgi = "dxmt-vkd3d" }
 
 [[exe.unit]]
 name = "d3d10_1"
@@ -129,7 +129,7 @@ file = "dlls/d3dcompiler_43/tests/reflection.c"
 [[exe]]
 name = "d3d10core"
 dir = "dlls/d3d10core/tests"
-expect = { dxgi = "dxmt" }
+expect = { dxgi = "dxmt-vkd3d" }
 
 [[exe.unit]]
 name = "d3d10core"
@@ -139,7 +139,7 @@ setup = ["print_adapter_info", "run_queued_tests"]
 [[exe]]
 name = "d3d11"
 dir = "dlls/d3d11/tests"
-expect = { dxgi = "dxmt" }
+expect = { dxgi = "dxmt-vkd3d" }
 
 [[exe.unit]]
 name = "d3d11"
@@ -156,7 +156,7 @@ setup = ["test_create_device_child", "print_adapter_info", "run_queued_tests"]
 name = "d3d12"
 dir = "dlls/d3d12/tests"
 pe_dirs = ["x86_64-windows"]
-expect = { dxgi = "dxmt" }
+expect = { dxgi = "dxmt-vkd3d" }
 
 [[exe.unit]]
 name = "d3d12"
@@ -165,7 +165,7 @@ setup = ["print_adapter_info"]
 [[exe]]
 name = "dxgi"
 dir = "dlls/dxgi/tests"
-expect = { dxgi = "dxmt" }
+expect = { dxgi = "dxmt-vkd3d" }
 
 [[exe.unit]]
 name = "dxgi"
@@ -179,7 +179,7 @@ setup = ["run_queued_tests"]
 [[exe]]
 name = "d2d1"
 dir = "dlls/d2d1/tests"
-expect = { dxgi = "dxmt" }
+expect = { dxgi = "dxmt-vkd3d" }
 
 [[exe.unit]]
 name = "d2d1"

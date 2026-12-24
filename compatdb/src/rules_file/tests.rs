@@ -244,7 +244,7 @@ fn a_bad_key_warns_with_the_label_of_its_source() -> TestResult {
     );
     // The built-in rules stay in front of the caller's.
     let game = table.resolve("Game.exe", &VersionInfo::default(), None);
-    assert_eq!(game.dxgi(), Some(Dxgi::Dxmt));
+    assert_eq!(game.dxgi(), Some(Dxgi::DxmtVkd3d));
     Ok(())
 }
 

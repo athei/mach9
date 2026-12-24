@@ -362,11 +362,16 @@ check_bundle_root() {
 
 RUST_TARGET=aarch64-apple-darwin
 # The Direct3D trees, in the order a default-dir marker prefers them. Each
-# name is a tree under lib/wine/dxgi, lib/wine/d3d9 or lib/wine/d3d8. The
-# d3d8 trees hold only i386-windows: neither implementation has a 64-bit
-# d3d8.dll. The first name of a family is also the tree the built-in rules
-# give every program.
-DXGI_IMPLS="dxmt wined3d mullion"
+# name is a tree under lib/wine/dxgi, lib/wine/d3d12, lib/wine/d3d9 or
+# lib/wine/d3d8. The d3d12 tree is 64-bit only, and the d3d8 trees hold only
+# i386-windows: neither implementation has a 64-bit d3d8.dll. The first name
+# of the d3d9 and d3d8 families is also the tree the built-in rules give
+# every program. The key dxgi picks the trees of the first two families:
+# DXGI_VALUES are its values, the one the built-in rules give every program
+# first, and dxgi_trees in bundle-wine.sh has the trees of each.
+DXGI_IMPLS="dxmt wined3d"
+D3D12_IMPLS="mullion"
+DXGI_VALUES="dxmt-vkd3d dxmt-mullion wined3d"
 D3D9_IMPLS="mtld3d wined3d"
 D3D8_IMPLS="mtld3d wined3d"
 # The link-library tree for the x86_64 PE archives and the tests of

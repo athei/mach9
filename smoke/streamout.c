@@ -1,7 +1,6 @@
 /* The Direct3D 11 stream output program bundle-wine.sh builds for each x86 PE
- * architecture and runs under the bundled wine on DXMT, the dxgi tree
- * compatdb.so gives every process by default, and on Mullion, which derives
- * from it, under a dxgi=mullion rule. Its cases draw through the tree's
+ * architecture and runs under the bundled wine on DXMT, the D3D11
+ * compatdb.so gives every process by default. Its cases draw through DXMT's
  * emulated stream output, a vertex shader passed to
  * CreateGeometryShaderWithStreamOutput, with D3D11_SO_NO_RASTERIZED_STREAM
  * unless the case says otherwise, and check what each draw wrote:
@@ -139,7 +138,6 @@
  *                    emits in draw order, and SO_STATISTICS counts them
  *   geometry-indirect  indirect draws through that shader append; one with
  *                    more input points than DXMT has room for writes nothing
- *                    there, and fills the target on Mullion, as on Windows
  *   geometry-particles  a particle system: DrawAuto through a geometry shader
  *                    from the target the frame before filled, two targets
  *                    in turn for 5 frames, against the particles computed
@@ -162,20 +160,18 @@
  *
  * A store outside a buffer may land where no readback sees it. Metal shader
  * validation (MTL_SHADER_VALIDATION=1) reports such a store, or a load of an
- * unset table, in the command buffer's logs, which DXMT and Mullion print as
+ * unset table, in the command buffer's logs, which DXMT prints as
  * "err: Frame <n>: Invalid store ..." lines; bundle-wine.sh runs the program
- * with validation on and fails on those lines. It also turns the tree's
- * shader cache off (DXMT_SHADER_CACHE=0, MULLION_SHADER_CACHE=0), so every
- * shader is compiled by the build under test.
+ * with validation on and fails on those lines. It also turns DXMT's
+ * shader cache off (DXMT_SHADER_CACHE=0), so every shader is compiled by the build under test.
  *
  * The shader containers the program builds carry their DXBC checksum
- * (dxbc.h), which Mullion checks as Windows does. Before any case the
+ * (dxbc.h), which Windows checks. Before any case the
  * program checks that the checksum it computes for vs_code is the
  * compiler's, and exits with 2 if not.
  *
- * A first argument "dxmt" or "mullion" names the tree, where a case expects
- * what differs between the two (geometry-indirect). The cases run in order
- * in one process, or just those named on the command line after it. Each
+ * The cases run in order in one process, or just those named on the command
+ * line. Each
  * prints its name first. A case whose result is wrong prints why and ends
  * the process with 1, a call that fails with 2; 0 means every case passed.
  *
@@ -666,8 +662,6 @@ static const uint32_t raster_streams_shdr[] = {
 
 static const char *current = "startup";
 static PFN_D3D11_CREATE_DEVICE create_device;
-/* Whether the first argument named the mullion tree */
-static BOOL on_mullion;
 
 /* What every case starts with (setup): a device, a render target, as in
  * Wine's test context, the input layout and shaders of vs_code with
@@ -2397,9 +2391,7 @@ static void geometry_large_case(void)
 
 /* Indirect draws through a geometry shader that streams out append like
  * direct ones. One with more than the 65536 mesh threadgroups DXMT has room
- * for is not drawn, which DXMT logs once at the indirect draw after it.
- * Mullion (on_mullion) draws it as Windows does: its points fill the target,
- * so the draw after it appends nothing. */
+ * for is not drawn, which DXMT logs once at the indirect draw after it. */
 static void geometry_indirect_case(void)
 {
     static const uint32_t arguments[3][4] = { { 5, 1, 0, 0 }, { 65568, 1, 0, 0 }, { 1, 1, 0, 0 } };
@@ -2430,10 +2422,8 @@ static void geometry_indirect_case(void)
        are: the 12 points both ways start with */
     n = count_points(want, 0, 5);
     if (count_points(want, n, 8) < TARGET_WORDS / 4) fail(2, "the large draw's points do not fill the target");
-    if (on_mullion && !has_points(data, 0, (const float (*)[4])want, TARGET_WORDS / 4))
-        fail(1, "the target does not hold the first draw's and the large draw's points in order");
-    if (!on_mullion && (!has_points(data, 0, (const float (*)[4])want, 2 * n)
-                        || count_changed(data, 2 * n * 4, TARGET_WORDS, TARGET_FILL)))
+    if (!has_points(data, 0, (const float (*)[4])want, 2 * n)
+        || count_changed(data, 2 * n * 4, TARGET_WORDS, TARGET_FILL))
         fail(1, "the %u points of the first and the third draw %s, words after them changed %u (want 0)", 2 * n,
              has_points(data, 0, (const float (*)[4])want, 2 * n) ? "in order" : "not in order",
              count_changed(data, 2 * n * 4, TARGET_WORDS, TARGET_FILL));
@@ -3531,8 +3521,6 @@ int main(int argc, char **argv)
     HMODULE d3d11;
     int a = 1;
 
-    if (argc > 1 && (!strcmp(argv[1], "dxmt") || !strcmp(argv[1], "mullion")))
-        on_mullion = !strcmp(argv[a++], "mullion");
     memcpy(copy, vs_code, sizeof(copy));
     set_dxbc_checksum(copy, sizeof(copy));
     if (memcmp(copy, vs_code, sizeof(copy)))

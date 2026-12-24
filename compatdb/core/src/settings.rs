@@ -43,14 +43,23 @@ const RETIRED_KEYS: &[(&str, &str, Severity)] = &[
 /// The values that are no longer read, each with its key, why and what to
 /// do instead (the clause that follows the value in the message) and how a
 /// launcher treats it.
-const RETIRED_VALUES: &[(Key, &str, &str, Severity)] = &[(
-    Key::Dxgi,
-    "gptk",
-    "asks for Apple's D3DMetal, which this Wine does not have, so it is ignored as if it were \
-     not there: without another dxgi value the built-in rules decide, which give DXMT unless \
-     they pin the program to another tree; remove it",
-    Severity::Warning,
-)];
+const RETIRED_VALUES: &[(Key, &str, &str, Severity)] = &[
+    (
+        Key::Dxgi,
+        "gptk",
+        "asks for Apple's D3DMetal, which this Wine does not have, so it is ignored as if it \
+         were not there: without another dxgi value the built-in rules decide, which give DXMT \
+         unless they pin the program to another tree; remove it",
+        Severity::Warning,
+    ),
+    (
+        Key::Dxgi,
+        "mullion",
+        "is no longer read: Mullion now has D3D12 only, and D3D10 and D3D11 are DXMT's; use \
+         dxmt-mullion",
+        Severity::Error,
+    ),
+];
 
 /// The environment variables that a setting replaced, each with the key of
 /// that setting.
@@ -321,7 +330,8 @@ impl Rule {
     /// setting or `arch` does not know, a part that is empty or holds a NUL,
     /// and the errors of [`Rule::set_env`]. A retired value is
     /// [`FieldError::RetiredValue`]: `dxgi` `gptk`, a warning, since the
-    /// built-in rules then decide as if there were no value. A setting that
+    /// built-in rules then decide as if there were no value, and `dxgi`
+    /// `mullion`, an error that names `dxmt-mullion`. A setting that
     /// [`Key::allowed_on_any`] does not allow, `arguments_override`, in a
     /// rule whose `exe` is `*`, or an `exe` of `*` in a rule that holds one,
     /// is [`FieldError::ArgumentsOverrideOnAny`]: for every process it would
@@ -486,7 +496,7 @@ impl Rule {
 
 /// What `text` says about the scalar setting `scalar`: `default`, in any
 /// case, resets it, and anything else is a value of it, or a retired one.
-fn scalar_setting(scalar: Scalar, text: &str) -> Result<Setting<ScalarValue>, FieldError> {
+pub fn scalar_setting(scalar: Scalar, text: &str) -> Result<Setting<ScalarValue>, FieldError> {
     if text.eq_ignore_ascii_case(DEFAULT_VALUE) {
         return Ok(Setting::Reset);
     }
