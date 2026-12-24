@@ -15,6 +15,14 @@
  *          or destructors, and its exit ends the GPU work. The dispatch also
  *          ends by itself after a bounded number of iterations, about a
  *          minute on an M5 Max.
+ *          Two more threads start calls while the dispatch runs: 1 s after
+ *          it, the creation of a pipeline with a 64-bit image atomic
+ *          (vkatomic64.comp), which KosmicKrisp runs under a lock and lets
+ *          wait until the submitted work has ended, and 5 s after it, a
+ *          submit, which waits for that creation. Both have to return at
+ *          9 s or later, the submit within 1 s of the wait's return and with
+ *          VK_ERROR_DEVICE_LOST, the creation within 3 s of it, as Metal
+ *          compiles the pipeline only then (#546).
  *   held   a submit waits on a timeline value that the host signals 12 s
  *          later from another thread, while the main thread waits for the
  *          submit's own signal. The runtime holds the submit back until the
@@ -30,12 +38,13 @@
  * command buffer waits behind other work on the GPU, the dispatch of a hang
  * case that is still running included.
  *
- * Prints one result line. Exits with 2 when the case cannot run (a missing
+ * Prints a line per result. Exits with 2 when the case cannot run (a missing
  * feature, a failed setup or submit) or its watchdog fires, else with 1 when
  * the hang case's wait timed out (no limit), 4 when it returned anything
- * else or outside 9 to 20 s, 3 when the held case lost the device or did not
- * complete, 0 otherwise. Build it against the Vulkan headers (-I) the loader
- * was built with.
+ * else or outside 9 to 20 s, 5 when the pipeline creation or the submit
+ * beside it did not end as it has to, 3 when the held case lost the device
+ * or did not complete, 0 otherwise. Build it against the Vulkan headers (-I)
+ * the loader was built with.
  */
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
@@ -43,6 +52,7 @@
 #include <dlfcn.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -50,12 +60,17 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "vkatomic64.comp.h"
 #include "vkhang.comp.h"
 
 #define HELD_SIGNAL_SECONDS 12
 #define HELD_WAIT_NS 30000000000ull
 #define HANG_LOST_MIN_SECONDS 9.0
 #define HANG_LOST_MAX_SECONDS 20
+#define LOCK_PIPELINE_SECONDS 1
+#define LOCK_SUBMIT_SECONDS 5
+#define LATE_PIPELINE_SECONDS 3.0
+#define LATE_SUBMIT_SECONDS 1.0
 #define LIMIT_CHUNKS 1000000u /* about 56 s of chunks on an M5 Max */
 /* About 3 times the slowest clean run of each case on an M5 Max. */
 #define HANG_WATCHDOG_SECONDS 30
@@ -208,11 +223,19 @@ static bool create_timeline(VkDevice device, VkSemaphore *out)
 }
 
 /* A device with the pipeline of vkhang.comp, its control buffer bound, and a
- * command buffer recorded with one dispatch of <limit> chunks. */
-static bool create_dev(uint32_t limit, struct dev *d)
+ * command buffer recorded with one dispatch of <limit> chunks. With
+ * <image_atomics>, the device can also run vkatomic64.comp. */
+static bool create_dev(uint32_t limit, bool image_atomics, struct dev *d)
 {
+    static const char *const extension = VK_EXT_SHADER_IMAGE_ATOMIC_INT64_EXTENSION_NAME;
+    VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT enable_atomics = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_IMAGE_ATOMIC_INT64_FEATURES_EXT,
+        .shaderImageInt64Atomics = VK_TRUE
+    };
+    VkPhysicalDeviceFeatures enable = { .shaderInt64 = VK_TRUE };
     VkPhysicalDeviceVulkan12Features enable12 = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+        .pNext = image_atomics ? &enable_atomics : NULL,
         .timelineSemaphore = VK_TRUE
     };
     float priority = 1.0f;
@@ -223,7 +246,10 @@ static bool create_dev(uint32_t limit, struct dev *d)
     VkDeviceCreateInfo device_info = { .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
                                        .pNext = &enable12,
                                        .queueCreateInfoCount = 1,
-                                       .pQueueCreateInfos = &queue_info };
+                                       .pQueueCreateInfos = &queue_info,
+                                       .enabledExtensionCount = image_atomics ? 1 : 0,
+                                       .ppEnabledExtensionNames = &extension,
+                                       .pEnabledFeatures = image_atomics ? &enable : NULL };
     VkBufferCreateInfo buffer_info = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
                                        .size = sizeof(struct ctl),
                                        .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
@@ -411,7 +437,7 @@ static int run_held(void)
     VkResult res;
     double at;
 
-    if (!create_dev(1, &d)) return 2;
+    if (!create_dev(1, false, &d)) return 2;
     clock_gettime(CLOCK_MONOTONIC, &d.start);
     if (!submit(&d, true)) return 2;
     pthread_create(&thread, NULL, held_signal, &d);
@@ -426,18 +452,120 @@ static int run_held(void)
     return 0;
 }
 
+/* A call a thread makes while the hang case's dispatch runs. */
+struct late_call
+{
+    struct dev *d;
+    VkResult result;
+    double at;
+    atomic_bool returned;
+};
+
+static void late_call_end(struct late_call *call, VkResult result)
+{
+    call->result = result;
+    call->at = seconds_since(&call->d->start);
+    atomic_store(&call->returned, true);
+}
+
+/* Creates the pipeline of vkatomic64.comp. */
+static void *late_pipeline(void *arg)
+{
+    struct late_call *call = arg;
+    VkDevice device = call->d->device;
+    VkDescriptorSetLayoutBinding bindings[3];
+    VkDescriptorSetLayoutCreateInfo set_info = {
+        .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .bindingCount = 3,
+        .pBindings = bindings
+    };
+    VkDescriptorSetLayout set_layout;
+    VkPushConstantRange push = { VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(uint32_t) };
+    VkPipelineLayoutCreateInfo layout_info = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+                                               .setLayoutCount = 1,
+                                               .pSetLayouts = &set_layout,
+                                               .pushConstantRangeCount = 1,
+                                               .pPushConstantRanges = &push };
+    VkShaderModuleCreateInfo module_info = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+                                             .codeSize = sizeof(vkatomic64_comp),
+                                             .pCode = vkatomic64_comp };
+    VkComputePipelineCreateInfo pipeline_info = {
+        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        .stage = { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                   .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+                   .pName = "main" },
+    };
+    VkPipeline pipeline;
+    uint32_t i;
+
+    for (i = 0; i < 3; i++)
+        bindings[i] = (VkDescriptorSetLayoutBinding){ i, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1,
+                                                      VK_SHADER_STAGE_COMPUTE_BIT, NULL };
+    if (!ok(vkCreateDescriptorSetLayout(device, &set_info, NULL, &set_layout),
+            "vkCreateDescriptorSetLayout") ||
+        !ok(vkCreatePipelineLayout(device, &layout_info, NULL, &pipeline_info.layout),
+            "vkCreatePipelineLayout") ||
+        !ok(vkCreateShaderModule(device, &module_info, NULL, &pipeline_info.stage.module),
+            "vkCreateShaderModule"))
+        _exit(2);
+    sleep_until(&call->d->start, LOCK_PIPELINE_SECONDS);
+    late_call_end(call, vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipeline_info, NULL,
+                                                 &pipeline));
+    return NULL;
+}
+
+/* A submit without a command buffer that signals value 2 of d->done. */
+static void *late_submit(void *arg)
+{
+    struct late_call *call = arg;
+    const uint64_t two = 2;
+    VkTimelineSemaphoreSubmitInfo timeline = {
+        .sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO,
+        .signalSemaphoreValueCount = 1,
+        .pSignalSemaphoreValues = &two
+    };
+    VkSubmitInfo info = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+                          .pNext = &timeline,
+                          .signalSemaphoreCount = 1,
+                          .pSignalSemaphores = &call->d->done };
+
+    sleep_until(&call->d->start, LOCK_SUBMIT_SECONDS);
+    late_call_end(call, vkQueueSubmit(call->d->queue, 1, &info, VK_NULL_HANDLE));
+    return NULL;
+}
+
+/* Whether a call returned <expected> between 9 s and <end>, both counted from
+ * the dispatch's submit, which this waits for. */
+static bool late_call_ok(struct late_call *call, const char *what, VkResult expected, double end)
+{
+    while (!atomic_load(&call->returned) && seconds_since(&call->d->start) < end) usleep(10000);
+    if (!atomic_load(&call->returned))
+    {
+        printf("vkhang: hang: %s has not returned at %.1f s\n", what,
+               seconds_since(&call->d->start));
+        return false;
+    }
+    printf("vkhang: hang: %s returned %d at %.1f s\n", what, (int)call->result, call->at);
+    return call->result == expected && call->at >= HANG_LOST_MIN_SECONDS && call->at < end;
+}
+
 /* Ends the process with _exit: the dispatch may still run, and
  * vkDestroyDevice would wait for it. */
 static int run_hang(void)
 {
+    struct late_call pipeline = { .result = VK_SUCCESS }, late = { .result = VK_SUCCESS };
     struct dev d;
+    pthread_t thread;
     VkResult res;
     double at;
     int status;
 
-    if (!create_dev(LIMIT_CHUNKS, &d)) return 2;
+    if (!create_dev(LIMIT_CHUNKS, true, &d)) return 2;
     clock_gettime(CLOCK_MONOTONIC, &d.start);
     if (!submit(&d, false)) return 2;
+    pipeline.d = late.d = &d;
+    pthread_create(&thread, NULL, late_pipeline, &pipeline);
+    pthread_create(&thread, NULL, late_submit, &late);
     res = wait_done(&d, HANG_LOST_MAX_SECONDS * 1000000000ull);
     at = seconds_since(&d.start);
     if (res == VK_TIMEOUT)
@@ -453,6 +581,15 @@ static int run_hang(void)
                          at < HANG_LOST_MAX_SECONDS
                      ? 0
                      : 4;
+    }
+    if (!status)
+    {
+        const bool pipeline_ok =
+            late_call_ok(&pipeline, "the pipeline creation", VK_SUCCESS, at + LATE_PIPELINE_SECONDS);
+        const bool submit_ok =
+            late_call_ok(&late, "the submit", VK_ERROR_DEVICE_LOST, at + LATE_SUBMIT_SECONDS);
+
+        if (!pipeline_ok || !submit_ok) status = 5;
     }
     fflush(stdout);
     _exit(status);
