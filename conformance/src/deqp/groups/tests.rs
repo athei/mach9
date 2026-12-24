@@ -47,6 +47,7 @@ fn the_committed_groups_parse_and_name_their_issues() {
             "timestamp",
             "sample-shading",
             "msaa-resolve",
+            "sync-render-passes",
             "msl-text",
             "unroll",
             "compile-required",
@@ -313,6 +314,26 @@ fn draw_icb_runs_the_cases_of_draw_with_force_icb() {
     assert!(draw.setting.is_default());
     assert_eq!(icb.setting.kk_debug.as_deref(), Some("force_icb"));
     assert!(icb.setting.driconf.is_empty());
+}
+
+#[test]
+fn sync_render_passes_runs_msaa_resolve_and_aliasing_with_the_option() {
+    let groups = Groups::builtin().unwrap();
+    let select = |name: &str| groups.select(&[String::from(name)]).unwrap()[0];
+    let resolve = select("msaa-resolve");
+    let aliasing = select("aliasing");
+    let sync = select("sync-render-passes");
+    assert_eq!(sync.cases, [&resolve.cases[..], &aliasing.cases].concat());
+    assert_eq!(sync.exclude, [] as [String; 0]);
+    assert_eq!(sync.fraction, resolve.fraction);
+    assert_eq!(sync.setting.kk_debug, None);
+    assert_eq!(
+        sync.setting.driconf.iter().collect::<Vec<_>>(),
+        [(
+            &String::from("kk_sync_render_passes"),
+            &String::from("true")
+        )]
+    );
 }
 
 #[test]

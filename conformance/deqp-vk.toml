@@ -233,6 +233,30 @@ cases = [
     "dEQP-VK.renderpasses.renderpass*.suballocation.multisample.separate_stencil_usage.*",
 ]
 
+# The cases of msaa-resolve and aliasing with the option that 00-kk-defaults.conf
+# gives vkd3d-proton (#480), which no case's engine name matches: KosmicKrisp
+# lists the targets of the render passes and has a barrier ahead of a pass that
+# draws to one of them again. The cases take that code through resolves, split,
+# suspended and resumed passes and through aliased and sparse images. They have
+# the barriers Vulkan asks for, so no case notices a missing one, which
+# smoke/vkpassorder.c does.
+[[group]]
+name = "sync-render-passes"
+issues = [480]
+driconf = { kk_sync_render_passes = true }
+cases = [
+    "dEQP-VK.renderpasses.renderpass2.suballocation.multisample_resolve.*",
+    "dEQP-VK.renderpasses.dynamic_rendering.primary_cmd_buff.local_read.*",
+    "dEQP-VK.renderpasses.dynamic_rendering.primary_cmd_buff.m10_feedback_loop.*",
+    "dEQP-VK.multiview.multisample_resolve.*",
+    "dEQP-VK.renderpasses.dynamic_rendering.primary_cmd_buff.basic.*",
+    "dEQP-VK.renderpasses.renderpass*.suballocation.multisample.separate_stencil_usage.*",
+    "dEQP-VK.sparse_resources.image_sparse_memory_aliasing.*",
+    "dEQP-VK.sparse_resources.buffer.*aliased*",
+    "dEQP-VK.memory.binding.*aliasing.*",
+    "dEQP-VK.ycbcr.plane_view.memory_alias.*",
+]
+
 # Pipelines whose MSL texts KosmicKrisp moves from the later stages into the
 # vertex shader, which alone compiles them again (#311): pipelines created
 # from pipeline caches, merged caches and cache data, which deserialize the
