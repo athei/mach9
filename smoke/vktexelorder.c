@@ -1,8 +1,8 @@
 /*
  * vktexelorder <libvulkan.1.dylib>: check that an invocation's atomics, stores
  * and reads of a texel keep their order. Metal does not order texture.write()
- * after an atomic on the texel, a read after an atomic, or an atomic after a
- * read, nor does a threadgroup_barrier() without a scope, so
+ * after an atomic on the texel, a read after an atomic, or an atomic or a write
+ * after a read, nor does a threadgroup_barrier() without a scope, so
  * KosmicKrisp has to.
  *
  * Every texel gets an atomic with 5 and then a store of 2. The cases:
@@ -17,8 +17,17 @@
  *                  stores that to the next one
  *   load-atomic, load-atomic-store
  *                  one invocation reads the texel, adds 2 to it or stores 2 to
- *                  it atomically, and stores the sum of the value read and 2 to
- *                  the next texel: the read must not see what comes after it
+ *                  it, and stores the sum of the value read and 2 to the next
+ *                  texel: the read must not see what comes after it
+ *   load-store     the same with a plain store, 8 texels for each invocation,
+ *                  and the sum goes to the texel buffer for an image and to the
+ *                  image for the texel buffer. In two descriptors the image is
+ *                  read and stored to through indices of an array that the
+ *                  compiler cannot tell are the same
+ *   load-other-store
+ *                  the same with an OpAtomicStore, 4 texels for each invocation,
+ *                  and an atomic on another texel between the two that does not
+ *                  use the value read: one that does would keep their order
  *   stores         the same as plain, and two stores to the texel next to it: a
  *                  store made atomic_store() is an atomic to the ones after it
  *   return         a store, and an atomic the invocation returns before
@@ -73,7 +82,8 @@
 
 #define SIZE 256
 #define TEXELS (SIZE * SIZE)
-#define GROUP 8 /* local_size_x and local_size_y of vktexelorder.comp, 1 for STORES */
+/* local_size_x and local_size_y of vktexelorder.comp, 1 where group_size() says so */
+#define GROUP 8
 #define ROUNDS 8
 #define STAGES (VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT)
 #define STORED 2
@@ -157,6 +167,8 @@ enum
     STORE_BARRIER_STORE,
     LOAD_ATOMIC,
     LOAD_ATOMIC_STORE,
+    LOAD_STORE,
+    LOAD_OTHER_STORE,
     DISCARD
 };
 enum
@@ -166,7 +178,8 @@ enum
     IMAGE_64_MAX,
     IMAGE_64_ADD,
     OTHER_IMAGE,
-    HALF_IMAGE
+    HALF_IMAGE,
+    TWO_DESCRIPTORS
 };
 
 /* The 64-bit additions are last: from the first pipeline with one on,
@@ -191,6 +204,10 @@ static const struct texel_case
     { "load-atomic, texel buffer", LOAD_ATOMIC, TEXEL_BUFFER },
     { "load-atomic-store, image", LOAD_ATOMIC_STORE, IMAGE },
     { "load-atomic-store, texel buffer", LOAD_ATOMIC_STORE, TEXEL_BUFFER },
+    { "load-store, image", LOAD_STORE, IMAGE },
+    { "load-store, texel buffer", LOAD_STORE, TEXEL_BUFFER },
+    { "load-store, two descriptors", LOAD_STORE, TWO_DESCRIPTORS },
+    { "load-other-store, image", LOAD_OTHER_STORE, IMAGE },
     { "group-barrier, image", GROUP_BARRIER, IMAGE },
     { "group-barrier, texel buffer", GROUP_BARRIER, TEXEL_BUFFER },
     { "other-thread, image", OTHER_THREAD, IMAGE },
@@ -581,10 +598,22 @@ static bool create_draw(VkPipeline *pipeline)
               "vkCreateGraphicsPipelines");
 }
 
-/* Metal kept the atomic store before a write only in groups of one thread. */
+/* Whether an invocation has 8 rows, and what it reads goes to the other of the
+ * image and the texel buffer. */
+static bool keeps_reads(const struct texel_case *c)
+{
+    return c->shape == LOAD_STORE || c->shape == LOAD_OTHER_STORE;
+}
+
+/* Metal lost these most in groups of one thread. */
 static uint32_t group_size(const struct texel_case *c)
 {
-    return c->shape == STORES ? 1 : GROUP;
+    return c->shape == STORES || keeps_reads(c) ? 1 : GROUP;
+}
+
+static uint32_t rows(const struct texel_case *c)
+{
+    return keeps_reads(c) ? SIZE / 8 : SIZE;
 }
 
 static bool create_pipeline(const struct texel_case *c, VkPipeline *pipeline)
@@ -676,7 +705,8 @@ static bool run_round(const struct texel_case *c, VkPipeline pipeline, uint32_t 
     VkClearColorValue black = { .uint32 = { 0 } };
     static const uint32_t written[] = { [IMAGE] = NARROW,      [TEXEL_BUFFER] = NARROW,
                                         [IMAGE_64_MAX] = WIDE, [IMAGE_64_ADD] = WIDE,
-                                        [OTHER_IMAGE] = COLOR, [HALF_IMAGE] = HALF };
+                                        [OTHER_IMAGE] = COLOR, [HALF_IMAGE] = HALF,
+                                        [TWO_DESCRIPTORS] = NARROW };
     const VkImage image = images[written[c->kind]];
     const VkPipelineBindPoint point = c->shape == DISCARD ? VK_PIPELINE_BIND_POINT_GRAPHICS
                                                           : VK_PIPELINE_BIND_POINT_COMPUTE;
@@ -684,6 +714,7 @@ static bool run_round(const struct texel_case *c, VkPipeline pipeline, uint32_t 
                                         .renderArea = { { 0, 0 }, { SIZE, SIZE } },
                                         .layerCount = 1 };
     const uint32_t constants[] = { 0, 1 };
+    const bool in_buffer = (c->kind == TEXEL_BUFFER) != keeps_reads(c);
     uint32_t i;
 
     if (!ok(vkResetCommandBuffer(cmd, 0), "vkResetCommandBuffer") ||
@@ -703,9 +734,9 @@ static bool run_round(const struct texel_case *c, VkPipeline pipeline, uint32_t 
         vkCmdEndRendering(cmd);
     }
     else
-        vkCmdDispatch(cmd, SIZE / group_size(c), SIZE / group_size(c), 1);
+        vkCmdDispatch(cmd, SIZE / group_size(c), rows(c) / group_size(c), 1);
     barrier(false);
-    if (c->kind != TEXEL_BUFFER)
+    if (!in_buffer)
     {
         vkCmdCopyImageToBuffer(cmd, image, VK_IMAGE_LAYOUT_GENERAL, texels, 1, &region);
         barrier(false);

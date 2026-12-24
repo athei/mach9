@@ -135,7 +135,7 @@ void main()
         // later ones it cannot tell apart.
         ivec2 own = texel(0);
         int y = own.y;
-        for (int i = 0; i < ROWS; i++)
+        for (int i = 0; i < ROWS * one; i++)
             if (i != one) imageStore(image, texel(i), LAST);
         for (int end = y + one * 256; y < end; y += 256)
             imageStore(image, ivec2(own.x, y + 256), FIRST);
@@ -143,8 +143,10 @@ void main()
     }
     else if (SHAPE == SHAPE_BUFFER)
     {
-        for (int i = 0; i < ROWS; i++) imageStore(elements, element(i), FIRST);
-        for (int i = 0; i < ROWS; i++) imageStore(elements, element(i + zero), LAST);
+        // The bounds of these loops and of the first one of SHAPE_EXIT keep a
+        // compiler from unrolling them, which would change the fence count.
+        for (int i = 0; i < ROWS * one; i++) imageStore(elements, element(i), FIRST);
+        for (int i = 0; i < ROWS * one; i++) imageStore(elements, element(i + zero), LAST);
     }
     else if (SHAPE == SHAPE_BUFFER_ROW)
     {

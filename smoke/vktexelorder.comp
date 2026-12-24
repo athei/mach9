@@ -31,6 +31,8 @@ const uint IMAGE_BARRIER_STORE = 13;
 const uint STORE_BARRIER_STORE = 14;
 const uint LOAD_ATOMIC = 15;
 const uint LOAD_ATOMIC_STORE = 16;
+const uint LOAD_STORE = 17;
+const uint LOAD_OTHER_STORE = 18;
 
 const uint IMAGE = 0;
 const uint TEXEL_BUFFER = 1;
@@ -38,6 +40,7 @@ const uint IMAGE_64_MAX = 2;
 const uint IMAGE_64_ADD = 3;
 const uint OTHER_IMAGE = 4;
 const uint HALF_IMAGE = 5;
+const uint TWO_DESCRIPTORS = 6;
 
 layout(set = 0, binding = 0, r32ui) uniform uimage2D image;
 layout(set = 0, binding = 1, r32ui) uniform uimageBuffer texels;
@@ -87,6 +90,8 @@ void store_value(ivec2 at, uint value)
         imageStore(images[pc.one], at, uvec4(value));
     else if (KIND == HALF_IMAGE)
         imageStore(images[pc.one * 2], at, uvec4(value));
+    else if (KIND == TWO_DESCRIPTORS)
+        imageStore(images[pc.one - 1], at, uvec4(value));
     else
         imageStore(wide, at, u64vec4(value));
 }
@@ -96,10 +101,22 @@ void store(ivec2 at)
     store_value(at, 2u);
 }
 
+// To the texel buffer from a case of an image, and to the image from one of the
+// texel buffer
+void store_other(ivec2 at, uint value)
+{
+    if (KIND == TEXEL_BUFFER)
+        imageStore(image, at, uvec4(value));
+    else
+        imageStore(texels, texel(at), uvec4(value));
+}
+
 uint load(ivec2 at)
 {
     if (KIND == IMAGE)
         return imageLoad(image, at).x;
+    if (KIND == TWO_DESCRIPTORS)
+        return imageLoad(images[pc.zero], at).x;
     return imageLoad(texels, texel(at)).x;
 }
 
@@ -219,6 +236,31 @@ void main()
         return;
     }
 
+    if (SHAPE == LOAD_STORE) {
+        // one invocation for 8 texels, which hold 0
+        for (int i = 0; i < 8; i++) {
+            const ivec2 at = first + ivec2(0, i * int(gl_NumWorkGroups.y));
+            const uint old = load(at);
+            store(at);
+            store_other(at, old + 2u);
+        }
+        return;
+    }
+    if (SHAPE == LOAD_OTHER_STORE) {
+        // one invocation for 4 texels, which hold 0, and 4 for the atomics, which
+        // the driver can tell are never the same in any two turns: a fence would
+        // be before the atomic otherwise. A plain store seldom overtakes the
+        // atomic, and so seldom shows a missing fence
+        for (int i = 0; i < 4; i++) {
+            const ivec2 at = first + ivec2(0, i * 64), other = at + ivec2(0, 32);
+            const uint old = load(at);
+            atomic_add(other, 5u);
+            atomic_store_value(at, 2u);
+            store_other(at, old + 2u);
+            store_other(other, 2u);
+        }
+        return;
+    }
     if (SHAPE == LOAD_ATOMIC || SHAPE == LOAD_ATOMIC_STORE) {
         // one invocation for two texels of a row, which hold 0
         if ((first.x & 1) != 0)
