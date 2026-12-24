@@ -1340,6 +1340,7 @@ smoke_test() {
     check_vkendbarrier_host
     check_vksparsebc_host
     check_vkpassorder_host
+    check_vkpassscissors_host
     check_vkunusedatt_host
     check_vkatomic64_host
     check_vkatomic64lanes_host
@@ -3547,6 +3548,46 @@ check_vkpassorder_host() {
         echo "Error: smoke/vkpassorder.c could not run a case on the bundle's KosmicKrisp, a failed submit or wait or its watchdog included (status $RUN_STATUS)"
     else
         echo "    KosmicKrisp: $(grep -c '^vkpassorder: .*: ok$' "$log") cases of render passes in a row keep every color and depth, with the barriers they need"
+        return 0
+    fi
+    cat "$log"
+    exit 1
+}
+
+# check_vkpassscissors_host: build smoke/vkpassscissors.c for the host and run it
+# on the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless a render pass draws every pixel right whose draws
+# set more scissors than a Metal render encoder with several viewports takes,
+# 65535 (#519). Metal ends the process in the draw that sets one more, which is
+# status 134 here. KosmicKrisp has to go on in another encoder before, and has
+# to keep a pass that needs none in one. The program's 5-second watchdog ends a
+# hang before the limit. Skipped like check_vkalias_host on a Mac without a
+# Metal 4 GPU.
+check_vkpassscissors_host() {
+    local log="$TMP_DIR/vkpassscissors.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host check of the scissors in a render pass: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vkpassscissors.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -lobjc -o "$TMP_DIR/vkpassscissors" "$REPO_DIR/smoke/vkpassscissors.c"
+    echo "  Running the host check of the scissors in a render pass on lib/external/libvulkan.1.dylib..."
+    run_limited 10 "$log" "${HOST_ENV[@]}" \
+        "$TMP_DIR/vkpassscissors" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vkpassscissors.c did not exit within 10 seconds"
+    elif [ "$RUN_STATUS" -eq 134 ]; then
+        echo "Error: Metal ended the process in a render pass that sets many scissors on the bundle's KosmicKrisp"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: a render pass that sets many scissors is wrong on the bundle's KosmicKrisp: pixels, stored values, an occlusion query or the number of encoders"
+    elif [ "$RUN_STATUS" -ne 0 ]; then
+        echo "Error: smoke/vkpassscissors.c could not run a case on the bundle's KosmicKrisp, a failed submit or wait or its watchdog included (status $RUN_STATUS)"
+    else
+        echo "    KosmicKrisp: $(grep -c '^vkpassscissors: .*: ok$' "$log") cases of render passes that set many scissors draw every pixel"
         return 0
     fi
     cat "$log"
