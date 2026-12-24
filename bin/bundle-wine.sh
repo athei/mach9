@@ -2555,63 +2555,64 @@ check_streamout_runs() {
     done
 }
 
-# check_dxmt_runs <env-command>...: build smoke/dxmt.c for x86_64,
-# i686 and aarch64 and run each of its cases in the booted throwaway prefix
-# on DXMT, and exit unless every case passes: DXMT's CreateInputLayout and
-# CreateGeometryShaderWithStreamOutput refuse bytecode whose header states
-# more than the length passed (bytecode), SwapDeviceContextState keeps the
-# installed state it swaps in again (swap-state), a deferred context
-# released after its device keeps the device until it is destroyed itself
-# (deferred), draws on a D24 target get Direct3D's constant depth bias
-# with and without a pixel shader and through a geometry shader
-# (depth-bias), and a draw through a geometry shader or tessellation in
-# the render pass of another one with the other index format, or the other
-# of indexed and non-indexed, gets a pipeline of its own (geometry-index,
-# tessellation-index), and a device released right after a draw, while DXMT
-# still compiles and encodes it, is destroyed without a crash or a hang
-# (release-after-draw), a geometry shader that passes its triangles through
-# is taken as a pass-through, which DXMT draws behind tessellation, and no
-# shader that differs from one is (pass-through), and a swap chain released
-# in a DLL's detach at process exit, the DLL smoke/dxmthold.c built beside
-# the program, is destroyed and the process ends (swap-chain-detach), a DXGI
-# factory answers IDXGIFactory7 (factory7), a cube texture whose layer count
-# is no multiple of 6 keeps all its layers (cube-layers), an occlusion query
-# that ends without a draw completes (query-end), and a buffer takes typed
-# views in the formats CheckFormatSupport reports and reads the right elements
-# through them (typed-buffers), and depth and stencil survive copies from and
-# to staging textures (depth-copy), and a Flush returns only once the GPU has
-# written what the device wrote to a texture it shares with another one, and
-# at once without such a write (shared-flush), textures keep their initial data however many are created before
-# a flush (initial-data), a texture bound as an output leaves its shader
-# resource slots (view-hazard), and a dynamic
-# buffer that a command list maps too keeps what each copy was to read
-# (list-discard);
-# smoke/dxmt.c says how. Each case is a process of its
-# own, so a case that crashes cannot hide the result of another, and each
-# has to get DXMT's tree from compatdb.so, since Wine's own d3d11
-# passes them too. DXMT's shader cache is off, so that a shader variant
-# an earlier build compiled and cached, such as the depth bias of a converted
-# pixel shader, cannot stand in for the one under test. Each case runs a
-# second time with Metal's API and shader validation on. The API validation
-# aborts the program on a call Metal does not allow, such as a view in
-# another pixel format of a texture made without the usage for it, which can
-# work without it. Shader validation is on as in check_streamout_runs: a load outside a buffer, such as patches whose indices are
-# read at the other width, need not change the pixels a case reads back.
-# DXMT logs each such report of the validation as a failed frame ("Frame
-# <n>: "), which fails the check, and Metal's "Metal GPU Validation
-# Enabled" and "Metal API Validation Enabled" lines have to show that both
-# were on. On a Mac without a Metal 4 GPU
-# (METAL4=0, see metal4_probe) DXMT takes its experimental path for other
-# GPUs (dxmt_device.cpp), which the check is not for, so the programs are
-# only built there. A clean run of a case takes about 0.5 seconds with
-# validation as without, shared-flush up to twice that, so the validation
-# runs add about 6 seconds; the limits of 5 and 10 seconds leave room for a
-# loaded machine and for winedbg's backtrace of a case that crashes.
+# check_dxmt_runs <env-command>...: build smoke/dxmt.c for x86_64, i686 and
+# aarch64 and run each of its cases in the booted throwaway prefix on DXMT, and
+# exit unless every case passes: DXMT's CreateInputLayout and
+# CreateGeometryShaderWithStreamOutput refuse bytecode whose header states more
+# than the length passed (bytecode), SwapDeviceContextState keeps the installed
+# state it swaps in again (swap-state), a deferred context released after its
+# device keeps the device until it is destroyed itself (deferred), draws on a
+# D24 target get Direct3D's constant depth bias with and without a pixel shader
+# and through a geometry shader (depth-bias), and a draw through a geometry
+# shader or tessellation in the render pass of another one with the other index
+# format, or the other of indexed and non-indexed, gets a pipeline of its own
+# (geometry-index, tessellation-index), and a device released right after a
+# draw, while DXMT still compiles and encodes it, is destroyed without a crash
+# or a hang (release-after-draw), a geometry shader that passes its triangles
+# through is taken as a pass-through, which DXMT draws behind tessellation, and
+# no shader that differs from one is (pass-through), and a swap chain released
+# in a DLL's detach at process exit, the DLL smoke/dxmthold.c built beside the
+# program, is destroyed and the process ends (swap-chain-detach), a DXGI
+# factory answers IDXGIFactory7 (factory7), a cube texture whose layer count is
+# no multiple of 6 keeps all its layers (cube-layers), an occlusion query that
+# ends without a draw completes (query-end), and a buffer takes typed views in
+# the formats CheckFormatSupport reports and reads the right elements through
+# them (typed-buffers), and depth and stencil survive copies from and to
+# staging textures (depth-copy), and a Flush returns only once the GPU has
+# written what the device wrote to a texture it shares with another one, and at
+# once without such a write (shared-flush), textures keep their initial data
+# however many are created before a flush (initial-data), a texture bound as an
+# output leaves its shader resource slots (view-hazard), a dynamic buffer that
+# a command list maps too keeps what each copy was to read (list-discard),
+# texture descriptions that Metal would abort on get an error (textures), a
+# render pass takes more scissor rectangles than Metal's driver keeps
+# (scissors), and a fence sets the event it was given, at once for a value it
+# has (fence-events); smoke/dxmt.c says how. Each case is a process of its own,
+# so a case that crashes cannot hide the result of another, and each has to get
+# DXMT's tree from compatdb.so, since Wine's own d3d11 passes them too. DXMT's
+# shader cache is off, so that a shader variant an earlier build compiled and
+# cached, such as the depth bias of a converted pixel shader, cannot stand in
+# for the one under test. Each case runs a second time with Metal's API and
+# shader validation on. The API validation aborts the program on a call Metal
+# does not allow, such as a view in another pixel format of a texture made
+# without the usage for it, which can work without it. Shader validation is on
+# as in check_streamout_runs: a load outside a buffer, such as patches whose
+# indices are read at the other width, need not change the pixels a case reads
+# back. DXMT logs each such report of the validation as a failed frame ("Frame
+# <n>: "), which fails the check, and Metal's "Metal GPU Validation Enabled"
+# and "Metal API Validation Enabled" lines have to show that both were on. On a
+# Mac without a Metal 4 GPU (METAL4=0, see metal4_probe) DXMT takes its
+# experimental path for other GPUs (dxmt_device.cpp), which the check is not
+# for, so the programs are only built there. A clean run of a case takes about
+# 0.5 seconds with validation as without, shared-flush up to twice that, so the
+# validation runs add about 6 seconds; the limits of 5 and 10 seconds leave
+# room for a loaded machine and for winedbg's backtrace of a case that crashes.
 check_dxmt_runs() {
     local arch exe log name cases
     cases=(bytecode swap-state deferred depth-bias geometry-index tessellation-index
            release-after-draw pass-through swap-chain-detach factory7 cube-layers query-end
-           typed-buffers depth-copy shared-flush initial-data view-hazard list-discard)
+           typed-buffers depth-copy shared-flush initial-data view-hazard list-discard textures
+           scissors fence-events)
     for arch in x86_64 i686 aarch64; do
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/dxmt-$arch.exe" \
             "$REPO_DIR/smoke/dxmt.c" -ld3d11 -ldxgi

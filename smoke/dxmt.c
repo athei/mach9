@@ -135,6 +135,17 @@
  *   its view replaced one of a texture that can only be read.
  * - list-discard: a dynamic buffer mapped with DISCARD after each run of one
  *   command list, which maps it too, keeps what each copy was to read.
+ * - textures: descriptions Direct3D refuses, and two it takes, get the right
+ *   answer. Metal has no texture for the first and aborts the process when
+ *   DXMT passes one on. A multisampled texture with MipLevels 0 has one mip,
+ *   and a dynamic R8G8_B8G8_UNORM one works, though Metal has no linear
+ *   texture of that format.
+ * - scissors: 4200 draws of one render pass, each after 16 new scissor
+ *   rectangles, all reach the target. Metal's driver keeps 65535 rectangles
+ *   for a render pass and aborts the process past them.
+ * - fence-events: SetEventOnCompletion sets the event in the call for a value
+ *   the fence has, and otherwise later the event it was given, although the
+ *   program closed its handle and another event took the handle's value.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -3414,6 +3425,238 @@ static int check_list_discard(ID3D11Device *device, ID3D11DeviceContext *context
     return bad != 0;
 }
 
+static int check_textures(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    static const struct
+    {
+        const char *what;
+        UINT dimension, width, height, mips, layers, samples;
+        DXGI_FORMAT format;
+        D3D11_USAGE usage;
+        UINT bind, got_mips; /* the mips of the texture, or 0 where the call has to fail */
+    } textures[] = {
+        {"4 samples, MipLevels 0", 2, 64, 64, 0, 1, 4, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_USAGE_DEFAULT,
+         D3D11_BIND_RENDER_TARGET, 1},
+        {"4 samples, 2 mips", 2, 64, 64, 2, 1, 4, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_USAGE_DEFAULT,
+         D3D11_BIND_RENDER_TARGET, 0},
+        {"4 samples of BC1", 2, 64, 64, 1, 1, 4, DXGI_FORMAT_BC1_UNORM, D3D11_USAGE_DEFAULT,
+         D3D11_BIND_SHADER_RESOURCE, 0},
+        {"1D BC1", 1, 64, 1, 1, 1, 1, DXGI_FORMAT_BC1_UNORM, D3D11_USAGE_DYNAMIC, D3D11_BIND_SHADER_RESOURCE, 0},
+        {"dynamic D32_FLOAT", 2, 64, 64, 1, 1, 1, DXGI_FORMAT_D32_FLOAT, D3D11_USAGE_DYNAMIC,
+         D3D11_BIND_SHADER_RESOURCE, 0},
+        {"8 mips of 64 texels", 2, 64, 64, 8, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_USAGE_DEFAULT,
+         D3D11_BIND_SHADER_RESOURCE, 0},
+        {"16385 wide", 2, 16385, 4, 1, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_USAGE_DEFAULT,
+         D3D11_BIND_SHADER_RESOURCE, 0},
+        {"2049 layers", 2, 4, 4, 1, 2049, 1, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_USAGE_DEFAULT,
+         D3D11_BIND_SHADER_RESOURCE, 0},
+        {"dynamic R8G8_B8G8", 2, 64, 64, 1, 1, 1, DXGI_FORMAT_R8G8_B8G8_UNORM, D3D11_USAGE_DYNAMIC,
+         D3D11_BIND_SHADER_RESOURCE, 1},
+    };
+    int ok = 1;
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(textures); i++)
+    {
+        UINT cpu = textures[i].usage == D3D11_USAGE_DYNAMIC ? D3D11_CPU_ACCESS_WRITE : 0, mips = 0;
+        HRESULT hr;
+
+        if (textures[i].dimension == 1)
+        {
+            D3D11_TEXTURE1D_DESC desc = {textures[i].width, textures[i].mips, textures[i].layers, textures[i].format,
+                                         textures[i].usage, textures[i].bind, cpu, 0};
+            ID3D11Texture1D *texture = NULL;
+
+            hr = ID3D11Device_CreateTexture1D(device, &desc, NULL, &texture);
+            if (texture)
+            {
+                ID3D11Texture1D_GetDesc(texture, &desc);
+                mips = desc.MipLevels;
+                ID3D11Texture1D_Release(texture);
+            }
+        }
+        else
+        {
+            D3D11_TEXTURE2D_DESC desc = {textures[i].width, textures[i].height, textures[i].mips, textures[i].layers,
+                                         textures[i].format, {textures[i].samples, 0}, textures[i].usage,
+                                         textures[i].bind, cpu, 0};
+            ID3D11Texture2D *texture = NULL;
+
+            hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &texture);
+            if (texture)
+            {
+                ID3D11Texture2D_GetDesc(texture, &desc);
+                mips = desc.MipLevels;
+                ID3D11Texture2D_Release(texture);
+            }
+        }
+        printf(PREFIX "textures: %s: %#lx, %u mips, expected %u %s\n", textures[i].what, (unsigned long)hr, mips,
+               textures[i].got_mips, mips == textures[i].got_mips ? "ok" : "FAILED");
+        ok &= mips == textures[i].got_mips && SUCCEEDED(hr) == !!mips;
+    }
+    printf(PREFIX "textures check %s\n", ok ? "ok" : "FAILED");
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return !ok;
+}
+
+#define SCISSOR_DRAWS 4200
+#define SCISSOR_SIZE 4
+
+static int check_scissors(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    static const float triangle[3][3] = {{-1, -1, 0.5f}, {-1, 3, 0.5f}, {3, -1, 0.5f}}, zero[4];
+    D3D11_VIEWPORT viewports[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
+    D3D11_RECT rects[ARRAYSIZE(viewports)];
+    D3D11_BUFFER_DESC buffer_desc = {sizeof(triangle), D3D11_USAGE_DEFAULT, D3D11_BIND_VERTEX_BUFFER, 0, 0, 0};
+    D3D11_TEXTURE2D_DESC desc = {SCISSOR_SIZE, SCISSOR_SIZE, 1, 1, DXGI_FORMAT_R32_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT,
+                                 D3D11_BIND_RENDER_TARGET, 0, 0};
+    D3D11_RASTERIZER_DESC raster_desc = {.FillMode = D3D11_FILL_SOLID, .CullMode = D3D11_CULL_NONE,
+                                         .DepthClipEnable = TRUE, .ScissorEnable = TRUE};
+    D3D11_SUBRESOURCE_DATA data = {triangle, 0, 0};
+    UINT stride = sizeof(triangle[0]), offset = 0, i, n, x, y, bad = 0;
+    ID3D11Texture2D *target = NULL, *staging = NULL;
+    ID3D11RenderTargetView *rtv = NULL;
+    ID3D11RasterizerState *raster = NULL;
+    ID3D11InputLayout *layout = NULL;
+    D3D11_BLEND_DESC blend_desc = {0};
+    ID3D11BlendState *blend = NULL;
+    D3D11_MAPPED_SUBRESOURCE map;
+    ID3D11VertexShader *vs = NULL;
+    ID3D11PixelShader *ps = NULL;
+    ID3D11Buffer *vb = NULL;
+    HRESULT hr;
+
+    blend_desc.RenderTarget[0].BlendEnable = TRUE;
+    blend_desc.RenderTarget[0].SrcBlend = blend_desc.RenderTarget[0].DestBlend = D3D11_BLEND_ONE;
+    blend_desc.RenderTarget[0].SrcBlendAlpha = blend_desc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+    blend_desc.RenderTarget[0].BlendOp = blend_desc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    blend_desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    if (FAILED(hr = ID3D11Device_CreateBuffer(device, &buffer_desc, &data, &vb))
+        || FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &target))
+        || FAILED(hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)target, NULL, &rtv))
+        || FAILED(hr = ID3D11Device_CreateBlendState(device, &blend_desc, &blend))
+        || FAILED(hr = ID3D11Device_CreateRasterizerState(device, &raster_desc, &raster))
+        || FAILED(hr = ID3D11Device_CreateVertexShader(device, quad_vs_code, sizeof(quad_vs_code), NULL, &vs))
+        || FAILED(hr = ID3D11Device_CreatePixelShader(device, red_ps_code, sizeof(red_ps_code), NULL, &ps))
+        || FAILED(hr = ID3D11Device_CreateInputLayout(device, quad_layout_desc, 1, quad_vs_code,
+                                                      sizeof(quad_vs_code), &layout)))
+    {
+        printf(PREFIX "scissors: setup failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &staging)))
+        return 3;
+
+    ID3D11DeviceContext_ClearRenderTargetView(context, rtv, zero);
+    ID3D11DeviceContext_OMSetRenderTargets(context, 1, &rtv, NULL);
+    ID3D11DeviceContext_OMSetBlendState(context, blend, NULL, ~0u);
+    ID3D11DeviceContext_RSSetState(context, raster);
+    ID3D11DeviceContext_IASetInputLayout(context, layout);
+    ID3D11DeviceContext_IASetPrimitiveTopology(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11DeviceContext_IASetVertexBuffers(context, 0, 1, &vb, &stride, &offset);
+    ID3D11DeviceContext_VSSetShader(context, vs, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(context, ps, NULL, 0);
+    for (i = 0; i < ARRAYSIZE(viewports); i++)
+    {
+        viewports[i].TopLeftX = viewports[i].TopLeftY = viewports[i].MinDepth = 0;
+        viewports[i].Width = viewports[i].Height = SCISSOR_SIZE;
+        viewports[i].MaxDepth = 1;
+    }
+    ID3D11DeviceContext_RSSetViewports(context, ARRAYSIZE(viewports), viewports);
+    /* The draws use the first rectangle, which always holds the target. The
+       others only make each set of them a new one. */
+    for (n = 0; n < SCISSOR_DRAWS; n++)
+    {
+        for (i = 0; i < ARRAYSIZE(rects); i++)
+        {
+            rects[i].left = rects[i].top = 0;
+            rects[i].right = SCISSOR_SIZE;
+            rects[i].bottom = i ? 1 + (n + i) % SCISSOR_SIZE : SCISSOR_SIZE;
+        }
+        ID3D11DeviceContext_RSSetScissorRects(context, ARRAYSIZE(rects), rects);
+        ID3D11DeviceContext_Draw(context, 3, 0);
+    }
+    ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)staging, (ID3D11Resource *)target);
+    if (FAILED(hr = ID3D11DeviceContext_Map(context, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &map)))
+    {
+        printf(PREFIX "scissors: Map failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    for (y = 0; y < SCISSOR_SIZE; y++)
+        for (x = 0; x < SCISSOR_SIZE; x++)
+            bad += ((const float *)((const BYTE *)map.pData + y * map.RowPitch))[x] != SCISSOR_DRAWS;
+    printf(PREFIX "scissors: the first of %u pixels has %g of %u draws\n", SCISSOR_SIZE * SCISSOR_SIZE,
+           *(const float *)map.pData, SCISSOR_DRAWS);
+    ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
+    printf(PREFIX "scissors check %s\n", bad ? "FAILED" : "ok");
+
+    ID3D11DeviceContext_ClearState(context);
+    ID3D11InputLayout_Release(layout);
+    ID3D11PixelShader_Release(ps);
+    ID3D11VertexShader_Release(vs);
+    ID3D11RasterizerState_Release(raster);
+    ID3D11BlendState_Release(blend);
+    ID3D11RenderTargetView_Release(rtv);
+    ID3D11Texture2D_Release(staging);
+    ID3D11Texture2D_Release(target);
+    ID3D11Buffer_Release(vb);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
+static int check_fence_events(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    HANDLE reached, given, kept = NULL, unrelated;
+    ID3D11DeviceContext4 *context4 = NULL;
+    ID3D11Device5 *device5 = NULL;
+    ID3D11Fence *fence = NULL;
+    DWORD first, later, other;
+    HRESULT hr;
+    int ok;
+
+    if (FAILED(hr = ID3D11Device_QueryInterface(device, &IID_ID3D11Device5, (void **)&device5))
+        || FAILED(hr = ID3D11DeviceContext_QueryInterface(context, &IID_ID3D11DeviceContext4, (void **)&context4))
+        || FAILED(hr = ID3D11Device5_CreateFence(device5, 1, D3D11_FENCE_FLAG_NONE, &IID_ID3D11Fence, (void **)&fence)))
+    {
+        printf(PREFIX "fence-events: setup failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    reached = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ID3D11Fence_SetEventOnCompletion(fence, 1, reached);
+    first = WaitForSingleObject(reached, 0);
+
+    /* The new event gets the value of the closed handle. */
+    given = CreateEventW(NULL, TRUE, FALSE, NULL);
+    DuplicateHandle(GetCurrentProcess(), given, GetCurrentProcess(), &kept, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    ID3D11Fence_SetEventOnCompletion(fence, 2, given);
+    CloseHandle(given);
+    unrelated = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ID3D11DeviceContext4_Signal(context4, fence, 2);
+    ID3D11DeviceContext_Flush(context);
+    later = WaitForSingleObject(kept, 2000);
+    other = WaitForSingleObject(unrelated, 0);
+    ok = first == WAIT_OBJECT_0 && later == WAIT_OBJECT_0 && other == WAIT_TIMEOUT;
+    printf(PREFIX "fence-events: the event of a reached value is %s after the call, that of a closed handle %s, an "
+                  "unrelated one %s\n", first == WAIT_OBJECT_0 ? "set" : "not set",
+           later == WAIT_OBJECT_0 ? "came" : "did not come", other == WAIT_OBJECT_0 ? "is set" : "is not set");
+    printf(PREFIX "fence-events check %s\n", ok ? "ok" : "FAILED");
+
+    CloseHandle(unrelated);
+    CloseHandle(kept);
+    CloseHandle(reached);
+    ID3D11Fence_Release(fence);
+    ID3D11DeviceContext4_Release(context4);
+    ID3D11Device5_Release(device5);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return !ok;
+}
+
 static const struct
 {
     const char *name;
@@ -3437,6 +3680,9 @@ static const struct
     {"initial-data", check_initial_data},
     {"view-hazard", check_view_hazard},
     {"list-discard", check_list_discard},
+    {"textures", check_textures},
+    {"scissors", check_scissors},
+    {"fence-events", check_fence_events},
 };
 
 int main(int argc, char **argv)
@@ -3454,7 +3700,8 @@ int main(int argc, char **argv)
     {
         printf(PREFIX "usage: dxmt.exe bytecode|swap-state|deferred|depth-bias|geometry-index|tessellation-index"
                       "|release-after-draw|pass-through|swap-chain-detach|factory7|cube-layers|query-end"
-                      "|typed-buffers|depth-copy|shared-flush|initial-data|view-hazard|list-discard\n");
+                      "|typed-buffers|depth-copy|shared-flush|initial-data|view-hazard|list-discard"
+                      "|textures|scissors|fence-events\n");
         return 4;
     }
 
