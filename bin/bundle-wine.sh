@@ -5080,9 +5080,11 @@ check_terminate_runs() {
 # into a range that runs from a writable page into such a page, and on aarch64
 # and x86_64 ntdll's cross-process work list with a flush requested while it was
 # empty, and replies of the wineserver into pages with a write watch, and on
-# aarch64 into a page that native code ran on (smoke/ntdll.c says how). A failed
-# case prints why and ends the program.
-# It has no waits, and clean runs took about 0.1 seconds on a current Mac. One
+# aarch64 into a page that native code ran on, and WriteProcessMemory() into such
+# a page of another process (smoke/ntdll.c says how). A failed case prints why
+# and ends the program.
+# It waits only for its own threads and for the start of one more process, and
+# clean runs took about 0.1 seconds on a current Mac. One
 # whose block is copied on every step took 0.6 seconds, and up to 2.1 on a busy
 # Mac, so the limit of 5 seconds lets such a run print its ratio on a hosted
 # runner too.

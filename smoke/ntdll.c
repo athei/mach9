@@ -51,6 +51,11 @@
  *              the destination, so that the rest ntdll writes starts in the
  *              part the wineserver wrote. ntdll read that rest after the first
  *              write had changed it (mach9 #227).
+ *   other-write  WriteProcessMemory() into such a page of another process,
+ *              WRITE_ROUNDS times (aarch64 only). A thread the case starts in
+ *              that process has to run the new code. The wineserver took the
+ *              page for a read-only one and failed the write (mach9 #527). A
+ *              page that is read-only still has to fail.
  *   own-read   ReadFile() into such a page, READ_ROUNDS times, while another
  *              thread runs the page's code: on aarch64 into the page's data
  *              after its code, on x86_64 the code's own bytes. NtReadFile()
@@ -106,6 +111,11 @@
 #define STATUS_INFO_LENGTH_MISMATCH ((LONG)0xc0000004)
 #define STATUS_NO_LDT ((LONG)0xc0000117)
 #define STATUS_ACCESS_VIOLATION_ ((LONG)0xc0000005)
+#define STATUS_PARTIAL_COPY_ ((LONG)0x8000000d)
+/* other-write: the argument that makes the program the other process, which waits for the process
+ * whose handle follows, and how long a thread in it may take */
+#define OTHER_ARG "other-process"
+#define OTHER_THREAD_MS 2000
 #define REPLY_SMALL 300
 #define REPLY_LARGE 70000
 #define REPLY_PAGES 32
@@ -369,6 +379,58 @@ static void own_write_split(void)
 static void own_write_split_below(void)
 {
     write_split(-SPLIT_SHIFT);
+}
+
+/* runs the code at page in the other process */
+static void run_other(HANDLE process, UINT32 *page, DWORD want)
+{
+    HANDLE thread = CreateRemoteThread(process, NULL, 0, (LPTHREAD_START_ROUTINE)page, NULL, 0, NULL);
+    DWORD got;
+
+    if (!thread) FAIL("CreateRemoteThread: error %lu", GetLastError());
+    if (WaitForSingleObject(thread, OTHER_THREAD_MS)) FAIL("the thread in the other process does not end");
+    if (!GetExitCodeThread(thread, &got)) FAIL("GetExitCodeThread: error %lu", GetLastError());
+    if (got != want) FAIL("code at %p of the other process returned %lu, wanted %lu", page, got, want);
+    CloseHandle(thread);
+}
+
+static void other_write(void)
+{
+    LONG (WINAPI *write)(HANDLE, void *, const void *, SIZE_T, SIZE_T *) = ntdll_proc("NtWriteVirtualMemory");
+    STARTUPINFOA si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    char exe[MAX_PATH], cmd[64];
+    UINT32 *page, code[2];
+    HANDLE self;
+    SIZE_T written;
+    LONG status;
+    DWORD old;
+    int round;
+
+    GetModuleFileNameA(NULL, exe, sizeof(exe));
+    if (!DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(), &self, SYNCHRONIZE, TRUE, 0))
+        FAIL("DuplicateHandle: error %lu", GetLastError());
+    sprintf(cmd, "ntdll " OTHER_ARG " %lu", HandleToUlong(self));
+    if (!CreateProcessA(exe, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi))
+        FAIL("CreateProcess: error %lu", GetLastError());
+    CloseHandle(self);
+    page = VirtualAllocEx(pi.hProcess, NULL, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+    if (!page) FAIL("VirtualAllocEx: error %lu", GetLastError());
+    for (round = 0; round <= WRITE_ROUNDS; round++)
+    {
+        put_code(code, round);
+        write_own(pi.hProcess, page, code, sizeof(code));
+        FlushInstructionCache(pi.hProcess, page, sizeof(code));
+        run_other(pi.hProcess, page, round);
+    }
+    if (!VirtualProtectEx(pi.hProcess, page, 0x1000, PAGE_READONLY, &old))
+        FAIL("VirtualProtectEx: error %lu", GetLastError());
+    status = write(pi.hProcess, page, code, sizeof(code), &written);
+    if (status != STATUS_PARTIAL_COPY_)
+        FAIL("a write to a read-only page: status %#lx, wanted %#lx", status, STATUS_PARTIAL_COPY_);
+    TerminateProcess(pi.hProcess, 0);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
 }
 
 static UINT32 *read_page;
@@ -715,6 +777,7 @@ static const struct
     { "own-write-split", own_write_split },
     { "own-write-split-below", own_write_split_below },
     { "exec-reply", exec_reply },
+    { "other-write", other_write },
 #endif
     { "own-read", own_read },
     { "work-list", work_list },
@@ -727,6 +790,11 @@ int main(int argc, char **argv)
     int arg, ran = 0;
 
     setvbuf(stdout, NULL, _IONBF, 0);
+    if (argc == 3 && !strcmp(argv[1], OTHER_ARG))
+    {
+        WaitForSingleObject(ULongToHandle(strtoul(argv[2], NULL, 10)), INFINITE);
+        return 0;
+    }
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
     {
         for (arg = 1; arg < argc; arg++)
