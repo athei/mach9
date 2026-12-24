@@ -2141,15 +2141,18 @@ dxgi_rule() {
 # first resolve and once with a resolve after each heap, with values that do
 # not decrease in the order written, and a reserved BC7 texture with memory
 # for one tile, which vkd3d-proton must not have backed in full (its log line
-# "Sparse is not supported for vk_format"). The log must also show vkd3d-proton's
-# report that it releases the frame latency handle of the waitable swapchain
-# once the GPU has completed a present, which says the thread that does it
-# started, and the step that waits on that handle each frame has to pass for
-# the run to finish. A compute shader has to count the bits of sign-extended
-# 16-bit values and of masks right. vkd3d-proton reaches KosmicKrisp through
-# winevulkan and the bundled loader, as vulkan.exe does. On a Mac without a
-# Metal 4 GPU (METAL4=0, see metal4_probe) KosmicKrisp has no device, so each
-# run must fail creating its first device instead (check_d3d12_no_gpu).
+# "Sparse is not supported for vk_format"), and every mip of reserved BC1 and
+# BC7 textures, their tile shape and a CopyTiles, also of sizes Metal loses
+# mips of in sparse textures, which vkd3d-proton has to back in full. The log
+# must also show vkd3d-proton's report that it releases the frame latency
+# handle of the waitable swapchain once the GPU has completed a present, which
+# says the thread that does it started, and the step that waits on that handle
+# each frame has to pass for the run to finish. A compute shader has to count
+# the bits of sign-extended 16-bit values and of masks right. vkd3d-proton
+# reaches KosmicKrisp through winevulkan and the bundled loader, as vulkan.exe
+# does. On a Mac without a Metal 4 GPU (METAL4=0, see metal4_probe) KosmicKrisp
+# has no device, so each run must fail creating its first device instead
+# (check_d3d12_no_gpu).
 #
 # On the mullion tree D3D12 is Mullion's own on Metal, the same steps
 # without vkd3d-proton. The runs there add +loaddll to WINEDEBUG, and the log

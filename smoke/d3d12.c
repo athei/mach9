@@ -22,9 +22,16 @@
  * not grow by the texture's size, as it does for a committed texture. It
  * creates two reserved BC7 textures that vkd3d-proton backs in full, one it
  * reads through a view of an uncompressed castable format and an array with
- * all its mips. The argument "mullion" says that the D3D12 is Mullion's own,
- * which may give queries written with no work between them one value, so a
- * heap whose timestamps are all the same passes there.
+ * all its mips. It writes every mip of reserved BC1 and BC7 textures of
+ * four sizes, one tile of each larger than one also with CopyTiles, and wants
+ * the same from a shader and from a copy as of committed ones, and the
+ * standard tile shape: three are of sizes whose mips Metal loses in a sparse
+ * texture, which vkd3d-proton therefore backs in full, and one has to stay
+ * sparse, so that a tile without memory reads zero, and to keep its tile
+ * mappings when some are copied from a texture that has none. The argument
+ * "mullion" says that the D3D12 is Mullion's own, which may give queries
+ * written with no work between them one value, so a heap whose timestamps
+ * are all the same passes there.
  * It counts the bits of sign-extended 16-bit values and of the masks of a
  * comparison in a compute shader, which Metal's compiler gets wrong without a
  * workaround in the driver.
@@ -55,7 +62,7 @@
  *                                                   not refused
  *                                               28  shared texture
  *                                               29  timestamp query heaps
- *                                               30  reserved BC7 textures
+ *                                               30  reserved BC textures
  *                                               31  counts of bits
  *
  * A failure in a frame (recording, presenting, the fence wait, or a pixel
@@ -489,13 +496,13 @@ static ID3D12Resource *create_buffer(D3D12_HEAP_TYPE type, UINT64 size, D3D12_RE
     return buffer;
 }
 
-/* A compute pipeline of the HLSL <code> with the two root parameters <params>,
- * with Wine's HLSL compiler. Every failure exits with <status>. */
+/* A compute pipeline of the HLSL <code> with the <count> root parameters
+ * <params>, with Wine's HLSL compiler. Every failure exits with <status>. */
 static void create_compute_pipeline(const char *code, const D3D12_ROOT_PARAMETER *params,
-                                    ID3D12RootSignature **signature,
+                                    UINT count, ID3D12RootSignature **signature,
                                     ID3D12PipelineState **pipeline, int status)
 {
-    D3D12_ROOT_SIGNATURE_DESC desc = { 2, params, 0, NULL, D3D12_ROOT_SIGNATURE_FLAG_NONE };
+    D3D12_ROOT_SIGNATURE_DESC desc = { count, params, 0, NULL, D3D12_ROOT_SIGNATURE_FLAG_NONE };
     D3D12_COMPUTE_PIPELINE_STATE_DESC pipeline_desc = {0};
     PFN_D3D12_SERIALIZE_ROOT_SIGNATURE serialize;
     ID3DBlob *blob, *errors = NULL;
@@ -529,23 +536,22 @@ static void create_compute_pipeline(const char *code, const D3D12_ROOT_PARAMETER
     ID3D10Blob_Release(blob);
 }
 
-/* A compute pipeline that stores the texels of the 8x8 block t0 as u0's
- * bytes. */
-static void create_load_pipeline(ID3D12RootSignature **signature, ID3D12PipelineState **pipeline)
+/* The compute pipeline of the HLSL <code>, whose root parameters are a table
+ * with the textures t0 to t<textures - 1>, the buffer u0 and <constants>
+ * constants in b0. Every failure exits with 30. */
+static void create_pipeline(const char *code, UINT textures, UINT constants,
+                            ID3D12RootSignature **signature, ID3D12PipelineState **pipeline)
 {
-    static const char code[] =
-        "Texture2D<uint4> image : register(t0);\n"
-        "RWByteAddressBuffer data : register(u0);\n"
-        "[numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID)\n"
-        "{ data.Store4((id.y * 8 + id.x) * 16, image.Load(int3(id.xy, 0))); }\n";
-    D3D12_DESCRIPTOR_RANGE range = { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0 };
-    D3D12_ROOT_PARAMETER params[2] = {0};
+    D3D12_DESCRIPTOR_RANGE range = { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, textures, 0, 0, 0 };
+    D3D12_ROOT_PARAMETER params[3] = {0};
 
     params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     params[0].DescriptorTable.NumDescriptorRanges = 1;
     params[0].DescriptorTable.pDescriptorRanges = &range;
     params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
-    create_compute_pipeline(code, params, signature, pipeline, 30);
+    params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    params[2].Constants.Num32BitValues = constants;
+    create_compute_pipeline(code, params, constants ? 3 : 2, signature, pipeline, 30);
 }
 
 /* The two kinds of reserved BC7 textures that vkd3d-proton backs in full
@@ -555,6 +561,11 @@ static void create_load_pipeline(ID3D12RootSignature **signature, ID3D12Pipeline
  * which only has to be created. Every failure exits with 30. */
 static void reserved_fallbacks(void)
 {
+    static const char code[] =
+        "Texture2D<uint4> image : register(t0);\n"
+        "RWByteAddressBuffer data : register(u0);\n"
+        "[numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID)\n"
+        "{ data.Store4((id.y * 8 + id.x) * 16, image.Load(int3(id.xy, 0))); }\n";
     const UINT pitch = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT, size = 8 * 8 * 16;
     DXGI_FORMAT castable[2] = { DXGI_FORMAT_BC7_UNORM, DXGI_FORMAT_R32G32B32A32_UINT };
     D3D12_DESCRIPTOR_HEAP_DESC descriptors = { D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 1,
@@ -617,7 +628,7 @@ static void reserved_fallbacks(void)
     ID3D12Device_CreateShaderResourceView(
         device, texture, &view,
         ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(descriptor_heap));
-    create_load_pipeline(&signature, &pipeline);
+    create_pipeline(code, 1, 0, &signature, &pipeline);
 
     upload = create_buffer(D3D12_HEAP_TYPE_UPLOAD, pitch * 8, D3D12_RESOURCE_FLAG_NONE,
                            D3D12_RESOURCE_STATE_GENERIC_READ, 30);
@@ -728,7 +739,7 @@ static void bit_counts(void)
 
     params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
     params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
-    create_compute_pipeline(code, params, &signature, &pipeline, 31);
+    create_compute_pipeline(code, params, 2, &signature, &pipeline, 31);
     upload = create_buffer(D3D12_HEAP_TYPE_UPLOAD, count * 4, D3D12_RESOURCE_FLAG_NONE,
                            D3D12_RESOURCE_STATE_GENERIC_READ, 31);
     stored = create_buffer(D3D12_HEAP_TYPE_DEFAULT, size, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
@@ -772,6 +783,333 @@ static void bit_counts(void)
     ID3D12Resource_Release(upload);
     ID3D12PipelineState_Release(pipeline);
     ID3D12RootSignature_Release(signature);
+}
+
+/* Fill <data> with block <n> of a texture: BC1 or BC7 of one mode, with
+ * colors that depend on <n> and an alpha that is not 0 in any texel. */
+static void bc_block(BYTE *data, DXGI_FORMAT format, UINT n)
+{
+    UINT hash = (n + 1) * 2654435761u;
+
+    if (format == DXGI_FORMAT_BC1_UNORM)
+    {
+        /* color0 > color1 = 0 selects four colors, and index 0 is color0. */
+        memset(data, 0, 8);
+        data[0] = hash >> 16 | 1;
+        data[1] = hash >> 24;
+        return;
+    }
+    /* Mode 6, whose alpha ends at bit 63: both alphas are 127 of 127. */
+    memcpy(data, &hash, 4);
+    memcpy(data + 8, &hash, 4);
+    memcpy(data + 12, &hash, 4);
+    data[0] = (data[0] & 0x80) | 0x40;
+    data[4] = hash >> 13;
+    data[5] = hash >> 21;
+    data[6] = 0xfe | (hash >> 29 & 1);
+    data[7] = 0xff;
+}
+
+static ID3D12Resource *create_reserved(UINT width, UINT height, UINT mips, DXGI_FORMAT format)
+{
+    D3D12_RESOURCE_DESC desc = {0};
+    ID3D12Resource *texture;
+    HRESULT hr;
+
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.Width = width;
+    desc.Height = height;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = mips;
+    desc.Format = format;
+    desc.SampleDesc.Count = 1;
+    desc.Layout = D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE;
+    if (FAILED(hr = ID3D12Device_CreateReservedResource(
+                   device, &desc, D3D12_RESOURCE_STATE_COPY_DEST, NULL, &IID_ID3D12Resource,
+                   (void **)&texture)))
+        fail(30, "creating a reserved %ux%u texture of format %u with %u mips failed, %#lx", width,
+             height, format, mips, hr);
+    return texture;
+}
+
+#define MAX_MIPS 12
+#define TILE_BLOCK 1000000 /* bc_block's number for the first block of CopyTiles */
+
+/* Write every mip of a reserved texture of <width> x <height> texels and
+ * <format>, and of a committed one, then with CopyTiles the tile below the
+ * first one, and return how many things are wrong, after a line for each: a
+ * tile shape other than the standard one, another number of tiles in mip 0,
+ * and mips that differ between the two textures in a shader's reads, or from
+ * the written blocks in a copy back. The tiles are mapped in another texture
+ * first and the mappings copied from there. With <sparse> the first tile gets
+ * no memory and has to read 0, which it does not in a texture with all its
+ * memory, and tile (1, 1) gets its mapping from a 260x260 texture. Where that
+ * one has all its memory there is no mapping to copy, and the tile has to keep
+ * its own. A BC1 texture is created with MipLevels 0, which stands for all.
+ * The tile shape and CopyTiles are left out for a texture no higher than a
+ * tile, and for one narrower than a tile whose mips are all packed: D3D12
+ * allows that, and CopyTiles does not reach packed mips. */
+static UINT bad_mips(UINT width, UINT height, DXGI_FORMAT format, BOOL sparse)
+{
+    static const char code[] =
+        "Texture2D<float4> image : register(t0), want : register(t1);\n"
+        "RWStructuredBuffer<uint> wrong : register(u0);\n"
+        "cbuffer constants : register(b0) { uint2 size; uint mip; };\n"
+        "[numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID)\n"
+        "{\n"
+        "    int3 at = int3(id.xy, mip);\n"
+        "    if (all(id.xy < size) && any(image.Load(at) != want.Load(at)))\n"
+        "        InterlockedAdd(wrong[mip], 1);\n"
+        "}\n";
+    const D3D12_RESOURCE_STATES read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
+                                       D3D12_RESOURCE_STATE_COPY_SOURCE;
+    const UINT bc = format == DXGI_FORMAT_BC1_UNORM ? 1 : 7, block_size = bc == 1 ? 8 : 16;
+    /* The standard shape of a tile, and the rows and row size of its blocks. */
+    const UINT tile_width = bc == 1 ? 512 : 256, tile_height = 256;
+    const UINT tile_rows = tile_height / 4, tile_pitch = tile_width / 4 * block_size;
+    /* Whether mip 0 has a second tile below the first. */
+    BOOL tiled = height > tile_height;
+    D3D12_HEAP_PROPERTIES default_heap = { D3D12_HEAP_TYPE_DEFAULT, D3D12_CPU_PAGE_PROPERTY_UNKNOWN,
+                                           D3D12_MEMORY_POOL_UNKNOWN, 0, 0 };
+    D3D12_DESCRIPTOR_HEAP_DESC descriptors = { D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2,
+                                               D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0 };
+    D3D12_TEXTURE_COPY_LOCATION texture_loc = {0}, buffer_loc = {0};
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprints[MAX_MIPS];
+    D3D12_TILE_RANGE_FLAGS flags = D3D12_TILE_RANGE_FLAG_NONE;
+    /* reserved, committed, the reserved one mapped first, and the 260x260 one */
+    ID3D12Resource *textures[4] = {0}, *upload, *wrong, *result;
+    D3D12_TILED_RESOURCE_COORDINATE tile = {0}, below = { 0, 1, 0, 0 }, other = { 1, 1, 0, 0 };
+    D3D12_TILE_REGION_SIZE region = {0}, one = { 1, FALSE, 0, 0, 0 };
+    D3D12_BOX box = { 0, 0, 0, min(width, tile_width),
+                      tiled ? min(height - tile_height, tile_height) : 0, 1 };
+    D3D12_SUBRESOURCE_TILING tiling = {0};
+    D3D12_PACKED_MIP_INFO packed = {0};
+    D3D12_SHADER_RESOURCE_VIEW_DESC view = {0};
+    UINT64 row_sizes[MAX_MIPS], tile_data, size;
+    UINT rows[MAX_MIPS], heap_offset = 0, tilings = 1, tiles, mips, mip, i, n, x, y, bad = 0;
+    D3D12_CPU_DESCRIPTOR_HANDLE descriptor;
+    ID3D12DescriptorHeap *descriptor_heap;
+    D3D12_HEAP_DESC heap_desc = {0};
+    D3D12_RESOURCE_DESC desc = {0};
+    ID3D12RootSignature *signature;
+    ID3D12PipelineState *pipeline;
+    D3D12_TILE_SHAPE shape;
+    ID3D12Heap *heap;
+    BYTE *data;
+    HRESULT hr;
+
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.Width = width;
+    desc.Height = height;
+    desc.DepthOrArraySize = 1;
+    for (i = max(width, height); i; i >>= 1) desc.MipLevels++;
+    desc.Format = format;
+    desc.SampleDesc.Count = 1;
+    if (FAILED(hr = ID3D12Device_CreateCommittedResource(
+                   device, &default_heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST,
+                   NULL, &IID_ID3D12Resource, (void **)&textures[1])))
+        fail(30, "creating a committed BC%u texture failed, %#lx", bc, hr);
+    ID3D12Device_GetCopyableFootprints(device, &desc, 0, desc.MipLevels, 0, footprints, rows,
+                                       row_sizes, &size);
+    /* The blocks of the tile follow those of the mips. */
+    tile_data = (size + 511) & ~511ull;
+    mips = desc.MipLevels;
+    textures[0] = create_reserved(width, height, bc == 1 ? 0 : mips, format);
+    textures[2] = create_reserved(width, height, mips, format);
+    if (sparse) textures[3] = create_reserved(260, 260, 9, format);
+    ID3D12Device_GetResourceTiling(device, textures[0], &tiles, &packed, &shape, &tilings, 0,
+                                   &tiling);
+    if (tiled && width < tile_width && !packed.NumStandardMips)
+    {
+        say("all mips of a reserved %ux%u BC%u texture are packed, its tile shape and CopyTiles "
+            "are left out", width, height, bc);
+        tiled = FALSE;
+    }
+    if (tiled &&
+        (!packed.NumStandardMips ||
+         shape.WidthInTexels != tile_width || shape.HeightInTexels != tile_height ||
+         shape.DepthInTexels != 1 || tiling.WidthInTiles != (width + tile_width - 1) / tile_width ||
+         tiling.HeightInTiles != (height + tile_height - 1) / tile_height))
+    {
+        say("a reserved %ux%u BC%u texture has tiles of %ux%ux%u texels, not %ux%ux1, %ux%u of "
+            "them in mip 0, and %u mips that are not packed", width, height, bc,
+            shape.WidthInTexels, shape.HeightInTexels, shape.DepthInTexels, tile_width,
+            tile_height, tiling.WidthInTiles, tiling.HeightInTiles, packed.NumStandardMips);
+        bad++;
+    }
+    heap_desc.SizeInBytes = (UINT64)(tiles + 1) * 65536;
+    heap_desc.Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+    heap_desc.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES;
+    if (FAILED(hr = ID3D12Device_CreateHeap(device, &heap_desc, &IID_ID3D12Heap, (void **)&heap)))
+        fail(30, "creating a heap of %u tiles failed, %#lx", tiles, hr);
+    tile.X = sparse;
+    region.NumTiles = tiles - sparse;
+    ID3D12CommandQueue_UpdateTileMappings(queue, textures[2], 1, &tile, &region, heap, 1, &flags,
+                                          &heap_offset, &region.NumTiles,
+                                          D3D12_TILE_MAPPING_FLAG_NONE);
+    ID3D12CommandQueue_CopyTileMappings(queue, textures[0], &tile, textures[2], &tile, &region,
+                                        D3D12_TILE_MAPPING_FLAG_NONE);
+    if (sparse)
+    {
+        /* The last page, which no tile of the other two textures has. */
+        ID3D12CommandQueue_UpdateTileMappings(queue, textures[3], 1, NULL, &one, heap, 1, &flags,
+                                              &tiles, &one.NumTiles, D3D12_TILE_MAPPING_FLAG_NONE);
+        tile.X = 0;
+        ID3D12CommandQueue_CopyTileMappings(queue, textures[0], &other, textures[3], &tile, &one,
+                                            D3D12_TILE_MAPPING_FLAG_NONE);
+    }
+
+    if (FAILED(hr = ID3D12Device_CreateDescriptorHeap(device, &descriptors,
+                                                      &IID_ID3D12DescriptorHeap,
+                                                      (void **)&descriptor_heap)))
+        fail(30, "CreateDescriptorHeap(CBV_SRV_UAV) failed, %#lx", hr);
+    view.Format = format;
+    view.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    view.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    view.Texture2D.MipLevels = mips;
+    descriptor = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(descriptor_heap);
+    for (i = 0; i < 2; i++)
+    {
+        ID3D12Device_CreateShaderResourceView(device, textures[i], &view, descriptor);
+        descriptor.ptr += ID3D12Device_GetDescriptorHandleIncrementSize(
+            device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    }
+    create_pipeline(code, 2, 3, &signature, &pipeline);
+
+    upload = create_buffer(D3D12_HEAP_TYPE_UPLOAD, tile_data + 65536, D3D12_RESOURCE_FLAG_NONE,
+                           D3D12_RESOURCE_STATE_GENERIC_READ, 30);
+    wrong = create_buffer(D3D12_HEAP_TYPE_DEFAULT, MAX_MIPS * 4,
+                          D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON,
+                          30);
+    result = create_buffer(D3D12_HEAP_TYPE_READBACK, tile_data + MAX_MIPS * 4,
+                           D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST, 30);
+    if (FAILED(hr = ID3D12Resource_Map(upload, 0, NULL, (void **)&data)))
+        fail(30, "mapping the upload buffer failed, %#lx", hr);
+    for (mip = 0, n = 0; mip < mips; mip++)
+        for (y = 0; y < rows[mip]; y++)
+            for (x = 0; x < row_sizes[mip]; x += block_size)
+                bc_block(data + footprints[mip].Offset + y * footprints[mip].Footprint.RowPitch + x,
+                         format, n++);
+    for (i = 0; i < 65536 / block_size; i++)
+        bc_block(data + tile_data + i * block_size, format, TILE_BLOCK + i);
+
+    record(30);
+    texture_loc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    buffer_loc.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    buffer_loc.pResource = upload;
+    for (i = 0; i < 2; i++)
+    {
+        texture_loc.pResource = textures[i];
+        for (mip = 0; mip < mips; mip++)
+        {
+            texture_loc.SubresourceIndex = mip;
+            buffer_loc.PlacedFootprint = footprints[mip];
+            ID3D12GraphicsCommandList_CopyTextureRegion(list, &texture_loc, 0, 0, 0, &buffer_loc,
+                                                        NULL);
+        }
+        if (tiled && !i)
+            ID3D12GraphicsCommandList_CopyTiles(
+                list, textures[0], &below, &one, upload, tile_data,
+                D3D12_TILE_COPY_FLAG_LINEAR_BUFFER_TO_SWIZZLED_TILED_RESOURCE);
+        else if (tiled)
+        {
+            texture_loc.SubresourceIndex = 0;
+            buffer_loc.PlacedFootprint = footprints[0];
+            buffer_loc.PlacedFootprint.Offset = tile_data;
+            buffer_loc.PlacedFootprint.Footprint.Width = tile_width;
+            buffer_loc.PlacedFootprint.Footprint.Height = tile_height;
+            buffer_loc.PlacedFootprint.Footprint.RowPitch = tile_pitch;
+            ID3D12GraphicsCommandList_CopyTextureRegion(list, &texture_loc, 0, tile_height, 0,
+                                                        &buffer_loc, &box);
+        }
+        transition(textures[i], D3D12_RESOURCE_STATE_COPY_DEST, read);
+    }
+    texture_loc.pResource = textures[0];
+    buffer_loc.pResource = result;
+    for (mip = 0; mip < mips; mip++)
+    {
+        texture_loc.SubresourceIndex = mip;
+        buffer_loc.PlacedFootprint = footprints[mip];
+        ID3D12GraphicsCommandList_CopyTextureRegion(list, &buffer_loc, 0, 0, 0, &texture_loc, NULL);
+    }
+    ID3D12GraphicsCommandList_SetDescriptorHeaps(list, 1, &descriptor_heap);
+    ID3D12GraphicsCommandList_SetComputeRootSignature(list, signature);
+    ID3D12GraphicsCommandList_SetPipelineState(list, pipeline);
+    ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(
+        list, 0, ID3D12DescriptorHeap_GetGPUDescriptorHandleForHeapStart(descriptor_heap));
+    ID3D12GraphicsCommandList_SetComputeRootUnorderedAccessView(
+        list, 1, ID3D12Resource_GetGPUVirtualAddress(wrong));
+    for (mip = 0; mip < mips; mip++)
+    {
+        UINT constants[3] = { max(width >> mip, 1), max(height >> mip, 1), mip };
+
+        ID3D12GraphicsCommandList_SetComputeRoot32BitConstants(list, 2, 3, constants, 0);
+        ID3D12GraphicsCommandList_Dispatch(list, (constants[0] + 7) / 8, (constants[1] + 7) / 8, 1);
+    }
+    transition(wrong, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    ID3D12GraphicsCommandList_CopyBufferRegion(list, result, tile_data, wrong, 0, MAX_MIPS * 4);
+    execute(30);
+
+    if (FAILED(hr = ID3D12Resource_Map(result, 0, NULL, (void **)&data)))
+        fail(30, "mapping the readback buffer failed, %#lx", hr);
+    for (mip = 0, n = 0; mip < mips; mip++)
+    {
+        UINT read_wrong = ((UINT *)(data + tile_data))[mip], copied_wrong = 0;
+        UINT want_wrong = sparse && !mip ? tile_width * tile_height : 0;
+
+        for (y = 0; y < rows[mip]; y++)
+            for (x = 0; x < row_sizes[mip]; x += block_size)
+            {
+                BYTE want[16];
+
+                bc_block(want, format, n++);
+                if (want_wrong && x < tile_pitch && y < tile_rows)
+                    memset(want, 0, sizeof(want));
+                if (tiled && !mip && x < tile_pitch && y / tile_rows == 1)
+                    bc_block(want, format,
+                             TILE_BLOCK + (y - tile_rows) * (tile_width / 4) + x / block_size);
+                copied_wrong += !!memcmp(data + footprints[mip].Offset + x +
+                                             y * footprints[mip].Footprint.RowPitch,
+                                         want, block_size);
+            }
+        if (read_wrong == want_wrong && !copied_wrong) continue;
+        say("mip %u of a reserved %ux%u BC%u texture: a shader read %u texels unlike a committed "
+            "one's, not %u, and %u blocks were copied back wrong", mip, width, height, bc,
+            read_wrong, want_wrong, copied_wrong);
+        bad++;
+    }
+
+    ID3D12Resource_Release(result);
+    ID3D12Resource_Release(wrong);
+    ID3D12Resource_Release(upload);
+    ID3D12PipelineState_Release(pipeline);
+    ID3D12RootSignature_Release(signature);
+    ID3D12DescriptorHeap_Release(descriptor_heap);
+    for (i = 0; i < 4; i++)
+        if (textures[i]) ID3D12Resource_Release(textures[i]);
+    ID3D12Heap_Release(heap);
+    return bad;
+}
+
+/* Every mip of reserved BC textures, see bad_mips: 1024x1024, which has to be
+ * sparse, and three sizes of which Metal loses mips in a sparse texture: 4x4
+ * is a single block, whose mips are all lost. Exits with 30 if anything is
+ * wrong. */
+static void reserved_mips(void)
+{
+    static const DXGI_FORMAT formats[2] = { DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC7_UNORM };
+    UINT i, bad = 0;
+
+    for (i = 0; i < 2; i++)
+    {
+        bad += bad_mips(1024, 1024, formats[i], TRUE);
+        bad += bad_mips(260, 260, formats[i], FALSE);
+        bad += bad_mips(4, 4, formats[i], FALSE);
+        bad += bad_mips(256, 2052, formats[i], FALSE);
+    }
+    if (bad) fail(30, "%u things are wrong in reserved BC textures", bad);
+    say("every mip of reserved BC1 and BC7 textures read right, tiles have the standard shape, and "
+        "one without memory reads zero");
 }
 
 static UINT64 memory_usage(IDXGIAdapter3 *adapter)
@@ -1151,6 +1489,7 @@ int main(int argc, char **argv)
     ticks_may_repeat = argc > 1 && !strcmp(argv[1], "mullion");
     timestamp_heaps();
     reserved_fallbacks();
+    reserved_mips();
     reserved_texture(adapter);
     bit_counts();
     shared_texture();
