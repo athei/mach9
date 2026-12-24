@@ -3,10 +3,11 @@
  * ntdll's unix side held that the rest of the process needs, nor a wait
  * registered with msync.
  *
- * Each case runs rounds that create an event, start a thread that uses it,
- * terminate the thread once it runs, wait for it and close both handles, so
- * that the next round's event gets the same handle value. The cases differ
- * in what the thread does when it is terminated:
+ * The cases from memory on are about the memory of a terminated thread, see
+ * below. Each other case runs rounds that create an event, start a thread
+ * that uses it, terminate the thread once it runs, wait for it and close
+ * both handles, so that the next round's event gets the same handle value.
+ * The cases differ in what the thread does when it is terminated:
  *
  *   pulse      calls PulseEvent() in a loop
  *   wait       waits on the event
@@ -20,6 +21,59 @@
  *   query      calls VirtualQuery() on a view of reserved pages in a loop
  *   create     creates and closes events of its own in a loop; runs only
  *              when named
+ *
+ * A terminated thread left its stacks and its TEB behind, and an i686 program
+ * could start no thread any more after about 2000 of them (mach9 #542). Now
+ * ntdll frees them when a later thread starts or ends, or at the next
+ * TerminateThread(), unless something can still use them. It always keeps
+ * those of the last 16 terminated threads, so a case that checks that a
+ * stack stays terminates more threads than that before it looks:
+ *
+ *   memory         terminates threads that sleep, wait on an event or
+ *                  compute. Few of their stacks may be left, and in the
+ *                  aarch64 and i686 programs the private memory may hardly
+ *                  grow. In the x86_64 one it grows, by the heap FEX keeps
+ *                  for each thread.
+ *   many           terminates more threads than the address space of an i686
+ *                  program has room for stacks; only in that program
+ *   queued         terminates threads that wait for a critical section or an
+ *                  SRW lock. Wine queues the waiters in a list of entries on
+ *                  their stacks, so the stack must stay, and releasing the
+ *                  lock after other threads ran must work.
+ *   once           terminates threads that wait for another one to finish an
+ *                  InitOnceBeginInitialize(), queued in the same way
+ *   overlapped     terminates threads with a pending overlapped read whose
+ *                  OVERLAPPED is on their stack, which must stay
+ *   fiber          terminates threads that run a fiber. DeleteFiber() of it
+ *                  then frees its stack, which must still be there.
+ *   message        terminates threads in GetMessage(). Wine keeps the
+ *                  stack of a thread in any call of win32u, as the receiver
+ *                  of a sent message can read the sender's.
+ *   callback       terminates threads that compute in a window procedure,
+ *                  which such a call of win32u runs, before the procedure
+ *                  makes any system call
+ *   random         keeps threads that compute, sleep, query memory, close
+ *                  handles or pulse an event, checking a pattern on their
+ *                  stacks, and terminates and replaces them at random
+ *                  moments, native ones also while they start and others
+ *                  also before they start. No pattern may change.
+ *   other-process  lets a child process terminate threads, which FEX does not
+ *                  get to know. Their stacks must go too. A TerminateThread()
+ *                  of such a thread once a new one has its TEB must not touch
+ *                  the new thread's FEX state.
+ *
+ * The threads of random that query memory take ntdll's virtual_mutex in a
+ * loop, and the main thread needs it to start a thread and to free one. On an
+ * idle Mac it can wait long for it: 2000 rounds of the native program took 3
+ * to 57 seconds in 10 runs on an M5 Max. So random stops after RANDOM_TIME,
+ * but not before RANDOM_MIN_ROUNDS. How often the native one failed with a
+ * fault put into ntdll, in runs that took a few seconds:
+ *
+ *   memory freed at once, while the thread ends  12 of 15, 9 by round 500
+ *   a stack freed a second time later            14 of 14, 11 by round 500
+ *   memory freed whatever the thread was doing   0 of 15; queued, once,
+ *                                                overlapped, fiber, message
+ *                                                and callback each 5 of 5
  *
  * msync registers a wait on several objects, and an alertable wait, with
  * the wineserver and raises a waiter count in each object's shared memory.
@@ -58,15 +112,20 @@
  * of the 300 rounds are uncached; without the spare entries nearly all of
  * them are.
  *
- * All cases but create run in order, or just those named on the command
- * line. Each prints its name first. A lock left held shows as a hang, which
- * the caller's time limit ends; the last line then names the case. There is
- * no watchdog thread, as in fex.c.
+ * All cases but create, and many outside the i686 program, run in order, or
+ * just those named on the command line. Each prints its name first. A lock
+ * left held shows as a hang, which the caller's time limit ends; the last
+ * line then names the case. There is no watchdog thread, as in fex.c.
  *
  * Without the unlock of fd_cache_mutex the native program hangs in close,
  * with msync on and with WINEMSYNC=0, and without the spare entries also in
  * pulse, wait and wait-two with msync on. The i686 and x86_64 programs fail
  * in no case without it, so there they only guard against a regression.
+ * The hang in close was seen before the wineserver gave a terminated thread
+ * up to a second to end (end_thread() in server/thread.c). The thread now
+ * finishes its server call and unlocks the mutex itself, and close, query and
+ * random pass in the native program without the unlock of fd_cache_mutex or
+ * of virtual_mutex, so there, too, they guard against a regression.
  *
  * While a thread can be terminated, no case may allocate or free on ntdll's
  * unix side with the server signals unblocked: a thread killed inside
@@ -114,6 +173,7 @@
  * held under FEX, which is not what this program checks. */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <windows.h>
 
@@ -139,8 +199,20 @@
 static volatile LONG started;
 static HANDLE other_event, other_auto_event;
 static HANDLE fillers[NEW_PAGES * PAGE_SLOTS];
+/* the thread that sets started stores the allocation base of its stack here */
+static void *volatile stack_base;
 static volatile LONG next_page;
 static void *reserve_view;
+
+static unsigned int rng = 0x2545f491;
+
+static unsigned int next_random(void)
+{
+    rng ^= rng << 13;
+    rng ^= rng >> 17;
+    rng ^= rng << 5;
+    return rng;
+}
 
 static DWORD WINAPI pulse_thread(void *arg)
 {
@@ -249,6 +321,615 @@ static int map_reserve_view(void)
     return reserve_view != NULL;
 }
 
+/* the threads memory terminates, and those before it starts to count */
+#define MEMORY_THREADS 400
+#define MEMORY_WARMUP 60
+/* the stacks that may be left of all terminated threads: those of the last 16,
+ * and a few of threads that are still ending */
+#define MEMORY_STACKS 20
+#define MEMORY_GROWTH (8 << 20)
+#define MANY_THREADS 3000
+/* the threads each case terminates whose stacks have to stay */
+#define KEPT_ROUNDS 10
+/* more than MEMORY_STACKS */
+#define OTHER_THREADS 28
+#define RANDOM_THREADS 8
+/* a thread takes FEX several times as long to start */
+#ifdef __aarch64__
+#define RANDOM_ROUNDS 2000
+#else
+#define RANDOM_ROUNDS 300
+#endif
+/* random ends early after this many ms, but not before it ran these rounds */
+#define RANDOM_TIME 20000
+#define RANDOM_MIN_ROUNDS 500
+
+static void set_started(void)
+{
+    MEMORY_BASIC_INFORMATION info = { 0 };
+
+    VirtualQuery(&info, &info, sizeof(info));
+    stack_base = info.AllocationBase;
+    InterlockedExchange(&started, 1);
+}
+
+static DWORD WINAPI sleep_thread(void *arg)
+{
+    set_started();
+    for (;;) Sleep(INFINITE);
+    return 0;
+}
+
+static DWORD WINAPI event_thread(void *arg)
+{
+    set_started();
+    for (;;) WaitForSingleObject(other_event, INFINITE);
+    return 0;
+}
+
+static volatile LONG counter, stop_counting;
+
+static DWORD WINAPI count_thread(void *arg)
+{
+    set_started();
+    while (!stop_counting) counter++;
+    return 0;
+}
+
+/* overwrites what an earlier thread left on the same stack */
+static DWORD WINAPI scribble_thread(void *arg)
+{
+    volatile char buffer[0x8000];
+    unsigned int i;
+
+    for (i = 0; i < sizeof(buffer); i++) buffer[i] = 0xcc;
+    set_started();
+    return 0;
+}
+
+static HANDLE start_thread(LPTHREAD_START_ROUTINE proc, void *arg)
+{
+    HANDLE thread;
+
+    started = 0;
+    if (!(thread = CreateThread(NULL, 0, proc, arg, 0, NULL)))
+    {
+        printf("wine-build smoke test: %s failed: CreateThread error %lu\n", ARCH, GetLastError());
+        return NULL;
+    }
+    while (!started) YieldProcessor();
+    return thread;
+}
+
+static void terminate_thread(HANDLE thread)
+{
+    TerminateThread(thread, 0);
+    WaitForSingleObject(thread, INFINITE);
+    CloseHandle(thread);
+}
+
+/* a thread that runs to its end; ntdll frees terminated threads meanwhile */
+static int run_thread(void)
+{
+    HANDLE thread = start_thread(scribble_thread, NULL);
+
+    if (!thread) return 0;
+    WaitForSingleObject(thread, INFINITE);
+    CloseHandle(thread);
+    return 1;
+}
+
+static int is_allocated(void *base)
+{
+    MEMORY_BASIC_INFORMATION info;
+
+    return VirtualQuery(base, &info, sizeof(info)) && info.State != MEM_FREE && info.AllocationBase == base;
+}
+
+/* whether the stack of a terminated thread is still there and given to no
+ * later thread, once ntdll has freed those it would free */
+static int stack_kept(void *base)
+{
+    HANDLE thread;
+    int i;
+
+    for (i = 0; i < MEMORY_STACKS; i++)
+    {
+        if (!(thread = start_thread(sleep_thread, NULL)) || stack_base == base) return 0;
+        terminate_thread(thread);
+    }
+    Sleep(5);
+    if (!run_thread() || stack_base == base) return 0;
+    return is_allocated(base);
+}
+
+static ULONG_PTR private_memory(void)
+{
+    MEMORY_BASIC_INFORMATION info;
+    ULONG_PTR total = 0;
+    char *addr = NULL;
+
+    while (VirtualQuery(addr, &info, sizeof(info)))
+    {
+        if (info.State != MEM_FREE && info.Type == MEM_PRIVATE) total += info.RegionSize;
+        if ((ULONG_PTR)info.BaseAddress + info.RegionSize <= (ULONG_PTR)addr) break;
+        addr = (char *)info.BaseAddress + info.RegionSize;
+    }
+    return total;
+}
+
+static int run_memory(void)
+{
+    static const LPTHREAD_START_ROUTINE procs[] = { sleep_thread, event_thread, count_thread };
+    static void *bases[MEMORY_THREADS];
+    ULONG_PTR before = 0;
+    LONG_PTR growth;
+    HANDLE thread;
+    int i, j, left = 0;
+
+    for (i = -MEMORY_WARMUP; i < MEMORY_THREADS; i++)
+    {
+        if (!i) before = private_memory();
+        if (!(thread = start_thread(procs[(i + MEMORY_WARMUP) % 3], NULL))) return 0;
+        if (i >= 0) bases[i] = stack_base;
+        terminate_thread(thread);
+    }
+    Sleep(50);
+    if (!run_thread()) return 0;
+    growth = private_memory() - before;
+    for (i = 0; i < MEMORY_THREADS; i++)
+    {
+        for (j = 0; j < i; j++) if (bases[j] == bases[i]) break;
+        if (j == i && is_allocated(bases[i])) left++;
+    }
+    printf("wine-build smoke test: %s memory: %d stacks left and %ld KB more private memory after %d threads\n",
+           ARCH, left, (long)(growth / 1024), MEMORY_THREADS);
+    if (left > MEMORY_STACKS)
+    {
+        printf("wine-build smoke test: %s memory failed: terminated threads left their stacks\n", ARCH);
+        return 0;
+    }
+#ifndef __x86_64__
+    if (growth > MEMORY_GROWTH)
+    {
+        printf("wine-build smoke test: %s memory failed: terminated threads left memory\n", ARCH);
+        return 0;
+    }
+#endif
+    return 1;
+}
+
+static int run_many(void)
+{
+    HANDLE thread;
+    int i;
+
+    for (i = 0; i < MANY_THREADS; i++)
+    {
+        if (!(thread = start_thread(sleep_thread, NULL)))
+        {
+            printf("wine-build smoke test: %s many failed: no thread after %d terminated ones\n", ARCH, i);
+            return 0;
+        }
+        terminate_thread(thread);
+    }
+    return 1;
+}
+
+/* terminates a thread of proc and checks that its stack stays */
+static int terminate_kept(const char *name, LPTHREAD_START_ROUTINE proc, void *arg)
+{
+    HANDLE thread;
+    void *base;
+
+    if (!(thread = start_thread(proc, arg))) return 0;
+    base = stack_base;
+    Sleep(2);
+    terminate_thread(thread);
+    if (stack_kept(base)) return 1;
+    printf("wine-build smoke test: %s %s failed: the stack was freed\n", ARCH, name);
+    return 0;
+}
+
+static DWORD WINAPI critical_section_thread(void *arg)
+{
+    set_started();
+    EnterCriticalSection(arg);
+    return 0;
+}
+
+static DWORD WINAPI srw_lock_thread(void *arg)
+{
+    set_started();
+    AcquireSRWLockExclusive(arg);
+    return 0;
+}
+
+static int run_queued(void)
+{
+    /* the terminated waiter stays counted in the lock, so each round has one */
+    static CRITICAL_SECTION sections[KEPT_ROUNDS];
+    static SRWLOCK locks[KEPT_ROUNDS];
+    int i;
+
+    for (i = 0; i < KEPT_ROUNDS; i++)
+    {
+        InitializeCriticalSection(&sections[i]);
+        EnterCriticalSection(&sections[i]);
+        AcquireSRWLockExclusive(&locks[i]);
+        if (!terminate_kept("queued", critical_section_thread, &sections[i])) return 0;
+        if (!terminate_kept("queued", srw_lock_thread, &locks[i])) return 0;
+        LeaveCriticalSection(&sections[i]);
+        ReleaseSRWLockExclusive(&locks[i]);
+    }
+    return 1;
+}
+
+static DWORD WINAPI once_thread(void *arg)
+{
+    BOOL pending;
+
+    set_started();
+    InitOnceBeginInitialize(arg, 0, &pending, NULL);
+    return 0;
+}
+
+static int run_once(void)
+{
+    /* never completed, as that would wait for the terminated waiter */
+    static INIT_ONCE once[KEPT_ROUNDS];
+    BOOL pending;
+    int i;
+
+    for (i = 0; i < KEPT_ROUNDS; i++)
+    {
+        InitOnceBeginInitialize(&once[i], 0, &pending, NULL);
+        if (!terminate_kept("once", once_thread, &once[i])) return 0;
+    }
+    return 1;
+}
+
+static DWORD WINAPI overlapped_thread(void *arg)
+{
+    OVERLAPPED overlapped = { 0 };
+    char buffer[16];
+
+    ReadFile(arg, buffer, sizeof(buffer), NULL, &overlapped);
+    set_started();
+    for (;;) Sleep(INFINITE);
+    return 0;
+}
+
+static int run_overlapped(void)
+{
+    HANDLE pipe, client;
+    DWORD written;
+    int i;
+
+    for (i = 0; i < KEPT_ROUNDS; i++)
+    {
+        pipe = CreateNamedPipeA("\\\\.\\pipe\\mach9-terminate", PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                                PIPE_TYPE_BYTE, 1, 64, 64, 0, NULL);
+        client = CreateFileA("\\\\.\\pipe\\mach9-terminate", GENERIC_READ | GENERIC_WRITE, 0, NULL,
+                             OPEN_EXISTING, 0, NULL);
+        if (pipe == INVALID_HANDLE_VALUE || client == INVALID_HANDLE_VALUE)
+        {
+            printf("wine-build smoke test: %s overlapped failed: no pipe, error %lu\n", ARCH, GetLastError());
+            return 0;
+        }
+        if (!terminate_kept("overlapped", overlapped_thread, pipe)) return 0;
+        WriteFile(client, "mach9", 5, &written, NULL);
+        CloseHandle(client);
+        CloseHandle(pipe);
+    }
+    return 1;
+}
+
+static void *volatile fiber;
+
+static void WINAPI fiber_proc(void *arg)
+{
+    set_started();
+    for (;;) Sleep(INFINITE);
+}
+
+static DWORD WINAPI fiber_thread(void *arg)
+{
+    ConvertThreadToFiber(NULL);
+    fiber = CreateFiber(0, fiber_proc, NULL);
+    SwitchToFiber(fiber);
+    return 0;
+}
+
+static int run_fiber(void)
+{
+    int i;
+
+    for (i = 0; i < KEPT_ROUNDS; i++)
+    {
+        if (!terminate_kept("fiber", fiber_thread, NULL)) return 0;
+        DeleteFiber(fiber);
+    }
+    return 1;
+}
+
+/* user32 is loaded only for message and callback, so that no other case runs
+ * with it */
+static BOOL (WINAPI *get_message)(MSG *, HWND, UINT, UINT);
+static BOOL (WINAPI *peek_message)(MSG *, HWND, UINT, UINT, UINT);
+static BOOL (WINAPI *post_thread_message)(DWORD, UINT, WPARAM, LPARAM);
+
+static DWORD WINAPI message_thread(void *arg)
+{
+    MSG msg;
+
+    peek_message(&msg, NULL, 0, 0, PM_NOREMOVE);
+    set_started();
+    while (get_message(&msg, NULL, 0, 0)) {}
+    return 0;
+}
+
+static int run_message(void)
+{
+    HMODULE user32 = LoadLibraryA("user32.dll");
+    HANDLE thread;
+    void *base;
+    DWORD tid;
+    int i;
+
+    get_message = (void *)GetProcAddress(user32, "GetMessageA");
+    peek_message = (void *)GetProcAddress(user32, "PeekMessageA");
+    post_thread_message = (void *)GetProcAddress(user32, "PostThreadMessageA");
+    for (i = 0; i < KEPT_ROUNDS; i++)
+    {
+        if (!(thread = start_thread(message_thread, NULL))) return 0;
+        base = stack_base;
+        tid = GetThreadId(thread);
+        Sleep(2);
+        terminate_thread(thread);
+        post_thread_message(tid, WM_USER, 0, 0);
+        if (!stack_kept(base))
+        {
+            printf("wine-build smoke test: %s message failed: the stack was freed\n", ARCH);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static HWND (WINAPI *create_window)(DWORD, const char *, const char *, DWORD, int, int, int, int, HWND, HMENU,
+                                    HINSTANCE, void *);
+
+static LRESULT CALLBACK callback_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    InterlockedExchange(&started, 1);
+    for (;;) counter++;
+    return 0;
+}
+
+static DWORD WINAPI callback_thread(void *arg)
+{
+    MEMORY_BASIC_INFORMATION info = { 0 };
+
+    VirtualQuery(&info, &info, sizeof(info));
+    stack_base = info.AllocationBase;
+    create_window(0, "mach9-terminate", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+    return 0;
+}
+
+static int run_callback(void)
+{
+    WNDCLASSA class = { .lpfnWndProc = callback_proc, .lpszClassName = "mach9-terminate" };
+    HMODULE user32 = LoadLibraryA("user32.dll");
+    ATOM (WINAPI *register_class)(const WNDCLASSA *) = (void *)GetProcAddress(user32, "RegisterClassA");
+    int i;
+
+    create_window = (void *)GetProcAddress(user32, "CreateWindowExA");
+    if (!register_class(&class))
+    {
+        printf("wine-build smoke test: %s callback failed: RegisterClass error %lu\n", ARCH, GetLastError());
+        return 0;
+    }
+    for (i = 0; i < KEPT_ROUNDS; i++) if (!terminate_kept("callback", callback_thread, NULL)) return 0;
+    return 1;
+}
+
+static volatile LONG corrupted;
+
+static DWORD WINAPI random_thread(void *arg)
+{
+    volatile unsigned int pattern[1024];
+    unsigned int kind = (ULONG_PTR)arg % 5, i, seed = GetCurrentThreadId() * 0x9e3779b9;
+    MEMORY_BASIC_INFORMATION info;
+    HANDLE dup;
+
+    for (i = 0; i < 1024; i++) pattern[i] = seed + i;
+    InterlockedExchange(&started, 1);
+    for (;;)
+    {
+        for (i = 0; i < 1024; i++) if (pattern[i] != seed + i) InterlockedExchange(&corrupted, 1);
+        switch (kind)
+        {
+        case 0: break;
+        case 1: Sleep(1); break;
+        case 2: VirtualQuery(reserve_view, &info, sizeof(info)); break;
+        case 3:
+            if (DuplicateHandle(GetCurrentProcess(), other_event, GetCurrentProcess(), &dup, 0, FALSE,
+                                DUPLICATE_SAME_ACCESS))
+                CloseHandle(dup);
+            break;
+        case 4: PulseEvent(other_event); break;
+        }
+    }
+    return 0;
+}
+
+/* How random starts the threads it terminates at once. Terminated with the
+ * loader lock held, a thread would block every later one. A native thread
+ * starts without the loader (THREAD_CREATE_FLAGS_SKIP_THREAD_ATTACH and
+ * THREAD_CREATE_FLAGS_SKIP_LOADER_INIT). A thread for x86 code needs it, to
+ * set up FEX, so there it stays suspended
+ * (THREAD_CREATE_FLAGS_CREATE_SUSPENDED). */
+#ifdef __aarch64__
+#define START_FLAGS 0x22
+#else
+#define START_FLAGS 0x1
+#endif
+
+static LONG (WINAPI *create_thread_ex)(HANDLE *, ACCESS_MASK, void *, HANDLE, void *, void *, ULONG, ULONG_PTR,
+                                       SIZE_T, SIZE_T, void *);
+
+static int run_random(void)
+{
+    HANDLE threads[RANDOM_THREADS] = { 0 };
+    volatile unsigned int spin;
+    unsigned int i, n;
+    ULONGLONG start;
+    LONG status;
+    int at_start;
+
+    if (!reserve_view && !map_reserve_view()) return 0;
+    create_thread_ex = (void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtCreateThreadEx");
+    start = GetTickCount64();
+    for (i = 0; i < RANDOM_ROUNDS; i++)
+    {
+        if (i >= RANDOM_MIN_ROUNDS && GetTickCount64() - start >= RANDOM_TIME) break;
+        n = next_random() % RANDOM_THREADS;
+        if (threads[n]) terminate_thread(threads[n]);
+        at_start = !(next_random() % 4);
+        started = 0;
+        status = create_thread_ex(&threads[n], THREAD_ALL_ACCESS, NULL, GetCurrentProcess(), random_thread,
+                                  (void *)(ULONG_PTR)next_random(), at_start ? START_FLAGS : 0, 0, 0, 0,
+                                  NULL);
+        if (status)
+        {
+            printf("wine-build smoke test: %s random failed: NtCreateThreadEx error %lx\n", ARCH, status);
+            return 0;
+        }
+        if (at_start)
+        {
+            for (spin = next_random() % 20000; spin; spin--) YieldProcessor();
+            terminate_thread(threads[n]);
+            threads[n] = NULL;
+        }
+        else while (!started) YieldProcessor();
+        if (corrupted)
+        {
+            printf("wine-build smoke test: %s random failed: a stack changed in round %u\n", ARCH, i);
+            return 0;
+        }
+    }
+    for (n = 0; n < RANDOM_THREADS; n++) if (threads[n]) terminate_thread(threads[n]);
+    printf("wine-build smoke test: %s random ran %u rounds in %u ms\n", ARCH, i,
+           (unsigned int)(GetTickCount64() - start));
+    return 1;
+}
+
+/* the child of run_other_process(): terminates the threads whose handles it
+ * inherited */
+static int terminate_inherited(int argc, char **argv)
+{
+    int i;
+
+    for (i = 2; i < argc; i++)
+        if (!TerminateThread((HANDLE)(ULONG_PTR)strtoul(argv[i], NULL, 16), 0)) return 1;
+    return 0;
+}
+
+static int run_other_process(void)
+{
+    char path[MAX_PATH], cmdline[MAX_PATH + 32 + 12 * OTHER_THREADS];
+    HANDLE threads[OTHER_THREADS], counting;
+    void *bases[OTHER_THREADS];
+    STARTUPINFOA startup = { sizeof(startup) };
+    PROCESS_INFORMATION child;
+    DWORD code;
+    LONG count;
+    int i, left = 0;
+
+    GetModuleFileNameA(NULL, path, sizeof(path));
+    sprintf(cmdline, "\"%s\" --terminate", path);
+    for (i = 0; i < OTHER_THREADS; i++)
+    {
+        if (!(threads[i] = start_thread(sleep_thread, NULL))) return 0;
+        bases[i] = stack_base;
+        SetHandleInformation(threads[i], HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+        sprintf(cmdline + strlen(cmdline), " %lx", (unsigned long)(ULONG_PTR)threads[i]);
+    }
+    if (!CreateProcessA(path, cmdline, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &child))
+    {
+        printf("wine-build smoke test: %s other-process failed: CreateProcess error %lu\n", ARCH, GetLastError());
+        return 0;
+    }
+    WaitForSingleObject(child.hProcess, INFINITE);
+    GetExitCodeProcess(child.hProcess, &code);
+    CloseHandle(child.hProcess);
+    CloseHandle(child.hThread);
+    if (code)
+    {
+        printf("wine-build smoke test: %s other-process failed: the child ended with %lu\n", ARCH, code);
+        return 0;
+    }
+    WaitForMultipleObjects(OTHER_THREADS, threads, TRUE, INFINITE);
+    Sleep(50);
+
+    /* ntdll frees the oldest, and the thread that counts gets the TEB of one */
+    counter = stop_counting = 0;
+    if (!(counting = start_thread(count_thread, NULL))) return 0;
+    for (i = 0; i < OTHER_THREADS; i++) if (bases[i] != stack_base && is_allocated(bases[i])) left++;
+    for (i = 0; i < OTHER_THREADS; i++)
+    {
+        TerminateThread(threads[i], 0);
+        CloseHandle(threads[i]);
+    }
+    /* long enough for a wait of the thread's suspend, which it must survive */
+    SuspendThread(counting);
+    ResumeThread(counting);
+    count = counter;
+    for (i = 0; i < 1000 && counter == count; i++) Sleep(1);
+    if (counter == count)
+    {
+        printf("wine-build smoke test: %s other-process failed: the new thread stopped\n", ARCH);
+        return 0;
+    }
+    stop_counting = 1;
+    WaitForSingleObject(counting, INFINITE);
+    CloseHandle(counting);
+    if (left > MEMORY_STACKS)
+    {
+        printf("wine-build smoke test: %s other-process failed: %d of %d threads left their stacks\n", ARCH, left,
+               OTHER_THREADS);
+        return 0;
+    }
+    return run_thread();
+}
+
+#ifdef __i386__
+#define MANY_BY_DEFAULT 1
+#else
+#define MANY_BY_DEFAULT 0
+#endif
+
+/* the cases about the memory of terminated threads */
+static const struct
+{
+    const char *name;
+    int (*run)(void);
+    int by_default;
+} memory_cases[] =
+{
+    { "memory", run_memory, 1 },
+    { "many", run_many, MANY_BY_DEFAULT },
+    { "queued", run_queued, 1 },
+    { "once", run_once, 1 },
+    { "overlapped", run_overlapped, 1 },
+    { "fiber", run_fiber, 1 },
+    { "random", run_random, 1 },
+    { "other-process", run_other_process, 1 },
+    { "message", run_message, 1 },
+    { "callback", run_callback, 1 },
+};
+
 static const struct
 {
     const char *name;
@@ -270,16 +951,6 @@ static const struct
     { "query", query_thread, 1, 0, map_reserve_view },
     { "create", create_thread, 0, 0 },
 };
-
-static unsigned int rng = 0x2545f491;
-
-static unsigned int next_random(void)
-{
-    rng ^= rng << 13;
-    rng ^= rng >> 17;
-    rng ^= rng << 5;
-    return rng;
-}
 
 static DWORD WINAPI single_wait_thread(void *arg)
 {
@@ -426,10 +1097,22 @@ static int run_case(const char *name, LPTHREAD_START_ROUTINE proc, int check_pul
     return 1;
 }
 
+/* whether to run a case: one named on the command line, or without names
+ * one of the default */
+static int is_selected(const char *name, int by_default, int argc, char **argv)
+{
+    int arg;
+
+    for (arg = 1; arg < argc; arg++) if (!strcmp(argv[arg], name)) return 1;
+    return argc == 1 && by_default;
+}
+
 int main(int argc, char **argv)
 {
     unsigned int i;
-    int arg, ran = 0;
+    int ran = 0;
+
+    if (argc > 1 && !strcmp(argv[1], "--terminate")) return terminate_inherited(argc, argv);
 
     other_event = CreateEventA(NULL, TRUE, FALSE, NULL);
     other_auto_event = CreateEventA(NULL, FALSE, FALSE, NULL);
@@ -438,12 +1121,18 @@ int main(int argc, char **argv)
     ResetEvent(other_auto_event);
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
     {
-        for (arg = 1; arg < argc; arg++)
-            if (!strcmp(argv[arg], cases[i].name)) break;
-        if (argc > 1 ? arg == argc : !cases[i].by_default) continue;
+        if (!is_selected(cases[i].name, cases[i].by_default, argc, argv)) continue;
         if (!run_case(cases[i].name, cases[i].proc, cases[i].check_pulse, cases[i].prepare, cases[i].rounds,
                       cases[i].check_cached))
             return 1;
+        ran++;
+    }
+    for (i = 0; i < sizeof(memory_cases) / sizeof(memory_cases[0]); i++)
+    {
+        if (!is_selected(memory_cases[i].name, memory_cases[i].by_default, argc, argv)) continue;
+        printf("wine-build smoke test: %s case %s\n", ARCH, memory_cases[i].name);
+        fflush(stdout);
+        if (!memory_cases[i].run()) return 1;
         ran++;
     }
     if (!ran)
