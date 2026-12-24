@@ -511,3 +511,23 @@ cases = [
     "dEQP-VK.pipeline.monolithic.depth_range_unrestricted.viewport.*",
     "dEQP-VK.pipeline.monolithic.depth_range_unrestricted.depthclampingdisabled.*",
 ]
+
+# The order of an invocation's stores to one texel (#417, #504): KosmicKrisp
+# puts a texture fence between two stores that can hit the same one. The cases
+# store to, load from and copy storage images and texel buffers of every
+# format and type; a fence in the wrong place, or one with wrong flags, shows
+# as a wrong texel or a shader that does not compile. No case checks the order
+# itself: smoke/vkstoreorder.c does.
+[[group]]
+name = "image"
+issues = [417, 504]
+cases = [
+    "dEQP-VK.image.store.*",
+    "dEQP-VK.image.load_store.*",
+    "dEQP-VK.image.load_store_multisample.*",
+    "dEQP-VK.image.load_store_lod.*",
+    "dEQP-VK.image.qualifiers.*",
+    "dEQP-VK.image.store_load_consistency.*",
+    "dEQP-VK.image.mismatched_write_op.*",
+    "dEQP-VK.image.device_scope_access.*",
+]
