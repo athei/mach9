@@ -1351,6 +1351,7 @@ smoke_test() {
     check_vkmsltext_host
     check_vkhidden_host
     check_vkhang_host
+    check_vkbind_host
     check_vkscratch_host
     check_vksparse_host
     check_vksparsealias_host
@@ -4041,6 +4042,57 @@ check_vkhang_host() {
     fi
     cat "$log"
     exit 1
+}
+
+# check_vkbind_host: build smoke/vkbind.m for the host and run its cases on
+# the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c, each in a process of its own. Exit unless the device is
+# lost, with KosmicKrisp's error line, when the Metal command buffer of a
+# sparse bind fails, and unless vkDestroyDevice waits for that command buffer
+# when Metal reports its completion 1 s late. KosmicKrisp did not track it, so
+# a failed or stuck bind left the waits behind it without an error (#525). The
+# program puts both faults in at Metal's interface in its own process. The 10 s
+# limit for command buffers, which counts for a bind too, is
+# check_vkhang_host's. The cases take well under a second and about 1 s; the
+# program's watchdog ends one after 8 seconds, so the limit is a second above
+# it. Skipped like check_vkalias_host on a Mac without a Metal 4 GPU.
+check_vkbind_host() {
+    local log case
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host sparse bind tracking check: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vkbind.m; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -O2 -I "$headers" -framework Foundation -framework Metal \
+        -o "$TMP_DIR/vkbind" "$REPO_DIR/smoke/vkbind.m"
+    echo "  Running the host sparse bind tracking check on lib/external/libvulkan.1.dylib..."
+    for case in error destroy; do
+        log="$TMP_DIR/vkbind-$case.log"
+        run_limited 9 "$log" "${HOST_ENV[@]}" \
+            "$TMP_DIR/vkbind" "$EXT_DIR/libvulkan.1.dylib" "$case"
+        if [ "$RUN_STATUS" -eq 0 ]; then
+            if [ "$case" = error ] && ! grep -q 'Command queue error: .*put in by vkbind' "$log"; then
+                echo "Error: the bundle's KosmicKrisp lost the device after the command buffer of a sparse bind failed, but did not print Metal's error"
+            else
+                continue
+            fi
+        elif [ "$RUN_STATUS" -eq 142 ]; then
+            echo "Error: smoke/vkbind.m $case did not exit within 9 seconds"
+        elif [ "$RUN_STATUS" -eq 1 ] && [ "$case" = error ]; then
+            echo "Error: the bundle's KosmicKrisp kept the device after the command buffer of a sparse bind failed"
+        elif [ "$RUN_STATUS" -eq 1 ]; then
+            echo "Error: vkDestroyDevice of the bundle's KosmicKrisp did not wait for the command buffer of a sparse bind"
+        else
+            echo "Error: smoke/vkbind.m could not run its $case case on the bundle's KosmicKrisp, a missing feature, a failed setup or bind or its watchdog included (status $RUN_STATUS)"
+        fi
+        cat "$log"
+        exit 1
+    done
+    echo "    KosmicKrisp: a sparse bind whose command buffer fails loses the device, and vkDestroyDevice waits for one that is still running"
 }
 
 # check_vkscratch_host: build smoke/vkscratch.c for the host and run its draw
