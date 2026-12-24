@@ -72,6 +72,7 @@
 # comparison where it was farthest.
 # record refuses a comparison
 #
+# - of fewer than MIN_ROUNDS rounds,
 # - with a round in which other processes used more than MAX_OTHERS cores, or
 #   with runs of different sizes,
 # - of a bundle that does not name the commit of every component, or
@@ -87,6 +88,7 @@ use Time::Local qw(timegm);
 
 use constant MAX_HIDDEN => 0.05;
 use constant MAX_OTHERS => 2;
+use constant MIN_ROUNDS => 5;
 use constant PART_TOLERANCE => 1;
 # The names of older bundles for the trees with the same D3D12.
 use constant OLD_NAMES => { dxmt => 'dxmt-vkd3d', mullion => 'dxmt-mullion' };
@@ -392,6 +394,7 @@ sub rows {
 sub record {
     my ($table, $program, $api, $rounds, $out, @noise) = @_;
     die "d3d.pl: a program's name and API have no tab, slash or line break\n" if grep { m{[\t\n/\\]} } $program, $api;
+    die "d3d.pl: $rounds rounds are too few to record, it takes @{[MIN_ROUNDS]}\n" if $rounds < MIN_ROUNDS;
     my ($compared, @selves) = map { comparison($_, $rounds) } $out, @noise;
     my ($default, $tree) = $compared->{trees} =~ /^(dxmt|dxmt-vkd3d),(.+)$/ or die "d3d.pl: $out does not compare a tree to the default one\n";
     for (0 .. $#noise) {

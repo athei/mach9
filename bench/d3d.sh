@@ -39,11 +39,17 @@
 #   The run's log has to name the benchmark's process and times, as d3d.pl
 #   describes; a run without them, of another length, or that reaches --limit is
 #   an error. A run's line ends with the length.
-# - Each tree first runs once outside the table. That run says whether each of
-#   the tree's two shader caches of the program was empty or warm. DXMT and
-#   Mullion keep theirs in app.mach9/dxmt/<exe> and app.mach9/mullion/<exe> of
-#   the user's cache directory, for every bundle. vkd3d-proton and Mesa keep one
-#   in <out>/cache/<tree>. Delete both to measure an empty one again.
+# - Each side has shader caches of its own in <out>/cache/<side>: vkd3d-proton's,
+#   Mesa's, DXMT's and Mullion's. By default DXMT and Mullion keep theirs per
+#   program for all bundles, and Mullion deletes those of another build, so an
+#   old bundle would start without one in every round.
+# - Metal's own cache cannot be moved. DXMT's dxgi.dll puts it into
+#   app.mach9/dxmt/<exe>/com.apple.metal of the user's cache directory, also for
+#   dxmt-mullion, and that of the tree mullion into app.mach9/mullion/<exe>. It
+#   finds code by its content, so bundles can share it.
+# - Each side first runs once outside the table. That run says whether the side's
+#   caches in <out> and Metal's were empty or warm. Delete both to measure an
+#   empty one again.
 # - Then come --rounds rounds (by default 6) of one run per tree, in the order
 #   a b, b a, b a, a b, and so on. The GPU's clock falls under load, by a
 #   quarter within 75 s, so a run is only comparable with its neighbours:
@@ -248,6 +254,7 @@ run() {
     perl -e 'alarm shift; exec @ARGV or die "$ARGV[0]: $!\n"' "$limit" \
         "${clean[@]}" WINEPREFIX="$home" WINEDEBUG=-all WINE_COMPATDB="exe=$exe;dxgi=$tree" \
         VKD3D_SHADER_CACHE_PATH="$out/cache/$label" MESA_SHADER_CACHE_DIR="$out/cache/$label" \
+        DXMT_SHADER_CACHE_PATH="$out/cache/$label/dxmt" MULLION_SHADER_CACHE_PATH="$out/cache/$label/mullion" \
         METAL_PERFORMANCE_PER_FRAME_SIGNPOSTS=1 \
         "$bundle/bin/wine" "$@" > "$out/$run.log" 2>&1 || status=$?
     end_session
@@ -302,8 +309,12 @@ cache="$(getconf DARWIN_USER_CACHE_DIR)app.mach9"
 for side in a b; do
     use "$side"
     [ ! -e "$out/first-$label.json" ] || continue
-    case "$tree" in dxmt-vkd3d) dir=dxmt ;; *) dir="${tree#dxmt-}" ;; esac
-    echo "d3d: first run on $label, cache in app.mach9 $(state "$cache/$dir/$exe"), in <out> $(state "$out/cache/$label")"
+    case "$tree" in
+        dxmt*) metal="$(state "$cache/dxmt/$exe/com.apple.metal")" ;;
+        mullion) metal="$(state "$cache/mullion/$exe/com.apple.metal")" ;;
+        *) metal=unknown ;;
+    esac
+    echo "d3d: first run on $label, caches in <out> $(state "$out/cache/$label"), Metal's $metal"
     count "first-$label" "$side" "$@"
 done
 for ((round = 1; round <= rounds; round++)); do
