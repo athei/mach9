@@ -14,8 +14,8 @@
  *
  * Run with MESA_KK_DEBUG=msl and MESA_LOG_FILE set: KosmicKrisp then writes
  * every MSL text it makes into that file, and the program reads the file's
- * size. After one pipeline of each kind, it creates SETS pipelines with a
- * small fragment shader and then SETS with a large one, whose MSL text, and
+ * size. After one pipeline of each kind, it creates SETS pipelines with
+ * small fragment shaders and then SETS with large ones, whose MSL text, and
  * that of its statistics variant, is about 144 KiB, without a pipeline
  * cache, as vkd3d-proton creates them. The growth of malloc_zone_statistics'
  * size_in_use over all zones, the large set's less the small set's, over the
@@ -23,7 +23,9 @@
  * keep per byte of their extra text; at MAX_RATIO or more the check fails.
  * The vertex shader of both is that of smoke/vkslowfs.vert. The fragment
  * shaders are built here as SPIR-V: a hash of the pixel of LARGE_STEPS or
- * SMALL_STEPS steps, written to an R32_UINT target.
+ * SMALL_STEPS steps, written to an R32_UINT target. Each pipeline of a set
+ * hashes with a multiplier of its own: KosmicKrisp shares the shaders of equal
+ * pipelines that are alive at the same time.
  *
  * Then both readers of the text have to work: one large pipeline draws a
  * SIZE x SIZE target, once plainly and once under a fragment shader
@@ -59,9 +61,10 @@
  * to run, so the first half misses Metal's own cache of compiled shaders as
  * in a first launch; the second half runs in the same process, where Metal
  * keeps what it compiled, so its time is KosmicKrisp's and the runtime's
- * alone. It needs neither MESA_KK_DEBUG nor MESA_LOG_FILE; run it with
- * MESA_SHADER_CACHE_DISABLE=true so that Mesa's disk cache does not take
- * part. The bundle does not run it.
+ * alone. It needs neither MESA_KK_DEBUG nor MESA_LOG_FILE. The bundle does
+ * not run it.
+ *
+ * Both modes turn Mesa's disk cache off.
  */
 #define _DARWIN_C_SOURCE
 #define VK_NO_PROTOTYPES
@@ -650,9 +653,30 @@ static bool check_texts(uint64_t start, uint64_t end, uint32_t *texts, uint32_t 
     return in_window;
 }
 
-/* Creates SETS pipelines with frag and returns the growth of the heap and of
- * the log. */
-static bool create_set(VkShaderModule frag, VkPipeline *pipelines, int64_t *heap, uint64_t *log)
+/* Creates a pipeline whose fragment shader no other pipeline has. */
+static bool create_own(uint32_t steps, uint32_t multiplier, VkPipeline *pipeline)
+{
+    VkShaderModule module;
+    uint32_t *code;
+    size_t size = build_fragment(steps, multiplier, &code);
+    bool created;
+
+    if (!size)
+    {
+        printf("vkmsltext: out of memory for the SPIR-V\n");
+        return false;
+    }
+    created = create_module(code, size, &module);
+    free(code);
+    if (!created) return false;
+    created = create_pipeline(module, VK_NULL_HANDLE, NULL, pipeline);
+    vkDestroyShaderModule(device, module, NULL);
+    return created;
+}
+
+/* Creates SETS pipelines with fragment shaders of steps steps and returns the
+ * growth of the heap and of the log. */
+static bool create_set(uint32_t steps, VkPipeline *pipelines, int64_t *heap, uint64_t *log)
 {
     uint64_t log_start, log_end;
     uint64_t heap_start;
@@ -661,7 +685,7 @@ static bool create_set(VkShaderModule frag, VkPipeline *pipelines, int64_t *heap
     if (!log_size(&log_start)) return false;
     heap_start = heap_in_use();
     for (i = 0; i < SETS; i++)
-        if (!create_pipeline(frag, VK_NULL_HANDLE, NULL, &pipelines[i])) return false;
+        if (!create_own(steps, HASH_MULTIPLIER + 2 * (i + 1), &pipelines[i])) return false;
     *heap = (int64_t)(heap_in_use() - heap_start);
     if (!log_size(&log_end)) return false;
     *log = log_end - log_start;
@@ -1010,6 +1034,13 @@ int main(int argc, char **argv)
     }
     start_watchdog(count ? WATCHDOG_SECONDS + count / COUNT_PIPELINES_PER_SECOND
                          : WATCHDOG_SECONDS);
+    /* A disk hit logs no MSL text, and would stand in for the cache data of
+     * the pipelines created from it. */
+    if (setenv("MESA_SHADER_CACHE_DISABLE", "true", 1))
+    {
+        printf("vkmsltext: cannot set MESA_SHADER_CACHE_DISABLE\n");
+        return 2;
+    }
     if (!(loader = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL)))
     {
         printf("vkmsltext: cannot load %s: %s\n", argv[1], dlerror());
@@ -1043,8 +1074,8 @@ int main(int argc, char **argv)
     if (!create_device(true) || !create_objects() ||
         !create_pipeline(small_module, VK_NULL_HANDLE, NULL, &warm_small) ||
         !create_pipeline(large_module, VK_NULL_HANDLE, NULL, &warm_large) ||
-        !create_set(small_module, small, &small_heap, &small_log) ||
-        !log_size(&large_start) || !create_set(large_module, large, &large_heap, &large_log))
+        !create_set(SMALL_STEPS, small, &small_heap, &small_log) ||
+        !log_size(&large_start) || !create_set(LARGE_STEPS, large, &large_heap, &large_log))
     {
         printf("vkmsltext: COULD NOT RUN\n");
         return 2;
@@ -1078,7 +1109,7 @@ int main(int argc, char **argv)
             printf("vkmsltext: COULD NOT RUN\n");
             return 2;
         }
-        result = draw(i < 2 ? large[0] : cached, i & 1,
+        result = draw(i < 2 ? warm_large : cached, i & 1,
                       i < 2 ? "a large pipeline" : "a large pipeline from cache data");
         if (result < 0)
         {

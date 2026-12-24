@@ -1274,6 +1274,15 @@ smoke_test() {
     # caller's directory (or BUILD_DIR, where a full bundle runs this). The
     # prefix goes away with TMP_DIR. vkd3d-proton maps a unix path to Z:.
     wine_env+=(VKD3D_SHADER_CACHE_PATH="$TMP_DIR/prefix")
+    # Mesa's disk cache of translated shaders is one per user. The checks
+    # must not fill the one the user's games have, nor pass on what an
+    # earlier bundle step left in it.
+    wine_env+=(MESA_SHADER_CACHE_DIR="$TMP_DIR/mesa-cache")
+    # The host programs on the bundle's Vulkan or EGL. They run without the
+    # cache: some read the MSL text KosmicKrisp logs when it translates a
+    # shader, which a cache hit does not do.
+    HOST_ENV=(env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d"
+              MESA_SHADER_CACHE_DISABLE=true)
     version=$("$WINE_DIR/bin/wine" --version) || {
         echo "Error: bundled wine failed to run"
         exit 1
@@ -2869,8 +2878,8 @@ check_window_halves() {
 
 # check_egl_host: build smoke/egl.c for the host and run it on the bundle's
 # lib/external/libEGL.1.dylib, outside Wine, with nothing in its environment
-# but VK_DRIVER_FILES naming the bundle's manifest directory, as ntdll sets
-# it. Exit unless it made an OpenGL context current on Zink on KosmicKrisp
+# but HOST_ENV, whose VK_DRIVER_FILES names the bundle's manifest directory, as
+# ntdll sets it. Exit unless it made an OpenGL context current on Zink on KosmicKrisp
 # (the renderer names both) and loaded libEGL, the gallium library, the
 # Vulkan loader and the driver from lib/external, and from nowhere else. This
 # shows the chain resolves inside the bundle before Wine is involved. It
@@ -2886,7 +2895,7 @@ check_egl_host() {
     fi
     xcrun clang -O2 -o "$TMP_DIR/egl" "$REPO_DIR/smoke/egl.c"
     echo "  Running the host EGL check on lib/external/libEGL.1.dylib..."
-    run_limited 60 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 60 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/egl" "$EXT_DIR/libEGL.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/egl.c did not exit within 60 seconds"
@@ -2925,7 +2934,7 @@ check_egl_host() {
     # check.
     log="$TMP_DIR/egl-depth-bias.log"
     echo "  Running the host EGL depth bias check..."
-    run_limited 60 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 60 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/egl" "$EXT_DIR/libEGL.1.dylib" depth-bias
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/egl.c depth-bias did not exit within 60 seconds"
@@ -2945,7 +2954,7 @@ check_egl_host() {
 
 # check_vkalias_host: build smoke/vkalias.c for the host and run it on the
 # bundle's lib/external/libvulkan.1.dylib, outside Wine, with nothing in its
-# environment but VK_DRIVER_FILES naming the bundle's manifest directory.
+# environment but HOST_ENV.
 # Exit unless every word written through one buffer or image reads back
 # through another bound to the same memory, with a pipeline barrier between,
 # in each case smoke/vkalias.c lists: KosmicKrisp's barriers take a weaker
@@ -2967,7 +2976,7 @@ check_vkalias_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkalias" "$REPO_DIR/smoke/vkalias.c"
     echo "  Running the host aliasing check on lib/external/libvulkan.1.dylib..."
-    run_limited 60 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 60 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vkalias" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkalias.c did not exit within 60 seconds"
@@ -3009,7 +3018,7 @@ check_vkinvariance_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkinvariance" "$REPO_DIR/smoke/vkinvariance.c"
     echo "  Running the host position invariance check on lib/external/libvulkan.1.dylib..."
-    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 10 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vkinvariance" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkinvariance.c did not exit within 10 seconds"
@@ -3050,7 +3059,7 @@ check_vkwaveloop_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkwaveloop" "$REPO_DIR/smoke/vkwaveloop.c"
     echo "  Running the host check of subgroup operations that leave a loop on lib/external/libvulkan.1.dylib..."
-    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 10 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vkwaveloop" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkwaveloop.c did not exit within 10 seconds"
@@ -3087,7 +3096,7 @@ check_vkmiplod_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkmiplod" "$REPO_DIR/smoke/vkmiplod.c"
     echo "  Running the host check of the mip a sample reads on lib/external/libvulkan.1.dylib..."
-    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 10 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vkmiplod" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkmiplod.c did not exit within 10 seconds"
@@ -3123,7 +3132,7 @@ check_vkdepthbias_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkdepthbias" "$REPO_DIR/smoke/vkdepthbias.c"
     echo "  Running the host check of the depth bias on lib/external/libvulkan.1.dylib..."
-    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 10 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vkdepthbias" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkdepthbias.c did not exit within 10 seconds"
@@ -3163,7 +3172,7 @@ check_vkclipcache_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkclipcache" "$REPO_DIR/smoke/vkclipcache.c"
     echo "  Running the host pipeline cache check on lib/external/libvulkan.1.dylib..."
-    run_limited 6 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 6 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vkclipcache" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkclipcache.c did not exit within 6 seconds"
@@ -3204,7 +3213,7 @@ check_vkmemtypes_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkmemtypes" "$REPO_DIR/smoke/vkmemtypes.c"
     echo "  Running the host memory type check on lib/external/libvulkan.1.dylib..."
-    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 10 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vkmemtypes" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkmemtypes.c did not exit within 10 seconds"
@@ -3240,7 +3249,7 @@ check_vkr64view_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkr64view" "$REPO_DIR/smoke/vkr64view.c"
     echo "  Running the host 64-bit view check on lib/external/libvulkan.1.dylib..."
-    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 10 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vkr64view" "$EXT_DIR/libvulkan.1.dylib"
     count=$(grep -c "storage view of an image without Metal atomic usage" "$log" || true)
     if [ "$RUN_STATUS" -eq 142 ]; then
@@ -3278,7 +3287,7 @@ check_vkaspectcopy_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkaspectcopy" "$REPO_DIR/smoke/vkaspectcopy.c"
     echo "  Running the host depth and stencil copy check on lib/external/libvulkan.1.dylib..."
-    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 10 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vkaspectcopy" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkaspectcopy.c did not exit within 10 seconds"
@@ -3317,7 +3326,7 @@ check_vkmsaspectcopy_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkmsaspectcopy" "$REPO_DIR/smoke/vkmsaspectcopy.c"
     echo "  Running the host multisampled image copy check on lib/external/libvulkan.1.dylib..."
-    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 10 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vkmsaspectcopy" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkmsaspectcopy.c did not exit within 10 seconds"
@@ -3326,8 +3335,7 @@ check_vkmsaspectcopy_host() {
     elif [ "$RUN_STATUS" -ne 0 ]; then
         echo "Error: smoke/vkmsaspectcopy.c could not run a case on the bundle's KosmicKrisp, a failed submit or wait or its watchdog included (status $RUN_STATUS)"
     else
-        run_limited 10 "$validation_log" env -i PATH=/usr/bin:/bin MTL_DEBUG_LAYER=1 \
-            VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        run_limited 10 "$validation_log" "${HOST_ENV[@]}" MTL_DEBUG_LAYER=1 \
             "$TMP_DIR/vkmsaspectcopy" "$EXT_DIR/libvulkan.1.dylib"
         if [ "$RUN_STATUS" -ne 0 ]; then
             log=$validation_log
@@ -3364,7 +3372,7 @@ check_vkendbarrier_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkendbarrier" "$REPO_DIR/smoke/vkendbarrier.c"
     echo "  Running the host command buffer barrier check on lib/external/libvulkan.1.dylib..."
-    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 10 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vkendbarrier" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkendbarrier.c did not exit within 10 seconds"
@@ -3402,7 +3410,7 @@ check_vksparsebc_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vksparsebc" "$REPO_DIR/smoke/vksparsebc.c"
     echo "  Running the host sparse BC image check on lib/external/libvulkan.1.dylib..."
-    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 10 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vksparsebc" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vksparsebc.c did not exit within 10 seconds"
@@ -3444,7 +3452,7 @@ check_vkpassorder_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -lobjc -o "$TMP_DIR/vkpassorder" "$REPO_DIR/smoke/vkpassorder.c"
     echo "  Running the host render pass order check on lib/external/libvulkan.1.dylib..."
-    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 10 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vkpassorder" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkpassorder.c did not exit within 10 seconds"
@@ -3481,7 +3489,7 @@ check_vkunusedatt_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkunusedatt" "$REPO_DIR/smoke/vkunusedatt.c"
     echo "  Running the host unused attachments check on lib/external/libvulkan.1.dylib..."
-    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 10 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vkunusedatt" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkunusedatt.c did not exit within 10 seconds"
@@ -3523,7 +3531,7 @@ check_vkatomic64_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkatomic64" "$REPO_DIR/smoke/vkatomic64.c"
     echo "  Running the host 64-bit image atomics check on lib/external/libvulkan.1.dylib..."
-    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 10 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vkatomic64" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkatomic64.c did not exit within 10 seconds"
@@ -3569,7 +3577,7 @@ check_vkatomic64lanes_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkatomic64lanes" "$REPO_DIR/smoke/vkatomic64lanes.c"
     echo "  Running the host check of 64-bit atomics on one word per subgroup on lib/external/libvulkan.1.dylib..."
-    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 10 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vkatomic64lanes" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkatomic64lanes.c did not exit within 10 seconds"
@@ -3619,7 +3627,7 @@ check_vkatomic64umax_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkatomic64umax" "$REPO_DIR/smoke/vkatomic64umax.c"
     echo "  Running the host check of 64-bit image maximums with an unused result on lib/external/libvulkan.1.dylib..."
-    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 10 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vkatomic64umax" "$EXT_DIR/libvulkan.1.dylib"
     # The warnings before and after the marker line.
     counts=$(awk '/^vkatomic64umax: wrote the descriptor of the image with atomic usage$/ { after = 1 }
@@ -3665,7 +3673,7 @@ check_vkcoherent_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkcoherent" "$REPO_DIR/smoke/vkcoherent.c"
     echo "  Running the host check of workgroups that wait for each other on lib/external/libvulkan.1.dylib..."
-    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 10 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vkcoherent" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkcoherent.c did not exit within 10 seconds"
@@ -3718,7 +3726,7 @@ check_vktimestamp_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vktimestamp" "$REPO_DIR/smoke/vktimestamp.c"
     echo "  Running the host timestamp check on lib/external/libvulkan.1.dylib..."
-    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 10 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vktimestamp" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vktimestamp.c did not exit within 10 seconds"
@@ -3775,7 +3783,7 @@ check_vksplit_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vksplit" "$REPO_DIR/smoke/vksplit.c"
     echo "  Running the host check of render passes split by a timestamp on lib/external/libvulkan.1.dylib..."
-    run_limited 6 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 6 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vksplit" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vksplit.c did not exit within 6 seconds"
@@ -3784,8 +3792,7 @@ check_vksplit_host() {
     elif [ "$RUN_STATUS" -ne 0 ]; then
         echo "Error: smoke/vksplit.c could not run a scenario on the bundle's KosmicKrisp, a failed setup, submit or wait included (status $RUN_STATUS): $(tail -n 1 "$log")"
     else
-        run_limited 6 "$validation_log" env -i PATH=/usr/bin:/bin MTL_DEBUG_LAYER=1 \
-            VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        run_limited 6 "$validation_log" "${HOST_ENV[@]}" MTL_DEBUG_LAYER=1 \
             "$TMP_DIR/vksplit" "$EXT_DIR/libvulkan.1.dylib"
         if [ "$RUN_STATUS" -ne 0 ]; then
             log=$validation_log
@@ -3828,7 +3835,7 @@ check_vkstatsfs_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkstatsfs" "$REPO_DIR/smoke/vkstatsfs.c"
     echo "  Running the host statistics query check on lib/external/libvulkan.1.dylib..."
-    run_limited 6 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 6 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vkstatsfs" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkstatsfs.c did not exit within 6 seconds"
@@ -3878,7 +3885,7 @@ check_vkmsltext_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkmsltext" "$REPO_DIR/smoke/vkmsltext.c"
     echo "  Running the host MSL text check on lib/external/libvulkan.1.dylib..."
-    run_limited 6 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 6 "$log" "${HOST_ENV[@]}" \
         MESA_KK_DEBUG=msl MESA_LOG_FILE="$TMP_DIR/vkmsltext-msl.log" \
         "$TMP_DIR/vkmsltext" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
@@ -3922,7 +3929,7 @@ check_vkhidden_host() {
     xcrun clang -O2 -I "$headers" -framework AppKit -framework Metal -framework QuartzCore \
         -o "$TMP_DIR/vkhidden" "$REPO_DIR/smoke/vkhidden.m"
     echo "  Running the host hidden window present check on lib/external/libvulkan.1.dylib..."
-    run_limited 10 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 10 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vkhidden" "$EXT_DIR/libvulkan.1.dylib" 100
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkhidden.m did not exit within 10 seconds"
@@ -3973,7 +3980,7 @@ check_vkhang_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkhang" "$REPO_DIR/smoke/vkhang.c"
     echo "  Running the host GPU hang check on lib/external/libvulkan.1.dylib (about 23 s)..."
-    run_limited 33 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 33 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vkhang" "$EXT_DIR/libvulkan.1.dylib" hang
     count=$(grep -c "$lost" "$log" || true)
     if [ "$RUN_STATUS" -eq 142 ]; then
@@ -3989,7 +3996,7 @@ check_vkhang_host() {
     elif ! grep "$lost" "$log" | grep "command buffers outstanding: 1, waits: none" >/dev/null; then
         echo "Error: the bundle's KosmicKrisp did not say that the command buffer that did not complete was the only one and waited for nothing"
     else
-        run_limited 40 "$held_log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        run_limited 40 "$held_log" "${HOST_ENV[@]}" \
             "$TMP_DIR/vkhang" "$EXT_DIR/libvulkan.1.dylib" held
         log=$held_log
         waits_count=$(grep -c "$waits" "$log" || true)
@@ -4051,7 +4058,7 @@ check_vkscratch_host() {
         what="fragment"
         [ "$case" = dispatch ] && what="compute"
         rm -f "$msl"
-        run_limited 9 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        run_limited 9 "$log" "${HOST_ENV[@]}" \
             MESA_KK_DEBUG=msl MESA_LOG_FILE="$msl" \
             "$TMP_DIR/vkscratch" "$EXT_DIR/libvulkan.1.dylib" "$case"
         if [ "$RUN_STATUS" -eq 0 ]; then
@@ -4108,7 +4115,7 @@ check_vksparse_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vksparse" "$REPO_DIR/smoke/vksparse.c"
     echo "  Running the host sparse read check on lib/external/libvulkan.1.dylib..."
-    run_limited 6 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 6 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vksparse" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 0 ]; then
         echo "    KosmicKrisp: a shader uses the texel and the residency code of a sparse read after the branch that made it, of a small sparse image, and of a small level of narrow, tall ones, and 0 from that level without memory"
@@ -4146,7 +4153,7 @@ check_vksparsealias_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vksparsealias" "$REPO_DIR/smoke/vksparsealias.c"
     echo "  Running the host sparse alias check on lib/external/libvulkan.1.dylib..."
-    run_limited 6 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 6 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vksparsealias" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 0 ]; then
         echo "    KosmicKrisp: a sparse image reads what a render pass and a copy wrote through another one on its memory"
@@ -4184,7 +4191,7 @@ check_vkupdate_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkupdate" "$REPO_DIR/smoke/vkupdate.c"
     echo "  Running the host vkCmdUpdateBuffer check on lib/external/libvulkan.1.dylib..."
-    run_limited 17 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 17 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vkupdate" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkupdate.c did not exit within 17 seconds"
@@ -4228,7 +4235,7 @@ check_vkoffset_host() {
     echo "  Running the host shader offset check on lib/external/libvulkan.1.dylib..."
     for case in plain robust; do
         log="$TMP_DIR/vkoffset-$case.log"
-        run_limited 9 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        run_limited 9 "$log" "${HOST_ENV[@]}" \
             "$TMP_DIR/vkoffset" "$EXT_DIR/libvulkan.1.dylib" "$case"
         if [ "$RUN_STATUS" -eq 0 ]; then
             continue
@@ -4268,7 +4275,7 @@ check_vknest_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vknest" "$REPO_DIR/smoke/vknest.c"
     echo "  Running the host shader nesting check on lib/external/libvulkan.1.dylib..."
-    run_limited 22 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 22 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vknest" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 0 ]; then
         echo "    KosmicKrisp: compute shaders with 300 nested ifs, with and without loops, get a pipeline and compute the right values"
@@ -4314,8 +4321,8 @@ check_vkstoreorder_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkstoreorder" "$REPO_DIR/smoke/vkstoreorder.c"
     echo "  Running the host check of the order of image stores on lib/external/libvulkan.1.dylib..."
-    run_limited 22 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
-        MESA_KK_DEBUG=msl MESA_LOG_FILE="$TMP_DIR/vkstoreorder-msl.log" MESA_SHADER_CACHE_DISABLE=true \
+    run_limited 22 "$log" "${HOST_ENV[@]}" \
+        MESA_KK_DEBUG=msl MESA_LOG_FILE="$TMP_DIR/vkstoreorder-msl.log" \
         "$TMP_DIR/vkstoreorder" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkstoreorder.c did not exit within 22 seconds"
@@ -4367,7 +4374,7 @@ check_gl_host() {
                 VK_LAYER_SETTINGS_PATH="$TMP_DIR/vk_layer_settings.txt" VK_LOADER_DEBUG=layer)
     fi
     xcrun clang -O2 -o "$TMP_DIR/$1" "$REPO_DIR/smoke/$1.c"
-    run_limited 60 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+    run_limited 60 "$log" "${HOST_ENV[@]}" \
         "${layers[@]}" "$TMP_DIR/$1" "$EXT_DIR/libEGL.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/$1.c did not exit within 60 seconds"

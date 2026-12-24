@@ -99,7 +99,9 @@ pub fn check_winedebug(channels: &str) -> Result<(), String> {
 /// - `DXMT_SHADER_CACHE_PATH` and `MULLION_SHADER_CACHE_PATH` the runner's
 ///   `work` directory too, so the tests neither read the shader libraries
 ///   an earlier run of DXMT or Mullion cached in the user's cache directory
-///   nor add theirs to it.
+///   nor add theirs to it;
+/// - `MESA_SHADER_CACHE_DIR` a directory in `work`, for the same reason:
+///   `KosmicKrisp` and Zink keep the shaders they translate there.
 ///
 /// There is no `WINEDLLOVERRIDES`, so the DLL overrides are those of
 /// compatdb's built-in rules, as in a prefix the launcher runs: mshtml is
@@ -124,6 +126,7 @@ pub fn wine_env(
         || String::from(DEFAULT_WINEDEBUG),
         |channels| format!("{DEFAULT_WINEDEBUG},{channels}"),
     );
+    let mesa_cache = work.join("mesa-shader-cache");
     for (name, value) in [
         ("WINEPREFIX", prefix.as_os_str()),
         ("WINEDEBUG", OsStr::new(&debug)),
@@ -132,6 +135,7 @@ pub fn wine_env(
         ("VKD3D_SHADER_CACHE_PATH", work.as_os_str()),
         ("DXMT_SHADER_CACHE_PATH", work.as_os_str()),
         ("MULLION_SHADER_CACHE_PATH", work.as_os_str()),
+        ("MESA_SHADER_CACHE_DIR", mesa_cache.as_os_str()),
     ] {
         env.push((OsString::from(name), value.to_owned()));
     }
