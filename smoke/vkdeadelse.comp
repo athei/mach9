@@ -1,0 +1,67 @@
+#version 450
+// The compute shader of smoke/vkdeadelse.c. state is 0, 1 or 2 on every path,
+// so the last else never runs. vkdeadelse.comp.h is its SPIR-V:
+// glslangValidator -V --target-env vulkan1.3 --vn vkdeadelse_comp -o vkdeadelse.comp.h vkdeadelse.comp
+layout(local_size_x = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer Input
+{
+    uint first;
+    uint second;
+    float a[20];
+};
+
+layout(std430, set = 0, binding = 1) writeonly buffer Output
+{
+    vec4 result;
+};
+
+void main()
+{
+    float a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3], a4 = a[4];
+    float a5 = a[5], a6 = a[6], a7 = a[7], a8 = a[8], a9 = a[9];
+    float a10 = a[10], a11 = a[11], a12 = a[12], a13 = a[13], a14 = a[14];
+    float a15 = a[15], a16 = a[16], a17 = a[17], a18 = a[18], a19 = a[19];
+    uint state = 0;
+    bool far = false;
+    float weight = 0, x = 0, y = 0, z = 0, w = 0;
+
+    if (first != 0)
+    {
+        if (second != 0)
+        {
+            weight = a1;
+            far = true;
+        }
+        state = far ? 2 : 1;
+    }
+
+    bool is0 = state == 0, is1 = state == 1, is2 = state == 2;
+    float near = a2 * (is2 ? a0 : a3) + a4;
+
+    if (is0)
+    {
+    }
+    else if (is1)
+    {
+    }
+    else if (is2)
+    {
+    }
+    else
+    {
+        float dy = a5 + a8;
+        float dz = a6 - near;
+        float dist = sqrt(dz * dz + (dy * dy + a7 * a7));
+        float b = a12 + 0.2;
+        float c = a9 * (a10 * max(0 < dist ? a11 * b : b, 1e-4));
+        float r = 1e-8 < c ? a15 : a13 / a14;
+        bool any = 0 < a14;
+
+        x = any ? weight * (a16 * a16) : 0;
+        y = any ? weight * (a17 * a17) : 0;
+        z = any ? weight * (r * r) : 0;
+        w = any ? weight : 0;
+    }
+    result = vec4(x, y, 0 < w ? a18 * z : 0, a19);
+}

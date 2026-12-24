@@ -1360,6 +1360,7 @@ smoke_test() {
     check_vkupdate_host
     check_vkoffset_host
     check_vknest_host
+    check_vkdeadelse_host
     check_vkretry_host
     check_vkstoreorder_host
     check_disk_cache_host
@@ -4555,6 +4556,46 @@ check_vkretry_host() {
         echo "Error: the bundle's KosmicKrisp does not handle an interrupted compile as smoke/vkretry.m expects"
     else
         echo "Error: smoke/vkretry.m could not run on the bundle's KosmicKrisp, its watchdog included (status $RUN_STATUS)"
+    fi
+    cat "$log"
+    exit 1
+}
+
+# check_vkdeadelse_host: build smoke/vkdeadelse.c for the host and run it on
+# the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless a compute shader gets a pipeline and writes the
+# right values that tests a state for each of its three values in nested ifs
+# and has code behind the last else. Metal's compiler crashes on such a branch,
+# so KosmicKrisp has to leave it out (#450). Without that the check fails and
+# leaves a crash report of MTLCompilerService. A clean run takes less than a
+# second, and the limit is 2 s above the program's own watchdog. Skipped like
+# check_vkalias_host on a Mac without a Metal 4 GPU.
+check_vkdeadelse_host() {
+    local log="$TMP_DIR/vkdeadelse.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host dead branch check: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vkdeadelse.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkdeadelse" "$REPO_DIR/smoke/vkdeadelse.c"
+    echo "  Running the host dead branch check on lib/external/libvulkan.1.dylib..."
+    run_limited 9 "$log" "${HOST_ENV[@]}" \
+        "$TMP_DIR/vkdeadelse" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 0 ]; then
+        echo "    KosmicKrisp: a compute shader with a branch that never runs gets a pipeline and computes the right values"
+        return 0
+    elif [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vkdeadelse.c did not exit within 9 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: on the bundle's KosmicKrisp the compute shader of smoke/vkdeadelse.c did not end within 5 s"
+    elif [ "$RUN_STATUS" -eq 3 ]; then
+        echo "Error: on the bundle's KosmicKrisp a compute shader with a branch that never runs got no pipeline or wrote a wrong value (smoke/vkdeadelse.c)"
+    else
+        echo "Error: smoke/vkdeadelse.c could not run on the bundle's KosmicKrisp, a failed setup or submit or its watchdog included (status $RUN_STATUS)"
     fi
     cat "$log"
     exit 1
