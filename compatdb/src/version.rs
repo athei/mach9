@@ -5,12 +5,14 @@
 //! The image is the main image of the running process, which is already
 //! mapped when this library loads, so a resource RVA is just an offset from
 //! the image base. Every read is bounds checked against the image's own
-//! extent: a malformed or resource-free image yields an empty
-//! [`VersionInfo`], never a wild read.
+//! extent and copied by the kernel, which fails where the image has no read
+//! access: a malformed or resource-free image yields an empty
+//! [`VersionInfo`], never a wild read or a fault.
 
 use core::ffi::c_void;
 
 use compatdb_core::VersionInfo;
+use mach2::{kern_return::KERN_SUCCESS, traps::mach_task_self, vm::mach_vm_read_overwrite};
 
 /// Read the version fingerprint of the image mapped at `image_base`.
 pub fn read(image_base: *const c_void) -> VersionInfo {
@@ -83,11 +85,23 @@ impl Rva for Mapped {
         if rva.checked_add(buf.len())? > self.size {
             return None;
         }
-        // SAFETY: rva..rva+len lies within [0, size), the image's own extent,
-        // which the loader mapped readable before this library was loaded.
-        let src = unsafe { std::slice::from_raw_parts(self.base.add(rva), buf.len()) };
-        buf.copy_from_slice(src);
-        Some(())
+        // A section can be mapped without read access, and this library is
+        // loaded before Wine handles faults, so a load from one would end
+        // the process.
+        let size = u64::try_from(buf.len()).ok()?;
+        let mut copied = 0;
+        // SAFETY: the kernel checks the source range itself, and `buf` is
+        // writable for `size` bytes.
+        let result = unsafe {
+            mach_vm_read_overwrite(
+                mach_task_self(),
+                self.base.addr().checked_add(rva)?.try_into().ok()?,
+                size,
+                buf.as_mut_ptr().addr().try_into().ok()?,
+                &raw mut copied,
+            )
+        };
+        (result == KERN_SUCCESS && copied == size).then_some(())
     }
 }
 

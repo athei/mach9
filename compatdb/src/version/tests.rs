@@ -120,6 +120,7 @@ fn headers(raw_size: usize) -> Fallible<Vec<u8>> {
     put32(&mut h, sec + 12, SECTION_RVA)?;
     put32(&mut h, sec + 16, raw_size)?;
     put32(&mut h, sec + 20, SECTION_FILE_OFFSET)?;
+    put32(&mut h, sec + 36, 0x4000_0040)?;
     Ok(h)
 }
 
@@ -236,6 +237,97 @@ fn a_foreign_or_missing_image_yields_nothing() -> Fallible {
     let mut short = mapped_layout()?;
     put32(&mut short, 0x44 + 20 + 56, SECTION_RVA)?;
     assert_eq!(read(short.as_ptr().cast()), VersionInfo::default());
+    Ok(())
+}
+
+/// The mapped image in pages of its own, with the `.rsrc` section at the
+/// start of the second one.
+struct Pages {
+    map: *mut libc::c_void,
+    page: usize,
+}
+
+impl Pages {
+    fn new(image: &[u8]) -> Fallible<Self> {
+        // SAFETY: a new anonymous mapping, and a call without memory
+        // arguments.
+        let (map, page) = unsafe {
+            let page = usize::try_from(libc::sysconf(libc::_SC_PAGESIZE))?;
+            let rights = libc::PROT_READ | libc::PROT_WRITE;
+            let flags = libc::MAP_PRIVATE | libc::MAP_ANON;
+            let map = libc::mmap(std::ptr::null_mut(), 2 * page, rights, flags, -1, 0);
+            (map, page)
+        };
+        if map == libc::MAP_FAILED {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let pages = Self { map, page };
+        let start = page.checked_sub(SECTION_RVA).ok_or("page too small")?;
+        if start + image.len() > 2 * page {
+            return Err("the image does not fit".into());
+        }
+        // SAFETY: the image fits behind `start`, as checked above.
+        unsafe {
+            let base = map.cast::<u8>().add(start);
+            std::ptr::copy_nonoverlapping(image.as_ptr(), base, image.len());
+        }
+        Ok(pages)
+    }
+
+    fn image_base(&self) -> *const c_void {
+        self.map
+            .cast::<u8>()
+            .wrapping_add(self.page - SECTION_RVA)
+            .cast()
+    }
+
+    /// Set the access of page `index`.
+    fn protect(&self, index: usize, rights: libc::c_int) -> Fallible {
+        // SAFETY: the page belongs to this mapping, which nothing borrows.
+        let result = unsafe {
+            let page = self.map.cast::<u8>().add(index * self.page);
+            libc::mprotect(page.cast(), self.page, rights)
+        };
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error().into())
+        }
+    }
+}
+
+impl Drop for Pages {
+    fn drop(&mut self) {
+        // SAFETY: the mapping is this value's own.
+        unsafe { libc::munmap(self.map, 2 * self.page) };
+    }
+}
+
+#[test]
+fn a_page_without_access_is_not_read() -> Fallible {
+    let pages = Pages::new(&mapped_layout()?)?;
+    assert_eq!(read(pages.image_base()), expected());
+    pages.protect(1, libc::PROT_NONE)?;
+    assert_eq!(read(pages.image_base()), VersionInfo::default());
+    // The headers can still be read, and the architecture comes from them.
+    assert_eq!(machine(pages.image_base()), Some(0x14c));
+    // Every right ntdll gives a section makes it readable.
+    pages.protect(1, libc::PROT_READ)?;
+    assert_eq!(read(pages.image_base()), expected());
+    pages.protect(0, libc::PROT_NONE)?;
+    assert_eq!(read(pages.image_base()), VersionInfo::default());
+    assert_eq!(machine(pages.image_base()), None);
+    Ok(())
+}
+
+#[test]
+fn the_section_table_is_not_needed() -> Fallible {
+    let mut image = mapped_layout()?;
+    // SizeOfHeaders ends before the table, and the table past the image.
+    put32(&mut image, 0x44 + 20 + 60, 0)?;
+    put16(&mut image, 0x44 + 2, 0xffff)?;
+    assert_eq!(read(image.as_ptr().cast()), expected());
+    assert_eq!(machine(image.as_ptr().cast()), Some(0x14c));
     Ok(())
 }
 
