@@ -1397,7 +1397,7 @@ smoke_test() {
         smoke_stop
         exit 1
     fi
-    check_new_prefix "${wine_env[@]}"
+    check_new_prefix "$TMP_DIR/prefix" "$TMP_DIR/prefix/drive_c" "$log" "${wine_env[@]}"
     # msync is on by default, and the caller's WINEMSYNC* variables are
     # dropped above. The wineserver started above writes "msync: up and
     # running." to stderr, whatever WINEDEBUG says, only once its launchd
@@ -1416,6 +1416,7 @@ smoke_test() {
     else
         echo "  The wineserver runs msync."
     fi
+    check_c_drive_elsewhere "${wine_env[@]}"
 
     # A program that crashes would otherwise wait in winedbg's crash dialog
     # until the time limit, and look like a hang. Without the dialog winedbg
@@ -6828,17 +6829,19 @@ check_no_egl_failure() {
     fi
 }
 
-# check_new_prefix <env-command>...: exit unless the boot of the throwaway
-# prefix made its drives, the system directories of C:\windows and a service.
-# When wineboot cannot start services.exe, the files are there and no service
-# is, and the program of the boot still returns its own status.
+# check_new_prefix <prefix> <c-drive> <boot-log> <env-command>...: exit unless
+# the boot of the new <prefix> made its drives, the system directories of
+# C:\windows, which is in the directory <c-drive>, and a service. When
+# wineboot cannot start services.exe, the files are there and no service is,
+# and the program of the boot still returns its own status.
 check_new_prefix() {
-    local path log="$TMP_DIR/new-prefix.log"
-    for path in dosdevices/c: dosdevices/z: drive_c/windows/system32/ntdll.dll \
-        drive_c/windows/syswow64/ntdll.dll; do
-        if [ ! -e "$TMP_DIR/prefix/$path" ]; then
+    local prefix="$1" drive="$2" boot_log="$3" path log="$TMP_DIR/new-prefix.log"
+    shift 3
+    for path in "$prefix/dosdevices/c:" "$prefix/dosdevices/z:" \
+        "$drive/windows/system32/ntdll.dll" "$drive/windows/syswow64/ntdll.dll"; do
+        if [ ! -e "$path" ]; then
             echo "Error: the prefix boot did not make $path"
-            cat "$TMP_DIR/smoke.log"
+            cat "$boot_log"
             smoke_stop
             exit 1
         fi
@@ -6848,10 +6851,38 @@ check_new_prefix() {
     smoke_check "reading a service of the new prefix (reg query)" 120 "$log"
 }
 
-# smoke_stop: stop the throwaway prefix's wineserver, which is persistent
-# and has to be told to go rather than waited for.
+# check_c_drive_elsewhere <env-command>...: boot a prefix of its own whose
+# dosdevices/c: points to an empty directory outside it, and exit unless that
+# directory gets the C: drive (check_new_prefix) and the prefix no drive_c.
+# Its session is stopped at the end, and by smoke_stop when a check fails.
+check_c_drive_elsewhere() {
+    local prefix="$TMP_DIR/c-drive-prefix" drive="$TMP_DIR/c-drive" log="$TMP_DIR/c-drive.log"
+    time_mark "smoke: prefix with its C: drive elsewhere"
+    echo "  Booting a prefix whose dosdevices/c: points to an empty directory..."
+    mkdir -p "$prefix/dosdevices" "$drive"
+    ln -s "$drive" "$prefix/dosdevices/c:"
+    ln -s / "$prefix/dosdevices/z:"
+    run_limited 600 "$log" "$@" WINEPREFIX="$prefix" "$WINE_DIR/bin/wine" cmd /c exit
+    smoke_check "the boot of a prefix with its C: drive elsewhere (cmd /c exit)" 600 "$log"
+    check_new_prefix "$prefix" "$drive" "$log" "$@" WINEPREFIX="$prefix"
+    if [ -e "$prefix/drive_c" ]; then
+        echo "Error: a prefix whose dosdevices/c: points elsewhere got a drive_c"
+        smoke_stop
+        exit 1
+    fi
+    WINEPREFIX="$prefix" "$WINE_DIR/bin/wineserver" -k 2>/dev/null || true
+}
+
+# smoke_stop: stop the wineservers of the throwaway prefixes: the main one is
+# persistent, and the one of check_c_drive_elsewhere stays while a program of
+# its prefix hangs.
 smoke_stop() {
-    WINEPREFIX="$TMP_DIR/prefix" "$WINE_DIR/bin/wineserver" -k 2>/dev/null || true
+    local prefix
+    for prefix in "$TMP_DIR/prefix" "$TMP_DIR/c-drive-prefix"; do
+        if [ -d "$prefix" ]; then
+            WINEPREFIX="$prefix" "$WINE_DIR/bin/wineserver" -k 2>/dev/null || true
+        fi
+    done
 }
 
 # check_tree_loads <arch> <env-command>...: build smoke/hello.c for <arch>
