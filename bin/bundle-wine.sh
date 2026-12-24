@@ -1345,6 +1345,7 @@ smoke_test() {
     check_vkatomic64lanes_host
     check_vkatomic64umax_host
     check_vkcoherent_host
+    check_vktexelorder_host
     check_vktimestamp_host
     check_vksplit_host
     check_vkstatsfs_host
@@ -3702,6 +3703,43 @@ check_vkcoherent_host() {
         echo "Error: smoke/vkcoherent.c could not run a round on the bundle's KosmicKrisp, a failed setup, submit or wait or its watchdog included (status $RUN_STATUS)"
     else
         echo "    KosmicKrisp: $(grep -c '^vkcoherent: .* groups: ok' "$log") dispatches of workgroups that wait for each other's stores to a coherent buffer, image or texel buffer finished"
+        return 0
+    fi
+    cat "$log"
+    exit 1
+}
+
+# check_vktexelorder_host: build smoke/vktexelorder.c for the host and run it
+# on the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless an invocation's atomics, stores and reads of a
+# texel keep their order, in a loop, across a group barrier and with an atomic
+# store too, on 32-bit and 64-bit images and texel buffers (#488).
+# A clean run takes less than a second; the program's 5-second watchdog ends a
+# hang before the limit. Skipped like check_vkalias_host on a Mac without a
+# Metal 4 GPU.
+check_vktexelorder_host() {
+    local log="$TMP_DIR/vktexelorder.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host check of the order of accesses to a texel: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vktexelorder.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vktexelorder" "$REPO_DIR/smoke/vktexelorder.c"
+    echo "  Running the host check of the order of accesses to a texel on lib/external/libvulkan.1.dylib..."
+    run_limited 10 "$log" "${HOST_ENV[@]}" \
+        "$TMP_DIR/vktexelorder" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vktexelorder.c did not exit within 10 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: accesses to a texel took effect in another order than the shader's on the bundle's KosmicKrisp"
+    elif [ "$RUN_STATUS" -ne 0 ]; then
+        echo "Error: smoke/vktexelorder.c could not run a case on the bundle's KosmicKrisp, a failed submit or wait or its watchdog included (status $RUN_STATUS)"
+    else
+        echo "    KosmicKrisp: $(grep -c '^vktexelorder: .*: ok$' "$log") cases keep the order of a shader's accesses to a texel"
         return 0
     fi
     cat "$log"

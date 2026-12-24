@@ -1,0 +1,280 @@
+#version 450
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_EXT_shader_image_int64 : require
+// The compute shader of smoke/vktexelorder.c: every texel gets an atomic with 5
+// and then a store of 2, in the shape SHAPE names and in the image KIND names.
+// The program passes a zero and a one, which the compiler cannot know, so the
+// shader does not tell that both are the same texel or which descriptor of the
+// array an access is through.
+// vktexelorder.comp.h is its SPIR-V:
+// glslangValidator -V --target-env vulkan1.3 --vn vktexelorder_comp -o vktexelorder.comp.h vktexelorder.comp
+layout(local_size_x_id = 2, local_size_y_id = 2) in;
+
+layout(constant_id = 0) const uint SHAPE = 0;
+layout(constant_id = 1) const uint KIND = 0;
+
+const uint GROUP_BARRIER = 0;
+const uint OTHER_THREAD = 1;
+const uint ATOMIC_STORE = 2;
+const uint ONLY_STORE = 3;
+const uint PLAIN = 4;
+const uint LOOP = 5;
+const uint AFTER_LOOP = 6;
+const uint STORE_FIRST = 7;
+const uint READ = 8;
+const uint RETURN = 9;
+const uint STORES = 10;
+const uint IMAGE_BARRIER_READ = 11;
+const uint IMAGE_BARRIER_OTHER_READ = 12;
+const uint IMAGE_BARRIER_STORE = 13;
+const uint STORE_BARRIER_STORE = 14;
+const uint LOAD_ATOMIC = 15;
+const uint LOAD_ATOMIC_STORE = 16;
+
+const uint IMAGE = 0;
+const uint TEXEL_BUFFER = 1;
+const uint IMAGE_64_MAX = 2;
+const uint IMAGE_64_ADD = 3;
+const uint OTHER_IMAGE = 4;
+const uint HALF_IMAGE = 5;
+
+layout(set = 0, binding = 0, r32ui) uniform uimage2D image;
+layout(set = 0, binding = 1, r32ui) uniform uimageBuffer texels;
+layout(set = 0, binding = 2, r64ui) uniform u64image2D wide;
+layout(set = 0, binding = 3, r32ui) uniform uimage2D images[3];
+
+layout(push_constant) uniform Push
+{
+    uint zero;
+    uint one;
+} pc;
+
+int texel(ivec2 at)
+{
+    return at.y * int(gl_NumWorkGroups.x * gl_WorkGroupSize.x) + at.x;
+}
+
+void atomic_add(ivec2 at, uint value)
+{
+    if (KIND == IMAGE)
+        imageAtomicAdd(image, at, value);
+    else
+        imageAtomicAdd(texels, texel(at), value);
+}
+
+void atomic(ivec2 at)
+{
+    if (KIND == IMAGE || KIND == TEXEL_BUFFER)
+        atomic_add(at, 5u);
+    else if (KIND == IMAGE_64_MAX)
+        imageAtomicMax(wide, at, 5ul);
+    else if (KIND == OTHER_IMAGE)
+        imageAtomicAdd(images[pc.zero], at, 5u);
+    else if (KIND == HALF_IMAGE)
+        imageAtomicAdd(images[pc.one * 2], at, 5u);
+    else
+        imageAtomicAdd(wide, at, 5ul);
+}
+
+void store_value(ivec2 at, uint value)
+{
+    if (KIND == IMAGE)
+        imageStore(image, at, uvec4(value));
+    else if (KIND == TEXEL_BUFFER)
+        imageStore(texels, texel(at), uvec4(value));
+    else if (KIND == OTHER_IMAGE)
+        imageStore(images[pc.one], at, uvec4(value));
+    else if (KIND == HALF_IMAGE)
+        imageStore(images[pc.one * 2], at, uvec4(value));
+    else
+        imageStore(wide, at, u64vec4(value));
+}
+
+void store(ivec2 at)
+{
+    store_value(at, 2u);
+}
+
+uint load(ivec2 at)
+{
+    if (KIND == IMAGE)
+        return imageLoad(image, at).x;
+    return imageLoad(texels, texel(at)).x;
+}
+
+// InterlockedExchange() with an unused result as DXBC's converter writes it
+void atomic_store_value(ivec2 at, uint value)
+{
+    if (KIND == IMAGE)
+        imageAtomicStore(image, at, value, gl_ScopeDevice, 0, gl_SemanticsRelaxed);
+    else
+        imageAtomicStore(texels, texel(at), value, gl_ScopeDevice, 0, gl_SemanticsRelaxed);
+}
+
+void atomic_store(ivec2 at)
+{
+    atomic_store_value(at, 2u);
+}
+
+// DeviceMemoryBarrierWithGroupSync() as DXIL's converter writes it
+void group_barrier()
+{
+    controlBarrier(gl_ScopeWorkgroup, gl_ScopeWorkgroup,
+                   gl_StorageSemanticsImage | gl_StorageSemanticsBuffer,
+                   gl_SemanticsAcquireRelease);
+}
+
+// An atomic and a store to one texel, and two stores to the one next to it. The
+// first of those is to an address that does not tell it from the atomic's.
+void stores(ivec2 at)
+{
+    atomic(at);
+    store(at + ivec2(0, pc.zero));
+    store_value(at + ivec2(pc.one, 0), 1u);
+    store(at + ivec2(1, 0));
+}
+
+void main()
+{
+    ivec2 first = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 again = first + ivec2(0, pc.zero);
+
+    if (SHAPE == LOOP) {
+        // one invocation for a column of its group; a turn's store meets the
+        // atomic of the turn before it, and in the first turn none
+        if (gl_LocalInvocationID.y != 0)
+            return;
+        const int last = int(gl_WorkGroupSize.y) - 1;
+        int i;
+        for (i = 0; i < last + int(pc.zero); i++) {
+            atomic(first + ivec2(0, i + 1));
+            store(first + ivec2(0, i));
+        }
+        store(first + ivec2(0, i));
+        return;
+    }
+    if (SHAPE == AFTER_LOOP) {
+        // one invocation for a column of its group; the stores are a constant
+        // apart from the atomic's texel in the last turn, and each is to the
+        // texel of an earlier one
+        if (gl_LocalInvocationID.y != 0)
+            return;
+        const int end = first.y + int(gl_WorkGroupSize.y + pc.zero);
+        int y;
+        for (y = first.y; y < end; y++)
+            atomic(ivec2(first.x, y));
+        store(ivec2(first.x, y + -1));
+        store(ivec2(first.x, y + -2));
+        store(ivec2(first.x, y + -3));
+        store(ivec2(first.x, y + -4));
+        store(ivec2(first.x, y + -5));
+        store(ivec2(first.x, y + -6));
+        store(ivec2(first.x, y + -7));
+        store(ivec2(first.x, y + -8));
+        return;
+    }
+    if (SHAPE == STORE_FIRST) {
+        // one invocation for a column of its group
+        if (gl_LocalInvocationID.y != 0)
+            return;
+        for (int i = 0; i < int(gl_WorkGroupSize.y + pc.zero); i++) {
+            store_value(first + ivec2(0, i), 2u - 5u);
+            atomic(first + ivec2(0, i * int(pc.one)));
+        }
+        return;
+    }
+    if (SHAPE == STORES) {
+        // one invocation for 2 by 8 texels, in no loop: in one, all texels are
+        // the same to the driver
+        if ((first.x & 1) != 0 || (first.y & 7) != 0)
+            return;
+        stores(first);
+        stores(first + ivec2(0, 1));
+        stores(first + ivec2(0, 2));
+        stores(first + ivec2(0, 3));
+        stores(first + ivec2(0, 4));
+        stores(first + ivec2(0, 5));
+        stores(first + ivec2(0, 6));
+        stores(first + ivec2(0, 7));
+        return;
+    }
+    if (SHAPE == RETURN) {
+        // no atomic runs
+        for (uint i = 0; i <= pc.one; i++) {
+            store(first + ivec2(0, i * pc.zero));
+            if (pc.one != 0)
+                return;
+            atomic(again);
+        }
+        return;
+    }
+    if (SHAPE == READ) {
+        // one invocation for two texels of a row
+        if ((first.x & 1) != 0)
+            return;
+        atomic(first);
+        store(again);
+        store_value(first + ivec2(1, 0), load(again));
+        return;
+    }
+
+    if (SHAPE == LOAD_ATOMIC || SHAPE == LOAD_ATOMIC_STORE) {
+        // one invocation for two texels of a row, which hold 0
+        if ((first.x & 1) != 0)
+            return;
+        const uint old = load(first);
+        if (SHAPE == LOAD_ATOMIC)
+            atomic_add(again, 2u);
+        else
+            atomic_store(again);
+        store_value(first + ivec2(1, 0), old + 2u);
+        return;
+    }
+    if (SHAPE == IMAGE_BARRIER_READ) {
+        // one invocation for two texels of a row
+        if ((first.x & 1) != 0)
+            return;
+        atomic_add(first, 2u);
+        memoryBarrierImage();
+        store_value(first + ivec2(1, 0), load(again));
+        return;
+    }
+    if (SHAPE == IMAGE_BARRIER_OTHER_READ) {
+        // the odd columns read what the even ones added
+        if ((first.x & 1) == 0)
+            atomic_add(first, 2u);
+        memoryBarrierImage();
+        barrier();
+        if ((first.x & 1) != 0)
+            store_value(first, load(first - ivec2(1, 0)));
+        return;
+    }
+    if (SHAPE == IMAGE_BARRIER_STORE || SHAPE == STORE_BARRIER_STORE) {
+        // each invocation stores to the texel of the one to its right, never to
+        // its own, and no one to the texels on the group's left edge
+        const uint value = gl_LocalInvocationID.x == 0 ? 2u : 5u;
+        if (SHAPE == IMAGE_BARRIER_STORE) {
+            atomic_add(first, value);
+            memoryBarrierImage();
+            barrier();
+        } else {
+            atomic_store_value(first, value);
+            group_barrier();
+        }
+        if (gl_LocalInvocationID.x + 1 < gl_WorkGroupSize.x)
+            store(first + ivec2(1, 0));
+        return;
+    }
+
+    if (SHAPE != ONLY_STORE)
+        atomic(first);
+    if (SHAPE == GROUP_BARRIER || SHAPE == OTHER_THREAD)
+        group_barrier();
+    if (SHAPE == OTHER_THREAD)
+        again ^= ivec2(7);
+    if (SHAPE == ATOMIC_STORE || SHAPE == ONLY_STORE)
+        atomic_store(again);
+    else
+        store(again);
+}
