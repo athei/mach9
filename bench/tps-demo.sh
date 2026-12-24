@@ -12,6 +12,9 @@
 #   the export works on a copy, which goes away at the end.
 # - The editor runs without a window, in <prefix>, which has to exist and must
 #   not be in use.
+# - The export draws with D3D12 or not at all: started with another driver it ends
+#   with an error, and without D3D12 it shows a message until it is stopped. It
+#   asks for no HDR output, unlike the demo.
 #
 # The exit status is 0, 1 when the export fails, or 2 for wrong arguments.
 set -eo pipefail
@@ -35,6 +38,15 @@ wine="$(cd "$1" && pwd)"
 prefix="$(cd "$2" && pwd)"
 editor="$(cd "$(dirname "$3")" && pwd)/$(basename "$3")"
 template="$(cd "$(dirname "$4")" && pwd)/$(basename "$4")"
+# free_prefix: whether no session uses the prefix. wineserver -w waits for one
+# to end; the seconds cover one that is just ending.
+free_prefix() {
+    perl -e 'alarm shift; exec @ARGV' 10 env WINEPREFIX="$prefix" "$wine/bin/wineserver" -w
+}
+if ! free_prefix 2>/dev/null; then
+    echo "Error: $prefix is in use"
+    exit 2
+fi
 mkdir -p "$6"
 out="$(cd "$6" && pwd)"
 project="$out/project"
@@ -59,6 +71,15 @@ cat >> "$project/project.godot" <<'EOF'
 
 run/main_loop_type="TpsDemo"
 run/main_scene="res://tps-demo.tscn"
+
+[display]
+
+window/hdr/request_hdr_output=false
+
+[rendering]
+
+rendering_device/fallback_to_vulkan=false
+rendering_device/fallback_to_opengl3=false
 EOF
 cat > "$project/export_presets.cfg" <<EOF
 [preset.0]

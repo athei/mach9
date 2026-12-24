@@ -44,6 +44,11 @@ var last := 0
 
 
 func _initialize() -> void:
+	var driver := RenderingServer.get_current_rendering_driver_name()
+	if driver != "d3d12":
+		printerr("tps-demo: drawing with %s, not d3d12" % driver)
+		quit(1)
+		return
 	var args := OS.get_cmdline_user_args()
 	if args.size() == 2 and args[0] == "--shots":
 		shots = args[1]
