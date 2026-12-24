@@ -5008,7 +5008,7 @@ check_wmadec_runs() {
 check_fex_runs() {
     local arch
     for arch in x86_64 i686; do
-        "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/fex-$arch.exe" "$REPO_DIR/smoke/fex.c"
+        "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/fex-$arch.exe" "$REPO_DIR/smoke/fex.c" -lws2_32
         run_fex "$arch" "default mode" 20 "$@"
         run_fex "$arch" FEX_SMCCHECKS=full 40 "$@" FEX_SMCCHECKS=full
         run_fex "$arch" "full precision x87" 20 "$@" FEX_X87REDUCEDPRECISION=0

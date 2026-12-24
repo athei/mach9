@@ -11,8 +11,10 @@
  * a page while it compiles, also from another process, a page made writable
  * while it compiles, memory syscalls with their out-params on a compiled page,
  * queries of one and writes into one from this process and from a child, code
- * and protections a child changes, other syscalls that write their buffer on a
- * compiled page, x87 code that a fault or a write to its own page interrupts,
+ * and protections a child changes, other syscalls and reads of files, pipes and
+ * sockets that write their buffer on a compiled page, stores into a page that
+ * another thread takes execute from, locked operations over a cache line
+ * boundary, x87 code that a fault or a write to its own page interrupts,
  * stores into the code's own page after instructions that must run once, a page
  * its code keeps storing to and whose code then changes, also one below code
  * that compiles before it, code in a view of a section that the program, or a
@@ -33,11 +35,11 @@
  * the others guard behaviour that already worked.
  *
  * The cases run in order in one process, or just those named on the command
- * line; trapped_write_other, cross_process_smc, cross_process_rx,
- * cross_process_restore, cross_process_restore_twice, cross_process_protect,
- * cross_process_write_race, alias_view_child, alias_view_child_writer and
- * alias_view_child_ended also run the program as a child. Each prints its name
- * first. A failed case prints why and ends the process with 1; the usual
+ * line; trapped_write_other, cross_process_smc, cross_process_smc_wait,
+ * cross_process_rx, cross_process_restore, cross_process_restore_twice,
+ * cross_process_protect, cross_process_write_race, alias_view_child,
+ * alias_view_child_writer and alias_view_child_ended also run the program as a
+ * child. Each prints its name first. A failed case prints why and ends the process with 1; the usual
  * failure is a hang, and the last line then names the case. There is no
  * watchdog thread, since a stalled JIT stops that as well, so the caller's time
  * limit ends a hang. The exit code is 0 only when every case passed.
@@ -49,6 +51,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <winsock2.h>
 #include <windows.h>
 
 #if defined(__x86_64__)
@@ -78,6 +81,7 @@
 #define STALE_CALLS 100
 #define RWX_ROUNDS 3000
 #define RWX_ROUNDS_FULL 200
+#define RWX_STORE_ROUNDS 5000
 #define WRITE_ROUNDS 500
 #define WRITE_RACE_ROUNDS 20
 #define GUARD_THREADS 2
@@ -91,6 +95,11 @@
  * apart the functions there lie, one for each round */
 #define VALIDATED_BELOW_PAGES 2
 #define VALIDATED_BELOW_STRIDE 16
+/* trapped_read_many: the trapped pages, more than the 408 entries of the list */
+#define TRAPPED_MANY 600
+/* split_lock: the threads and the locked adds of each */
+#define SPLIT_THREADS 4
+#define SPLIT_ADDS 10000
 /* The alias_view cases: the size of a view and how often each rewrites its code */
 #define ALIAS_SIZE 0x10000
 #define ALIAS_ROUNDS 100
@@ -1061,6 +1070,24 @@ static void cross_process_smc(void)
     run_child("denied_child", page);
 }
 
+/* The same without anything compiled between the child's write and the call:
+ * the thread only waits for the child. From the second round on, all of this
+ * loop's own code is compiled. */
+static void cross_process_smc_wait(void)
+{
+    int i, r;
+
+    for (i = 0; i < 4; i++)
+    {
+        BYTE *page = trapped_page();
+        int (*fn)(void) = (void *)page;
+
+        call_again(page);
+        run_child("smc_child", page);
+        if ((r = fn()) != 3) FAIL("round %d: the call after the wait returned %d, wanted 3", i, r);
+    }
+}
+
 /* A trapped page that rw_child patches through PAGE_READWRITE and gives back
  * the trap's PAGE_EXECUTE_READ, which its protect reported. On Windows that
  * protect reported PAGE_EXECUTE_READWRITE, so this process's own write
@@ -1170,6 +1197,192 @@ static void trapped_syscall_buffer(void)
     if ((ULONGLONG)times[1].QuadPart < now.QuadPart)
         FAIL("system time %#llx, before %#llx", (ULONGLONG)times[1].QuadPart, now.QuadPart);
     call_again(page);
+}
+
+/* The kernel or Wine's unix side writes the buffer of these calls, where FEX
+ * sees no fault. On Windows a page that code ran from is writable for them, and
+ * the code they write runs. */
+#define TRAPPED_READ_SIZE 64
+
+static void check_read(const char *what, BYTE *page, DWORD offset, BOOL ret, DWORD done, const BYTE *data)
+{
+    DWORD err = GetLastError();
+    int (*fn)(void) = (void *)page;
+    int r;
+
+    if (!ret || done != TRAPPED_READ_SIZE) FAIL("%s at %#lx: %d, %lu bytes, error %lu", what, offset, ret, done, err);
+    if (memcmp(page + offset, data, TRAPPED_READ_SIZE)) FAIL("%s at %#lx: wrong data", what, offset);
+    if ((r = fn()) != (offset ? 1 : 2)) FAIL("%s at %#lx: the call after it returned %d", what, offset, r);
+}
+
+static void trapped_read(void)
+{
+    static const DWORD offsets[] = {0x800, 0};
+    BYTE data[TRAPPED_READ_SIZE], *page;
+    char path[MAX_PATH], name[64];
+    struct sockaddr_in addr = {0};
+    int i, len = sizeof(addr), ret;
+    HANDLE file, ofile, rd, wr;
+    SOCKET listener, client, server;
+    OVERLAPPED ov;
+    WSADATA wsa;
+    DWORD done;
+
+    memset(data, 0x5a, sizeof(data));
+    put_code(data, 2);
+    if (!GetTempPathA(sizeof(path) - 32, path)) FAIL("GetTempPath: %lu", GetLastError());
+    snprintf(path + strlen(path), 32, "fex-smoke-%lu.tmp", GetCurrentProcessId());
+    file = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, CREATE_ALWAYS,
+                       FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (file == INVALID_HANDLE_VALUE) FAIL("CreateFile: %lu", GetLastError());
+    if (!WriteFile(file, data, sizeof(data), &done, NULL)) FAIL("WriteFile: %lu", GetLastError());
+    ofile = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                        OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    if (ofile == INVALID_HANDLE_VALUE) FAIL("CreateFile: %lu", GetLastError());
+
+    snprintf(name, sizeof(name), "\\\\.\\pipe\\fex-smoke-%lu", GetCurrentProcessId());
+    rd = CreateNamedPipeA(name, PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED, PIPE_TYPE_BYTE, 1, 4096, 4096, 0, NULL);
+    if (rd == INVALID_HANDLE_VALUE) FAIL("CreateNamedPipe: %lu", GetLastError());
+    wr = CreateFileA(name, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (wr == INVALID_HANDLE_VALUE) FAIL("CreateFile: %lu", GetLastError());
+
+    if ((ret = WSAStartup(MAKEWORD(2, 2), &wsa))) FAIL("WSAStartup: %d", ret);
+    listener = socket(AF_INET, SOCK_STREAM, 0);
+    client = socket(AF_INET, SOCK_STREAM, 0);
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(listener, (struct sockaddr *)&addr, sizeof(addr)) || getsockname(listener, (struct sockaddr *)&addr, &len)
+            || listen(listener, 1) || connect(client, (struct sockaddr *)&addr, sizeof(addr)))
+        FAIL("loopback connection: %d", WSAGetLastError());
+    if ((server = accept(listener, NULL, NULL)) == INVALID_SOCKET) FAIL("accept: %d", WSAGetLastError());
+
+    for (i = 0; i < 2; i++)
+    {
+        const DWORD offset = offsets[i];
+
+        page = trapped_page();
+        SetFilePointer(file, 0, NULL, FILE_BEGIN);
+        done = 0;
+        ret = ReadFile(file, page + offset, sizeof(data), &done, NULL);
+        check_read("ReadFile", page, offset, ret, done, data);
+
+        page = trapped_page();
+        memset(&ov, 0, sizeof(ov));
+        ov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+        done = 0;
+        ret = ReadFile(ofile, page + offset, sizeof(data), NULL, &ov) || GetLastError() == ERROR_IO_PENDING;
+        if (ret) ret = GetOverlappedResult(ofile, &ov, &done, TRUE);
+        check_read("overlapped ReadFile", page, offset, ret, done, data);
+
+        /* The read waits when the page is trapped */
+        page = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
+        put_code(page, 1);
+        ResetEvent(ov.hEvent);
+        if (ReadFile(rd, page + offset, sizeof(data), NULL, &ov) || GetLastError() != ERROR_IO_PENDING)
+            FAIL("the pipe read did not wait: %lu", GetLastError());
+        call_again(page);
+        if (!WriteFile(wr, data, sizeof(data), &done, NULL)) FAIL("WriteFile: %lu", GetLastError());
+        done = 0;
+        ret = GetOverlappedResult(rd, &ov, &done, TRUE);
+        check_read("pipe read", page, offset, ret, done, data);
+
+        page = trapped_page();
+        if (send(client, (char *)data, sizeof(data), 0) != sizeof(data)) FAIL("send: %d", WSAGetLastError());
+        ret = recv(server, (char *)page + offset, sizeof(data), 0);
+        check_read("recv", page, offset, ret >= 0, ret, data);
+        CloseHandle(ov.hEvent);
+    }
+
+    /* A receive that starts before the trapped page. The data must not be lost
+     * when the kernel can write the first page only. */
+    {
+        BYTE *pages = new_pages(8 * PAGE, PAGE_EXECUTE_READWRITE);
+        BYTE *big = new_pages(8 * PAGE, PAGE_READWRITE);
+        int total = 0, sent = 7 * PAGE;
+
+        for (i = 0; i < sent; i++) big[i] = i * 7 + (i >> 8);
+        put_code(pages + 6 * PAGE, 1);
+        call_again(pages + 6 * PAGE);
+        if (send(client, (char *)big, sent, 0) != sent) FAIL("send: %d", WSAGetLastError());
+        while (total < sent)
+        {
+            ret = recv(server, (char *)pages + PAGE / 2 + total, sent - total, 0);
+            if (ret <= 0) FAIL("recv over a trapped page: %d after %d bytes, error %d", ret, total, WSAGetLastError());
+            total += ret;
+        }
+        if (memcmp(pages + PAGE / 2, big, sent)) FAIL("recv over a trapped page: wrong data");
+    }
+    closesocket(server);
+    closesocket(client);
+    closesocket(listener);
+    CloseHandle(wr);
+    CloseHandle(rd);
+    CloseHandle(ofile);
+    CloseHandle(file);
+}
+
+/* One read over more trapped pages, each apart from the next, than the list
+ * that tells FEX about the writes has entries. The old code must go also then. */
+static void trapped_read_many(void)
+{
+    const DWORD size = 2 * TRAPPED_MANY * PAGE;
+    BYTE *pages = new_pages(size, PAGE_EXECUTE_READWRITE);
+    char path[MAX_PATH];
+    HANDLE file;
+    DWORD done;
+    int i, r;
+
+    if (!GetTempPathA(sizeof(path) - 32, path)) FAIL("GetTempPath: %lu", GetLastError());
+    snprintf(path + strlen(path), 32, "fex-smoke-%lu.tmp", GetCurrentProcessId());
+    file = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (file == INVALID_HANDLE_VALUE) FAIL("CreateFile: %lu", GetLastError());
+    for (i = 0; i < TRAPPED_MANY; i++) put_code(pages + 2 * i * PAGE, i + 1000);
+    if (!WriteFile(file, pages, size, &done, NULL) || done != size) FAIL("WriteFile: %lu", GetLastError());
+    for (i = 0; i < TRAPPED_MANY; i++)
+    {
+        put_code(pages + 2 * i * PAGE, i);
+        if ((r = ((int (*)(void))(pages + 2 * i * PAGE))()) != i) FAIL("function %d returned %d", i, r);
+    }
+    SetFilePointer(file, 0, NULL, FILE_BEGIN);
+    if (!ReadFile(file, pages, size, &done, NULL) || done != size)
+        FAIL("ReadFile: %lu bytes, error %lu", done, GetLastError());
+    for (i = 0; i < TRAPPED_MANY; i++)
+        if ((r = ((int (*)(void))(pages + 2 * i * PAGE))()) != i + 1000)
+            FAIL("function %d returned %d after the read", i, r);
+    CloseHandle(file);
+    if (!VirtualFree(pages, 0, MEM_RELEASE)) FAIL("VirtualFree: %lu", GetLastError());
+}
+
+/* The flag FEX traps a page with means nothing in a call of the program: the
+ * protect succeeds, as with any bit Wine doesn't know, and the page is as
+ * read-only as without the flag. */
+static void trap_flag_ignored(void)
+{
+    BYTE *page = new_pages(PAGE, PAGE_READWRITE), *insn;
+    void (*store)(BYTE *) = store_one(&insn);
+    protect_fn protect_nt = ntdll_func("NtProtectVirtualMemory");
+    MEMORY_BASIC_INFORMATION info;
+    void *addr = page;
+    SIZE_T size = PAGE;
+    ULONG old = 0;
+    char path[MAX_PATH];
+    HANDLE file;
+    DWORD done;
+    LONG status;
+
+    status = protect_nt(GetCurrentProcess(), &addr, &size, PAGE_READONLY | 0x01000000, &old);
+    if (status || old != PAGE_READWRITE) FAIL("NtProtectVirtualMemory: status %#lx, old %#lx", status, old);
+    if (!VirtualQuery(page, &info, sizeof(info)) || info.Protect != PAGE_READONLY)
+        FAIL("protection %#lx", info.Protect);
+    store(page);
+    check_fault(AV, insn, 1, page);
+    if (!GetModuleFileNameA(NULL, path, sizeof(path))) FAIL("GetModuleFileName: %lu", GetLastError());
+    file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE) FAIL("CreateFile: %lu", GetLastError());
+    if (ReadFile(file, page, 16, &done, NULL) || GetLastError() != ERROR_NOACCESS)
+        FAIL("ReadFile into the read-only page: error %lu", GetLastError());
+    if (page[0]) FAIL("the read wrote into the read-only page");
+    CloseHandle(file);
 }
 
 static void decommit_compiled(void)
@@ -1733,6 +1946,92 @@ static void rwx_to_rw_race(void)
     }
     stop = 1;
     WaitForSingleObject(thread, INFINITE);
+}
+
+static DWORD WINAPI page_storer(void *arg)
+{
+    volatile LONG *p = arg;
+    LONG i;
+
+    for (i = 0; !stop; i++) p[i & 255] = i;
+    return 0;
+}
+
+/* Stores into a page that is always writable while another thread takes it from
+ * RWX, where its code runs once, to RW and back. A store that hits FEX's trap
+ * just before the page becomes RW must not fault. */
+static void rwx_to_rw_store(void)
+{
+    BYTE *page = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
+    HANDLE thread;
+    int i;
+
+    page[0] = 0xc3;
+    thread = CreateThread(NULL, 0, page_storer, page + 0x800, 0, NULL);
+    if (!thread) FAIL("CreateThread: %lu", GetLastError());
+    for (i = 0; i < RWX_STORE_ROUNDS; i++)
+    {
+        protect(page, PAGE, PAGE_EXECUTE_READWRITE);
+        ((void (*)(void))page)();
+        protect(page, PAGE, PAGE_READWRITE);
+    }
+    stop = 1;
+    WaitForSingleObject(thread, INFINITE);
+}
+
+/* A write to a page made read-only after RWX is the guest's access violation,
+ * raised once, though the page left FEX's list of writable code just before */
+static void rwx_to_readonly_write(void)
+{
+    BYTE *page = trapped_page(), *insn;
+    void (*store)(BYTE *) = store_one(&insn);
+    int i;
+
+    for (i = 0; i < 3; i++)
+    {
+        call_again(page);
+        protect(page, PAGE, PAGE_READONLY);
+        faults = 0;
+        store(page + 0x10);
+        check_fault(AV, insn, 1, page + 0x10);
+        if (page[0x10]) FAIL("round %d: the write went through", i);
+        protect(page, PAGE, PAGE_EXECUTE_READWRITE);
+    }
+}
+
+static DWORD WINAPI split_adder(void *arg)
+{
+    int i;
+
+    for (i = 0; i < SPLIT_ADDS; i++) __asm__ volatile("lock addl $1, %0" : "+m"(*(int *)arg) : : "cc");
+    return 0;
+}
+
+static void split_adds(BYTE *pages, DWORD offset)
+{
+    HANDLE threads[SPLIT_THREADS];
+    int i, sum;
+
+    memset(pages + offset, 0, sizeof(sum));
+    for (i = 0; i < SPLIT_THREADS; i++)
+        if (!(threads[i] = CreateThread(NULL, 0, split_adder, pages + offset, 0, NULL)))
+            FAIL("CreateThread: %lu", GetLastError());
+    if (WaitForMultipleObjects(SPLIT_THREADS, threads, TRUE, 10000)) FAIL("offset %lu: the threads hang", offset);
+    for (i = 0; i < SPLIT_THREADS; i++) CloseHandle(threads[i]);
+    memcpy(&sum, pages + offset, sizeof(sum));
+    if (sum != SPLIT_THREADS * SPLIT_ADDS)
+        FAIL("offset %lu: %d of %d locked adds lost", offset, SPLIT_THREADS * SPLIT_ADDS - sum, SPLIT_THREADS * SPLIT_ADDS);
+}
+
+/* Locked adds of several threads on an operand over a 16-byte, a cache line and
+ * a page boundary, where Arm has no atomic. On x86 none is lost. */
+static void split_lock(void)
+{
+    static const DWORD offsets[] = {14, 62, PAGE - 2};
+    BYTE *pages = new_pages(2 * PAGE, PAGE_READWRITE);
+    unsigned int i;
+
+    for (i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++) split_adds(pages, offsets[i]);
 }
 
 /* A write to an RWX page racing a first compile of it, then a call from the
@@ -4177,15 +4476,22 @@ static const struct
     CASE(trapped_write_self_cow),
     CASE(trapped_write_other),
     CASE(cross_process_smc),
+    CASE(cross_process_smc_wait),
     CASE(cross_process_rx),
     CASE(cross_process_restore),
     CASE(cross_process_restore_twice),
     CASE(trapped_syscall_buffer),
+    CASE(trapped_read),
+    CASE(trapped_read_many),
+    CASE(trap_flag_ignored),
     CASE(guard_race),
     CASE(guard_while_running),
     CASE(decommit_race),
     CASE(cross_process_protect),
     CASE(rwx_to_rw_race),
+    CASE(rwx_to_rw_store),
+    CASE(rwx_to_readonly_write),
+    CASE(split_lock),
     CASE(rwx_write_race),
     CASE(cross_process_write_race),
     CASE(rx_to_rwx_race),
