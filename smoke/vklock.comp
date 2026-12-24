@@ -1,0 +1,81 @@
+#version 450
+// The locks of smoke/vkcoherent.c: each workgroup has one. Its invocations wait for it,
+// count up a word, release it and leave the loop with a break. LOCK is what they wait
+// with: a compare-exchange, a coherent load of the ticket whose turn it is, or a load of
+// it from shared memory.
+// TURNS ends a wait that does not end.
+// vklock.comp.h is its SPIR-V:
+// glslangValidator -V --target-env vulkan1.3 --vn vklock_comp -o vklock.comp.h vklock.comp
+
+#define TURNS 4096u
+#define EXCHANGE 0u
+#define TICKETS 1u
+#define SHARED 2u
+
+layout(local_size_x = 64) in;
+layout(constant_id = 0) const uint LOCK = EXCHANGE;
+
+layout(set = 0, binding = 0, std430) buffer State
+{
+    uint taken;   // the sum of the counts
+    uint filled;  // not 0
+    uint pending;
+    uint turns;   // the most turns of an invocation
+    uint gave_up; // invocations that TURNS ended
+};
+struct Lock
+{
+    uint turn;    // the ticket whose turn it is, or the holder
+    uint count;
+    uint tickets;
+};
+layout(set = 0, binding = 2, std430) coherent buffer Locks { Lock locks[]; };
+shared uint shared_turn, shared_tickets;
+
+void main()
+{
+    uint place = gl_WorkGroupID.x;
+    uint ticket = 0u, count = 0u, turn;
+    // With its result declared in the loop the exchange has no fault to find.
+    uint holder = 1u;
+    bool valid = filled != 0u;
+
+    if (LOCK == SHARED)
+    {
+        if (gl_LocalInvocationIndex == 0u) shared_turn = shared_tickets = 0u;
+        barrier();
+        ticket = atomicAdd(shared_tickets, 1u);
+    }
+    if (LOCK == TICKETS) ticket = atomicAdd(locks[place].tickets, 1u);
+
+    for (turn = 0u; turn < TURNS; turn++)
+    {
+        if (LOCK == SHARED)
+        {
+            memoryBarrierShared();
+            holder = shared_turn;
+        }
+        else if (LOCK == TICKETS)
+            holder = locks[place].turn;
+        else if (valid)
+            holder = atomicCompSwap(locks[place].turn, 0u, gl_LocalInvocationIndex + 1u);
+        else
+            holder = 0u;
+
+        if (holder == ticket)
+        {
+            memoryBarrier();
+            count = locks[place].count + 1u;
+            locks[place].count = count;
+            memoryBarrier();
+            if (LOCK == SHARED)
+                shared_turn = ticket + 1u;
+            else
+                locks[place].turn = LOCK == TICKETS ? ticket + 1u : 0u;
+            break;
+        }
+    }
+    atomicAdd(taken, count);
+    atomicMax(turns, turn);
+    if (turn == TURNS) atomicAdd(gave_up, 1u);
+}

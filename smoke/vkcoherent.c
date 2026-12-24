@@ -1,7 +1,7 @@
 /*
  * vkcoherent <libvulkan.1.dylib>: check that workgroups that wait for each
  * other's stores to coherent memory finish, as those that cull for Unreal
- * Engine 5's Nanite do (#170). KosmicKrisp had three faults that kept them
+ * Engine 5's Nanite do (#170). KosmicKrisp had four faults that kept them
  * waiting, and each has its rounds:
  *
  * - "scans": the loop has a subgroup prefix sum. Lowered to shuffles, it let
@@ -11,10 +11,16 @@
  * - "image", "texels": the loop loads from a coherent image or texel buffer
  *   (#523). Metal's loads then saw another workgroup's store after tens of
  *   thousands of turns, or not at all.
+ * - "lock", "tickets", "shared": the invocations of a workgroup wait for a lock,
+ *   and each releases it and leaves the loop with a break (#524). Metal ran the
+ *   release after the loop, when all threads of the SIMD-group had left it, so
+ *   those that waited for the lock never did. The rounds wait with a
+ *   compare-exchange, a coherent load and a load of shared memory.
  *
  * Each round of the first two walks a tree of NODES nodes through a queue in a
  * coherent buffer (vkcoherent.comp). Every node has to be visited once, none
- * may be pending, and no workgroup may have given up. In the others each
+ * may be pending, and no workgroup may have given up. With a lock each invocation
+ * has to count up its workgroup's word (vklock.comp). In the others each
  * workgroup waits for the one before it (vkcoherentimage.comp), and none may
  * have given up: on an M5 Max with macOS 27.3 such a wait took at least 62014
  * turns with the fault and at most 621 without, and the limit is 32768. The
@@ -39,23 +45,41 @@
 
 #include "vkcoherent.comp.h"
 #include "vkcoherentimage.comp.h"
+#include "vklock.comp.h"
 
 #define NODES 4194304u /* as in vkcoherent.comp */
-#define CHAIN 64 /* workgroups that wait for each other in a chain */
+#define CHAIN 64 /* workgroups in a chain, or with a lock each */
+#define LOCAL_SIZE 64u /* as in vklock.comp */
 #define WAIT_NS 3000000000ull
 #define WATCHDOG_SECONDS 8
 
-/* The pipelines: each shader without and with its constant. */
-enum { LOADS, SCANS, IMAGE, TEXELS, PIPELINES };
+enum { LOADS, SCANS, IMAGE, TEXELS, LOCK, TICKETS, SHARED, PIPELINES };
 
-static const char *const names[PIPELINES] = { "loads", "scans", "image", "texels" };
+/* What a pipeline is: its shader and the value of the shader's constant. */
+static const struct
+{
+    const char *name;
+    const uint32_t *code;
+    size_t size;
+    uint32_t constant;
+} kinds[PIPELINES] = {
+    [LOADS] = { "loads", vkcoherent_comp, sizeof(vkcoherent_comp), 0 },
+    [SCANS] = { "scans", vkcoherent_comp, sizeof(vkcoherent_comp), 1 },
+    [IMAGE] = { "image", vkcoherentimage_comp, sizeof(vkcoherentimage_comp), 0 },
+    [TEXELS] = { "texels", vkcoherentimage_comp, sizeof(vkcoherentimage_comp), 1 },
+    [LOCK] = { "lock", vklock_comp, sizeof(vklock_comp), 0 },
+    [TICKETS] = { "tickets", vklock_comp, sizeof(vklock_comp), 1 },
+    [SHARED] = { "shared", vklock_comp, sizeof(vklock_comp), 2 },
+};
 
 static const struct
 {
     int pipeline;
     uint32_t groups;
-} rounds[] = { { SCANS, 4096 },  { SCANS, 4096 },  { LOADS, 1440 },   { LOADS, 4096 },
-               { IMAGE, CHAIN }, { IMAGE, CHAIN }, { TEXELS, CHAIN }, { TEXELS, CHAIN } };
+} rounds[] = { { SCANS, 4096 },    { SCANS, 4096 },    { LOADS, 1440 },   { LOADS, 4096 },
+               { IMAGE, CHAIN },   { IMAGE, CHAIN },   { TEXELS, CHAIN }, { TEXELS, CHAIN },
+               { LOCK, CHAIN },    { LOCK, CHAIN },    { TICKETS, CHAIN },
+               { TICKETS, CHAIN }, { SHARED, CHAIN },  { SHARED, CHAIN } };
 
 #define FUNCS(X)                                                                                   \
     X(vkEnumeratePhysicalDevices)                                                                  \
@@ -100,7 +124,7 @@ static const struct
 FUNCS(DECLARE)
 #undef DECLARE
 
-/* The State buffer of both shaders. */
+/* The State buffer of the shaders. */
 struct state
 {
     uint32_t taken, filled, pending, turns, gave_up;
@@ -250,12 +274,6 @@ static bool create_pipelines(void)
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
         VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER
     };
-    static const struct
-    {
-        const uint32_t *code;
-        size_t size;
-    } shaders[PIPELINES / 2] = { { vkcoherent_comp, sizeof(vkcoherent_comp) },
-                                 { vkcoherentimage_comp, sizeof(vkcoherentimage_comp) } };
     VkDescriptorSetLayoutBinding bindings[BINDINGS];
     VkDescriptorBufferInfo buffers[BINDINGS] = { 0 };
     VkDescriptorImageInfo image_info = { .imageLayout = VK_IMAGE_LAYOUT_GENERAL };
@@ -284,12 +302,10 @@ static bool create_pipelines(void)
                                               .descriptorSetCount = 1,
                                               .pSetLayouts = &set_layout };
     VkShaderModuleCreateInfo module_info = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
-    VkBool32 value;
-    VkSpecializationMapEntry constant = { .constantID = 0, .size = sizeof(value) };
+    VkSpecializationMapEntry constant = { .constantID = 0, .size = sizeof(kinds[0].constant) };
     VkSpecializationInfo constants = { .mapEntryCount = 1,
                                        .pMapEntries = &constant,
-                                       .dataSize = sizeof(value),
-                                       .pData = &value };
+                                       .dataSize = sizeof(kinds[0].constant) };
     VkComputePipelineCreateInfo pipeline_info = {
         .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
         .stage = { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -345,9 +361,9 @@ static bool create_pipelines(void)
     pipeline_info.layout = pipeline_layout;
     for (i = 0; i < PIPELINES; i++)
     {
-        value = i % 2;
-        module_info.codeSize = shaders[i / 2].size;
-        module_info.pCode = shaders[i / 2].code;
+        constants.pData = &kinds[i].constant;
+        module_info.codeSize = kinds[i].size;
+        module_info.pCode = kinds[i].code;
         if (!ok(vkCreateShaderModule(device, &module_info, NULL, &pipeline_info.stage.module),
                 "vkCreateShaderModule") ||
             !ok(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipeline_info, NULL,
@@ -419,10 +435,24 @@ static int run_round(int pipeline, uint32_t count)
         !ok(vkWaitForFences(device, 1, &fence, VK_TRUE, WAIT_NS), "vkWaitForFences"))
         return 2;
 
+    if (pipeline == LOCK || pipeline == TICKETS || pipeline == SHARED)
+    {
+        /* VISITS has the locks: the turn, the word and the tickets. TAKEN is the
+         * sum of what the invocations of each workgroup counted, 1 to LOCAL_SIZE. */
+        for (i = 0; i < count; i++) wrong += visits[3 * i + 1] != LOCAL_SIZE;
+        good = !wrong && !state->gave_up &&
+               state->taken == count * LOCAL_SIZE * (LOCAL_SIZE + 1) / 2;
+        printf("vkcoherent: %s, %u groups: %s, at most %u turns, %u invocations gave up, "
+               "%u words wrong\n",
+               kinds[pipeline].name, count, good ? "ok" : "wrong", state->turns, state->gave_up,
+               wrong);
+        return good ? 0 : 1;
+    }
     if (!tree)
     {
         printf("vkcoherent: %s, %u groups: %s, at most %u turns, %u invocations gave up\n",
-               names[pipeline], count, state->gave_up ? "wrong" : "ok", state->turns, state->gave_up);
+               kinds[pipeline].name, count, state->gave_up ? "wrong" : "ok", state->turns,
+               state->gave_up);
         return state->gave_up ? 1 : 0;
     }
     for (i = 0; i < NODES; i++)
@@ -430,7 +460,7 @@ static int run_round(int pipeline, uint32_t count)
     good = !wrong && !state->pending && !state->gave_up && state->filled == NODES;
     printf("vkcoherent: %s, %u groups: %s, %u turns, %u groups gave up, %u nodes pending, "
            "%u of %u not visited once\n",
-           names[pipeline], count, good ? "ok" : "wrong", state->turns, state->gave_up,
+           kinds[pipeline].name, count, good ? "ok" : "wrong", state->turns, state->gave_up,
            state->pending, wrong, NODES);
     return good ? 0 : 1;
 }
