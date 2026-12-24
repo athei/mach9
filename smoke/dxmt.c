@@ -96,6 +96,18 @@
  *   have a Flush, a clear or a deferred context in between, each as a count
  *   and as a predicate. GetData must return the draws' pixels within two
  *   seconds. The case stops at the first query that does not.
+ * - typed-buffers: CheckFormatSupport reports BUFFER for the formats Metal
+ *   has a texture buffer for, and for R32G32B32, which the shader converter
+ *   reads as three R32 texels. A typed shader resource view of a buffer is
+ *   created in exactly these, and an unordered access view in those that
+ *   report it too, but not in B8G8R8A8_UNORM, whose texture buffers Metal
+ *   only reads and whose bit is for textures. A compute shader loads four
+ *   elements and one past the view through each view, which starts at
+ *   element 1, once whole and once blue alone, and asks for the element
+ *   count. The values are checked in the R32G32B32 formats,
+ *   R32G32B32A32_FLOAT, B8G8R8A8_UNORM and, where it is reported,
+ *   B8G8R8X8_UNORM, which reads an alpha of 1. In the other formats the
+ *   run under Metal's validation is the check.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -2381,6 +2393,330 @@ static int check_query_end(ID3D11Device *device, ID3D11DeviceContext *context)
     return !ok;
 }
 
+/* cs_5_0, in whose words at TYPED_*_TYPE create_typed_cs sets the type of
+   the buffer's components:
+
+   Buffer<float4> elements;
+   RWByteAddressBuffer seen;
+
+   [numthreads(5, 1, 1)]
+   void main(uint id : SV_DispatchThreadID)
+   {
+       uint count;
+       elements.GetDimensions(count);
+       seen.Store4(32 * id, asuint(elements[id]));
+       seen.Store2(32 * id + 16, uint2(asuint(elements[id].z), count));
+   }
+*/
+#define TYPED_DCL_TYPE 8
+#define TYPED_LOAD_TYPE 22
+#define TYPED_LOAD_Z_TYPE 30
+#define TYPED_COUNT_TYPE 38
+static const DWORD typed_cs_shex[] = {
+    0x58454853, 0, 0x00050050, 0, /* SHEX, cs_5_0 */
+    0x0100086a,                   /* dcl_globalFlags refactoringAllowed */
+    /* dcl_resource_buffer t0 */
+    0x04000858, 0x00107000, 0x00000000, 0x00005555,
+    0x0300009d, 0x0011e000, 0x00000000,             /* dcl_uav_raw u0 */
+    0x0200005f, 0x00020012,                         /* dcl_input vThreadID.x */
+    0x02000068, 0x00000002,                         /* dcl_temps 2 */
+    0x0400009b, 0x00000005, 0x00000001, 0x00000001, /* dcl_thread_group 5, 1, 1 */
+    /* ld_indexable(buffer) r0.xyzw, vThreadID.xxxx, t0.xyzw */
+    0x8800002d, 0x80000042, 0x00155543, 0x001000f2, 0x00000000, 0x00020006, 0x00107e46, 0x00000000,
+    /* ld_indexable(buffer) r1.x, vThreadID.xxxx, t0.zxyw */
+    0x8800002d, 0x80000042, 0x00155543, 0x00100012, 0x00000001, 0x00020006, 0x00107d26, 0x00000000,
+    /* bufinfo_indexable(buffer) r1.y, t0.yxzw */
+    0x87000079, 0x80000042, 0x00155543, 0x00100022, 0x00000001, 0x00107e16, 0x00000000,
+    /* ishl r1.w, vThreadID.x, l(5) */
+    0x06000029, 0x00100082, 0x00000001, 0x0002000a, 0x00004001, 0x00000005,
+    /* store_raw u0.xyzw, r1.w, r0.xyzw */
+    0x070000a6, 0x0011e0f2, 0x00000000, 0x0010003a, 0x00000001, 0x00100e46, 0x00000000,
+    /* iadd r1.w, r1.w, l(16) */
+    0x0700001e, 0x00100082, 0x00000001, 0x0010003a, 0x00000001, 0x00004001, 0x00000010,
+    /* store_raw u0.xy, r1.w, r1.xyxx */
+    0x070000a6, 0x0011e032, 0x00000000, 0x0010003a, 0x00000001, 0x00100046, 0x00000001,
+    0x0100003e, /* ret */
+};
+
+#define TYPED_ELEMENTS 4
+#define TYPED_THREADS 5
+#define TYPED_WORDS 40
+
+/* The component types a shader declares: D3D10_SB_RESOURCE_RETURN_TYPE */
+enum typed_type
+{
+    TYPED_SINT = 3,
+    TYPED_UINT = 4,
+    TYPED_FLOAT = 5,
+};
+
+/* What the elements read as: not checked, whole words, or a byte each with
+   red in the third, whose alpha is the fourth byte or 1 */
+enum typed_values
+{
+    TYPED_ANY,
+    TYPED_RGB32,
+    TYPED_RGBA32,
+    TYPED_BGRA8,
+    TYPED_BGRX8,
+};
+
+#define TYPED_FORMAT(name, type) {DXGI_FORMAT_##name, #name, type, TYPED_ANY}
+
+static const struct typed_format
+{
+    DXGI_FORMAT format;
+    const char *name;
+    enum typed_type type;
+    enum typed_values values;
+} typed_formats[] = {
+    {DXGI_FORMAT_R32G32B32A32_FLOAT, "R32G32B32A32_FLOAT", TYPED_FLOAT, TYPED_RGBA32},
+    {DXGI_FORMAT_R32G32B32_FLOAT, "R32G32B32_FLOAT", TYPED_FLOAT, TYPED_RGB32},
+    {DXGI_FORMAT_R32G32B32_UINT, "R32G32B32_UINT", TYPED_UINT, TYPED_RGB32},
+    {DXGI_FORMAT_R32G32B32_SINT, "R32G32B32_SINT", TYPED_SINT, TYPED_RGB32},
+    {DXGI_FORMAT_B8G8R8A8_UNORM, "B8G8R8A8_UNORM", TYPED_FLOAT, TYPED_BGRA8},
+    {DXGI_FORMAT_B8G8R8X8_UNORM, "B8G8R8X8_UNORM", TYPED_FLOAT, TYPED_BGRX8},
+    TYPED_FORMAT(R32G32B32A32_UINT, TYPED_UINT),
+    TYPED_FORMAT(R32G32B32A32_SINT, TYPED_SINT),
+    TYPED_FORMAT(R16G16B16A16_FLOAT, TYPED_FLOAT),
+    TYPED_FORMAT(R16G16B16A16_UNORM, TYPED_FLOAT),
+    TYPED_FORMAT(R16G16B16A16_UINT, TYPED_UINT),
+    TYPED_FORMAT(R16G16B16A16_SNORM, TYPED_FLOAT),
+    TYPED_FORMAT(R16G16B16A16_SINT, TYPED_SINT),
+    TYPED_FORMAT(R32G32_FLOAT, TYPED_FLOAT),
+    TYPED_FORMAT(R32G32_UINT, TYPED_UINT),
+    TYPED_FORMAT(R32G32_SINT, TYPED_SINT),
+    TYPED_FORMAT(R10G10B10A2_UNORM, TYPED_FLOAT),
+    TYPED_FORMAT(R10G10B10A2_UINT, TYPED_UINT),
+    TYPED_FORMAT(R11G11B10_FLOAT, TYPED_FLOAT),
+    TYPED_FORMAT(R8G8B8A8_UNORM, TYPED_FLOAT),
+    TYPED_FORMAT(R8G8B8A8_UNORM_SRGB, TYPED_FLOAT),
+    TYPED_FORMAT(R8G8B8A8_UINT, TYPED_UINT),
+    TYPED_FORMAT(R8G8B8A8_SNORM, TYPED_FLOAT),
+    TYPED_FORMAT(R8G8B8A8_SINT, TYPED_SINT),
+    TYPED_FORMAT(R16G16_FLOAT, TYPED_FLOAT),
+    TYPED_FORMAT(R16G16_UNORM, TYPED_FLOAT),
+    TYPED_FORMAT(R16G16_UINT, TYPED_UINT),
+    TYPED_FORMAT(R16G16_SNORM, TYPED_FLOAT),
+    TYPED_FORMAT(R16G16_SINT, TYPED_SINT),
+    TYPED_FORMAT(R32_FLOAT, TYPED_FLOAT),
+    TYPED_FORMAT(R32_UINT, TYPED_UINT),
+    TYPED_FORMAT(R32_SINT, TYPED_SINT),
+    TYPED_FORMAT(R8G8_UNORM, TYPED_FLOAT),
+    TYPED_FORMAT(R8G8_UINT, TYPED_UINT),
+    TYPED_FORMAT(R8G8_SNORM, TYPED_FLOAT),
+    TYPED_FORMAT(R8G8_SINT, TYPED_SINT),
+    TYPED_FORMAT(R16_FLOAT, TYPED_FLOAT),
+    TYPED_FORMAT(R16_UNORM, TYPED_FLOAT),
+    TYPED_FORMAT(R16_UINT, TYPED_UINT),
+    TYPED_FORMAT(R16_SNORM, TYPED_FLOAT),
+    TYPED_FORMAT(R16_SINT, TYPED_SINT),
+    TYPED_FORMAT(R8_UNORM, TYPED_FLOAT),
+    TYPED_FORMAT(R8_UINT, TYPED_UINT),
+    TYPED_FORMAT(R8_SNORM, TYPED_FLOAT),
+    TYPED_FORMAT(R8_SINT, TYPED_SINT),
+    TYPED_FORMAT(A8_UNORM, TYPED_FLOAT),
+    TYPED_FORMAT(R9G9B9E5_SHAREDEXP, TYPED_FLOAT),
+    TYPED_FORMAT(R8G8_B8G8_UNORM, TYPED_FLOAT),
+    TYPED_FORMAT(G8R8_G8B8_UNORM, TYPED_FLOAT),
+    TYPED_FORMAT(B5G6R5_UNORM, TYPED_FLOAT),
+    TYPED_FORMAT(B5G5R5A1_UNORM, TYPED_FLOAT),
+    TYPED_FORMAT(B4G4R4A4_UNORM, TYPED_FLOAT),
+    TYPED_FORMAT(B8G8R8A8_UNORM_SRGB, TYPED_FLOAT),
+    TYPED_FORMAT(B8G8R8X8_UNORM_SRGB, TYPED_FLOAT),
+};
+
+/* typed_word: a word of the buffer the views are of, another one for each and
+   a finite float */
+static DWORD typed_word(UINT i)
+{
+    return 0x40008040 | (i + 1) << 16;
+}
+
+/* typed_value_ok: whether the shader stored component c of the element at
+   index. Past the view it is 0. */
+static BOOL typed_value_ok(enum typed_values values, UINT index, UINT c, DWORD got)
+{
+    static const UINT bytes[] = {2, 1, 0, 3};
+    float want, value;
+
+    if (index >= TYPED_ELEMENTS)
+        return !got;
+    index++; /* the view's first element */
+    if (values == TYPED_RGB32)
+        return got == typed_word(3 * index + c);
+    if (values == TYPED_RGBA32)
+        return got == typed_word(4 * index + c);
+    want = c == 3 && values == TYPED_BGRX8 ? 1.0f : ((typed_word(index) >> 8 * bytes[c]) & 0xff) / 255.0f;
+    memcpy(&value, &got, sizeof(value));
+    return value > want - 0.0001f && value < want + 0.0001f;
+}
+
+static HRESULT create_typed_cs(ID3D11Device *device, enum typed_type type, ID3D11ComputeShader **cs)
+{
+    static const DWORD isgn[] = {0x4e475349, 8, 0, 8}, osgn[] = {0x4e47534f, 8, 0, 8};
+    struct chunk in = CHUNK(isgn), out = CHUNK(osgn), code = CHUNK(typed_cs_shex);
+    DWORD shex[ARRAYSIZE(typed_cs_shex)], container[SHADER_WORDS];
+    UINT size;
+
+    memcpy(shex, typed_cs_shex, sizeof(shex));
+    shex[TYPED_DCL_TYPE] = type * 0x1111;
+    shex[TYPED_LOAD_TYPE] = shex[TYPED_LOAD_Z_TYPE] = shex[TYPED_COUNT_TYPE] = type * 0x44440 | 3;
+    code.words = shex;
+    if (!(size = build_shader(container, in, out, code)))
+        return E_INVALIDARG;
+    return ID3D11Device_CreateComputeShader(device, container, size, NULL, cs);
+}
+
+/* check_typed_load: run the bound shader on the view and return whether it
+   saw the element count and the values the format has, or -1 when the
+   readback fails. */
+static int check_typed_load(ID3D11DeviceContext *context, const struct typed_format *format,
+                            ID3D11ShaderResourceView *srv, ID3D11Buffer *seen, ID3D11Buffer *staging)
+{
+    /* The alpha of an element past a view of three components is not checked. */
+    UINT components = format->values == TYPED_RGB32 || format->values == TYPED_BGRX8 ? 3 : 4, i, c;
+    D3D11_MAPPED_SUBRESOURCE map;
+    const DWORD *got;
+    int ok = 1;
+
+    ID3D11DeviceContext_CSSetShaderResources(context, 0, 1, &srv);
+    ID3D11DeviceContext_Dispatch(context, 1, 1, 1);
+    ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)staging, (ID3D11Resource *)seen);
+    if (FAILED(ID3D11DeviceContext_Map(context, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &map)))
+        return -1;
+    for (i = 0; i < TYPED_THREADS; i++)
+    {
+        got = (const DWORD *)map.pData + 8 * i;
+        if (got[5] != TYPED_ELEMENTS)
+        {
+            printf(PREFIX "typed-buffers: %s has %lu elements, not %u\n", format->name, (unsigned long)got[5],
+                   TYPED_ELEMENTS);
+            ok = 0;
+            break;
+        }
+        if (format->values == TYPED_ANY)
+            continue;
+        for (c = 0; c < 5; c++)
+        {
+            /* the load of blue alone after the four components */
+            UINT component = c < 4 ? c : 2;
+
+            if (component >= components && !(format->values == TYPED_BGRX8 && i < TYPED_ELEMENTS))
+                continue;
+            if (typed_value_ok(format->values, i, component, got[c]))
+                continue;
+            printf(PREFIX "typed-buffers: %s element %u component %u%s is %#lx\n", format->name, i, component,
+                   c < 4 ? "" : " alone", (unsigned long)got[c]);
+            ok = 0;
+        }
+    }
+    ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
+    return ok;
+}
+
+static int check_typed_buffers(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    ID3D11Buffer *words = NULL, *seen = NULL, *staging = NULL;
+    D3D11_UNORDERED_ACCESS_VIEW_DESC uav_desc = {0};
+    D3D11_SHADER_RESOURCE_VIEW_DESC srv_desc = {0};
+    ID3D11UnorderedAccessView *seen_uav = NULL, *uav;
+    ID3D11ComputeShader *cs[TYPED_FLOAT + 1] = {0};
+    D3D11_SUBRESOURCE_DATA data = {0};
+    ID3D11ShaderResourceView *srv;
+    D3D11_BUFFER_DESC desc = {0};
+    HRESULT hr, hr_srv, hr_uav;
+    DWORD initial[TYPED_WORDS];
+    int ok = 1, loaded;
+    UINT i, support;
+
+    for (i = 0; i < TYPED_WORDS; i++)
+        initial[i] = typed_word(i);
+    data.pSysMem = initial;
+    desc.ByteWidth = sizeof(initial);
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+    hr = ID3D11Device_CreateBuffer(device, &desc, &data, &words);
+    desc.ByteWidth = 8 * TYPED_THREADS * sizeof(DWORD);
+    desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+    desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateBuffer(device, &desc, NULL, &seen);
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = desc.MiscFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateBuffer(device, &desc, NULL, &staging);
+    uav_desc.Format = DXGI_FORMAT_R32_TYPELESS;
+    uav_desc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+    uav_desc.Buffer.NumElements = 8 * TYPED_THREADS;
+    uav_desc.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateUnorderedAccessView(device, (ID3D11Resource *)seen, &uav_desc, &seen_uav);
+    for (i = TYPED_SINT; i <= TYPED_FLOAT && SUCCEEDED(hr); i++)
+        hr = create_typed_cs(device, i, &cs[i]);
+    if (FAILED(hr))
+    {
+        printf(PREFIX "typed-buffers: setup failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+
+    srv_desc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+    srv_desc.Buffer.FirstElement = uav_desc.Buffer.FirstElement = 1;
+    srv_desc.Buffer.NumElements = uav_desc.Buffer.NumElements = TYPED_ELEMENTS;
+    uav_desc.Buffer.Flags = 0;
+    for (i = 0; i < ARRAYSIZE(typed_formats); i++)
+    {
+        const struct typed_format *format = &typed_formats[i];
+        BOOL buffer, stores, right;
+
+        if (FAILED(ID3D11Device_CheckFormatSupport(device, format->format, &support)))
+            support = 0;
+        buffer = !!(support & D3D11_FORMAT_SUPPORT_BUFFER);
+        stores = buffer && (support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW)
+                 && format->values != TYPED_BGRA8 && format->values != TYPED_BGRX8;
+        srv = NULL;
+        uav = NULL;
+        srv_desc.Format = uav_desc.Format = format->format;
+        hr_srv = ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)words, &srv_desc, &srv);
+        hr_uav = ID3D11Device_CreateUnorderedAccessView(device, (ID3D11Resource *)words, &uav_desc, &uav);
+        right = SUCCEEDED(hr_srv) == buffer && SUCCEEDED(hr_uav) == stores;
+        /* The checked formats are the ones Direct3D 11 requires BUFFER for,
+           B8G8R8X8_UNORM aside, and it has no unordered access to
+           R32G32B32. */
+        if (format->values != TYPED_ANY && format->values != TYPED_BGRX8)
+            right &= buffer;
+        if (format->values == TYPED_RGB32)
+            right &= !(support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW);
+        loaded = 1;
+        if (srv && buffer)
+        {
+            ID3D11DeviceContext_CSSetShader(context, cs[format->type], NULL, 0);
+            ID3D11DeviceContext_CSSetUnorderedAccessViews(context, 0, 1, &seen_uav, NULL);
+            loaded = check_typed_load(context, format, srv, seen, staging);
+        }
+        if (!right || loaded != 1)
+            printf(PREFIX "typed-buffers: %s: support %#x, shader resource view %#lx, unordered access view %#lx, "
+                          "load %d\n", format->name, support, (unsigned long)hr_srv, (unsigned long)hr_uav, loaded);
+        ok &= right && loaded == 1;
+        if (srv)
+            ID3D11ShaderResourceView_Release(srv);
+        if (uav)
+            ID3D11UnorderedAccessView_Release(uav);
+    }
+    printf(PREFIX "typed-buffers check %s\n", ok ? "ok" : "FAILED");
+
+    ID3D11DeviceContext_ClearState(context);
+    for (i = TYPED_SINT; i <= TYPED_FLOAT; i++)
+        ID3D11ComputeShader_Release(cs[i]);
+    ID3D11UnorderedAccessView_Release(seen_uav);
+    ID3D11Buffer_Release(staging);
+    ID3D11Buffer_Release(seen);
+    ID3D11Buffer_Release(words);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return !ok;
+}
+
 static const struct
 {
     const char *name;
@@ -2398,6 +2734,7 @@ static const struct
     {"factory7", check_factory7},
     {"cube-layers", check_cube_layers},
     {"query-end", check_query_end},
+    {"typed-buffers", check_typed_buffers},
 };
 
 int main(int argc, char **argv)
@@ -2414,7 +2751,8 @@ int main(int argc, char **argv)
     if (i == ARRAYSIZE(cases))
     {
         printf(PREFIX "usage: dxmt.exe bytecode|swap-state|deferred|depth-bias|geometry-index|tessellation-index"
-                      "|release-after-draw|pass-through|swap-chain-detach|factory7|cube-layers|query-end\n");
+                      "|release-after-draw|pass-through|swap-chain-detach|factory7|cube-layers|query-end"
+                      "|typed-buffers\n");
         return 4;
     }
 

@@ -2575,8 +2575,10 @@ check_streamout_runs() {
 # in a DLL's detach at process exit, the DLL smoke/dxmthold.c built beside
 # the program, is destroyed and the process ends (swap-chain-detach),
 # a DXGI factory answers IDXGIFactory7 (factory7), a cube texture whose
-# layer count is no multiple of 6 keeps all its layers (cube-layers), and an
-# occlusion query that ends without a draw completes (query-end);
+# layer count is no multiple of 6 keeps all its layers (cube-layers), an
+# occlusion query that ends without a draw completes (query-end), and a
+# buffer takes typed views in the formats CheckFormatSupport reports and
+# reads the right elements through them (typed-buffers);
 # smoke/dxmt.c says how. Each case is a process of its
 # own, so a case that crashes cannot hide the result of another, and each
 # has to get DXMT's tree from compatdb.so, since Wine's own d3d11
@@ -2613,7 +2615,8 @@ check_dxmt_runs() {
         dxgi_rule "$DXGI_DEFAULT" "$(basename "$exe")"
         time_mark "smoke: dxmt.exe $arch"
         for name in bytecode swap-state deferred depth-bias geometry-index tessellation-index \
-                    release-after-draw pass-through swap-chain-detach factory7 cube-layers query-end; do
+                    release-after-draw pass-through swap-chain-detach factory7 cube-layers query-end \
+                    typed-buffers; do
             log="$TMP_DIR/dxmt-$arch-$name.log"
             echo "  Running dxmt.exe $name for $arch..."
             run_limited 5 "$log" "$@" "${DXGI_RULE[@]}" DXMT_SHADER_CACHE=0 "$WINE_DIR/bin/wine" "$exe" "$name"
