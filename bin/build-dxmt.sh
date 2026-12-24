@@ -64,8 +64,7 @@ set -e
 # requires native_llvm_path to exist, so both trees point at DXMT_LLVM.
 # There is no arm64 LLVM 15 to install, so its static libraries are built
 # from the pinned tag into DXMT_LLVM, following Hadron's recipe, and reused
-# while the pin stays (ensure_llvm15 in lib/llvm15.sh, which Mullion's
-# build uses too).
+# while the pin stays (ensure_llvm15 in lib/llvm.sh).
 #
 # Nothing is built, LLVM included, when DXMT_DIST is complete and has the
 # KEY this run would write (skip_current_dist in profile.sh). --clean wipes
@@ -96,8 +95,8 @@ path_setting MINGW_DIR /opt/llvm-mingw
 . "$PINS_DIR/redist.env"
 # shellcheck source=lib/licenses.sh
 . "$SCRIPT_DIR/lib/licenses.sh"
-# shellcheck source=lib/llvm15.sh
-. "$SCRIPT_DIR/lib/llvm15.sh"
+# shellcheck source=lib/llvm.sh
+. "$SCRIPT_DIR/lib/llvm.sh"
 
 # The licence texts of what the staged files are built from, as
 # <staged name>=<source in the checkout> (stage_licenses in licenses.sh):
@@ -146,7 +145,7 @@ fi
 WINE_COMMIT=$(wine_src_commit)
 dxmt_key() {
     dist_key --hash "$SCRIPT_DIR/build-wine.sh" --hash "$SCRIPT_DIR/lib/licenses.sh" \
-        --hash "$SCRIPT_DIR/lib/llvm15.sh" "$SCRIPT_DIR/build-dxmt.sh" "dxmt=$1" \
+        --hash "$SCRIPT_DIR/lib/llvm.sh" "$SCRIPT_DIR/build-dxmt.sh" "dxmt=$1" \
         "wine=$WINE_COMMIT" "llvm=$LLVM15_GIT_COMMIT" "$(mingw_key)" \
         "cc=$(cc_version /usr/bin/clang)" "$(sdk_key)" \
         "metal=$(xcrun -sdk macosx metal --version 2>/dev/null | head -n 1)" "floor=$MACOS_FLOOR"

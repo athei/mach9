@@ -149,7 +149,7 @@ directory relative to it is made absolute the same way. A
 | `FEX_REF`, `MESA_REF`, `DXMT_REF`, `VKD3D_PROTON_REF`, `MULLION_REF` | The branch, tag or commit of that repository to build instead of the one its `*-src.ref` names, such as a candidate branch in a worktree of the fork's checkout (point `FEX_SRC` and `MESA_SRC` at other clones then: by default they are those checkouts, which the build would move to the candidate); the bundle step checks the staged commit against the same ref, so it needs the same variables |
 | `FEX_SRC`, `MESA_SRC` | The local clones `build-fex.sh` and `build-mesa.sh` check out |
 | `FEX_BUILD_DIR`, `MESA_BUILD_DIR`, `DXMT_BUILD_DIR`, `VKD3D_PROTON_BUILD_DIR`, `MULLION_BUILD_DIR`, `GSTREAMER_BUILD_DIR` | Each component's trees, and the clones its script keeps there |
-| `DXMT_LLVM` | The LLVM static libraries the `winemetal.so` of DXMT and of Mullion link |
+| `DXMT_LLVM`, `MULLION_LLVM` | The LLVM static libraries the `winemetal.so` of DXMT (LLVM 15) and of Mullion (LLVM 23) link |
 | `FEX_DIST`, `MESA_DIST`, `DXMT_DIST`, `VKD3D_PROTON_DIST`, `MULLION_DIST`, `GSTREAMER_DIST` | What the bundle installs from each component, with the commits it was built from; by default inside the component's build directory |
 | `LOADER_PROFILE` | The provisioning profile the loader is signed for |
 | `VK_GL_CTS_BUILD_DIR`, `VK_GL_CTS_DIST` | The tree of [`build-vk-gl-cts.sh`](../bin/build-vk-gl-cts.sh), with its VK-GL-CTS clone, and the `deqp-vk` it stages |
@@ -1367,11 +1367,10 @@ and D3D12 to Metal. It is the `mullion` tree, which a rule selects with
 ([Direct3D backends](compatdb.md#direct3d-backends)). How it is built is
 the header of [`build-mullion.sh`](../bin/build-mullion.sh).
 
-- The tree has Mullion's `dxgi.dll`, `d3d10core.dll`, `d3d11.dll` and
-  `winemetal.dll` for both arches, and, 64-bit only, its `d3d12.dll`,
-  `d3d12core.dll`, `nvngx.dll` and `nvapi64.dll`. `d3d10.dll` and
-  `d3d10_1.dll` are Wine's, as in the `dxmt` tree. A 32-bit process gets
-  no D3D12 under `dxgi=mullion`.
+- Mullion has no 32-bit build. Its `dxgi.dll`, `d3d10core.dll`,
+  `d3d11.dll`, `winemetal.dll`, `d3d12.dll`, `d3d12core.dll`, `nvngx.dll`
+  and `nvapi64.dll` are ARM64X. `d3d10.dll` and `d3d10_1.dll` are Wine's,
+  as in the `dxmt` tree.
 - Its `winemetal.so` lies in the tree's own unix directory: Wine loads the
   unix library of a builtin from beside the DLL, and DXMT's of the same
   name is in the default one. Step 5 checks that it is a file of its own,
@@ -1386,10 +1385,15 @@ the header of [`build-mullion.sh`](../bin/build-mullion.sh).
   Without `nvext`, Mullion's `dxgi.dll` reports AMD's vendor ID, not
   Apple's, because some games exit on a vendor other than AMD, Intel or
   NVIDIA.
-- Its winemetal.so and DXMT's link the same LLVM 15 libraries in
-  `DXMT_LLVM`. Either build script builds them (`ensure_llvm15` in
-  [`llvm15.sh`](../bin/lib/llvm15.sh)) when they are missing and its own
-  dist is not current.
+- Its winemetal.so links the LLVM 23 libraries in `MULLION_LLVM`, DXMT's
+  the LLVM 15 ones in `DXMT_LLVM`. Each build script builds its own from the
+  tag in [`redist.env`](../pins/redist.env) when they are missing and its
+  dist is not current (`ensure_llvm23` and `ensure_llvm15` in
+  [`llvm.sh`](../bin/lib/llvm.sh)).
+- Mullion builds only with Clang 23, its macOS code included. Xcode's Clang
+  is older, so llvm-mingw's compiles that too, with Xcode's SDK and
+  compiler runtime (`native_clang23` in `llvm.sh`). No build needs
+  Homebrew's LLVM.
 - Shaders and pipelines are cached under `app.mach9/mullion/<exe>/` in
   Metal's cache directory, with a hash of the converter's sources in each
   file name, so two Mullion builds never read each other's entries.

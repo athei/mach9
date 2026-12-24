@@ -393,10 +393,12 @@ jobs:
           . scripts/pins/redist.env
           xcode=$(xcodebuild -version | awk 'NR == 1 { print $2 }')
           llvm15=$(scripts/bin/ci/pins-key.sh LLVM15_)
+          llvm23=$(scripts/bin/ci/pins-key.sh LLVM23_)
           redist=$(scripts/bin/ci/pins-key.sh MTLD3D_ UNO_FLUENT_ICONS_ WINE_MONO_ LLVM_MINGW_)
           sparkle=$(scripts/bin/ci/pins-key.sh SPARKLE_)
           {
             echo "llvm15=dxmt-llvm15-$LLVM15_GIT_COMMIT-floor$MACOS_FLOOR-xcode$xcode-$ImageOS-$llvm15"
+            echo "llvm23=mullion-llvm23-$LLVM23_GIT_COMMIT-floor$MACOS_FLOOR-xcode$xcode-$ImageOS-$llvm23"
             echo "redist-prefix=redist-"
             echo "redist=redist-$redist"
             echo "sparkle=sparkle-$sparkle-${{ hashFiles('scripts/launcher/scripts/fetch-sparkle.sh') }}"
@@ -544,9 +546,10 @@ jobs:
           path: build/mullion/dist
           key: ${{ steps.dists.outputs.mullion }}
 
-      # The LLVM 15 libraries the winemetal.so of DXMT and of Mullion link,
-      # which build-dxmt.sh or build-mullion.sh builds (bin/lib/llvm15.sh)
-      # only when this directory holds no build of the pinned commit.
+      # The LLVM libraries the winemetal.so of DXMT (15) and of Mullion (23)
+      # link, which build-dxmt.sh and build-mullion.sh build
+      # (bin/lib/llvm.sh) only when their directory holds no build of the
+      # pinned commit.
       # Saved right after the build step, even when that fails later, when
       # the run is on main.
       - name: Restore DXMT's LLVM
@@ -555,6 +558,13 @@ jobs:
         with:
           path: build/dxmt/llvm15
           key: ${{ steps.keys.outputs.llvm15 }}
+
+      - name: Restore Mullion's LLVM
+        id: llvm23-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: build/mullion/llvm23
+          key: ${{ steps.keys.outputs.llvm23 }}
 
       - name: Restore the ccache directory
         uses: actions/cache/restore@v6
@@ -663,6 +673,13 @@ jobs:
         with:
           path: build/dxmt/llvm15
           key: ${{ steps.keys.outputs.llvm15 }}
+
+      - name: Save Mullion's LLVM
+        if: always() && github.ref == 'refs/heads/main' && steps.llvm23-cache.outputs.cache-hit != 'true' && hashFiles('build/mullion/llvm23/COMMIT') != ''
+        uses: actions/cache/save@v6
+        with:
+          path: build/mullion/llvm23
+          key: ${{ steps.keys.outputs.llvm23 }}
 
       # The secrets reach this step only. The keychain it sets up signs the
       # Wine bundle's code in the bundle step and the app further down.

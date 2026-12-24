@@ -541,7 +541,7 @@ the check.
 |-------|-----|
 | Each staged directory | Runner image and the hash of its `KEY` ([commands](internals.md#commands)), saved under the `KEY` the build wrote |
 | ccache directory | Runner image, run ID and attempt; every run restores the newest by prefix |
-| DXMT's LLVM | The LLVM pin, the floor, the Xcode version and the runner image |
+| DXMT's LLVM 15, Mullion's LLVM 23 | One cache each: its LLVM pin, the floor, the Xcode version and the runner image |
 | Pinned downloads | The `redist.env` lines that `pins-key.sh` hashes for it in `release.yml`; `cache/trust-lists` is left out |
 | Trust list downloads (`cache/trust-lists`) | `share/wine/TRUST_LISTS` of the bundle, the sequence numbers of the lists; a run restores the newest entry |
 | cargo's registry | `Cargo.lock` |
@@ -554,13 +554,13 @@ last run on `main`. A cache saved on a tag or another branch would serve
 only later runs on that ref, so runs on tags, pull requests and other
 branches read `main`'s caches and write none.
 
-- The LLVM key does not change with how `ensure_llvm15`
-  ([`llvm15.sh`](../bin/lib/llvm15.sh)) builds LLVM. To rebuild it after
-  such a change, delete the `dxmt-llvm15-*` caches
+- The two LLVM keys do not change with how
+  [`llvm.sh`](../bin/lib/llvm.sh) builds LLVM. To rebuild one after such a
+  change, delete the `dxmt-llvm15-*` or `mullion-llvm23-*` caches
   (`gh cache list --key dxmt-llvm15-`, then `gh cache delete <id>`) or
   change the pin. A cache saved before `ensure_llvm15` kept LLVM's licence
-  in it makes every run that builds DXMT or Mullion fetch the licence
-  alone; deleting it saves that.
+  in it makes every run that builds DXMT fetch the licence alone; deleting
+  it saves that.
 - A new download pinned in `redist.env` that `bundle-wine.sh` or
   `bin/ci/llvm-mingw.sh` keeps in `CACHE_DIR` needs its prefix added to the
   `pins-key.sh` call for the downloads cache in `release.yml`. Sparkle is
@@ -1171,11 +1171,16 @@ an upstream commit of dttdrv/mullion plus our commits.
   `git rerere` enabled and drop the ones upstream has merged. Keep each
   general fix a commit of its own that applies to upstream main, so that
   it can go upstream later.
-- Check that `trust_ngx_certificate`, `enable_d3d12`, `enable_nvngx` and
-  `enable_nvapi` still exist in its `meson.options`, that its airconv still
-  wants the LLVM version in [`redist.env`](../pins/redist.env), and that
-  `nvngx.dll` still has the NGX entry points
-  [`smoke/nvext.c`](../smoke/nvext.c) checks.
+- Check that `enable_d3d12`, `enable_nvngx` and `enable_nvapi` still exist
+  in its `meson.options`, and that `nvngx.dll` still has the NGX entry
+  points [`smoke/nvext.c`](../smoke/nvext.c) checks.
+- Check which LLVM and Clang its `meson.build` and
+  `src/airconv/darwin/meson.build` take. `LLVM23_GIT_*` in
+  [`redist.env`](../pins/redist.env) follows `LLVM_VERSION` in its
+  `.github/workflows/ci.yml`. A new major version also needs an llvm-mingw
+  release with that Clang, in `redist.env` and on every Mac that builds,
+  and new names in [`llvm.sh`](../bin/lib/llvm.sh). DXMT's LLVM 15 does not
+  move with it.
 - Our commit that draws into the windows of another process resolves
   `macdrv_create_remote_metal_layer` from winemac.drv at run time; check it
   against our Wine as for DXMT's `macdrv_functions`.

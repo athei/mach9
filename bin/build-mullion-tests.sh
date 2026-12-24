@@ -52,8 +52,10 @@ done
 path_setting MINGW_DIR /opt/llvm-mingw
 # shellcheck source=../pins/redist.env
 . "$PINS_DIR/redist.env"
-# shellcheck source=lib/llvm15.sh
-. "$SCRIPT_DIR/lib/llvm15.sh"
+# shellcheck source=lib/licenses.sh
+. "$SCRIPT_DIR/lib/licenses.sh"
+# shellcheck source=lib/llvm.sh
+. "$SCRIPT_DIR/lib/llvm.sh"
 
 # Set here rather than in profile.sh, which every component's KEY hashes,
 # since only this script and the runner use them; the runner takes the
@@ -82,11 +84,11 @@ fi
 # ── Tree ────────────────────────────────────────────────────────────────
 # mullion_tests_key <commit>: the KEY of a tree built from <commit>, with
 # what build-mullion.sh's mullion_key names but the Wine: the LLVM commit,
-# llvm-mingw, Apple's clang (the host tests), the macOS SDK, the Metal
+# llvm-mingw, Apple's clang (LLVM and NATIVE_RT), the macOS SDK, the Metal
 # compiler and the floor.
 mullion_tests_key() {
-    dist_key --hash "$SCRIPT_DIR/lib/llvm15.sh" "$SCRIPT_DIR/build-mullion-tests.sh" \
-        "mullion=$1" "llvm=$LLVM15_GIT_COMMIT" "$(mingw_key)" \
+    dist_key --hash "$SCRIPT_DIR/lib/llvm.sh" "$SCRIPT_DIR/build-mullion-tests.sh" \
+        "mullion=$1" "llvm=$LLVM23_GIT_COMMIT" "$(mingw_key)" \
         "cc=$(cc_version /usr/bin/clang)" "$(sdk_key)" \
         "metal=$(xcrun -sdk macosx metal --version 2>/dev/null | head -n 1)" "floor=$MACOS_FLOOR"
 }
@@ -124,7 +126,8 @@ for tool in gcc g++ ar strip windres; do
     fi
 done
 
-ensure_llvm15
+native_clang23
+ensure_llvm23
 
 # ── Source ──────────────────────────────────────────────────────────────
 # As in build-mullion.sh: a scratch clone forced to the ref on every run
@@ -149,16 +152,19 @@ done
 
 # ── Meson tree ──────────────────────────────────────────────────────────
 # Configured again from scratch whenever the commit, the options, the Wine
-# it links against, the LLVM commit or llvm-mingw's clang differ from what
-# it was configured with, as mullion_setup in build-mullion.sh does.
+# it links against, the LLVM commit, the native compiler or llvm-mingw's
+# clang differ from what it was configured with, as mullion_setup in
+# build-mullion.sh does.
 CLANG_VERSION=$("$MINGW_DIR/bin/clang" --version | head -n 1)
 set -- --buildtype release -Db_ndebug=false -Denable_tests=true \
-    -Denable_d3d12=true -Denable_nvngx=true -Denable_nvapi=true -Dtrust_ngx_certificate=false \
-    -Dnative_llvm_path="$DXMT_LLVM" -Dwine_install_path="$MULLION_TESTS_WINE"
-key="$COMMIT llvm=$(cat "$DXMT_LLVM/COMMIT") $* clang=$CLANG_VERSION"
+    -Denable_d3d12=true -Denable_nvngx=true -Denable_nvapi=true \
+    -Dbuild.c_link_args="$NATIVE_RT" -Dbuild.cpp_link_args="$NATIVE_RT" \
+    -Dnative_llvm_path="$MULLION_LLVM" -Dwine_install_path="$MULLION_TESTS_WINE"
+key="$COMMIT llvm=$(cat "$MULLION_LLVM/COMMIT") $* cc=$CC_FOR_BUILD clang=$CLANG_VERSION"
 if [ "$(cat "$TREE/.setup-key" 2>/dev/null)" != "$key" ]; then
     remove_tree "$TREE"
-    meson setup "$TREE" "$SRC" --cross-file "$SRC/build-arm64ec.txt" "$@" >/dev/null
+    meson setup "$TREE" "$SRC" --cross-file "$SRC/build-arm64ec.txt" "$@" > "$TREE.setup.log" \
+        || { cat "$TREE.setup.log"; exit 1; }
     echo "$key" > "$TREE/.setup-key"
 fi
 echo "==> Building Mullion with its tests..."

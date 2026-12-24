@@ -389,12 +389,13 @@ path_setting DXMT_LLVM "$DXMT_BUILD_DIR/llvm15"
 path_setting DXMT_DIST "$DXMT_BUILD_DIR/dist"
 # Mullion's repository (upstream Mullion plus our commits) and its ref, which
 # build-mullion.sh clones into MULLION_BUILD_DIR and checks out, its trees,
-# and Mullion as build-mullion.sh stages it for the bundle. Its shader
-# compiler links the same LLVM 15 as DXMT's, so it takes DXMT_LLVM.
+# the LLVM libraries its shader compiler links, which are not DXMT's, and
+# Mullion as build-mullion.sh stages it for the bundle.
 MULLION_REPO="${MULLION_REPO:-https://github.com/athei/mullion}"
 repo_setting MULLION_REPO
 MULLION_REF="${MULLION_REF:-$(pin_ref mullion-src.ref)}"
 path_setting MULLION_BUILD_DIR "$BUILD_TOP/mullion"
+path_setting MULLION_LLVM "$MULLION_BUILD_DIR/llvm23"
 path_setting MULLION_DIST "$MULLION_BUILD_DIR/dist"
 # vkd3d-proton's repository (upstream vkd3d-proton plus our commits) and its
 # ref, which build-vkd3d-proton.sh clones into VKD3D_PROTON_BUILD_DIR and
