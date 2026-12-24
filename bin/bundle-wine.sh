@@ -6854,14 +6854,18 @@ check_new_prefix() {
 # check_c_drive_elsewhere <env-command>...: boot a prefix of its own whose
 # dosdevices/c: points to an empty directory outside it, and exit unless that
 # directory gets the C: drive (check_new_prefix) and the prefix no drive_c.
-# Its session is stopped at the end, and by smoke_stop when a check fails.
+# A start while that directory is missing has to fail (check_no_c_drive), before
+# the boot and after it, and the prefix has to work once the directory is back.
+# Each session is stopped here, and by smoke_stop when a check fails.
 check_c_drive_elsewhere() {
     local prefix="$TMP_DIR/c-drive-prefix" drive="$TMP_DIR/c-drive" log="$TMP_DIR/c-drive.log"
     time_mark "smoke: prefix with its C: drive elsewhere"
     echo "  Booting a prefix whose dosdevices/c: points to an empty directory..."
-    mkdir -p "$prefix/dosdevices" "$drive"
+    mkdir -p "$prefix/dosdevices"
     ln -s "$drive" "$prefix/dosdevices/c:"
     ln -s / "$prefix/dosdevices/z:"
+    check_no_c_drive "a new prefix" "$prefix" "$drive" "$@"
+    mkdir "$drive"
     run_limited 600 "$log" "$@" WINEPREFIX="$prefix" "$WINE_DIR/bin/wine" cmd /c exit
     smoke_check "the boot of a prefix with its C: drive elsewhere (cmd /c exit)" 600 "$log"
     check_new_prefix "$prefix" "$drive" "$log" "$@" WINEPREFIX="$prefix"
@@ -6871,6 +6875,30 @@ check_c_drive_elsewhere() {
         exit 1
     fi
     WINEPREFIX="$prefix" "$WINE_DIR/bin/wineserver" -k 2>/dev/null || true
+    mv "$drive" "$drive.away"
+    check_no_c_drive "an existing prefix" "$prefix" "$drive" "$@"
+    mv "$drive.away" "$drive"
+    run_limited 120 "$log" "$@" WINEPREFIX="$prefix" "$WINE_DIR/bin/wine" cmd /c exit
+    smoke_check "a program after the C: drive is back (cmd /c exit)" 120 "$log"
+    WINEPREFIX="$prefix" "$WINE_DIR/bin/wineserver" -k 2>/dev/null || true
+}
+
+# check_no_c_drive <what> <prefix> <c-drive> <env-command>...: exit unless a
+# program in <prefix>, whose dosdevices/c: points to the missing directory
+# <c-drive>, ends with an error that names both. It would otherwise set up a
+# prefix without a C: drive, which does not end.
+check_no_c_drive() {
+    local what="$1" prefix="$2" drive="$3" log="$TMP_DIR/no-c-drive.log"
+    shift 3
+    run_limited 60 "$log" "$@" WINEPREFIX="$prefix" "$WINE_DIR/bin/wine" cmd /c exit
+    if [ "$RUN_STATUS" -eq 0 ] || [ "$RUN_STATUS" -eq 142 ] ||
+        ! grep -qF "dosdevices/c:' points to '$drive'" "$log"; then
+        echo "Error: a program in $what whose C: drive is missing must end with an error that"
+        echo "names it (status $RUN_STATUS):"
+        cat "$log"
+        smoke_stop
+        exit 1
+    fi
 }
 
 # smoke_stop: stop the wineservers of the throwaway prefixes: the main one is
