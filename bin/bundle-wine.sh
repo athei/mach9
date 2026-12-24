@@ -1360,6 +1360,7 @@ smoke_test() {
     check_vkupdate_host
     check_vkoffset_host
     check_vknest_host
+    check_vkretry_host
     check_vkstoreorder_host
     check_disk_cache_host
     check_vkbitcount_host
@@ -4516,6 +4517,44 @@ check_vknest_host() {
         echo "Error: on the bundle's KosmicKrisp a compute shader with 300 nested ifs got no pipeline or wrote a wrong value (smoke/vknest.c)"
     else
         echo "Error: smoke/vknest.c could not run on the bundle's KosmicKrisp, a failed setup or submit or its watchdog included (status $RUN_STATUS)"
+    fi
+    cat "$log"
+    exit 1
+}
+
+# check_vkretry_host: build smoke/vkretry.m for the host and run it on the
+# bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless KosmicKrisp tries a compile once more, alone,
+# after Metal's compiler service was interrupted. Without that, a shader that
+# crashes the service fails pipelines of other shaders too (#450). The program
+# makes up the interruptions, so no shader crashes the service. A clean run
+# takes less than a second, its watchdog ends it after 8. Skipped like
+# check_vkalias_host on a Mac without a Metal 4 GPU.
+check_vkretry_host() {
+    local log="$TMP_DIR/vkretry.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host compile retry check: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vkretry.m; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -fobjc-arc -O2 -Wno-unguarded-availability-new -I "$headers" -framework Foundation \
+        -framework Metal -o "$TMP_DIR/vkretry" "$REPO_DIR/smoke/vkretry.m"
+    echo "  Running the host compile retry check on lib/external/libvulkan.1.dylib..."
+    run_limited 10 "$log" "${HOST_ENV[@]}" \
+        "$TMP_DIR/vkretry" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 0 ]; then
+        echo "    KosmicKrisp: a compile that another shader interrupted gets one more try while no other compile runs"
+        return 0
+    elif [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vkretry.m did not exit within 10 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: the bundle's KosmicKrisp does not handle an interrupted compile as smoke/vkretry.m expects"
+    else
+        echo "Error: smoke/vkretry.m could not run on the bundle's KosmicKrisp, its watchdog included (status $RUN_STATUS)"
     fi
     cat "$log"
     exit 1

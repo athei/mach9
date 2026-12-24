@@ -1,0 +1,17 @@
+#version 450
+// The compute shader of smoke/vkretry.m. Each value of VALUE is a shader of
+// its own for Metal, but the height of the workgroup only changes an option of
+// the pipeline. vkretry.comp.h is its SPIR-V:
+// glslangValidator -V --target-env vulkan1.3 --vn vkretry_comp -o vkretry.comp.h vkretry.comp
+layout(local_size_y_id = 1) in;
+layout(constant_id = 0) const uint VALUE = 0;
+
+layout(std430, set = 0, binding = 0) buffer Words
+{
+    uint words[];
+};
+
+void main()
+{
+    words[gl_GlobalInvocationID.x] += VALUE;
+}
