@@ -1,0 +1,65 @@
+#version 450
+
+// The loads of the dispatch-loads-scalar case: with the bindings of
+// loads_wide.comp, each iteration reads 16 single floats of the storage
+// buffers, four of each at masked indices in a loop of constant length, so
+// that nearly every load has a byte offset of its own. It adds 4 to each sum,
+// two of them weighted with a value of a uniform buffer.
+layout(local_size_x = 32) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer Source0
+{
+    float source0[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer Source1
+{
+    float source1[];
+};
+
+layout(std430, set = 0, binding = 2) readonly buffer Source2
+{
+    float source2[];
+};
+
+layout(std430, set = 0, binding = 3) readonly buffer Source3
+{
+    float source3[];
+};
+
+layout(std140, set = 0, binding = 4) uniform Weights0
+{
+    vec4 weights0[256];
+};
+
+layout(std140, set = 0, binding = 5) uniform Weights1
+{
+    vec4 weights1[256];
+};
+
+layout(std430, set = 0, binding = 6) writeonly buffer Result
+{
+    vec4 result[];
+};
+
+layout(push_constant) uniform Params
+{
+    uint iterations;
+    uint mask;
+};
+
+void main()
+{
+    uint lane = gl_LocalInvocationID.x;
+    uint words = mask * 4u + 3u;
+    vec4 sum = vec4(0.0);
+    for (uint i = 0u; i < iterations; i++)
+    {
+        uint j = lane + i * 32u;
+        for (uint k = 0u; k < 4u; k++)
+            sum[k] += source0[(j + k) & words] * weights0[i & 255u].x +
+                      source1[(j ^ k) & words] * weights1[i & 255u].y +
+                      source2[(j * 3u + k) & words] + source3[(j * 5u + k * 7u) & words];
+    }
+    result[lane] = sum;
+}

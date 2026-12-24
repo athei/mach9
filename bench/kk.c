@@ -77,6 +77,7 @@
  * | draw-indexed-count-half | the same | CALLS vkCmdDrawIndexedIndirectCount whose count is half the maxDrawCount |
  * | dispatch-loads | robustness off, robustBufferAccess, robustBufferAccess2 | DISPATCHES single-workgroup dispatches of 32 threads, LOAD_ITERATIONS iterations of one storage and one uniform buffer load each |
  * | dispatch-loads-wide | the same | the same with four storage and two uniform buffer loads per iteration, each from a buffer of its own |
+ * | dispatch-loads-scalar | the same | the buffers of dispatch-loads-wide with 16 storage buffer loads of one float per iteration, nearly every one at an offset of its own |
  * | dispatch-loads-coherent | robustness off, robustBufferAccess2 | the loads of dispatch-loads-wide from coherent storage buffers that the shader also writes (#170) |
  * | dispatch-stores-coherent | the same | DISPATCHES single-workgroup dispatches of 32 threads, LOAD_ITERATIONS iterations of four vec4 stores, each of a uniform buffer load to a coherent buffer of its own |
  * | barrier-chain | barriers on, off | CHAIN_LENGTH single-workgroup dispatches, with a compute-to-compute vkCmdPipelineBarrier2 between each or none |
@@ -189,6 +190,7 @@
 #include "shaders/draw.frag.h"
 #include "shaders/draw.vert.h"
 #include "shaders/loads.comp.h"
+#include "shaders/loads_scalar.comp.h"
 #include "shaders/loads_wide.comp.h"
 #include "shaders/loads_coherent.comp.h"
 #include "shaders/stores_coherent.comp.h"
@@ -403,6 +405,8 @@ struct arm
     bool barriers;
     /* dispatch-loads-wide: loads_wide.comp instead of loads.comp. */
     bool wide;
+    /* dispatch-loads-scalar, which is wide: loads_scalar.comp. */
+    bool scalar;
     /* dispatch-loads-coherent and dispatch-stores-coherent, which are wide:
      * loads_coherent.comp or, with stores, stores_coherent.comp. */
     bool coherent, stores;
@@ -465,6 +469,9 @@ struct arm
 #define FILLED(case_name, draw_kind, max, count)                                                   \
     { .name = case_name, .kind = draw_kind, .robustness = ROBUST_OFF, .max_draws = max,            \
       .draws = count }
+#define SCALAR(robust)                                                                             \
+    { .name = "dispatch-loads-scalar", .kind = KIND_LOADS, .robustness = robust, .wide = true,     \
+      .scalar = true }
 #define LOADS(case_name, robust, is_wide)                                                          \
     { .name = case_name, .kind = KIND_LOADS, .robustness = robust, .wide = is_wide }
 #define COHERENT(case_name, robust, is_store)                                                      \
@@ -513,6 +520,9 @@ static struct arm arms[] = {
     LOADS("dispatch-loads-wide", ROBUST_OFF, true),
     LOADS("dispatch-loads-wide", ROBUST_RBA, true),
     LOADS("dispatch-loads-wide", ROBUST_RBA2, true),
+    SCALAR(ROBUST_OFF),
+    SCALAR(ROBUST_RBA),
+    SCALAR(ROBUST_RBA2),
     COHERENT("dispatch-loads-coherent", ROBUST_OFF, false),
     COHERENT("dispatch-loads-coherent", ROBUST_RBA2, false),
     COHERENT("dispatch-stores-coherent", ROBUST_OFF, true),
@@ -1220,6 +1230,10 @@ static bool setup_loads(struct arm *arm)
                             : create_compute_pipeline(arm, loads_coherent_comp,
                                                       sizeof(loads_coherent_comp),
                                                       2 * sizeof(uint32_t)));
+    if (arm->scalar)
+        return create_set(arm, wide, MAX_BINDINGS) &&
+               create_compute_pipeline(arm, loads_scalar_comp, sizeof(loads_scalar_comp),
+                                       2 * sizeof(uint32_t));
     if (arm->wide)
         return create_set(arm, wide, MAX_BINDINGS) &&
                create_compute_pipeline(arm, loads_wide_comp, sizeof(loads_wide_comp),
