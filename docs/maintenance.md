@@ -870,6 +870,7 @@ release. To move it to a newer Mesa main:
   [`deqp-vk.toml`](../conformance/deqp-vk.toml). Explain every regression,
   and record the groups again (`deqp-vk record`) once the differences are
   understood.
+- Compare the [frame rates](#frame-rates) of the old and the new bundle.
 - Push the branch to athei/mesa before building without `MESA_REPO`
   pointing at the local clone; the default builds what the remote has.
 - The Vulkan loader and headers are pinned together, from one Vulkan SDK
@@ -1168,6 +1169,7 @@ upgraded together when the swapchain interface between them changes.
   `record --dxgi dxmt-mullion vkd3d-proton`):
   the baselines name the commit of the program, so the new tests need a
   new record.
+- Compare the [frame rates](#frame-rates) of the old and the new bundle.
 
 ### Mullion
 
@@ -1206,24 +1208,37 @@ an upstream commit of dttdrv/mullion plus our commits.
 - Upstream may pin other shader compilers in `tests/compilers.py`;
   the runner downloads them into `cache/mullion-compilers` on the next
   run.
-- Then compare the frame rates, as below.
+- Then compare the [frame rates](#frame-rates) of the old and the new bundle.
 
-#### Frame rates
+### Frame rates
 
-[`bench/d3d.sh`](../bench/d3d.sh) runs one program in turns on two `dxgi`
-trees of one bundle; its header describes the options. Per tree it prints
-the average frame rate, the slowest 1 % and the GPU time per frame. The last
-column has the median ratio: each round gives one ratio, `mullion` divided by
-`dxmt`.
+[`bench/d3d.sh`](../bench/d3d.sh) runs one program in turns on two sides, `a`
+and `b`, and prints per side the average frame rate, the slowest 1 % and the
+GPU time per frame. The last column has the median ratio: each round gives one
+ratio, `b` divided by `a`. Its header describes the options.
 
-Compare every program below at each Mullion bump, and after each change that
-is meant to make Mullion faster, on AC power and with no build beside it:
+The comparisons are about D3D12, the only API in which `dxmt-vkd3d` and
+`dxmt-mullion` differ. Make them at each update of Mullion, vkd3d-proton or
+Mesa (KosmicKrisp), and after each change that is meant to make one of them
+faster:
 
-1. `--trees dxmt,mullion` with `--rounds 2`, then the same call with 4 and 6.
-   Each call adds two rounds.
-2. Two comparisons `--trees dxmt,dxmt`, each with an `--out` of its own and
-   as many rounds. The noise is the larger distance of their two median
-   ratios from 1.
+| Comparison | Options | Programs |
+|------------|---------|----------|
+| old bundle against new | `--old <old bundle> --old-prefix <its prefix> --trees <tree>,<tree>`, with `dxmt-mullion` for a Mullion update and `dxmt-vkd3d` for one of vkd3d-proton or Mesa | those of the table below for this tree |
+| the two trees of the new bundle | `--trees dxmt-vkd3d,dxmt-mullion` | those that run on both |
+| noise | the same tree twice, `--trees <tree>,<tree>`, on the new bundle | each program |
+
+A DXMT update needs the first comparison on `dxmt-vkd3d` with GravityMark's
+D3D11, which only checks that D3D11 did not get slower. DXMT's `dxgi.dll`
+presents the frames of D3D12 too, so add one D3D12 program when it changed.
+
+Run them on AC power and with no build beside them:
+
+1. `--rounds 6`, or 5 for Black Myth: Wukong, whose starts take about five
+   minutes each. Fewer than 5 rounds count for nothing.
+2. Make two noise comparisons with as many rounds, each with an `--out` of its
+   own, or one for Black Myth: Wukong. The noise is the largest distance of
+   their median ratios from 1.
 3. When a call's lines show more than two cores for "others", repeat it with
    `--drop` and its rounds.
 4. Check that every line has the size of the program's window. `d3d.sh` gives
@@ -1231,77 +1246,86 @@ is meant to make Mullion faster, on AC power and with no build beside it:
 
 Judge the average and the slowest 1 % each by its median ratio:
 
-| Median ratio of `dxmt,mullion` | Result |
-|--------------------------------|--------|
+| Median ratio | Result |
+|--------------|--------|
 | at most 5 % from 1 | no difference that counts |
-| more than 5 % from 1, and more than the noise | a difference |
-| more than 5 % from 1, but within the noise | add two rounds to all three comparisons, up to 10; then report it as undecided |
+| more than 5 % from 1, and more than the noise | a difference: the slower side gets an issue |
+| more than 5 % from 1, but within the noise | add two rounds to all comparisons, up to 10; then report it as undecided |
 
 Report the first run on each tree apart when its cache was empty.
 
-Black Myth: Wukong may be recorded with two rounds, because one start takes
-about five minutes. Such a line is preliminary: `history` shows its rounds,
-and a comparison of the same bundle with more rounds replaces it.
+#### Recording
 
-Record the comparison once the rule above asks for no more rounds. Repeat its
-`dxmt,mullion` call with all its rounds and these options:
+A comparison of the two trees goes into `bench/results.tsv` once the rule above
+asks for no more rounds. Repeat its call with all its rounds and these options:
 
-- `--record <repository>/bench/results.tsv`, with the full path, because
-  Godot runs in the demo's directory
+- `--record <repository>/bench/results.tsv`, with the full path, because the
+  programs start in directories of their own
 - `--name` and `--api` from the table of programs below
-- `--noise` twice, with the `--out` of each comparison of step 2
+- `--noise` with the `--out` of each noise comparison of `dxmt-vkd3d`
 
 It starts no program and adds one line per tree, with the medians, the Mac, its
-macOS and the bundle's commits. Commit the file with the bump or the change. No
-line is written by hand. One bundle has one comparison per program, Mac and
+macOS and the bundle's commits. Commit the file with the update or the change.
+No line is written by hand. One bundle has one comparison per program, Mac and
 macOS: to record a longer or a repeated one, first remove the two old lines.
+The table of an old bundle against a new one is not recorded: put it into the
+pull request.
 
 This prints a program's lines with the change from each to the next:
 
-    bench/d3d.pl history bench/results.tsv GravityMark
+    bench/d3d.pl history bench/results.tsv Godot
 
 - A change counts by the same rule as above, with the larger noise of the two
   lines.
 - Lines of two Macs do not compare, the ratios included: the GPU can limit one
   tree and the processor the other.
 - After another macOS only the ratios compare, and only while the default
-  tree has the same commits: `dxmt` for D3D11, and `dxmt`, `mesa` and
-  `vkd3d-proton` for D3D12, whose swapchains DXMT's `dxgi.dll` presents.
+  tree has the same commits: `dxmt`, `mesa` and `vkd3d-proton` for D3D12.
 
-To measure an old pin again, build a bundle of it. Its full commit is in the
-table: set `MULLION_REF=<commit>` for both `bin/build-mullion.sh` and
-`bin/bundle-wine.sh`, and `MESA_REF`, `DXMT_REF`, `VKD3D_PROTON_REF` and
-`FEX_REF` the same way for the other forks. Then make the comparisons of both
-bundles in one session, each with `--out` directories of its own, and record
-the old pin first, because `history` compares each line with the one before it.
+#### Old bundles
+
+Keep the old bundle and its prefix for the comparison, or build it again. The
+full commits are in the table: set `MULLION_REF=<commit>` for both
+`bin/build-mullion.sh` and `bin/bundle-wine.sh`, and `MESA_REF`, `DXMT_REF`,
+`VKD3D_PROTON_REF` and `FEX_REF` the same way for the other forks. To see the
+effect of one fork, keep today's Wine and the other forks.
+
+A bundle without `lib/wine/d3d12/mullion` calls its trees `dxmt` and `mullion`:
+compare it with `--trees mullion,dxmt-mullion` or `--trees dxmt,dxmt-vkd3d`. For
+D3D12, `--record` writes the new names for it too, so `history` connects the
+lines. Its `mullion` also had Mullion's own `dxgi.dll`, so the first line of a
+bundle with `dxmt-mullion` shows that change besides the pins'.
 
 Wine's column ends in `-g<short commit>`.
 `gh api repos/athei/wine/commits/<short commit> --jq .sha` prints the full one:
-fetch it, check it out in `WINE_SRC` and run `bin/build-wine.sh`. To compare
-two Mullion pins, keep today's Wine and other forks and change only
-`MULLION_REF`.
+fetch it, check it out in `WINE_SRC` and run `bin/build-wine.sh`.
 
-| Program (`--name`) | API (`--api`) | Where from | Settings |
-|---------|-----|------------|----------|
-| Godot 4.8 with its third-person shooter demo (`Godot 4.8 tps-demo`) | D3D12 | godotengine.org; github.com/godotengine/tps-demo at `a82f154` | in the demo's directory: `--seconds 19 -- Godot_v4.8-stable_win64.exe --path . --script <repository>/bench/tps-demo.gd --rendering-driver d3d12 --audio-driver Dummy --windowed --resolution 1600x900` |
-| The same demo through ANGLE (`Godot 4.8 tps-demo ANGLE`) | D3D11 | as above | as above, with `--rendering-method gl_compatibility --rendering-driver opengl3_angle` instead of `--rendering-driver d3d12` |
-| GravityMark 1.89 (`GravityMark 1.89`) | D3D11 | gravitymark.tellusim.com, free for evaluation only | `--skip 25 --seconds 20 --limit 75 -- GravityMark.exe -d3d11 -temporal 1 -width 3840 -height 2160 -fullscreen 0 -vsync 0 -benchmark 1 -count 1 -close 1` |
-| Black Myth: Wukong Benchmark Tool 1.0.3.14649 (`Black Myth: Wukong Benchmark Tool 1.0.3.14649`) | D3D12 | Steam, app 3132990, build 15365379, free; needs Steam and an account whose library has it | `--exe b1-Win64-Shipping.exe --part 142 --skip 4 --seconds 130 --limit 2400`; in the program: 3456x2234 borderless, preset Low, super resolution FSR at 100, and frame generation, ray tracing, vsync and the frame limit off |
+#### Programs
+
+| Program (`--name`) | API (`--api`) | Trees | Where from | Settings |
+|---------|-----|-------|------------|----------|
+| Black Myth: Wukong Benchmark Tool 1.0.3.14649 (`Black Myth: Wukong Benchmark Tool 1.0.3.14649`) | D3D12 | both | Steam, app 3132990, build 15365379, free; needs Steam and an account whose library has it | `--exe b1-Win64-Shipping.exe --part 142 --skip 4 --seconds 130 --limit 2400`; in the program: 3456x2234 borderless, preset Low, super resolution FSR at 100, and frame generation, ray tracing, vsync and the frame limit off |
+| Godot 4.8 with its third-person shooter demo (`Godot 4.8 tps-demo`) | D3D12 | both | godotengine.org, the editor and the export templates; github.com/godotengine/tps-demo at `a82f154` | exported as below: `--seconds 19 -- tps-demo.exe --rendering-driver d3d12 --audio-driver Dummy --windowed --resolution 1600x900` |
+| GravityMark 1.89 (`GravityMark 1.89`) | D3D12 | `dxmt-mullion` alone, old bundle against new: it needs feature level 12_1, which `dxmt-vkd3d` does not have | gravitymark.tellusim.com, free for evaluation only | `--skip 25 --seconds 20 --limit 75 -- GravityMark.exe -d3d12 -temporal 1 -width 3840 -height 2160 -fullscreen 0 -vsync 0 -benchmark 1 -count 1 -close 1` |
+| GravityMark 1.89 (`GravityMark 1.89`) | D3D11 | `dxmt-vkd3d` alone, old bundle against new, for a DXMT update | as above | as above, with `-d3d11` |
 
 Results compare only between the same files. Another version, or other
 settings, is another program: give it a `--name` of its own.
 
 | File | SHA-256 |
 |------|---------|
-| `Godot_v4.8-stable_win64.exe.zip` | `a7e86c1dcbf8a1846f5f26c3d35a2bdd222459b5fc74c52f13f4422941e38001` |
 | `Godot_v4.8-stable_win64.exe` | `8c7728414c31641c0ce9411dc0e00f2f06915890d7fbf94e63b6592379ee491c` |
+| `windows_release_x86_64.exe` of `Godot_v4.8-stable_export_templates.tpz` | `582330ed96d4981bc408e6db5cf2c46033c5e46c43254f229a6ab1ee1711f9eb` |
 | `GravityMark_1.89.msi` | `38e32b475cf93eca2085334f7421fc738fb605c5b37f35e90e06d73a54169c8f` |
 | `GravityMark.exe` | `a712e4a20dfe45446715810b817c4513c7e22827a00e7c57a65f5483c8789f1c` |
 
-- The demo's commit names its files. Import them once with the measured
-  Godot, in the demo's directory, with `--headless --path . --import`.
+- [`bench/tps-demo.sh`](../bench/tps-demo.sh) exports Godot's demo with the
+  release template and the camera run of
+  [`tps-demo.gd`](../bench/tps-demo.gd). Godot's own download is the editor,
+  built with debug checks ("(DEBUG)" in the window title), so do not measure
+  that. Compare only runs of one export.
 - No vsync, upscaler, frame generation or frame limit, and the same
-  resolution on both trees. Black Myth: Wukong runs FSR, at the full
+  resolution on both sides. Black Myth: Wukong runs FSR, at the full
   resolution.
 - Black Myth: Wukong runs from Steam only, in the installed Mach9.app and its
   prefix. `d3d.sh` therefore gets a stand-in directory as its bundle, which
@@ -1313,34 +1337,26 @@ settings, is another program: give it a `--name` of its own.
     (`AppData/Local/Temp/b1/BenchMarkHistory/Tool`).
   - `bin/wineserver` starts the one of the engine in Mach9.app.
   - `lib` is a link to that engine's, which has to be the bundle to measure.
+- There is one Mach9.app, so `--old` cannot compare two bundles with Black
+  Myth: Wukong. Compare the trees on each bundle and read the change from
+  `d3d.pl history`.
 - Steam updates Black Myth: Wukong by itself. Compare the build in
   `steamapps/appmanifest_3132990.acf` with the table before a comparison.
-- The three comparisons of Black Myth: Wukong are 16 starts with two rounds.
-  They are 46 up to six rounds, because each further call begins with a run
-  that does not count.
 - `d3d.sh` prints the slowest 1 % as invalid when the program runs faster
   than the display refreshes. Raise the resolution then.
 
 What they do not cover:
 
-- Godot's download is the editor, built with debug checks ("(DEBUG)" in the
-  window title). Both trees pay for them; a shipped game uses the release
-  template.
 - Godot's demo compiles its shaders before the measured part and streams
   nothing, unlike a large game.
-- Through ANGLE the demo has fewer effects, and ANGLE's own work is part of
-  the frame. It uses D3D11 as ANGLE does, not as a D3D11 engine would. Its
-  first start on a tree can load for more than two minutes, so leave
-  `--limit` at its default.
-- GravityMark draws one kind of object very often, with few textures. Its
-  D3D12 renderer needs feature level 12_1, which the default tree does not
-  have.
-- D3D12 has a small demo and one large scene, both at feature level 12_0.
 - Black Myth: Wukong is measured at its lowest preset, without ray tracing.
+- GravityMark draws one kind of object very often, with few textures.
+- No program compares the two trees above feature level 12_0.
+- D3D11 has no program besides GravityMark.
 - These programs are not part of the conformance suites or of CI, and their
   files do not go into the repository.
-- Published GravityMark numbers, those in `bench/results.tsv` included, need
-  this line: Powered by Tellusim: Tellusim Software, Inc.
+- Published GravityMark numbers need this line: Powered by Tellusim: Tellusim
+  Software, Inc.
 
 ### Rust toolchains
 
