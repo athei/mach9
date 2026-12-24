@@ -28,6 +28,7 @@ layout(set = 0, binding = 0) uniform writeonly image2D image;
 // the same image for SHAPE_INDEXED, and a second view of it for SHAPE_VIEWS,
 // whose format makes other bits of ONE
 layout(set = 0, binding = 0) uniform writeonly image2D images[2];
+layout(set = 0, binding = 1) uniform writeonly imageBuffer elements;
 
 layout(push_constant) uniform Push
 {
@@ -51,6 +52,8 @@ const uint SHAPE_AHEAD = 6u;    // one loop: FIRST to the texel of the next turn
                                 // LAST to that of this one
 const uint SHAPE_VIEWS = 7u;    // SHAPE_LOOPS with ONE through both views
 const uint SHAPE_EXIT = 8u;     // SHAPE_AHEAD with the second store behind the loop
+const uint SHAPE_BUFFER = 9u;   // SHAPE_LOOPS on a texel buffer
+const uint SHAPE_BUFFER_ROW = 10u; // stores in a row to a texel buffer
 
 const int ROWS = 8;
 const vec4 FIRST = vec4(1, 0, 1, 0);
@@ -60,6 +63,17 @@ const vec4 ONE = vec4(1);
 ivec2 texel(int row)
 {
     return ivec2(INVOCATION) + ivec2(0, row * 256);
+}
+
+int element(int row)
+{
+    return texel(row).y * 256 + texel(row).x;
+}
+
+void store_twice(int row)
+{
+    imageStore(elements, element(row), FIRST);
+    imageStore(elements, element(row + zero), LAST);
 }
 
 void main()
@@ -126,6 +140,22 @@ void main()
         for (int end = y + one * 256; y < end; y += 256)
             imageStore(image, ivec2(own.x, y + 256), FIRST);
         imageStore(image, ivec2(own.x, y), LAST);
+    }
+    else if (SHAPE == SHAPE_BUFFER)
+    {
+        for (int i = 0; i < ROWS; i++) imageStore(elements, element(i), FIRST);
+        for (int i = 0; i < ROWS; i++) imageStore(elements, element(i + zero), LAST);
+    }
+    else if (SHAPE == SHAPE_BUFFER_ROW)
+    {
+        store_twice(0);
+        store_twice(1);
+        store_twice(2);
+        store_twice(3);
+        store_twice(4);
+        store_twice(5);
+        store_twice(6);
+        store_twice(7);
     }
     else if (SHAPE == SHAPE_NESTED)
     {

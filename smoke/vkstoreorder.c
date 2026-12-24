@@ -24,9 +24,17 @@
  * Metal kept the order of "exit" without a fence too, in this form and in four
  * others, with up to 56 stores in the loop. So the program also counts the
  * fences in the MSL of its shaders, one for each store but the last. It
- * compares the totals, not where the fences are. Run it with MESA_KK_DEBUG=msl
- * and MESA_LOG_FILE set, for KosmicKrisp to write the MSL into that file, and
- * with MESA_SHADER_CACHE_DISABLE=true, as a cached shader has no MSL text.
+ * compares the totals, not where the fences are.
+ *
+ * "buffer" and "buffer-row" store to a texel buffer, in two loops and in a row,
+ * in the first two formats. A texel buffer is a texture to Metal too (#504).
+ * Without the fences each of these cases lost stores, but other Metal programs
+ * lost them only while another process kept the GPU busy. So the fences of these
+ * shapes are counted as well.
+ *
+ * Run it with MESA_KK_DEBUG=msl and MESA_LOG_FILE set, for KosmicKrisp to write
+ * the MSL into that file, and with MESA_SHADER_CACHE_DISABLE=true, as a cached
+ * shader has no MSL text.
  *
  * The last two stages run as Metal vertex functions, which Metal aborts when
  * they take long. So KosmicKrisp puts no fence into their loops over an image
@@ -66,12 +74,14 @@
 #define WIDTH 256u
 #define HEIGHT 2048u /* 256 rows of invocations, eight texels each */
 #define ROUNDS 4
-#define SHAPES 9u
+#define SHAPES 11u
 #define AHEAD 6u
 #define VIEWS 7u
 #define EXIT 8u
+#define BUFFER 9u /* the first shape on a texel buffer */
 #define STAGES 4u
 #define FORMATS 5u
+#define BUFFER_FORMATS 2u
 /* KosmicKrisp loses the device after 10 s in one submit. A longer wait has a
  * hang reported as that, and leaves time for the GPU's other work. */
 #define FENCE_TIMEOUT_NS 12000000000ull
@@ -89,6 +99,7 @@
     X(vkCreateBuffer)                                                                              \
     X(vkGetBufferMemoryRequirements)                                                               \
     X(vkBindBufferMemory)                                                                          \
+    X(vkCreateBufferView)                                                                          \
     X(vkCreateImage)                                                                               \
     X(vkGetImageMemoryRequirements)                                                                \
     X(vkBindImageMemory)                                                                           \
@@ -121,6 +132,7 @@
     X(vkCmdEndRendering)                                                                           \
     X(vkCmdPipelineBarrier)                                                                        \
     X(vkCmdClearColorImage)                                                                        \
+    X(vkCmdFillBuffer)                                                                             \
     X(vkCmdCopyImageToBuffer)
 
 #define DECLARE(name) static PFN_##name name;
@@ -128,8 +140,9 @@ FUNCS(DECLARE)
 #undef DECLARE
 
 /* The SHAPE values of vkstoreorder.comp. */
-static const char *const shapes[SHAPES] = { "loops",  "repeat", "straight", "branch", "indexed",
-                                            "nested", "ahead",  "views",    "exit" };
+static const char *const shapes[SHAPES] = { "loops",   "repeat", "straight", "branch",
+                                            "indexed", "nested", "ahead",    "views",
+                                            "exit",    "buffer", "buffer-row" };
 
 enum stage
 {
@@ -174,6 +187,7 @@ static bool fence_missing;
 static VkImage images[FORMATS];
 static VkDescriptorSet sets[FORMATS];
 static VkBuffer readback;
+static VkBufferView buffer_views[BUFFER_FORMATS];
 /* A fragment for each of the 256x256 invocations of a fragment shader. */
 static const VkRect2D draw_area = { { 0, 0 }, { WIDTH, 256 } };
 static const VkShaderStageFlags store_stages =
@@ -251,6 +265,12 @@ static bool create_device(void)
     vkGetPhysicalDeviceFeatures(physical, &features);
     vkGetPhysicalDeviceMemoryProperties(physical, &memory_properties);
     printf("vkstoreorder: device %s, driverVersion %#x\n", props.deviceName, props.driverVersion);
+    if (props.limits.maxTexelBufferElements < WIDTH * HEIGHT)
+    {
+        printf("vkstoreorder: a texel buffer has at most %u elements\n",
+               props.limits.maxTexelBufferElements);
+        return false;
+    }
     if (!features.shaderStorageImageWriteWithoutFormat || !features.fragmentStoresAndAtomics ||
         !features.vertexPipelineStoresAndAtomics || !features.tessellationShader ||
         !features.shaderStorageImageArrayDynamicIndexing)
@@ -280,15 +300,21 @@ static bool create_device(void)
            ok(vkCreateFence(device, &fence_info, NULL, &fence), "vkCreateFence");
 }
 
-/* The host-visible buffer the images are copied to. */
+/* The host-visible buffer the images are copied to, which also is the texel
+ * buffer of the shapes that store to one, and its views. */
 static bool create_readback(void)
 {
     VkBufferCreateInfo info = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
                                 .size = WIDTH * HEIGHT * sizeof(uint32_t),
-                                .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                                         VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT,
                                 .sharingMode = VK_SHARING_MODE_EXCLUSIVE };
+    VkBufferViewCreateInfo view_info = { .sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO,
+                                         .range = VK_WHOLE_SIZE };
+    VkFormatProperties properties;
     VkMemoryRequirements req;
     VkDeviceMemory memory;
+    uint32_t i;
     void *map;
 
     if (!ok(vkCreateBuffer(device, &info, NULL, &readback), "vkCreateBuffer")) return false;
@@ -299,6 +325,20 @@ static bool create_readback(void)
         !ok(vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, &map), "vkMapMemory"))
         return false;
     texels = map;
+    view_info.buffer = readback;
+    for (i = 0; i < BUFFER_FORMATS; i++)
+    {
+        view_info.format = formats[i].format;
+        vkGetPhysicalDeviceFormatProperties(physical, formats[i].format, &properties);
+        if (!(properties.bufferFeatures & VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT))
+        {
+            printf("vkstoreorder: %s is no format of storage texel buffers\n", formats[i].name);
+            return false;
+        }
+        if (!ok(vkCreateBufferView(device, &view_info, NULL, &buffer_views[i]),
+                "vkCreateBufferView"))
+            return false;
+    }
     return true;
 }
 
@@ -313,7 +353,8 @@ static bool stores_to(VkFormat format, const char *name)
 }
 
 /* The image of formats[i], and its two views in sets[i]: the same view twice
- * if the format has no second one. */
+ * if the format has no second one. Every set has a texel buffer, as every
+ * shader names it, but no shape stores to that of a format without one. */
 static bool create_image(uint32_t i)
 {
     VkImageCreateInfo info = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
@@ -336,11 +377,19 @@ static bool create_image(uint32_t i)
                                                               1 } };
     VkDescriptorImageInfo views[2] = { { .imageLayout = VK_IMAGE_LAYOUT_GENERAL },
                                        { .imageLayout = VK_IMAGE_LAYOUT_GENERAL } };
-    VkWriteDescriptorSet write = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-                                   .dstSet = sets[i],
-                                   .descriptorCount = 2,
-                                   .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-                                   .pImageInfo = views };
+    VkWriteDescriptorSet writes[2] = {
+        { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+          .dstSet = sets[i],
+          .descriptorCount = 2,
+          .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+          .pImageInfo = views },
+        { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+          .dstSet = sets[i],
+          .dstBinding = 1,
+          .descriptorCount = 1,
+          .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER,
+          .pTexelBufferView = &buffer_views[i < BUFFER_FORMATS ? i : 0] },
+    };
     VkMemoryRequirements req;
     VkDeviceMemory memory;
 
@@ -365,7 +414,7 @@ static bool create_image(uint32_t i)
                 "vkCreateImageView"))
             return false;
     }
-    vkUpdateDescriptorSets(device, 1, &write, 0, NULL);
+    vkUpdateDescriptorSets(device, 2, writes, 0, NULL);
     return true;
 }
 
@@ -493,8 +542,8 @@ static uint32_t count_in(const char *text, const char *word)
 }
 
 /* Checks that each store but the last has a fence in the MSL that the driver
- * wrote for "exit" from start on. False if there is none. */
-static bool check_fences(enum stage stage, long start)
+ * wrote for the shape from start on. False if there is none. */
+static bool check_fences(enum stage stage, uint32_t shape, long start)
 {
     static char msl[1 << 20];
     FILE *file = fopen(msl_path, "rb");
@@ -511,24 +560,26 @@ static bool check_fences(enum stage stage, long start)
     fences = count_in(msl, ".fence()");
     if (stores < 2)
     {
-        printf("vkstoreorder: %s exit: MESA_LOG_FILE has the MSL of %u stores\n", stages[stage],
-               stores);
+        printf("vkstoreorder: %s %s: MESA_LOG_FILE has the MSL of %u stores\n", stages[stage],
+               shapes[shape], stores);
         return false;
     }
-    printf("vkstoreorder: %s exit: %u stores and %u fences: %s\n", stages[stage], stores, fences,
-           fences + 1 == stores ? "ok" : "not one for each store but the last");
+    printf("vkstoreorder: %s %s: %u stores and %u fences: %s\n", stages[stage], shapes[shape],
+           stores, fences, fences + 1 == stores ? "ok" : "not one for each store but the last");
     fence_missing |= fences + 1 != stores;
     return true;
 }
 
 static bool create_pipelines(void)
 {
-    VkDescriptorSetLayoutBinding binding = { 0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2,
-                                             store_stages, NULL };
+    VkDescriptorSetLayoutBinding bindings[2] = {
+        { 0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2, store_stages, NULL },
+        { 1, VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 1, store_stages, NULL },
+    };
     VkDescriptorSetLayoutCreateInfo set_info = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-        .bindingCount = 1,
-        .pBindings = &binding
+        .bindingCount = 2,
+        .pBindings = bindings
     };
     VkPushConstantRange push = { store_stages, 0, 2 * sizeof(int32_t) };
     VkDescriptorSetLayout set_layout, set_layouts[FORMATS];
@@ -537,11 +588,12 @@ static bool create_pipelines(void)
                                                .pSetLayouts = &set_layout,
                                                .pushConstantRangeCount = 1,
                                                .pPushConstantRanges = &push };
-    VkDescriptorPoolSize size = { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2 * FORMATS };
+    VkDescriptorPoolSize sizes[2] = { { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2 * FORMATS },
+                                      { VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, FORMATS } };
     VkDescriptorPoolCreateInfo pool_info = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
                                              .maxSets = FORMATS,
-                                             .poolSizeCount = 1,
-                                             .pPoolSizes = &size };
+                                             .poolSizeCount = 2,
+                                             .pPoolSizes = sizes };
     VkDescriptorSetAllocateInfo alloc = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
                                           .descriptorSetCount = FORMATS,
                                           .pSetLayouts = set_layouts };
@@ -580,7 +632,7 @@ static bool create_pipelines(void)
                           "vkCreateComputePipelines")
                     : !create_draw_pipeline(stage, &spec, &pipelines[stage][shape]))
                 return false;
-            if (shape == EXIT && !check_fences(stage, start)) return false;
+            if (shape >= EXIT && !check_fences(stage, shape, start)) return false;
         }
     }
     return true;
@@ -600,7 +652,8 @@ static void barrier(void)
 }
 
 /* One dispatch or draw of a shape on the image of formats[i], cleared to a
- * value no store has, and the image copied to the readback buffer. */
+ * value no store has, and the image copied to the readback buffer. Or the same
+ * on the readback buffer itself. */
 static bool run_round(enum stage stage, uint32_t shape, uint32_t i)
 {
     static const uint32_t vertices[STAGES] = {
@@ -633,9 +686,14 @@ static bool run_round(enum stage stage, uint32_t shape, uint32_t i)
     if (!ok(vkResetCommandBuffer(cmd, 0), "vkResetCommandBuffer") ||
         !ok(vkBeginCommandBuffer(cmd, &begin), "vkBeginCommandBuffer"))
         return false;
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
-                         0, NULL, 0, NULL, 1, &to_general);
-    vkCmdClearColorImage(cmd, images[i], VK_IMAGE_LAYOUT_GENERAL, &clear, 1, &range);
+    if (shape >= BUFFER)
+        vkCmdFillBuffer(cmd, readback, 0, VK_WHOLE_SIZE, 0x80808080u);
+    else
+    {
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &to_general);
+        vkCmdClearColorImage(cmd, images[i], VK_IMAGE_LAYOUT_GENERAL, &clear, 1, &range);
+    }
     barrier();
     vkCmdBindPipeline(cmd, point, pipelines[stage][shape]);
     vkCmdBindDescriptorSets(cmd, point, pipeline_layout, 0, 1, &sets[i], 0, NULL);
@@ -649,7 +707,8 @@ static bool run_round(enum stage stage, uint32_t shape, uint32_t i)
         vkCmdEndRendering(cmd);
     }
     barrier();
-    vkCmdCopyImageToBuffer(cmd, images[i], VK_IMAGE_LAYOUT_GENERAL, readback, 1, &region);
+    if (shape < BUFFER)
+        vkCmdCopyImageToBuffer(cmd, images[i], VK_IMAGE_LAYOUT_GENERAL, readback, 1, &region);
     barrier();
     return ok(vkEndCommandBuffer(cmd), "vkEndCommandBuffer") &&
            ok(vkResetFences(device, 1, &fence), "vkResetFences") &&
@@ -722,7 +781,8 @@ int main(int argc, char **argv)
                 uint32_t first = 0, other = 0;
 
                 if ((shape == VIEWS) != (formats[i].second_view != VK_FORMAT_UNDEFINED) ||
-                    (shape == AHEAD && stage >= VERTEX))
+                    (shape == AHEAD && stage >= VERTEX) ||
+                    (shape >= BUFFER && i >= BUFFER_FORMATS))
                     continue;
                 for (round = 0; round < ROUNDS; round++)
                 {

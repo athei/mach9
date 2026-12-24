@@ -4241,11 +4241,13 @@ check_vknest_host() {
 # smoke/vkalias.c. Exit unless the last of a shader invocation's stores to a
 # texel stays, in compute, fragment, vertex and tessellation evaluation shaders
 # and in images of four formats the shader only writes, one of them also through
-# a second view. Metal can keep the first of two such stores unless a texture
-# fence is between them, which KosmicKrisp puts there (#417, #491). Metal kept
-# the order of one of the cases without a fence too, so for that one the
-# program also counts the fences in the MSL that KosmicKrisp writes into
-# MESA_LOG_FILE, with its shader cache off, as a cached shader has no MSL text.
+# a second view, and in texel buffers. Metal can keep the first of two such
+# stores unless a texture fence is between them, which KosmicKrisp puts there
+# (#417, #491, #504). Metal kept the order of one of the cases without a fence
+# too, and in other programs that of texel buffers unless another process kept
+# the GPU busy, so for those the program also counts the fences in the MSL that
+# KosmicKrisp writes into MESA_LOG_FILE, with its shader cache off, as a cached
+# shader has no MSL text.
 # The program's watchdog ends it 20 s after the start, and the limit is 2 s
 # above that.
 # Skipped like check_vkalias_host on a Mac without a Metal 4 GPU.
