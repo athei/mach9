@@ -887,13 +887,13 @@ fail or stall. That is why the recorded run leaves it off:
   `executeCommandsInBuffer:indirectBuffer:` read 0. The report is
   `Invalid Metal usage: (null)`, and MetalTools can end the process as it
   decodes it.
-- Residency: a 2D array view of a texture placed on a heap is reported as
-  `Texture is not resident`, and reads 0, when the residency set holds the
-  heap and not the texture itself.
-- Released heap: shader validation keeps an unretained pointer to each
-  resident heap in the `MTL4CommandBuffer`, also after the buffer is begun
-  again, and a later commit uses a heap that was released since. The log
-  has this line:
+- Residency (FB26105637): a 2D array view of a texture placed on a heap is
+  reported as `Texture is not resident`, and reads 0, when the residency
+  set holds the heap and not the texture itself.
+- Released heap (FB26105636): shader validation keeps an unretained
+  pointer to each resident heap in the `MTL4CommandBuffer`, also after the
+  buffer is begun again, and a later commit uses a heap that was released
+  since. The log has this line:
   `-[MTLGPUDebugHeap enumerateBufferIndices:]: message sent to deallocated instance`.
   Mullion reuses its command buffers on Metal 4: 25 keys of `native` meet
   the bug there and end as a `crash`. `d3d12_adapters` meets it in both
@@ -904,8 +904,8 @@ fail or stall. That is why the recorded run leaves it off:
 |-----|--------|--------------------|
 | FB25444916 | yes | no |
 | FB25444951 | yes | yes |
-| Residency | yes | yes |
-| Released heap | yes | not tested |
+| Residency (FB26105637) | yes | yes |
+| Released heap (FB26105636) | yes | not tested |
 
 The list is not complete. Of 137 compared keys, all of which fail under
 `full`, 126 pass under API validation alone and 51 under
@@ -915,7 +915,8 @@ effects come only with shader validation:
 - 64-bit texture atomics are reported as `Texture offset out of range`,
   and the texel keeps its old value (mach9 #426).
 - A pixel shader that runs per sample reads its position and inputs at the
-  pixel's center, without a report, in Direct3D 10, 11 and 12 (mach9 #396).
+  pixel's center, without a report, in Direct3D 10, 11 and 12
+  (FB26105634, mach9 #396).
 - `INF or NAN detected in interpolant` fails five test families whose own
   checks all pass, such as `d3d12_raster`.
 
