@@ -108,6 +108,12 @@
  *   R32G32B32A32_FLOAT, B8G8R8A8_UNORM and, where it is reported,
  *   B8G8R8X8_UNORM, which reads an alpha of 1. In the other formats the
  *   run under Metal's validation is the check.
+ * - depth-copy: DXMT keeps D24_UNORM_S8_UINT and D32_FLOAT_S8X24_UINT in a
+ *   Metal format with another layout and converts them in copies from and to
+ *   staging textures. A staging texture with another depth and stencil in
+ *   each texel goes to a depth stencil texture and from there to a second
+ *   staging texture, with 61 by 35 texels, two mips and two layers. The
+ *   stencil must come back as it was, the depth too, D24 within 1 unit.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -2717,6 +2723,122 @@ static int check_typed_buffers(ID3D11Device *device, ID3D11DeviceContext *contex
     return !ok;
 }
 
+#define DEPTH_COPY_WIDTH 61
+#define DEPTH_COPY_HEIGHT 35
+#define DEPTH_COPY_MIPS 2
+#define DEPTH_COPY_LAYERS 2
+
+/* depth_copy_texel: the texel's depth, of 24 bits, and stencil. No two
+   neighbours, rows or subresources have the same stencil. */
+static void depth_copy_texel(UINT subresource, UINT x, UINT y, UINT *depth, UINT *stencil)
+{
+    *depth = (x * 131071 + y * 7919 + subresource * 1000003) & 0xffffff;
+    *stencil = (x + 67 * y + 29 * subresource + 1) & 0xff;
+}
+
+/* check_depth_subresource: write the texels of one subresource of a staging
+   texture, or count those that are not as written; -1 when Map fails. */
+static int check_depth_subresource(ID3D11DeviceContext *context, ID3D11Texture2D *staging, DXGI_FORMAT format,
+                                   UINT subresource, BOOL write)
+{
+    UINT mip = subresource % DEPTH_COPY_MIPS, x, y, depth, stencil, got_depth, got_stencil;
+    D3D11_MAPPED_SUBRESOURCE map;
+    int wrong = 0;
+    float value;
+
+    if (FAILED(ID3D11DeviceContext_Map(context, (ID3D11Resource *)staging, subresource,
+                                       write ? D3D11_MAP_WRITE : D3D11_MAP_READ, 0, &map)))
+        return -1;
+    for (y = 0; y < DEPTH_COPY_HEIGHT >> mip; y++)
+        for (x = 0; x < DEPTH_COPY_WIDTH >> mip; x++)
+        {
+            DWORD *row = (DWORD *)((BYTE *)map.pData + y * map.RowPitch);
+
+            depth_copy_texel(subresource, x, y, &depth, &stencil);
+            value = depth / (float)D24_MAX;
+            if (format == DXGI_FORMAT_D24_UNORM_S8_UINT)
+            {
+                if (write)
+                    row[x] = depth | stencil << 24;
+                got_depth = row[x] & 0xffffff;
+                got_stencil = row[x] >> 24;
+                wrong += got_depth > depth + 1 || got_depth + 1 < depth || got_stencil != stencil;
+            }
+            else
+            {
+                if (write)
+                {
+                    memcpy(&row[2 * x], &value, sizeof(value));
+                    row[2 * x + 1] = stencil;
+                }
+                wrong += memcmp(&row[2 * x], &value, sizeof(value)) || (row[2 * x + 1] & 0xff) != stencil;
+            }
+        }
+    ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, subresource);
+    return wrong;
+}
+
+static int check_depth_copy(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    static const struct
+    {
+        DXGI_FORMAT format;
+        const char *name;
+    } formats[] = {
+        {DXGI_FORMAT_D24_UNORM_S8_UINT, "D24_UNORM_S8_UINT"},
+        {DXGI_FORMAT_D32_FLOAT_S8X24_UINT, "D32_FLOAT_S8X24_UINT"},
+    };
+    ID3D11Texture2D *from, *depth, *to;
+    D3D11_TEXTURE2D_DESC desc;
+    int ok = 1, wrong;
+    UINT i, sub;
+    HRESULT hr;
+
+    for (i = 0; i < ARRAYSIZE(formats); i++)
+    {
+        memset(&desc, 0, sizeof(desc));
+        desc.Width = DEPTH_COPY_WIDTH;
+        desc.Height = DEPTH_COPY_HEIGHT;
+        desc.MipLevels = DEPTH_COPY_MIPS;
+        desc.ArraySize = DEPTH_COPY_LAYERS;
+        desc.Format = formats[i].format;
+        desc.SampleDesc.Count = 1;
+        desc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        from = depth = to = NULL;
+        hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &depth);
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.BindFlags = 0;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE;
+        if (SUCCEEDED(hr))
+            hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &from);
+        if (SUCCEEDED(hr))
+            hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &to);
+        if (FAILED(hr))
+        {
+            printf(PREFIX "depth-copy: CreateTexture2D failed for %s, %#lx\n", formats[i].name, (unsigned long)hr);
+            return 3;
+        }
+        for (sub = 0; sub < DEPTH_COPY_MIPS * DEPTH_COPY_LAYERS; sub++)
+            if (check_depth_subresource(context, from, formats[i].format, sub, TRUE))
+                return 3;
+        ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)depth, (ID3D11Resource *)from);
+        ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)to, (ID3D11Resource *)depth);
+        for (sub = 0; sub < DEPTH_COPY_MIPS * DEPTH_COPY_LAYERS; sub++)
+        {
+            wrong = check_depth_subresource(context, to, formats[i].format, sub, FALSE);
+            printf(PREFIX "depth-copy: %s subresource %u: %d texels wrong\n", formats[i].name, sub, wrong);
+            ok &= !wrong;
+        }
+        ID3D11Texture2D_Release(to);
+        ID3D11Texture2D_Release(from);
+        ID3D11Texture2D_Release(depth);
+    }
+    printf(PREFIX "depth-copy check %s\n", ok ? "ok" : "FAILED");
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return !ok;
+}
+
 static const struct
 {
     const char *name;
@@ -2735,6 +2857,7 @@ static const struct
     {"cube-layers", check_cube_layers},
     {"query-end", check_query_end},
     {"typed-buffers", check_typed_buffers},
+    {"depth-copy", check_depth_copy},
 };
 
 int main(int argc, char **argv)
@@ -2752,7 +2875,7 @@ int main(int argc, char **argv)
     {
         printf(PREFIX "usage: dxmt.exe bytecode|swap-state|deferred|depth-bias|geometry-index|tessellation-index"
                       "|release-after-draw|pass-through|swap-chain-detach|factory7|cube-layers|query-end"
-                      "|typed-buffers\n");
+                      "|typed-buffers|depth-copy\n");
         return 4;
     }
 

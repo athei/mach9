@@ -2578,19 +2578,23 @@ check_streamout_runs() {
 # layer count is no multiple of 6 keeps all its layers (cube-layers), an
 # occlusion query that ends without a draw completes (query-end), and a
 # buffer takes typed views in the formats CheckFormatSupport reports and
-# reads the right elements through them (typed-buffers);
+# reads the right elements through them (typed-buffers), and depth and
+# stencil survive copies from and to staging textures (depth-copy);
 # smoke/dxmt.c says how. Each case is a process of its
 # own, so a case that crashes cannot hide the result of another, and each
 # has to get DXMT's tree from compatdb.so, since Wine's own d3d11
 # passes them too. DXMT's shader cache is off, so that a shader variant
 # an earlier build compiled and cached, such as the depth bias of a converted
 # pixel shader, cannot stand in for the one under test. Each case runs a
-# second time with Metal shader validation on, as check_streamout_runs runs
-# its program: a load outside a buffer, such as patches whose indices are
+# second time with Metal's API and shader validation on. The API validation
+# aborts the program on a call Metal does not allow, such as a view in
+# another pixel format of a texture made without the usage for it, which can
+# work without it. Shader validation is on as in check_streamout_runs: a load outside a buffer, such as patches whose indices are
 # read at the other width, need not change the pixels a case reads back.
 # DXMT logs each such report of the validation as a failed frame ("Frame
 # <n>: "), which fails the check, and Metal's "Metal GPU Validation
-# Enabled" line has to show that it was on. On a Mac without a Metal 4 GPU
+# Enabled" and "Metal API Validation Enabled" lines have to show that both
+# were on. On a Mac without a Metal 4 GPU
 # (METAL4=0, see metal4_probe) DXMT takes its experimental path for other
 # GPUs (dxmt_device.cpp), which the check is not for, so the programs are
 # only built there. A clean run of a case takes about 0.5 seconds with
@@ -2616,7 +2620,7 @@ check_dxmt_runs() {
         time_mark "smoke: dxmt.exe $arch"
         for name in bytecode swap-state deferred depth-bias geometry-index tessellation-index \
                     release-after-draw pass-through swap-chain-detach factory7 cube-layers query-end \
-                    typed-buffers; do
+                    typed-buffers depth-copy; do
             log="$TMP_DIR/dxmt-$arch-$name.log"
             echo "  Running dxmt.exe $name for $arch..."
             run_limited 5 "$log" "$@" "${DXGI_RULE[@]}" DXMT_SHADER_CACHE=0 "$WINE_DIR/bin/wine" "$exe" "$name"
@@ -2624,8 +2628,8 @@ check_dxmt_runs() {
             check_dxmt_log "$arch" "$name" "$log"
             grep "wine-build smoke test: $arch " "$log" | sed 's/^/    /'
             log="$TMP_DIR/dxmt-$arch-$name-validation.log"
-            echo "  Running dxmt.exe $name for $arch with Metal shader validation..."
-            run_limited 10 "$log" "$@" "${DXGI_RULE[@]}" MTL_SHADER_VALIDATION=1 DXMT_SHADER_CACHE=0 \
+            echo "  Running dxmt.exe $name for $arch with Metal's validation..."
+            run_limited 10 "$log" "$@" "${DXGI_RULE[@]}" MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 DXMT_SHADER_CACHE=0 \
                 "$WINE_DIR/bin/wine" "$exe" "$name"
             # Before the status: a case whose readback also failed exits 1
             if grep -Eq "err: +(Device error|Frame [0-9]+: )" "$log"; then
@@ -2634,8 +2638,9 @@ check_dxmt_runs() {
                 smoke_stop
                 exit 1
             fi
-            smoke_check "dxmt.exe $name for $arch with Metal shader validation" 10 "$log"
-            check_dxmt_log "$arch" "$name" "$log" "Metal GPU Validation Enabled"
+            smoke_check "dxmt.exe $name for $arch with Metal's validation" 10 "$log"
+            check_dxmt_log "$arch" "$name" "$log" "Metal GPU Validation Enabled" \
+                "Metal API Validation Enabled"
         done
     done
 }
