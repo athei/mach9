@@ -1371,8 +1371,21 @@ smoke_test() {
     # with wine.inf's DLLs, finds the bundle's Wine Mono and installs it
     # into the prefix instead (check_clrhost_runs runs on it). A boot that
     # hangs until the limit can be such a dialog.
+    # The wineserver starts first and finds an empty prefix, as when a script
+    # keeps a persistent one: ntdll makes drive_c just before the first program
+    # connects, and the server has to make C:\windows\system32 after that and
+    # before wineboot starts services.exe. The server's output goes to a log
+    # of its own, and the server ends 30 seconds after its last process, for
+    # the reasons in check_desktopmode_runs.
     time_mark "smoke: prefix boot"
-    echo "  Booting a throwaway prefix..."
+    echo "  Booting a throwaway prefix whose wineserver runs already..."
+    mkdir "$TMP_DIR/prefix"
+    log="$TMP_DIR/boot-server.log"
+    if ! "${wine_env[@]}" "$WINE_DIR/bin/wineserver" -p30 >"$log" 2>&1 </dev/null; then
+        echo "Error: the wineserver of the prefix boot did not start"
+        cat "$log"
+        exit 1
+    fi
     log="$TMP_DIR/smoke.log"
     run_limited 600 "$log" "${wine_env[@]}" "$WINE_DIR/bin/wine" cmd /c exit
     smoke_check "the prefix boot (cmd /c exit)" 600 "$log"
@@ -1384,8 +1397,9 @@ smoke_test() {
         smoke_stop
         exit 1
     fi
+    check_new_prefix "${wine_env[@]}"
     # msync is on by default, and the caller's WINEMSYNC* variables are
-    # dropped above. The wineserver the boot started writes "msync: up and
+    # dropped above. The wineserver started above writes "msync: up and
     # running." to stderr, whatever WINEDEBUG says, only once its launchd
     # service is registered and msync is on; when registration fails it
     # prints an "msync: error:" line and runs without msync. Its other
@@ -1393,9 +1407,10 @@ smoke_test() {
     # setting ..." lines (no colon) only report a thread scheduling policy
     # it could not set and are not. A wineserver without msync was built
     # from a Wine source that lacks it, which is an error.
-    if ! grep -qF "msync: up and running." "$log" || grep -q "^msync: error:" "$log"; then
+    log="$TMP_DIR/boot-server.log"
+    if ! grep -qF "msync: up and running." "$log" || grep -q "^msync: error:" "$log" "$TMP_DIR/smoke.log"; then
         echo "Error: the wineserver of the prefix boot did not start msync:"
-        grep "msync" "$log" || echo "  (no msync lines at all)"
+        grep -h "msync" "$log" "$TMP_DIR/smoke.log" || echo "  (no msync lines at all)"
         smoke_stop
         exit 1
     else
@@ -6811,6 +6826,26 @@ check_no_egl_failure() {
         smoke_stop
         exit 1
     fi
+}
+
+# check_new_prefix <env-command>...: exit unless the boot of the throwaway
+# prefix made its drives, the system directories of C:\windows and a service.
+# When wineboot cannot start services.exe, the files are there and no service
+# is, and the program of the boot still returns its own status.
+check_new_prefix() {
+    local path log="$TMP_DIR/new-prefix.log"
+    for path in dosdevices/c: dosdevices/z: drive_c/windows/system32/ntdll.dll \
+        drive_c/windows/syswow64/ntdll.dll; do
+        if [ ! -e "$TMP_DIR/prefix/$path" ]; then
+            echo "Error: the prefix boot did not make $path"
+            cat "$TMP_DIR/smoke.log"
+            smoke_stop
+            exit 1
+        fi
+    done
+    run_limited 120 "$log" "$@" "$WINE_DIR/bin/wine" reg query \
+        'HKLM\System\CurrentControlSet\Services\PlugPlay' /v ImagePath
+    smoke_check "reading a service of the new prefix (reg query)" 120 "$log"
 }
 
 # smoke_stop: stop the throwaway prefix's wineserver, which is persistent
