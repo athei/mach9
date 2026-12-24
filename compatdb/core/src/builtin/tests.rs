@@ -1153,7 +1153,7 @@ fn wow_x64() -> Origin {
 }
 
 #[test]
-fn only_the_x64_world_of_warcraft_client_loses_d3d12() {
+fn only_the_x64_world_of_warcraft_client_gets_mullion_s_d3d12() {
     let table = Table::builtin();
     // Every client gets the value of the rule without an arch.
     let mut client = plain();
@@ -1164,10 +1164,12 @@ fn only_the_x64_world_of_warcraft_client_loses_d3d12() {
         &wow(),
     );
     let mut x64 = client.clone();
-    for entry in ["d3d12,d3d12core=", "dxcore="] {
-        x64.dll_overrides.push(DllOverride::literal(entry));
-        x64.dll_overrides_from.push(wow_x64());
-    }
+    set_by(
+        &mut x64,
+        Scalar::Dxgi,
+        ScalarValue::Dxgi(Dxgi::DxmtMullion),
+        &wow_x64(),
+    );
     // The x64 client spells its file Wow.exe.
     for exe in ["Wow.exe", "WoW.exe"] {
         assert_eq!(
@@ -1176,7 +1178,8 @@ fn only_the_x64_world_of_warcraft_client_loses_d3d12() {
             "{exe}"
         );
     }
-    // A client of another arch, or of one that is not known, keeps D3D12.
+    // A client of another arch, or of one that is not known, keeps the
+    // default tree.
     for arch in [Arch::I386, Arch::Aarch64] {
         assert_eq!(
             table.resolve("WoW.exe", &wow_version_of(arch), None),
@@ -1206,24 +1209,24 @@ fn only_the_x64_world_of_warcraft_client_loses_d3d12() {
 }
 
 #[test]
-fn the_x64_world_of_warcraft_client_keeps_the_default_tree() {
+fn the_x64_world_of_warcraft_client_can_load_d3d12() {
     let client = Table::builtin().resolve("Wow.exe", &wow_version_of(Arch::X86_64), None);
-    assert_eq!(client.dxgi(), Some(Dxgi::DxmtVkd3d));
+    for dll in ["d3d12", "d3d12core", "dxcore"] {
+        assert_eq!(final_order(&client, dll), None, "{dll}");
+    }
 }
 
 #[test]
-fn a_rule_for_the_x64_world_of_warcraft_client_gives_it_d3d12_back() {
+fn a_rule_for_the_x64_world_of_warcraft_client_gives_it_vkd3d_proton_back() {
     // A rule naming the executable folds after the built-in one and wins;
     // a `*` rule folds before it.
-    for (text, order) in [
-        ("exe=Wow.exe;dll_overrides=d3d12,d3d12core=default", None),
-        ("exe=Wow.exe;dll_overrides=d3d12,d3d12core=b", Some("b")),
-        ("exe=*;dll_overrides=d3d12,d3d12core=b", Some("")),
+    for (text, dxgi) in [
+        ("exe=Wow.exe;dxgi=dxmt-vkd3d", Dxgi::DxmtVkd3d),
+        ("exe=*;dxgi=dxmt-vkd3d", Dxgi::DxmtMullion),
     ] {
         let table = with_lines(text);
         let client = table.resolve("Wow.exe", &wow_version_of(Arch::X86_64), None);
-        assert_eq!(final_order(&client, "d3d12"), order, "{text}");
-        assert_eq!(final_order(&client, "dxcore"), Some(""), "{text}");
+        assert_eq!(client.dxgi(), Some(dxgi), "{text}");
     }
 }
 

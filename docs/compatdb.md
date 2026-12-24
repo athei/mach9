@@ -57,8 +57,12 @@
   `E_ACCESSDENIED` under `dxmt-mullion`, as on Windows, and works under
   `dxmt-vkd3d`. DXMT's D3D11 allows a second one under both
   ([#583](https://github.com/athei/mach9/issues/583)).
-- `dxmt-mullion` is never the default, and no built-in rule names it: a
-  user's rule does, per program or for every process.
+- `dxmt-mullion` is never the default. The built-in rule
+  [`builtin::world_of_warcraft_x64`][wow-x64] sets it for the x64 World of
+  Warcraft client, which reaches its login screen with it; a user's rule
+  sets it for any other program, or for every process. That client uses D3D12
+  unless it is started with `-d3d11`. Under D3D12 it starts with a low
+  graphics preset; raise it in the game's settings.
 - A tree the bundle lacks is not replaced by another one: the process gets
   no Direct3D of that family, and its line in the log says that the tree is
   missing. Every bundle `bundle-wine.sh` makes has all of them.
@@ -66,9 +70,7 @@
   the tree's D3D12 instead of DXMT's D3D11, unless a [recipe][recipes] hides
   D3D12 from it. Under that rule `d3d12.dll` fails to load with error
   126; the smoke test checks that it does and that `dxgi.dll` still
-  loads. The built-in rule
-  [`builtin::world_of_warcraft_x64`][wow-x64] does so for the x64 World of
-  Warcraft client.
+  loads.
 - DXMT's `dxgi.dll` reports Apple's vendor ID, `0x106B`. A program that
   accepts only NVIDIA, AMD and Intel finds no GPU on DXMT;
   `env=DXMT_CONFIG=dxgi.customVendorId=1002` in a rule for it makes DXMT

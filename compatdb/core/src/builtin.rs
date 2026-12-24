@@ -689,22 +689,22 @@ pub fn world_of_warcraft() -> Rule {
     }
 }
 
-/// No D3D12 for the x64 World of Warcraft client.
+/// D3D12 on Mullion for the x64 World of Warcraft client.
 ///
-/// Without it the client draws with D3D11, on DXMT. It prefers D3D12, and on
-/// vkd3d-proton its pipeline creation fails with
-/// `VK_ERROR_INVALID_SHADER_NV`, it recreates its device every few seconds and
-/// its window stays black.
+/// The client's D3D12 runs on Mullion and its D3D11 on DXMT, as by default.
+/// It was checked with these two and reaches its login screen with both.
 ///
-/// The one client checked is the `OctoWoW` server's 1.60.1.70938, which a
-/// user played in the world with these entries, `dxcore` included. The
+/// Without an argument the client creates a D3D12 device, also when its
+/// `Config.wtf` has `GxApi "D3D11"`, which `OctoWoW`'s launch helper writes
+/// before every start. `-d3d11` makes it use D3D11.
+///
+/// The one client checked is the `OctoWoW` server's 1.60.1.70938. The
 /// matcher cannot pin `FileVersion`, so every other x64 client with these
-/// version strings loses D3D12 as well. The 32-bit clients, 1.12.1 and 3.3.5a
-/// among them, have the same strings, so the rule pins `arch`.
+/// version strings gets Mullion's D3D12 as well. The 32-bit clients, 1.12.1
+/// and 3.3.5a among them, have the same strings, so the rule pins `arch`.
 ///
-/// A rule for the program with `dll_overrides = d3d12,d3d12core=default` and
-/// `dll_overrides = dxcore=default` makes D3D12 loadable again. The client
-/// uses it when it is started with `-d3d12`.
+/// A rule for the program with `dxgi = dxmt-vkd3d` gives it vkd3d-proton
+/// back.
 #[must_use]
 pub fn world_of_warcraft_x64() -> Rule {
     Rule {
@@ -713,10 +713,7 @@ pub fn world_of_warcraft_x64() -> Rule {
         product: Some(Fingerprint::literal("World of Warcraft")),
         original_filename: Some(Fingerprint::literal("WoW.exe")),
         arch: Some(Arch::X86_64),
-        dll_overrides: vec![
-            DllOverride::literal("d3d12,d3d12core="),
-            DllOverride::literal("dxcore="),
-        ],
+        dxgi: Setting::Set(Dxgi::DxmtMullion),
         ..Rule::default()
     }
 }

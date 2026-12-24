@@ -15,7 +15,8 @@ pub enum Dxgi {
     /// DXMT for D3D10 and D3D11 and vkd3d-proton for D3D12, which a built-in
     /// rule gives every program.
     DxmtVkd3d,
-    /// DXMT for D3D10 and D3D11 and Mullion for D3D12.
+    /// DXMT for D3D10 and D3D11 and Mullion for D3D12, which the
+    /// built-in rule for the x64 World of Warcraft client selects.
     DxmtMullion,
     /// Wine's own wined3d, what upstream Wine loads, and so what a process
     /// gets when no rule names an implementation.

@@ -77,17 +77,16 @@ Comments in `gamelauncher.toml` and in each game file explain every option.
 A setting at the top level of these files is for every process of a launch,
 and a built-in rule for one program wins over it. A block that names the
 program wins over both. A
-[built-in rule](compatdb.md#direct3d-backends) hides D3D12 from the x64 World
-of Warcraft client, for example, and this block allows it D3D12, on
-[Mullion](internals.md#mullion). The client then uses D3D12 only when it is
-started with `-d3d12`; a program that starts it can ask for D3D11:
+[built-in rule](compatdb.md#direct3d-backends) gives the x64 World of Warcraft
+client D3D12 on [Mullion](internals.md#mullion), for example, and this block
+gives it the default tree back and makes it use D3D11:
 
 ```toml
 [process."wow"]
 exe = "Wow.exe"
 company = "Blizzard Entertainment"
-dxgi = "dxmt-mullion"
-dll_overrides = ["d3d12,d3d12core=default", "dxcore=default"]
+dxgi = "dxmt-vkd3d"
+arguments = ["-d3d11"]
 ```
 
 To reset the prefix, quit all games and delete `prefix/`. The next launch
