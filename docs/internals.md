@@ -1364,10 +1364,14 @@ the header of [`build-mullion.sh`](../bin/build-mullion.sh).
 - Shaders and pipelines are cached under `app.mach9/mullion/<exe>/` in
   Metal's cache directory, with a hash of the converter's sources in each
   file name, so two Mullion builds never read each other's entries.
-- DXMT and Mullion hand out shared resources in different formats (DXMT
-  through D3DKMT objects, Mullion through file mappings), so a texture one
-  of them shares cannot be opened by the other: the processes that share
-  resources, such as a launcher and its helper, need the same tree.
+- Mullion shares textures and keyed mutexes as DXMT does: through D3DKMT
+  objects that carry DXMT's record, with the texture's port published under
+  DXMT's name. Processes on the two trees can therefore open each other's
+  textures. `check_sharedres_runs` tests two processes on the same tree
+  only.
+- Most `MULLION_` variables, when unset or empty, take the value of the
+  `DXMT_` variable of the same name, so an exported `DXMT_CONFIG` or
+  `DXMT_ENABLE_NVEXT` also reaches a process under `dxgi=mullion`.
 - Every smoke check of D3D10 to D3D12 content runs once per tree of
   DXGI_IMPLS that translates to Metal (`metal_dxgi_impls` in
   [`bundle-wine.sh`](../bin/bundle-wine.sh)): `check_d3d12_runs`,

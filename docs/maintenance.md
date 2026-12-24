@@ -1158,9 +1158,9 @@ A fork at the ref in [`mullion-src.ref`](../pins/mullion-src.ref)
 an upstream commit of dttdrv/mullion plus our commits.
 
 - To move forward, rebase our commits onto upstream main with
-  `git rerere` enabled and drop the ones upstream has merged. Send the
-  general ones upstream as pull requests; keep only what upstream rejects
-  or has not merged.
+  `git rerere` enabled and drop the ones upstream has merged. Keep each
+  general fix a commit of its own that applies to upstream main, so that
+  it can go upstream later.
 - Check that `trust_ngx_certificate`, `enable_d3d12`, `enable_nvngx` and
   `enable_nvapi` still exist in its `meson.options`, that its airconv still
   wants the LLVM version in [`redist.env`](../pins/redist.env), and that
