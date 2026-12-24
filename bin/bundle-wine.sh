@@ -3673,10 +3673,12 @@ check_vkatomic64umax_host() {
 # loop and with only barriers of the workgroup's memory. The culling of Unreal
 # Engine 5's Nanite has this shape (#170). KosmicKrisp's shuffles for the
 # prefix sum kept workgroups from running, and Metal's coherent loads missed
-# stores. The shader gives up after a bounded number of turns, so a fault fails
-# the check and does not hang the GPU. The limit is a little above the
-# program's own watchdog. Skipped like check_vkalias_host on a Mac without a
-# Metal 4 GPU.
+# stores. Exit too unless workgroups that wait in a loop without a barrier for
+# a store to a coherent image or texel buffer see it soon, which Metal's loads
+# from textures did not (#523). The shaders give up after a bounded number of
+# turns, so a fault fails the check and does not hang the GPU. The limit is a
+# little above the program's own watchdog. Skipped like check_vkalias_host on a
+# Mac without a Metal 4 GPU.
 check_vkcoherent_host() {
     local log="$TMP_DIR/vkcoherent.log"
     local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
@@ -3695,11 +3697,11 @@ check_vkcoherent_host() {
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkcoherent.c did not exit within 10 seconds"
     elif [ "$RUN_STATUS" -eq 1 ]; then
-        echo "Error: workgroups that wait for each other's stores to a coherent buffer did not finish on the bundle's KosmicKrisp"
+        echo "Error: workgroups that wait for each other's stores to a coherent buffer, image or texel buffer did not finish on the bundle's KosmicKrisp"
     elif [ "$RUN_STATUS" -ne 0 ]; then
         echo "Error: smoke/vkcoherent.c could not run a round on the bundle's KosmicKrisp, a failed setup, submit or wait or its watchdog included (status $RUN_STATUS)"
     else
-        echo "    KosmicKrisp: $(grep -c '^vkcoherent: .* groups: ok' "$log") dispatches of workgroups that wait for each other's stores to a coherent buffer finished"
+        echo "    KosmicKrisp: $(grep -c '^vkcoherent: .* groups: ok' "$log") dispatches of workgroups that wait for each other's stores to a coherent buffer, image or texel buffer finished"
         return 0
     fi
     cat "$log"

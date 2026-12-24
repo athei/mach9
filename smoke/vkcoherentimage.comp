@@ -1,0 +1,44 @@
+#version 450
+// The chain of smoke/vkcoherent.c: each workgroup waits for the store of the
+// one before it to a coherent image, or with TEXEL_BUFFER to a coherent texel
+// buffer, and then does its own. The loop has nothing but the load, as an HLSL
+// shader has that polls a globallycoherent RWTexture2D or RWBuffer without
+// DeviceMemoryBarrier(). TURNS ends a wait that does not end.
+// vkcoherentimage.comp.h is its SPIR-V:
+// glslangValidator -V --target-env vulkan1.3 --vn vkcoherentimage_comp -o vkcoherentimage.comp.h vkcoherentimage.comp
+
+#define TURNS 32768u
+
+layout(local_size_x = 64) in;
+layout(constant_id = 0) const bool TEXEL_BUFFER = false;
+
+layout(set = 0, binding = 0, std430) buffer State
+{
+    uint taken;
+    uint filled;
+    uint pending;
+    uint turns;   // the most turns of an invocation
+    uint gave_up; // invocations that TURNS ended
+};
+layout(set = 0, binding = 3, r32ui) coherent uniform uimage2D chain_image;
+layout(set = 0, binding = 4, r32ui) coherent uniform uimageBuffer chain_buffer;
+
+uint load(int place)
+{
+    return TEXEL_BUFFER ? imageLoad(chain_buffer, place).x : imageLoad(chain_image, ivec2(place, 0)).x;
+}
+
+void main()
+{
+    int place = int(gl_WorkGroupID.x);
+    uint turn = 0u;
+
+    if (place > 0)
+        while (turn < TURNS && load(place - 1) == 0u) turn++;
+    if (TEXEL_BUFFER)
+        imageStore(chain_buffer, place, uvec4(1u));
+    else
+        imageStore(chain_image, ivec2(place, 0), uvec4(1u));
+    atomicMax(turns, turn);
+    if (turn == TURNS) atomicAdd(gave_up, 1u);
+}

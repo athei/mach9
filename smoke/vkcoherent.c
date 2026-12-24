@@ -1,19 +1,25 @@
 /*
  * vkcoherent <libvulkan.1.dylib>: check that workgroups that wait for each
- * other's stores to a coherent buffer finish, as those that cull for Unreal
- * Engine 5's Nanite do (#170). KosmicKrisp had two faults that kept them
+ * other's stores to coherent memory finish, as those that cull for Unreal
+ * Engine 5's Nanite do (#170). KosmicKrisp had three faults that kept them
  * waiting, and each has its rounds:
  *
  * - "scans": the loop has a subgroup prefix sum. Lowered to shuffles, it let
  *   the workgroups that wait keep others, that had work, from running.
  * - "loads": the loop has only barriers of the workgroup's memory. Metal's
  *   coherent loads then did not see another workgroup's store any more.
+ * - "image", "texels": the loop loads from a coherent image or texel buffer
+ *   (#523). Metal's loads then saw another workgroup's store after tens of
+ *   thousands of turns, or not at all.
  *
- * Each round walks a tree of NODES nodes through a queue in a coherent buffer
- * (vkcoherent.comp). The shader gives up after a bounded number of turns, some
- * 20 ms on an M5 Max, so a fault fails the check and does not hang the GPU.
- * Every node has to be visited once, none may be pending, and no workgroup may
- * have given up.
+ * Each round of the first two walks a tree of NODES nodes through a queue in a
+ * coherent buffer (vkcoherent.comp). Every node has to be visited once, none
+ * may be pending, and no workgroup may have given up. In the others each
+ * workgroup waits for the one before it (vkcoherentimage.comp), and none may
+ * have given up: on an M5 Max with macOS 27.3 such a wait took at least 62014
+ * turns with the fault and at most 621 without, and the limit is 32768. The
+ * shaders give up after a bounded number of turns, some 20 ms on an M5 Max, so
+ * a fault fails the check and does not hang the GPU.
  *
  * Prints a line per round. Exits with 2 when a round cannot run (a failed
  * setup, submit or wait) or the watchdog fires, else with 1 when a round has
@@ -32,17 +38,24 @@
 #include <unistd.h>
 
 #include "vkcoherent.comp.h"
+#include "vkcoherentimage.comp.h"
 
 #define NODES 4194304u /* as in vkcoherent.comp */
-#define ROUNDS 4
+#define CHAIN 64 /* workgroups that wait for each other in a chain */
 #define WAIT_NS 3000000000ull
 #define WATCHDOG_SECONDS 8
 
+/* The pipelines: each shader without and with its constant. */
+enum { LOADS, SCANS, IMAGE, TEXELS, PIPELINES };
+
+static const char *const names[PIPELINES] = { "loads", "scans", "image", "texels" };
+
 static const struct
 {
-    bool scans;
+    int pipeline;
     uint32_t groups;
-} rounds[ROUNDS] = { { true, 4096 }, { true, 4096 }, { false, 1440 }, { false, 4096 } };
+} rounds[] = { { SCANS, 4096 },  { SCANS, 4096 },  { LOADS, 1440 },   { LOADS, 4096 },
+               { IMAGE, CHAIN }, { IMAGE, CHAIN }, { TEXELS, CHAIN }, { TEXELS, CHAIN } };
 
 #define FUNCS(X)                                                                                   \
     X(vkEnumeratePhysicalDevices)                                                                  \
@@ -57,6 +70,11 @@ static const struct
     X(vkBindBufferMemory)                                                                          \
     X(vkAllocateMemory)                                                                            \
     X(vkMapMemory)                                                                                 \
+    X(vkCreateImage)                                                                               \
+    X(vkGetImageMemoryRequirements)                                                                \
+    X(vkBindImageMemory)                                                                           \
+    X(vkCreateImageView)                                                                           \
+    X(vkCreateBufferView)                                                                          \
     X(vkCreateShaderModule)                                                                        \
     X(vkCreateDescriptorSetLayout)                                                                 \
     X(vkCreatePipelineLayout)                                                                      \
@@ -74,28 +92,32 @@ static const struct
     X(vkQueueSubmit)                                                                               \
     X(vkCmdBindPipeline)                                                                           \
     X(vkCmdBindDescriptorSets)                                                                     \
+    X(vkCmdPipelineBarrier)                                                                        \
+    X(vkCmdClearColorImage)                                                                        \
     X(vkCmdDispatch)
 
 #define DECLARE(name) static PFN_##name name;
 FUNCS(DECLARE)
 #undef DECLARE
 
-/* The State buffer of vkcoherent.comp. */
+/* The State buffer of both shaders. */
 struct state
 {
     uint32_t taken, filled, pending, turns, gave_up;
 };
 
-enum { STATE, QUEUE, VISITS, BUFFERS };
+/* The bindings, buffers but for the image between them. */
+enum { STATE, QUEUE, VISITS, CHAIN_IMAGE, CHAIN_BUFFER, BINDINGS };
 
 static VkInstance instance;
 static VkPhysicalDevice physical;
 static VkDevice device;
 static VkQueue queue;
 static uint32_t queue_family;
-static void *maps[BUFFERS];
+static void *maps[BINDINGS];
+static VkImage image;
 static VkPipelineLayout pipeline_layout;
-static VkPipeline pipelines[2]; /* without and with SCANS */
+static VkPipeline pipelines[PIPELINES];
 static VkDescriptorSet set;
 static VkCommandBuffer cmd;
 static VkFence fence;
@@ -153,14 +175,14 @@ static bool create_device(void)
     return true;
 }
 
-/* A mapped storage buffer, left to the end of the process. */
-static bool create_buffer(VkDeviceSize size, VkBuffer *buffer, void **map)
+/* A mapped buffer, left to the end of the process. */
+static bool create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer *buffer, void **map)
 {
     const VkMemoryPropertyFlags flags =
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     VkBufferCreateInfo info = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
                                 .size = size,
-                                .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                .usage = usage,
                                 .sharingMode = VK_SHARING_MODE_EXCLUSIVE };
     VkMemoryAllocateInfo alloc = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
     VkPhysicalDeviceMemoryProperties types;
@@ -186,39 +208,88 @@ static bool create_buffer(VkDeviceSize size, VkBuffer *buffer, void **map)
            ok(vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, map), "vkMapMemory");
 }
 
-static bool create_pipeline(void)
+/* The image of the chain, a texel a workgroup, left to the end of the process. */
+static bool create_image(VkImageView *view)
 {
-    static const VkDeviceSize sizes[BUFFERS] = { sizeof(struct state), NODES * sizeof(uint32_t),
-                                                 NODES * sizeof(uint32_t) };
-    VkDescriptorSetLayoutBinding bindings[BUFFERS];
-    VkDescriptorBufferInfo buffers[BUFFERS];
-    VkWriteDescriptorSet writes[BUFFERS];
+    VkImageCreateInfo info = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+                               .imageType = VK_IMAGE_TYPE_2D,
+                               .format = VK_FORMAT_R32_UINT,
+                               .extent = { CHAIN, 1, 1 },
+                               .mipLevels = 1,
+                               .arrayLayers = 1,
+                               .samples = VK_SAMPLE_COUNT_1_BIT,
+                               .usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT };
+    VkMemoryAllocateInfo alloc = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
+    VkImageViewCreateInfo view_info = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .viewType = VK_IMAGE_VIEW_TYPE_2D,
+        .format = info.format,
+        .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 }
+    };
+    VkMemoryRequirements req;
+    VkDeviceMemory memory;
+
+    if (!ok(vkCreateImage(device, &info, NULL, &image), "vkCreateImage")) return false;
+    vkGetImageMemoryRequirements(device, image, &req);
+    alloc.allocationSize = req.size;
+    alloc.memoryTypeIndex = (uint32_t)__builtin_ctz(req.memoryTypeBits);
+    view_info.image = image;
+    return ok(vkAllocateMemory(device, &alloc, NULL, &memory), "vkAllocateMemory") &&
+           ok(vkBindImageMemory(device, image, memory, 0), "vkBindImageMemory") &&
+           ok(vkCreateImageView(device, &view_info, NULL, view), "vkCreateImageView");
+}
+
+static bool create_pipelines(void)
+{
+    static const VkDeviceSize sizes[BINDINGS] = { [STATE] = sizeof(struct state),
+                                                  [QUEUE] = NODES * sizeof(uint32_t),
+                                                  [VISITS] = NODES * sizeof(uint32_t),
+                                                  [CHAIN_BUFFER] = CHAIN * sizeof(uint32_t) };
+    static const VkDescriptorType types[BINDINGS] = {
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
+        VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER
+    };
+    static const struct
+    {
+        const uint32_t *code;
+        size_t size;
+    } shaders[PIPELINES / 2] = { { vkcoherent_comp, sizeof(vkcoherent_comp) },
+                                 { vkcoherentimage_comp, sizeof(vkcoherentimage_comp) } };
+    VkDescriptorSetLayoutBinding bindings[BINDINGS];
+    VkDescriptorBufferInfo buffers[BINDINGS] = { 0 };
+    VkDescriptorImageInfo image_info = { .imageLayout = VK_IMAGE_LAYOUT_GENERAL };
+    VkBufferViewCreateInfo view_info = { .sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO,
+                                         .format = VK_FORMAT_R32_UINT,
+                                         .range = VK_WHOLE_SIZE };
+    VkBufferView view;
+    VkWriteDescriptorSet writes[BINDINGS];
     VkDescriptorSetLayoutCreateInfo set_info = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-        .bindingCount = BUFFERS,
+        .bindingCount = BINDINGS,
         .pBindings = bindings
     };
     VkDescriptorSetLayout set_layout;
     VkPipelineLayoutCreateInfo layout_info = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
                                                .setLayoutCount = 1,
                                                .pSetLayouts = &set_layout };
-    VkDescriptorPoolSize pool_size = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BUFFERS };
+    VkDescriptorPoolSize pool_sizes[] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 },
+                                          { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1 },
+                                          { VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 1 } };
     VkDescriptorPoolCreateInfo pool_info = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
                                              .maxSets = 1,
-                                             .poolSizeCount = 1,
-                                             .pPoolSizes = &pool_size };
+                                             .poolSizeCount = 3,
+                                             .pPoolSizes = pool_sizes };
     VkDescriptorSetAllocateInfo set_alloc = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
                                               .descriptorSetCount = 1,
                                               .pSetLayouts = &set_layout };
-    VkShaderModuleCreateInfo module_info = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-                                             .codeSize = sizeof(vkcoherent_comp),
-                                             .pCode = vkcoherent_comp };
-    VkBool32 scans;
-    VkSpecializationMapEntry constant = { .constantID = 0, .size = sizeof(scans) };
+    VkShaderModuleCreateInfo module_info = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
+    VkBool32 value;
+    VkSpecializationMapEntry constant = { .constantID = 0, .size = sizeof(value) };
     VkSpecializationInfo constants = { .mapEntryCount = 1,
                                        .pMapEntries = &constant,
-                                       .dataSize = sizeof(scans),
-                                       .pData = &scans };
+                                       .dataSize = sizeof(value),
+                                       .pData = &value };
     VkComputePipelineCreateInfo pipeline_info = {
         .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
         .stage = { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -237,14 +308,21 @@ static bool create_pipeline(void)
     VkCommandPool cmd_pool;
     uint32_t i;
 
-    for (i = 0; i < BUFFERS; i++)
+    for (i = 0; i < BINDINGS; i++)
     {
-        bindings[i] = (VkDescriptorSetLayoutBinding){ i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
-                                                      VK_SHADER_STAGE_COMPUTE_BIT, NULL };
-        buffers[i] = (VkDescriptorBufferInfo){ VK_NULL_HANDLE, 0, VK_WHOLE_SIZE };
-        if (!create_buffer(sizes[i], &buffers[i].buffer, &maps[i])) return false;
+        VkBufferUsageFlags usage = i == CHAIN_BUFFER ? VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT
+                                                     : VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+
+        bindings[i] = (VkDescriptorSetLayoutBinding){ i, types[i], 1, VK_SHADER_STAGE_COMPUTE_BIT,
+                                                      NULL };
+        buffers[i].range = VK_WHOLE_SIZE;
+        if (i != CHAIN_IMAGE && !create_buffer(sizes[i], usage, &buffers[i].buffer, &maps[i]))
+            return false;
     }
-    if (!ok(vkCreateDescriptorSetLayout(device, &set_info, NULL, &set_layout),
+    view_info.buffer = buffers[CHAIN_BUFFER].buffer;
+    if (!create_image(&image_info.imageView) ||
+        !ok(vkCreateBufferView(device, &view_info, NULL, &view), "vkCreateBufferView") ||
+        !ok(vkCreateDescriptorSetLayout(device, &set_info, NULL, &set_layout),
             "vkCreateDescriptorSetLayout") ||
         !ok(vkCreatePipelineLayout(device, &layout_info, NULL, &pipeline_layout),
             "vkCreatePipelineLayout") ||
@@ -253,24 +331,30 @@ static bool create_pipeline(void)
     set_alloc.descriptorPool = pool;
     if (!ok(vkAllocateDescriptorSets(device, &set_alloc, &set), "vkAllocateDescriptorSets"))
         return false;
-    for (i = 0; i < BUFFERS; i++)
+    for (i = 0; i < BINDINGS; i++)
         writes[i] = (VkWriteDescriptorSet){ .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                                             .dstSet = set,
                                             .dstBinding = i,
                                             .descriptorCount = 1,
-                                            .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                                            .pBufferInfo = &buffers[i] };
-    vkUpdateDescriptorSets(device, BUFFERS, writes, 0, NULL);
+                                            .descriptorType = types[i],
+                                            .pBufferInfo = &buffers[i],
+                                            .pImageInfo = &image_info,
+                                            .pTexelBufferView = &view };
+    vkUpdateDescriptorSets(device, BINDINGS, writes, 0, NULL);
 
-    if (!ok(vkCreateShaderModule(device, &module_info, NULL, &pipeline_info.stage.module),
-            "vkCreateShaderModule"))
-        return false;
     pipeline_info.layout = pipeline_layout;
-    for (scans = VK_FALSE; scans <= VK_TRUE; scans++)
-        if (!ok(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipeline_info, NULL,
-                                         &pipelines[scans]),
+    for (i = 0; i < PIPELINES; i++)
+    {
+        value = i % 2;
+        module_info.codeSize = shaders[i / 2].size;
+        module_info.pCode = shaders[i / 2].code;
+        if (!ok(vkCreateShaderModule(device, &module_info, NULL, &pipeline_info.stage.module),
+                "vkCreateShaderModule") ||
+            !ok(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipeline_info, NULL,
+                                         &pipelines[i]),
                 "vkCreateComputePipelines"))
             return false;
+    }
     if (!ok(vkCreateCommandPool(device, &cmd_pool_info, NULL, &cmd_pool), "vkCreateCommandPool"))
         return false;
     cmd_info.commandPool = cmd_pool;
@@ -278,7 +362,31 @@ static bool create_pipeline(void)
            ok(vkCreateFence(device, &fence_info, NULL, &fence), "vkCreateFence");
 }
 
-static int run_round(bool scans, uint32_t count)
+/* Clears the image of the chain for a dispatch. */
+static void clear_image(void)
+{
+    const VkImageSubresourceRange range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+    const VkClearColorValue zero = { 0 };
+    VkImageMemoryBarrier barrier = { .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                                     .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                     .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                                     .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                     .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                     .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                     .image = image,
+                                     .subresourceRange = range };
+
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0,
+                         NULL, 0, NULL, 1, &barrier);
+    vkCmdClearColorImage(cmd, image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &range);
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    barrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0,
+                         0, NULL, 0, NULL, 1, &barrier);
+}
+
+static int run_round(int pipeline, uint32_t count)
 {
     VkCommandBufferBeginInfo begin = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
@@ -287,6 +395,7 @@ static int run_round(bool scans, uint32_t count)
                             .pCommandBuffers = &cmd };
     const volatile struct state *state = maps[STATE];
     const uint32_t *visits = maps[VISITS];
+    const bool tree = pipeline == LOADS || pipeline == SCANS;
     uint32_t i, wrong = 0;
     bool good;
 
@@ -294,12 +403,14 @@ static int run_round(bool scans, uint32_t count)
     memset(maps[QUEUE], 0xff, NODES * sizeof(uint32_t));
     *(uint32_t *)maps[QUEUE] = 0;
     memset(maps[VISITS], 0, NODES * sizeof(uint32_t));
+    memset(maps[CHAIN_BUFFER], 0, CHAIN * sizeof(uint32_t));
     *(struct state *)maps[STATE] = (struct state){ .filled = 1, .pending = 1 };
 
     if (!ok(vkResetFences(device, 1, &fence), "vkResetFences") ||
         !ok(vkBeginCommandBuffer(cmd, &begin), "vkBeginCommandBuffer"))
         return 2;
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipelines[scans]);
+    clear_image();
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipelines[pipeline]);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_layout, 0, 1, &set, 0,
                             NULL);
     vkCmdDispatch(cmd, count, 1, 1);
@@ -308,12 +419,18 @@ static int run_round(bool scans, uint32_t count)
         !ok(vkWaitForFences(device, 1, &fence, VK_TRUE, WAIT_NS), "vkWaitForFences"))
         return 2;
 
+    if (!tree)
+    {
+        printf("vkcoherent: %s, %u groups: %s, at most %u turns, %u invocations gave up\n",
+               names[pipeline], count, state->gave_up ? "wrong" : "ok", state->turns, state->gave_up);
+        return state->gave_up ? 1 : 0;
+    }
     for (i = 0; i < NODES; i++)
         wrong += visits[i] != 1;
     good = !wrong && !state->pending && !state->gave_up && state->filled == NODES;
     printf("vkcoherent: %s, %u groups: %s, %u turns, %u groups gave up, %u nodes pending, "
            "%u of %u not visited once\n",
-           scans ? "scans" : "loads", count, good ? "ok" : "wrong", state->turns, state->gave_up,
+           names[pipeline], count, good ? "ok" : "wrong", state->turns, state->gave_up,
            state->pending, wrong, NODES);
     return good ? 0 : 1;
 }
@@ -328,7 +445,8 @@ int main(int argc, char **argv)
     struct sigaction action = { .sa_handler = watchdog };
     PFN_vkGetInstanceProcAddr get_instance_proc;
     PFN_vkCreateInstance create_instance;
-    int i, status = 0;
+    int status = 0;
+    size_t i;
     void *loader;
 
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -362,10 +480,10 @@ int main(int argc, char **argv)
     }
     FUNCS(LOAD)
 #undef LOAD
-    if (!create_device() || !create_pipeline()) return 2;
-    for (i = 0; i < ROUNDS; i++)
+    if (!create_device() || !create_pipelines()) return 2;
+    for (i = 0; i < sizeof(rounds) / sizeof(rounds[0]); i++)
     {
-        int result = run_round(rounds[i].scans, rounds[i].groups);
+        int result = run_round(rounds[i].pipeline, rounds[i].groups);
 
         if (result == 2) return 2;
         status |= result;
