@@ -1358,6 +1358,7 @@ smoke_test() {
     check_vkoffset_host
     check_vknest_host
     check_vkstoreorder_host
+    check_disk_cache_host
     check_gst_host
 
     # wineboot creates the prefix here, so the limit is generous. Only the
@@ -2158,6 +2159,9 @@ dxgi_rule() {
 # D3D12 is 64-bit only on every tree (Step 5 checks that no i386 d3d12.dll
 # is installed), so the i686 run must stop at d3d12.dll, which fails to
 # load with 126 (ERROR_MOD_NOT_FOUND, check_d3d12_absent).
+#
+# The x86_64 program runs twice on vkd3d-proton: the second process has to get
+# every shader from KosmicKrisp's disk cache.
 check_d3d12_runs() {
     local impl="$1" arch exe log want loaddll=()
     shift
@@ -2215,6 +2219,18 @@ check_d3d12_runs() {
         grep "wine-build smoke test: $arch " "$log" | sed 's/^/    /'
         if [ "$impl" = dxmt ]; then
             echo "    vkd3d-proton: $(grep -m 1 -o "Releasing the frame latency handle when the GPU has completed a present" "$log")"
+        fi
+        if [ "$impl" = dxmt ] && [ "$arch" = x86_64 ]; then
+            log="$TMP_DIR/d3d12-$arch-again.log"
+            run_limited 120 "$log" "$@" MESA_SHADER_CACHE_SHOW_STATS=1 "$WINE_DIR/bin/wine" "$exe" "$impl"
+            smoke_check "d3d12.exe for $arch started again" 120 "$log"
+            if ! disk_cache_stats "$log" some none; then
+                echo "Error: d3d12.exe for $arch started again did not get every shader from the disk cache"
+                cat "$log"
+                smoke_stop
+                exit 1
+            fi
+            echo "    KosmicKrisp: a second process gets every shader from the disk cache"
         fi
     done
 }
@@ -4327,7 +4343,7 @@ check_vkstoreorder_host() {
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkstoreorder.c did not exit within 22 seconds"
     elif [ "$RUN_STATUS" -eq 1 ]; then
-        echo "Error: on the bundle's KosmicKrisp a texel kept the first of two stores of one invocation, or no texture fence follows a store that another one follows"
+        echo "Error: on the bundle's KosmicKrisp a texel kept the first of two stores of one invocation, no texture fence follows a store that another one follows, or a blit gave wrong texels (smoke/vkstoreorder.c)"
     elif [ "$RUN_STATUS" -ne 0 ]; then
         echo "Error: smoke/vkstoreorder.c could not run a case on the bundle's KosmicKrisp, a missing feature, no MSL in MESA_LOG_FILE, a failed setup, submit or wait or its watchdog included (status $RUN_STATUS)"
     else
@@ -4337,6 +4353,60 @@ check_vkstoreorder_host() {
     cat "$log"
     grep -sE '^MESA[^ ]*: (error|warning):' "$TMP_DIR/vkstoreorder-msl.log" || true
     exit 1
+}
+
+# disk_cache_stats <log> <hits> <misses>: succeed when the last statistics of
+# Mesa's disk cache in <log>, which it prints with
+# MESA_SHADER_CACHE_SHOW_STATS=1 as a program destroys its Vulkan instance,
+# have as many hits and misses as the two say: "none" or "some".
+disk_cache_stats() {
+    local none=0 some='[1-9][0-9]*'
+    grep 'disk shader cache:' "$1" | tail -n 1 |
+        grep -E "hits = ${!2}, misses = ${!3}[^0-9]*\$" >/dev/null
+}
+
+# check_disk_cache_host: run the vkstoreorder that check_vkstoreorder_host
+# built four times on one new directory for Mesa's disk cache. Exit unless
+# each run draws, computes and blits right and gets no shader from the cache
+# but the last, which is like the first and gets all of them there. The two
+# between them have a driver option set differently, all of which are in the
+# key, and a device with robustBufferAccess2, which the driver lowers its own
+# blit shaders with too. Without the disk cache every start of a game
+# translated all its shaders to MSL again. The entries have to be in
+# mach9_shader_cache, which no other Mesa of the user writes to and evicts
+# from. Skipped like check_vkalias_host on a Mac without a Metal 4 GPU.
+check_disk_cache_host() {
+    local dir="$TMP_DIR/mesa-cache-host" run log hits misses option mode
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host check of Mesa's disk cache: it needs a KosmicKrisp device."
+        return 0
+    fi
+    echo "  Running the host check of Mesa's disk cache on lib/external/libvulkan.1.dylib..."
+    for run in first option robust last; do
+        log="$TMP_DIR/vkstoreorder-$run.log"
+        hits=none misses=some option=false mode=cache
+        case "$run" in
+            option) option=true ;;
+            robust) mode=robust ;;
+            last) hits=some misses=none ;;
+        esac
+        run_limited 22 "$log" "${HOST_ENV[@]}" MESA_SHADER_CACHE_DISABLE=false \
+            MESA_SHADER_CACHE_DIR="$dir" MESA_SHADER_CACHE_SHOW_STATS=1 \
+            vs_position_always_invariant="$option" \
+            "$TMP_DIR/vkstoreorder" "$EXT_DIR/libvulkan.1.dylib" "$mode"
+        if [ "$RUN_STATUS" -ne 0 ]; then
+            echo "Error: the $run run of smoke/vkstoreorder.c on one disk cache failed (status $RUN_STATUS)"
+        elif ! disk_cache_stats "$log" "$hits" "$misses"; then
+            echo "Error: the $run run of smoke/vkstoreorder.c on one disk cache did not have $hits hits and $misses misses"
+        elif [ "$(ls "$dir")" != mach9_shader_cache ]; then
+            echo "Error: Mesa's disk cache is not in mach9_shader_cache alone: $(ls "$dir")"
+        else
+            continue
+        fi
+        cat "$log"
+        exit 1
+    done
+    echo "    KosmicKrisp: a second process gets every shader from the disk cache, and none with another driver option or device robustness"
 }
 
 # check_gl_host <program> <what> [validation]: build smoke/<program>.c for the
