@@ -7,13 +7,16 @@
  * the window's edges. Until that begins, the window moves to another place now
  * and then. For each WM_SIZING the program waits until the second
  * thread has swapped two more frames, as a program does that renders the new
- * size before it lets the resize go on. For each WM_SIZE it changes its window
- * style a few times, which winemac passes on to the Cocoa window, so that the
- * next WM_SIZING often arrives while the thread waits for that.
+ * size before it lets the resize go on. From each WM_SIZE until the next
+ * WM_SIZING it changes its window style, and draws into a child window and
+ * destroys it. winemac waits for the Cocoa window in each of these, so most
+ * WM_SIZING arrive during such a wait.
  *
  * winemac used to send WM_SIZING with its window data locked, directly and
  * while it waited for the Cocoa window. Presenting takes the same lock, so no
- * frame came until the handler gave up.
+ * frame came until the handler gave up. The same happened under win32u's lock
+ * for client surfaces, which it holds while winemac frees the one of a
+ * destroyed window.
  *
  * It prints how many WM_SIZING came and the longest wait, and "sizing ok" and
  * exits with 0 once the resize ended. It exits with 1 when a wait took longer
@@ -27,6 +30,8 @@
 
 /* Milliseconds: two frames take up to about 10, and more on a loaded machine. */
 #define FRAME_WAIT 2000
+/* several times the pause between two steps of edgedrag */
+#define CHANGE_TIME 100
 /* edgedrag gives up before this */
 #define RESIZE_WAIT 15000
 /* how long the window stays in one place while nothing resizes it */
@@ -72,9 +77,42 @@ static void wait_frames(void)
     }
 }
 
+static void set_pixel_format(HDC hdc)
+{
+    PIXELFORMATDESCRIPTOR pfd = {0};
+
+    pfd.nSize = sizeof(pfd);
+    pfd.nVersion = 1;
+    pfd.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
+    pfd.iPixelType = PFD_TYPE_RGBA;
+    pfd.cColorBits = 24;
+    if (!SetPixelFormat(hdc, ChoosePixelFormat(hdc, &pfd), &pfd)) fail("SetPixelFormat");
+}
+
+/* Draw a frame into a child window and destroy it. */
+static void draw_child(HWND parent)
+{
+    static HGLRC context;
+    HWND hwnd;
+    HDC hdc;
+
+    if (!(hwnd = CreateWindowExA(0, "static", NULL, WS_CHILD | WS_VISIBLE, 0, 0, 64, 64, parent, NULL, NULL, NULL)))
+        fail("CreateWindowEx of a child");
+    hdc = GetDC(hwnd);
+    set_pixel_format(hdc);
+    if (!context && !(context = wglCreateContext(hdc))) fail("wglCreateContext for a child");
+    if (!wglMakeCurrent(hdc, context)) fail("wglMakeCurrent for a child");
+    glClear(GL_COLOR_BUFFER_BIT);
+    if (!SwapBuffers(hdc)) fail("SwapBuffers of a child");
+    wglMakeCurrent(NULL, NULL);
+    ReleaseDC(hwnd, hdc);
+    DestroyWindow(hwnd);
+}
+
 static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
-    int i;
+    unsigned int count;
+    double start;
 
     switch (msg)
     {
@@ -83,9 +121,12 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
         wait_frames();
         return TRUE;
     case WM_SIZE:
-        /* a style bit that means nothing for a toplevel */
-        for (i = 0; sizings && i < 10; i++)
+        for (count = sizings, start = now_ms(); count && count == sizings && now_ms() - start < CHANGE_TIME;)
+        {
+            /* a style bit that means nothing for a toplevel */
             SetWindowLongA(hwnd, GWL_STYLE, GetWindowLongA(hwnd, GWL_STYLE) ^ 1);
+            draw_child(hwnd);
+        }
         return 0;
     case WM_EXITSIZEMOVE:
         ended = sizings != 0;
@@ -96,16 +137,10 @@ static LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM l
 
 static DWORD WINAPI render_thread(void *arg)
 {
-    PIXELFORMATDESCRIPTOR pfd = {0};
     HDC hdc = GetDC(arg);
     HGLRC context;
 
-    pfd.nSize = sizeof(pfd);
-    pfd.nVersion = 1;
-    pfd.dwFlags = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
-    pfd.iPixelType = PFD_TYPE_RGBA;
-    pfd.cColorBits = 24;
-    if (!SetPixelFormat(hdc, ChoosePixelFormat(hdc, &pfd), &pfd)) fail("SetPixelFormat");
+    set_pixel_format(hdc);
     if (!(context = wglCreateContext(hdc))) fail("wglCreateContext");
     if (!wglMakeCurrent(hdc, context)) fail("wglMakeCurrent");
     glClearColor(0.0f, 1.0f, 0.0f, 1.0f);
