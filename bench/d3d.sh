@@ -2,15 +2,22 @@
 # d3d.sh [<bundle>] --prefix <dir> --out <dir> --seconds <n> [--trees <a>,<b>]
 #     [--rounds <n>] [--runs <n>] [--drop <first>,<last>] [--exe <name.exe>]
 #     [--limit <seconds>] [--skip <seconds>] [--part <seconds>]
-#     [--record <file> --name <program> --api <api> --noise <dir> --noise <dir>]
+#     [--old <bundle> --old-prefix <dir>]
+#     [--record <file> --name <program> --api <api> --noise <dir>...]
 #     -- <program> [<argument>...]:
 # run a Direct3D benchmark in turns on two dxgi trees of one bundle (by
-# default dist/wine) and print the frame rates of each run and a table of
-# the two trees. The table's last column has the median of the rounds'
-# ratios, one ratio per pair of runs.
+# default dist/wine), or on two bundles, and print the frame rates of each run
+# and a table of the two sides. The table's last column has the median of the
+# rounds' ratios, one ratio per pair of runs.
 #
-# - --trees names the two trees (by default dxmt,mullion). The same tree
-#   twice, such as dxmt,dxmt, gives the noise of the comparison.
+# - --trees names the two trees, as values of the compatdb key dxgi (by default
+#   dxmt-vkd3d,dxmt-mullion, which differ in D3D12 alone). The same tree twice,
+#   such as dxmt-vkd3d,dxmt-vkd3d, gives the noise of the comparison. A bundle
+#   without lib/wine/d3d12/mullion calls its trees dxmt and mullion.
+# - --old compares two bundles: the first tree runs from that bundle and the
+#   second from <bundle>, such as --trees dxmt-mullion,dxmt-mullion for two
+#   versions of Mullion. It needs --trees and --old-prefix, the prefix of the old
+#   bundle: with one prefix for both, Wine would update it at every start.
 # - <program> starts in the current directory, in the prefix --prefix names,
 #   which has to exist and must not be in use, and has to end by itself;
 #   --limit (by default 600) stops a run that does not. --exe names the
@@ -33,10 +40,10 @@
 #   describes; a run without them, of another length, or that reaches --limit is
 #   an error. A run's line ends with the length.
 # - Each tree first runs once outside the table. That run says whether each of
-#   the tree's two shader caches of the program was empty or warm. Both trees
-#   keep one, Metal's included, in app.mach9/<tree>/<exe> of the user's cache
-#   directory, and vkd3d-proton and Mesa keep one in <out>/cache/<tree>.
-#   Delete both to measure an empty one again.
+#   the tree's two shader caches of the program was empty or warm. DXMT and
+#   Mullion keep theirs in app.mach9/dxmt/<exe> and app.mach9/mullion/<exe> of
+#   the user's cache directory, for every bundle. vkd3d-proton and Mesa keep one
+#   in <out>/cache/<tree>. Delete both to measure an empty one again.
 # - Then come --rounds rounds (by default 6) of one run per tree, in the order
 #   a b, b a, b a, a b, and so on. The GPU's clock falls under load, by a
 #   quarter within 75 s, so a run is only comparable with its neighbours:
@@ -53,10 +60,11 @@
 #
 # --record adds the comparison to a table of results, one line per tree, for
 # d3d.pl history. The call has to be the one that made the comparison, with
-# --trees dxmt,<tree> and all its --rounds; its runs are there, so it starts
-# nothing. --name is the program with its version ("GravityMark 1.89"), --api
-# the API it draws with, and the two --noise are the --out of two comparisons
-# of dxmt with itself. d3d.pl says what it refuses.
+# the default tree as the first of --trees, without --old, and with all its
+# --rounds; its runs are there, so it starts nothing. --name is the program with
+# its version ("Godot 4.8 tps-demo"), --api the API it draws with, and each
+# --noise the --out of a comparison of the default tree with itself. d3d.pl says
+# what it refuses.
 #
 # <out> gets, per run, the log (<run>.log), the trace (<run>.trace), the use
 # of the processors (<run>.load) and the numbers (<run>.json). It belongs to
@@ -78,13 +86,14 @@ usage() {
     echo "Usage: $0 [<bundle>] --prefix <dir> --out <dir> --seconds <n> [--trees <a>,<b>]"
     echo "       [--rounds <n>] [--runs <n>] [--drop <first>,<last>] [--exe <name.exe>]"
     echo "       [--limit <seconds>] [--skip <seconds>] [--part <seconds>]"
-    echo "       [--record <file> --name <program> --api <api> --noise <dir> --noise <dir>]"
+    echo "       [--old <bundle> --old-prefix <dir>]"
+    echo "       [--record <file> --name <program> --api <api> --noise <dir>...]"
     echo "       -- <program> [<argument>...]"
     exit 2
 }
 
 wine="$BUNDLE_DEST/wine"
-prefix="" out="" seconds="" trees=dxmt,mullion rounds=6 runs="" drop="" exe="" limit=600 skip="" part=""
+prefix="" out="" seconds="" trees="" old="" old_prefix="" rounds=6 runs="" drop="" exe="" limit=600 skip="" part=""
 record="" name="" api="" noise=()
 if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then
     wine="$1"
@@ -97,6 +106,8 @@ while [ $# -gt 0 ] && [ "$1" != -- ]; do
         --out) out="$2" ;;
         --seconds) seconds="$2" ;;
         --trees) trees="$2" ;;
+        --old) old="$2" ;;
+        --old-prefix) old_prefix="$2" ;;
         --rounds) rounds="$2" ;;
         --runs) runs="$2" ;;
         --drop) drop="$2" ;;
@@ -115,12 +126,18 @@ done
 [ $# -gt 1 ] && [ -n "$prefix" ] && [ -n "$out" ] && [ -n "$seconds" ] || usage
 shift
 case "$rounds$runs$limit$seconds$skip$part" in *[!0-9]*) usage ;; esac
+case "${old:+x}${old_prefix:+x}" in x) usage ;; esac
+[ -z "$old" ] || [ -n "$trees" ] || usage
+if [ -z "$trees" ]; then
+    trees=dxmt-vkd3d,dxmt-mullion
+    [ -e "$wine/lib/wine/d3d12/mullion" ] || trees=dxmt,mullion
+fi
 case "$trees" in *,*,*|,*|*,) usage ;; *,*) ;; *) usage ;; esac
 a="${trees%,*}" b="${trees#*,}"
 [ -z "$part" ] || skip="${skip:-0}"
 case "$drop" in "") ;; *,*,*|,*|*,|*[!0-9,]*) usage ;; *,*) ;; *) usage ;; esac
 if [ -n "$record" ]; then
-    [ -n "$name" ] && [ -n "$api" ] && [ "${#noise[@]}" -eq 2 ] && [ "$rounds" -gt 0 ] || usage
+    [ -n "$name" ] && [ -n "$api" ] && [ "${#noise[@]}" -gt 0 ] && [ "$rounds" -gt 0 ] && [ -z "$old" ] || usage
 elif [ -n "$name$api" ] || [ "${#noise[@]}" -gt 0 ]; then
     usage
 fi
@@ -128,18 +145,41 @@ if [ -z "$exe" ]; then
     exe="${1##*/}"
     exe="${exe##*\\}"
 fi
-components="$wine/lib/wine/tests/COMPONENTS" version="$wine/lib/wine/tests/VERSION"
-for f in "$wine/bin/wine" "$components" "$version" "$wine/lib/wine/dxgi/$a" "$wine/lib/wine/dxgi/$b" "$prefix/system.reg"; do
-    if [ ! -e "$f" ]; then
-        echo "Error: $f is missing"
+# check <bundle> <prefix> <tree>: end the script when the bundle, the tree in it
+# or the prefix is missing.
+check() {
+    local lib="$1/lib/wine" f dirs=()
+    case "$3" in
+        dxmt-vkd3d|dxmt-mullion) dirs=("$lib/dxgi/dxmt" "$lib/d3d12/mullion") ;;
+        *) dirs=("$lib/dxgi/$3") ;;
+    esac
+    for f in "$1/bin/wine" "$lib/tests/COMPONENTS" "$lib/tests/VERSION" "${dirs[@]}" "$2/system.reg"; do
+        if [ ! -e "$f" ]; then
+            echo "Error: $f is missing"
+            exit 2
+        fi
+    done
+    if [ "$3" = dxmt ] && [ -e "$lib/d3d12/mullion" ]; then
+        echo "Error: $1 calls this tree dxmt-vkd3d"
         exit 2
     fi
-done
+}
+check "${old:-$wine}" "${old_prefix:-$prefix}" "$a"
+check "$wine" "$prefix" "$b"
 wine="$(cd "$wine" && pwd)"
 prefix="$(cd "$prefix" && pwd)"
-mkdir -p "$out/cache/$a" "$out/cache/$b"
+[ -z "$old" ] || old="$(cd "$old" && pwd)"
+[ -z "$old" ] || old_prefix="$(cd "$old_prefix" && pwd)"
+if [ "$old_prefix" = "$prefix" ]; then
+    echo "Error: each bundle needs a prefix of its own"
+    exit 2
+fi
+components="$wine/lib/wine/tests/COMPONENTS" version="$wine/lib/wine/tests/VERSION"
+label_a="${old:+old-}$a"
+mkdir -p "$out/cache/$label_a" "$out/cache/$b"
 out="$(cd "$out" && pwd)"
-setup="$(printf '%s\n' "$trees" "$seconds" "$skip${part:+ of $part}" "$exe" "$@"; cat "$components")"
+setup="$(printf '%s\n' "$trees" "$seconds" "$skip${part:+ of $part}" "$exe" "$@"; cat "$components"
+    [ -z "$old" ] || sed 's/^/old /' "$old/lib/wine/tests/VERSION" "$old/lib/wine/tests/COMPONENTS")"
 if [ -e "$out/setup" ] && [ "$setup" != "$(cat "$out/setup")" ]; then
     echo "Error: $out holds a comparison of something else"
     exit 2
@@ -156,12 +196,23 @@ clean=(env)
 for var in $(compgen -e | grep -E '^(WINE|FEX_|VK_|VKD3D_|DXMT_|MULLION_|MESA_|MTL_|METAL_|GST_|DYLD_)'); do
     clean+=(-u "$var")
 done
-clean+=(WINEPREFIX="$prefix")
+
+# use <a|b>: the tree, the bundle, the prefix and the name of a side's runs.
+use() {
+    tree="$b" label="$b" bundle="$wine" home="$prefix"
+    [ "$1" = b ] || tree="$a" label="$label_a"
+    [ "$1" = b ] || [ -z "$old" ] || bundle="$old" home="$old_prefix"
+}
+
+# server <option>: wineserver of the side in use.
+server() {
+    "${clean[@]}" WINEPREFIX="$home" "$bundle/bin/wineserver" "$1"
+}
 
 # free_prefix: whether no session uses the prefix. wineserver -w waits for one
 # to end; the seconds cover one that is just ending.
 free_prefix() {
-    perl -e 'alarm shift; exec @ARGV' 10 "${clean[@]}" "$wine/bin/wineserver" -w
+    perl -e 'alarm shift; exec @ARGV' 10 "${clean[@]}" WINEPREFIX="$home" "$bundle/bin/wineserver" -w
 }
 
 load=""
@@ -172,32 +223,33 @@ end_session() {
         wait "$load" || true
         load=""
     fi 2>/dev/null
-    "${clean[@]}" "$wine/bin/wineserver" -k 2>/dev/null || true
-    "${clean[@]}" "$wine/bin/wineserver" -w
+    server -k 2>/dev/null || true
+    server -w
 }
 
-# run <run> <tree> <program> [<argument>...]: one run in a session of its
-# own, then its line. <run> names its files.
+# run <run> <a|b> <program> [<argument>...]: one run of a side in a session of
+# its own, then its line. <run> names its files.
 run() {
-    local run="$1" tree="$2" start cause status=0
+    local run="$1" start cause status=0
+    use "$2"
     shift 2
     if ! free_prefix 2>/dev/null; then
-        echo "Error: $prefix is in use"
+        echo "Error: $home is in use"
         exit 2
     fi
     rm -rf "$out/$run.trace" "$out/$run.log" "$out/$run.load"
     trap end_session EXIT
-    perl "$REPO_DIR/bench/d3d.pl" load "$out/$run.load" "$prefix" &
+    perl "$REPO_DIR/bench/d3d.pl" load "$out/$run.load" "$home" &
     load=$!
     start=$(date +%s)
     # The alarm ends only the first process, so the prefix's wineserver ends
     # the session after each run. Without METAL_PERFORMANCE_PER_FRAME_SIGNPOSTS
     # the trace has the counters but no frame times.
     perl -e 'alarm shift; exec @ARGV or die "$ARGV[0]: $!\n"' "$limit" \
-        "${clean[@]}" WINEDEBUG=-all WINE_COMPATDB="exe=$exe;dxgi=$tree" \
-        VKD3D_SHADER_CACHE_PATH="$out/cache/$tree" MESA_SHADER_CACHE_DIR="$out/cache/$tree" \
+        "${clean[@]}" WINEPREFIX="$home" WINEDEBUG=-all WINE_COMPATDB="exe=$exe;dxgi=$tree" \
+        VKD3D_SHADER_CACHE_PATH="$out/cache/$label" MESA_SHADER_CACHE_DIR="$out/cache/$label" \
         METAL_PERFORMANCE_PER_FRAME_SIGNPOSTS=1 \
-        "$wine/bin/wine" "$@" > "$out/$run.log" 2>&1 || status=$?
+        "$bundle/bin/wine" "$@" > "$out/$run.log" 2>&1 || status=$?
     end_session
     trap - EXIT
     # The alarm ends a program with status 142.
@@ -217,7 +269,7 @@ run() {
 }
 
 made=0
-# count <run> <tree> <program> [<argument>...]: a run of the comparison, unless
+# count <run> <a|b> <program> [<argument>...]: a run of the comparison, unless
 # its numbers are there. The first one of a call has a run before it that does
 # not count.
 count() {
@@ -231,7 +283,9 @@ count() {
     made=$((made + 1))
 }
 
-grep -E '^(mesa|dxmt|vkd3d-proton|mullion|fex)=' "$components" | sed 's/^/d3d: bundle /'
+pins='^(mesa|dxmt|vkd3d-proton|mullion|fex)='
+grep -E "$pins" "$components" | sed 's/^/d3d: bundle /'
+[ -z "$old" ] || grep -E "$pins" "$old/lib/wine/tests/COMPONENTS" | sed 's/^/d3d: old bundle /'
 if [ -n "$drop" ]; then
     for ((round = ${drop%,*}; round <= ${drop#*,}; round++)); do
         for run in "a$round" "b$round"; do
@@ -245,19 +299,21 @@ state() {
     if [ -n "$(ls -A "$1" 2>/dev/null)" ]; then echo warm; else echo empty; fi
 }
 cache="$(getconf DARWIN_USER_CACHE_DIR)app.mach9"
-for tree in "$a" "$b"; do
-    [ ! -e "$out/first-$tree.json" ] || continue
-    echo "d3d: first run on $tree, cache in app.mach9 $(state "$cache/$tree/$exe"), in <out> $(state "$out/cache/$tree")"
-    count "first-$tree" "$tree" "$@"
+for side in a b; do
+    use "$side"
+    [ ! -e "$out/first-$label.json" ] || continue
+    case "$tree" in dxmt-vkd3d) dir=dxmt ;; *) dir="${tree#dxmt-}" ;; esac
+    echo "d3d: first run on $label, cache in app.mach9 $(state "$cache/$dir/$exe"), in <out> $(state "$out/cache/$label")"
+    count "first-$label" "$side" "$@"
 done
 for ((round = 1; round <= rounds; round++)); do
     if [ $((round / 2 % 2)) -eq 0 ]; then
-        count "a$round" "$a" "$@"
-        count "b$round" "$b" "$@"
+        count "a$round" a "$@"
+        count "b$round" b "$@"
     else
-        count "b$round" "$b" "$@"
-        count "a$round" "$a" "$@"
+        count "b$round" b "$@"
+        count "a$round" a "$@"
     fi
 done
-[ "$rounds" -eq 0 ] || perl "$REPO_DIR/bench/d3d.pl" table "$a" "$b" "$rounds" "$out"
+[ "$rounds" -eq 0 ] || perl "$REPO_DIR/bench/d3d.pl" table "$label_a" "$b" "$rounds" "$out"
 [ -z "$record" ] || perl "$REPO_DIR/bench/d3d.pl" record "$record" "$name" "$api" "$rounds" "$out" "${noise[@]}"

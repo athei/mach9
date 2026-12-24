@@ -11,15 +11,17 @@
 #   the start of the benchmark that <run>.log names, and which has to last
 #   <part> seconds. <run>.load is the run's file from load, if there is one.
 # d3d.pl run <name> <file.json>: print one run.
-# d3d.pl table <a> <b> <rounds> <out>: print, for the runs a1 to a<rounds> on
-#   the tree <a> and b1 to b<rounds> on <b>, the median and the range per
-#   tree, and the median and the range of the rounds' ratios b/a. Runs of
-#   different sizes are an error.
+# d3d.pl table <a> <b> <rounds> <out>: print, for the runs a1 to a<rounds> of
+#   the side <a> and b1 to b<rounds> of <b>, the median and the range per side,
+#   and the median and the range of the rounds' ratios b/a. Runs of different
+#   sizes are an error.
 # d3d.pl about <VERSION>: print the Mac, its macOS and the Wine of the bundle
 #   whose lib/wine/tests/VERSION it is.
-# d3d.pl record <table> <program> <api> <rounds> <out> <noise> <noise>: add the
-#   comparison in <out> to a table of results. <out> and the two comparisons
-#   of dxmt with itself are directories of d3d.sh with <rounds> rounds each.
+# d3d.pl record <table> <program> <api> <rounds> <out> <noise>...: add the
+#   comparison in <out> to a table of results. <out> and the comparisons of the
+#   default tree with itself are directories of d3d.sh with <rounds> rounds each.
+#   The default tree is dxmt-vkd3d, which older bundles call dxmt. For D3D12 the
+#   table has the names of OLD_NAMES, so that the lines of all bundles connect.
 # d3d.pl history <table> <program>: print the lines of the programs whose name
 #   begins with <program>, each with its change against the line before it on
 #   the same Mac, and the components whose commits changed. Lines of two Macs
@@ -65,8 +67,9 @@
 # the run's own included.
 #
 # A table of results has one line per tree and comparison, with the medians of
-# the rounds. "ratio" is the tree's median ratio to dxmt, and "noise" how far
-# the median ratio of dxmt to itself was from 1, the larger of two comparisons.
+# the rounds. "ratio" is the tree's median ratio to the default tree, and "noise"
+# how far the median ratio of the default tree to itself was from 1, in the
+# comparison where it was farthest.
 # record refuses a comparison
 #
 # - with a round in which other processes used more than MAX_OTHERS cores, or
@@ -85,6 +88,8 @@ use Time::Local qw(timegm);
 use constant MAX_HIDDEN => 0.05;
 use constant MAX_OTHERS => 2;
 use constant PART_TOLERANCE => 1;
+# The names of older bundles for the trees with the same D3D12.
+use constant OLD_NAMES => { dxmt => 'dxmt-vkd3d', mullion => 'dxmt-mullion' };
 use constant PINS => qw(mesa dxmt vkd3d-proton mullion fex);
 use constant COLUMNS => qw(day machine macos program api size tree wine), PINS,
     qw(rounds average slowest gpu_ms gpu_busy ratio_average ratio_slowest noise_average noise_slowest);
@@ -388,13 +393,13 @@ sub record {
     my ($table, $program, $api, $rounds, $out, @noise) = @_;
     die "d3d.pl: a program's name and API have no tab, slash or line break\n" if grep { m{[\t\n/\\]} } $program, $api;
     my ($compared, @selves) = map { comparison($_, $rounds) } $out, @noise;
-    my ($tree) = $compared->{trees} =~ /^dxmt,(.+)$/ or die "d3d.pl: $out does not compare a tree to dxmt\n";
-    for (0, 1) {
-        die "d3d.pl: $noise[$_] does not compare dxmt to itself\n" if $selves[$_]{trees} ne 'dxmt,dxmt';
+    my ($default, $tree) = $compared->{trees} =~ /^(dxmt|dxmt-vkd3d),(.+)$/ or die "d3d.pl: $out does not compare a tree to the default one\n";
+    for (0 .. $#noise) {
+        die "d3d.pl: $noise[$_] does not compare $default to itself\n" if $selves[$_]{trees} ne "$default,$default";
         die "d3d.pl: $noise[$_] has other settings, or another bundle, Mac or macOS\n" if $selves[$_]{setup} ne $compared->{setup};
     }
-    my @dirs = map { join ':', (stat $_)[0, 1] } @noise;
-    die "d3d.pl: the two comparisons of dxmt with itself are the same one\n" if $dirs[0] eq $dirs[1];
+    my %dirs = map { join(':', (stat $_)[0, 1]) => 1 } @noise;
+    die "d3d.pl: two comparisons of $default with itself are the same one\n" if keys %dirs < @noise;
     my %sizes = map { $_->{size} => 1 } map { @{ $_->{a} }, @{ $_->{b} } } $compared, @selves;
     die "d3d.pl: the runs have different sizes: @{[sort keys %sizes]}\n" if keys %sizes > 1;
 
@@ -409,13 +414,13 @@ sub record {
     @line{qw(noise_average noise_slowest)} = map { number('%.3f', noise($_, @selves)) } qw(average slowest);
 
     my @lines;
-    for my $side (['dxmt', 'a'], [$tree, 'b']) {
+    for my $side ([$default, 'a'], [$tree, 'b']) {
         my @runs = @{ $compared->{ $side->[1] } };
         my $median = sub { my ($key) = @_; (spread(map { $_->{$key} } @runs))[0] };
         my $hidden = grep { $_->{hidden} > MAX_HIDDEN } @runs;
         my @ratios = $side->[1] eq 'a' ? (1, 1) : map { ratio($compared, $_) } qw(average slowest);
         @line{qw(tree average slowest gpu_ms gpu_busy ratio_average ratio_slowest)} = (
-            $side->[0], sprintf('%.1f', $median->('average')), number('%.1f', $hidden ? undef : $median->('slowest')),
+            $api eq 'D3D12' ? OLD_NAMES->{ $side->[0] } // $side->[0] : $side->[0], sprintf('%.1f', $median->('average')), number('%.1f', $hidden ? undef : $median->('slowest')),
             sprintf('%.2f', $median->('gpu_ms')), sprintf('%.2f', $median->('gpu_busy')), map { number('%.3f', $_) } @ratios,
         );
         push @lines, join("\t", @line{ (COLUMNS) }) . "\n";
@@ -497,11 +502,11 @@ if ($mode eq 'load' && @ARGV == 2) {
     table(@ARGV);
 } elsif ($mode eq 'about' && @ARGV == 1) {
     about(@ARGV);
-} elsif ($mode eq 'record' && @ARGV == 7) {
+} elsif ($mode eq 'record' && @ARGV >= 6) {
     record(@ARGV);
 } elsif ($mode eq 'history' && @ARGV == 2) {
     history(@ARGV);
 } else {
     die "Usage: d3d.pl load <file> <prefix> | frames <trace directory> <seconds> <run>.json [<skip> [<part>]] | run <name> <file.json> | table <a> <b> <rounds> <out>"
-        . " | about <VERSION> | record <table> <program> <api> <rounds> <out> <noise> <noise> | history <table> <program>\n";
+        . " | about <VERSION> | record <table> <program> <api> <rounds> <out> <noise>... | history <table> <program>\n";
 }
