@@ -1249,7 +1249,7 @@ Judge the average and the slowest 1 % each by its median ratio:
 | Median ratio | Result |
 |--------------|--------|
 | at most 5 % from 1 | no difference that counts |
-| more than 5 % from 1, and more than the noise | a difference: the slower side gets an issue |
+| more than 5 % from 1, and more than the noise | a difference: the slower tree gets an issue, and so does a new bundle that is slower than the old one |
 | more than 5 % from 1, but within the noise | add two rounds to all comparisons, up to 10; then report it as undecided |
 
 Report the first run on each tree apart when its cache was empty.
@@ -1290,6 +1290,11 @@ full commits are in the table: set `MULLION_REF=<commit>` for both
 `VKD3D_PROTON_REF` and `FEX_REF` the same way for the other forks. To see the
 effect of one fork, keep today's Wine and the other forks.
 
+A Mullion commit without `src/dxgi/d3d12_contract.hpp` does not build with
+today's scripts: check out the repository at the commit that pinned it, and
+build the bundle there. When that file differs between Mullion and DXMT, the
+bundle step refuses the pair: take DXMT back with Mullion.
+
 A bundle without `lib/wine/d3d12/mullion` calls its trees `dxmt` and `mullion`:
 compare it with `--trees mullion,dxmt-mullion` or `--trees dxmt,dxmt-vkd3d`. For
 D3D12, `--record` writes the new names for it too, so `history` connects the
@@ -1316,6 +1321,7 @@ settings, is another program: give it a `--name` of its own.
 |------|---------|
 | `Godot_v4.8-stable_win64.exe` | `8c7728414c31641c0ce9411dc0e00f2f06915890d7fbf94e63b6592379ee491c` |
 | `windows_release_x86_64.exe` of `Godot_v4.8-stable_export_templates.tpz` | `582330ed96d4981bc408e6db5cf2c46033c5e46c43254f229a6ab1ee1711f9eb` |
+| `tps-demo.pck`, the export that was measured | `cf04929b4d74e6358594f2038c5bfb99ce628bfb1849ade3a46c48d1fca3ca4b` |
 | `GravityMark_1.89.msi` | `38e32b475cf93eca2085334f7421fc738fb605c5b37f35e90e06d73a54169c8f` |
 | `GravityMark.exe` | `a712e4a20dfe45446715810b817c4513c7e22827a00e7c57a65f5483c8789f1c` |
 
@@ -1323,7 +1329,8 @@ settings, is another program: give it a `--name` of its own.
   release template and the camera run of
   [`tps-demo.gd`](../bench/tps-demo.gd). Godot's own download is the editor,
   built with debug checks ("(DEBUG)" in the window title), so do not measure
-  that. Compare only runs of one export.
+  that. Another export is another program with a `--name` of its own, unless
+  its `tps-demo.pck` has the checksum above.
 - No vsync, upscaler, frame generation or frame limit, and the same
   resolution on both sides. Black Myth: Wukong runs FSR, at the full
   resolution.
