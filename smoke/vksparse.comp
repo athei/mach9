@@ -3,7 +3,7 @@
 // The compute shader of smoke/vksparse.c. Every read returns its texel and
 // a residency code; each is made in both branches of an if, and the texel
 // and the code are used after it. Odd invocations read the tile that has no
-// memory, invocations 2 and 3 take the else branch.
+// memory, invocations 2 and 3 take the else branch and read the second texel.
 // vksparse.comp.h is its SPIR-V:
 // glslangValidator -V --target-env vulkan1.3 --vn vksparse_comp -o vksparse.comp.h vksparse.comp
 layout(local_size_x = 1) in;
@@ -28,6 +28,7 @@ layout(set = 0, binding = 3) uniform sampler2DShadow compare_image;
 
 layout(push_constant) uniform Params
 {
+    ivec2 second;
     int tile_width;
 };
 
@@ -49,8 +50,8 @@ void main()
     }
     else
     {
-        fetch_code = sparseTexelFetchARB(fetch_image, at + ivec2(1, 0), 0, fetched);
-        load_code = sparseImageLoadARB(load_image, at + ivec2(1, 0), loaded);
+        fetch_code = sparseTexelFetchARB(fetch_image, at + second, 0, fetched);
+        load_code = sparseImageLoadARB(load_image, at + second, loaded);
         compare_code = sparseTextureLodARB(compare_image, vec3(0.5, 0.5, 0.75), 0.0, compared);
         bits = floatBitsToUint(fetched.x) + 1u;
     }

@@ -4041,10 +4041,12 @@ check_vkscratch_host() {
 # seconds: Metal stalls for 4 when KosmicKrisp maps them in the wrong order,
 # and the program exits with 2. The shader also reads a small image: on an M5
 # Max with macOS 27.3, Metal ended residency reads of such an image with a
-# timeout until KosmicKrisp gave its texture spare layers (#463). A clean run
-# takes well under a second; the program's watchdog ends a run after 5
-# seconds, so the limit is a second above it. Skipped like check_vkalias_host
-# on a Mac without a Metal 4 GPU.
+# timeout until KosmicKrisp gave its texture spare layers (#463). It also reads
+# a small level of narrow, tall images, which Metal keeps only in a texture
+# with shader write usage (#483), and 0 from such a level without memory right
+# after a copy to it. A clean run takes well under a second; the program's
+# watchdog ends a run after 5 seconds, so the limit is a second above it.
+# Skipped like check_vkalias_host on a Mac without a Metal 4 GPU.
 check_vksparse_host() {
     local log="$TMP_DIR/vksparse.log"
     local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
@@ -4061,7 +4063,7 @@ check_vksparse_host() {
     run_limited 6 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
         "$TMP_DIR/vksparse" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 0 ]; then
-        echo "    KosmicKrisp: a shader uses the texel and the residency code of a sparse read after the branch that made it, and of a small sparse image"
+        echo "    KosmicKrisp: a shader uses the texel and the residency code of a sparse read after the branch that made it, of a small sparse image, and of a small level of narrow, tall ones, and 0 from that level without memory"
         return 0
     elif [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vksparse.c did not exit within 6 seconds"
