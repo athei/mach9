@@ -1361,6 +1361,7 @@ smoke_test() {
     check_vknest_host
     check_vkstoreorder_host
     check_disk_cache_host
+    check_vkbitcount_host
     check_gst_host
 
     # wineboot creates the prefix here, so the limit is generous. Only the
@@ -2144,10 +2145,11 @@ dxgi_rule() {
 # report that it releases the frame latency handle of the waitable swapchain
 # once the GPU has completed a present, which says the thread that does it
 # started, and the step that waits on that handle each frame has to pass for
-# the run to finish. vkd3d-proton reaches KosmicKrisp through winevulkan and
-# the bundled loader, as vulkan.exe does. On a Mac without a Metal 4 GPU
-# (METAL4=0, see metal4_probe) KosmicKrisp has no device, so each run must
-# fail creating its first device instead (check_d3d12_no_gpu).
+# the run to finish. A compute shader has to count the bits of sign-extended
+# 16-bit values and of masks right. vkd3d-proton reaches KosmicKrisp through
+# winevulkan and the bundled loader, as vulkan.exe does. On a Mac without a
+# Metal 4 GPU (METAL4=0, see metal4_probe) KosmicKrisp has no device, so each
+# run must fail creating its first device instead (check_d3d12_no_gpu).
 #
 # On the mullion tree D3D12 is Mullion's own on Metal, the same steps
 # without vkd3d-proton. The runs there add +loaddll to WINEDEBUG, and the log
@@ -4531,6 +4533,45 @@ check_disk_cache_host() {
         exit 1
     fi
     echo "    KosmicKrisp: a second process gets every shader from the disk cache, and none with another driver option or device robustness, and loaded pipeline cache data stays out of it"
+}
+
+# check_vkbitcount_host: build smoke/vkbitcount.c for the host and run it on
+# the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless a compute shader counts the bits and finds the
+# highest one of sign-extended 16-bit values and of masks of all ones or
+# zeros. Metal's compiler counts only the low 16 bits of a value it knows to
+# be sign-extended, so KosmicKrisp counts the reversed bits (#544). The
+# program's watchdog ends it 7 s after the start, and the limit is 2 s above
+# that. Skipped like check_vkalias_host on a Mac without a Metal 4 GPU.
+check_vkbitcount_host() {
+    local log="$TMP_DIR/vkbitcount.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host check of bit counts: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vkbitcount.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkbitcount" "$REPO_DIR/smoke/vkbitcount.c"
+    echo "  Running the host check of bit counts on lib/external/libvulkan.1.dylib..."
+    run_limited 9 "$log" "${HOST_ENV[@]}" \
+        "$TMP_DIR/vkbitcount" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vkbitcount.c did not exit within 9 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: on the bundle's KosmicKrisp the compute shader of smoke/vkbitcount.c did not end within 5 s"
+    elif [ "$RUN_STATUS" -eq 3 ]; then
+        echo "Error: on the bundle's KosmicKrisp a compute shader counted the bits of a sign-extended value or a mask wrong"
+    elif [ "$RUN_STATUS" -ne 0 ]; then
+        echo "Error: smoke/vkbitcount.c could not run on the bundle's KosmicKrisp, a missing feature, a failed setup or submit or its watchdog included (status $RUN_STATUS)"
+    else
+        echo "    KosmicKrisp: the bits of sign-extended 16-bit values and of masks are counted right"
+        return 0
+    fi
+    cat "$log"
+    exit 1
 }
 
 # check_gl_host <program> <what> [validation]: build smoke/<program>.c for the
