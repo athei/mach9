@@ -51,6 +51,15 @@
  *              the destination, so that the rest ntdll writes starts in the
  *              part the wineserver wrote. ntdll read that rest after the first
  *              write had changed it (mach9 #227).
+ *   exec-flip  FLIP_THREADS threads run the code of a page that goes from
+ *              PAGE_EXECUTE_READ to PAGE_EXECUTE_READWRITE and back FLIP_ROUNDS
+ *              times (aarch64 only), as WriteProcessMemory() does. The page is
+ *              executable all the time, so none may fault. A thread that ran
+ *              into it while macOS had it writable got an access violation when
+ *              it was read-only again before Wine handled the fault (mach9
+ *              #553). A call into a page without execute access still has to
+ *              fault, once, and so does one to an address between two
+ *              instructions of an executable page.
  *   other-write  WriteProcessMemory() into such a page of another process,
  *              WRITE_ROUNDS times (aarch64 only). A thread the case starts in
  *              that process has to run the new code. The wineserver took the
@@ -116,6 +125,8 @@
  * whose handle follows, and how long a thread in it may take */
 #define OTHER_ARG "other-process"
 #define OTHER_THREAD_MS 2000
+#define FLIP_THREADS 4
+#define FLIP_ROUNDS 2000
 #define REPLY_SMALL 300
 #define REPLY_LARGE 70000
 #define REPLY_PAGES 32
@@ -431,6 +442,74 @@ static void other_write(void)
     TerminateProcess(pi.hProcess, 0);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+}
+
+static UINT32 *flip_page;
+static volatile LONG flip_stop, flip_runs, flip_faults;
+
+static LONG CALLBACK flip_fault(EXCEPTION_POINTERS *ptrs)
+{
+    EXCEPTION_RECORD *rec = ptrs->ExceptionRecord;
+
+    if (rec->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || rec->ExceptionInformation[0] != 8 ||
+        rec->ExceptionInformation[1] - (ULONG_PTR)flip_page >= 8)
+        return EXCEPTION_CONTINUE_SEARCH;
+    InterlockedIncrement(&flip_faults);
+    ptrs->ContextRecord->Pc = ptrs->ContextRecord->Lr;
+    ptrs->ContextRecord->X0 = 0;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static DWORD WINAPI flip_run(void *arg)
+{
+    InterlockedIncrement(&flip_runs);
+    while (!flip_stop) run_code(flip_page, 0);
+    return 0;
+}
+
+/* a call to an address between two instructions, which no protection of the page lets run */
+static void run_misaligned(const char *what)
+{
+    LONG faults = flip_faults;
+
+    run_code((UINT32 *)((BYTE *)flip_page + 2), 0);
+    if (flip_faults != faults + 1)
+        FAIL("%ld faults for a misaligned call into %s, wanted 1", flip_faults - faults, what);
+}
+
+static void exec_flip(void)
+{
+    HANDLE threads[FLIP_THREADS];
+    void *handler;
+    DWORD old;
+    int i;
+
+    flip_page = new_code_page();
+    handler = AddVectoredExceptionHandler(1, flip_fault);
+    if (!VirtualProtect(flip_page, 0x1000, PAGE_EXECUTE_READ, &old)) FAIL("VirtualProtect: error %lu", GetLastError());
+    for (i = 0; i < FLIP_THREADS; i++)
+        if (!(threads[i] = CreateThread(NULL, 0, flip_run, NULL, 0, NULL))) FAIL("CreateThread: error %lu", GetLastError());
+    while (flip_runs < FLIP_THREADS) SwitchToThread();
+    for (i = 0; i < FLIP_ROUNDS; i++)
+    {
+        if (!VirtualProtect(flip_page, 0x1000, PAGE_EXECUTE_READWRITE, &old) ||
+            !VirtualProtect(flip_page, 0x1000, PAGE_EXECUTE_READ, &old))
+            FAIL("VirtualProtect: error %lu", GetLastError());
+    }
+    flip_stop = 1;
+    WaitForMultipleObjects(FLIP_THREADS, threads, TRUE, INFINITE);
+    for (i = 0; i < FLIP_THREADS; i++) CloseHandle(threads[i]);
+    if (flip_faults) FAIL("%ld faults on a page that always was executable", flip_faults);
+    run_misaligned("an executable page");
+    if (!VirtualProtect(flip_page, 0x1000, PAGE_EXECUTE_READWRITE, &old)) FAIL("VirtualProtect: error %lu", GetLastError());
+    run_code(flip_page, 0);
+    run_misaligned("a writable and executable page");
+    flip_faults = 0;
+    if (!VirtualProtect(flip_page, 0x1000, PAGE_READONLY, &old)) FAIL("VirtualProtect: error %lu", GetLastError());
+    run_code(flip_page, 0);
+    if (flip_faults != 1) FAIL("%ld faults for a call into a read-only page, wanted 1", flip_faults);
+    RemoveVectoredExceptionHandler(handler);
+    VirtualFree(flip_page, 0, MEM_RELEASE);
 }
 
 static UINT32 *read_page;
@@ -777,6 +856,7 @@ static const struct
     { "own-write-split", own_write_split },
     { "own-write-split-below", own_write_split_below },
     { "exec-reply", exec_reply },
+    { "exec-flip", exec_flip },
     { "other-write", other_write },
 #endif
     { "own-read", own_read },
