@@ -2573,13 +2573,15 @@ check_streamout_runs() {
 # is taken as a pass-through, which DXMT draws behind tessellation, and no
 # shader that differs from one is (pass-through), and a swap chain released
 # in a DLL's detach at process exit, the DLL smoke/dxmthold.c built beside
-# the program, is destroyed and the process ends (swap-chain-detach),
-# a DXGI factory answers IDXGIFactory7 (factory7), a cube texture whose
-# layer count is no multiple of 6 keeps all its layers (cube-layers), an
-# occlusion query that ends without a draw completes (query-end), and a
-# buffer takes typed views in the formats CheckFormatSupport reports and
-# reads the right elements through them (typed-buffers), and depth and
-# stencil survive copies from and to staging textures (depth-copy);
+# the program, is destroyed and the process ends (swap-chain-detach), a DXGI
+# factory answers IDXGIFactory7 (factory7), a cube texture whose layer count
+# is no multiple of 6 keeps all its layers (cube-layers), an occlusion query
+# that ends without a draw completes (query-end), and a buffer takes typed
+# views in the formats CheckFormatSupport reports and reads the right elements
+# through them (typed-buffers), and depth and stencil survive copies from and
+# to staging textures (depth-copy), and a Flush returns only once the GPU has
+# written what the device wrote to a texture it shares with another one, and
+# at once without such a write (shared-flush);
 # smoke/dxmt.c says how. Each case is a process of its
 # own, so a case that crashes cannot hide the result of another, and each
 # has to get DXMT's tree from compatdb.so, since Wine's own d3d11
@@ -2598,9 +2600,9 @@ check_streamout_runs() {
 # (METAL4=0, see metal4_probe) DXMT takes its experimental path for other
 # GPUs (dxmt_device.cpp), which the check is not for, so the programs are
 # only built there. A clean run of a case takes about 0.5 seconds with
-# validation as without, so the validation runs add about 5 seconds; the
-# limits of 5 and 10 seconds leave room for a loaded machine and for
-# winedbg's backtrace of a case that crashes.
+# validation as without, shared-flush up to twice that, so the validation
+# runs add about 6 seconds; the limits of 5 and 10 seconds leave room for a
+# loaded machine and for winedbg's backtrace of a case that crashes.
 check_dxmt_runs() {
     local arch exe log name
     for arch in x86_64 i686 aarch64; do
@@ -2620,7 +2622,7 @@ check_dxmt_runs() {
         time_mark "smoke: dxmt.exe $arch"
         for name in bytecode swap-state deferred depth-bias geometry-index tessellation-index \
                     release-after-draw pass-through swap-chain-detach factory7 cube-layers query-end \
-                    typed-buffers depth-copy; do
+                    typed-buffers depth-copy shared-flush; do
             log="$TMP_DIR/dxmt-$arch-$name.log"
             echo "  Running dxmt.exe $name for $arch..."
             run_limited 5 "$log" "$@" "${DXGI_RULE[@]}" DXMT_SHADER_CACHE=0 "$WINE_DIR/bin/wine" "$exe" "$name"
