@@ -11,7 +11,22 @@
  * loop, with stores in a row, with the first ones in a branch, with two loops
  * on an image of an array and with the first ones in a loop in a loop in a
  * branch. Each shape runs ROUNDS dispatches of 256x256 invocations on an image
- * of each format, and as many draws for each other stage.
+ * of each of four formats, and as many draws for each other stage. Only "views"
+ * runs on the fifth image, which has two views, and on no other.
+ *
+ * "ahead" has both stores in one loop, the first one to the texel of the next
+ * turn, so the driver must not go by the texels of one turn. "exit" is the same
+ * with the second store behind the loop, and does so to one of the eight texels
+ * only. "views" stores one value through two views of an image whose formats
+ * make other bits of it, so the driver must not take the second store for a
+ * repetition of the first.
+ *
+ * Metal kept the order of "exit" without a fence too, in this form and in four
+ * others, with up to 56 stores in the loop. So the program also counts the
+ * fences in the MSL of its shaders, one for each store but the last. It
+ * compares the totals, not where the fences are. Run it with MESA_KK_DEBUG=msl
+ * and MESA_LOG_FILE set, for KosmicKrisp to write the MSL into that file, and
+ * with MESA_SHADER_CACHE_DISABLE=true, as a cached shader has no MSL text.
  *
  * The last two stages run as Metal vertex functions, which Metal aborts when
  * they take long. So KosmicKrisp puts no fence into their loops over an image
@@ -20,11 +35,13 @@
  * only loops long enough for Metal to abort them would show it. For "branch"
  * and "nested" only the vertex stage shows a missing fence reliably: in
  * tessellation evaluation shaders "nested" passed 14 of 20 cases without it.
+ * "ahead" does not run in these stages, as only a fence in the loop orders it.
  *
  * Prints a line per case. Exits with 2 as soon as a case cannot run (a
- * missing feature, a failed setup, submit or wait), else with 1 when a texel
- * does not hold the last value, 0 otherwise. A watchdog ends a run that hangs
- * with 2. Build it against the Vulkan headers (-I) the loader was built with.
+ * missing feature, no MSL in MESA_LOG_FILE, a failed setup, submit or wait),
+ * else with 1 when a texel does not hold the last value or a fence is missing,
+ * 0 otherwise. A watchdog ends a run that hangs with 2. Build it against the
+ * Vulkan headers (-I) the loader was built with.
  */
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
@@ -34,7 +51,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "vkstoreorder.comp.h"
@@ -47,9 +66,12 @@
 #define WIDTH 256u
 #define HEIGHT 2048u /* 256 rows of invocations, eight texels each */
 #define ROUNDS 4
-#define SHAPES 6u
+#define SHAPES 9u
+#define AHEAD 6u
+#define VIEWS 7u
+#define EXIT 8u
 #define STAGES 4u
-#define FORMATS 4u
+#define FORMATS 5u
 /* KosmicKrisp loses the device after 10 s in one submit. A longer wait has a
  * hang reported as that, and leaves time for the GPU's other work. */
 #define FENCE_TIMEOUT_NS 12000000000ull
@@ -106,8 +128,8 @@ FUNCS(DECLARE)
 #undef DECLARE
 
 /* The SHAPE values of vkstoreorder.comp. */
-static const char *const shapes[SHAPES] = { "loops",  "repeat",  "straight",
-                                            "branch", "indexed", "nested" };
+static const char *const shapes[SHAPES] = { "loops",  "repeat", "straight", "branch", "indexed",
+                                            "nested", "ahead",  "views",    "exit" };
 
 enum stage
 {
@@ -119,17 +141,24 @@ enum stage
 static const char *const stages[STAGES] = { "compute", "fragment", "vertex", "tess_eval" };
 
 /* What a texel holds after FIRST and after LAST of vkstoreorder.comp. The
- * last two are not on Metal's list of formats for read_write textures. */
+ * third and fourth are not on Metal's list of formats for read_write textures.
+ * An image with a second view is for "views", and holds first after ONE through
+ * the first view and last after ONE through the second. */
 static const struct format
 {
     const char *name;
     VkFormat format;
     uint32_t first, last;
+    VkFormat second_view;
 } formats[FORMATS] = {
-    { "R32_SFLOAT", VK_FORMAT_R32_SFLOAT, 0x3f800000u, 0 },
-    { "R8G8B8A8_UNORM", VK_FORMAT_R8G8B8A8_UNORM, 0x00ff00ffu, 0xff00ff00u },
-    { "R16G16_SFLOAT", VK_FORMAT_R16G16_SFLOAT, 0x00003c00u, 0x3c000000u },
-    { "B10G11R11_UFLOAT", VK_FORMAT_B10G11R11_UFLOAT_PACK32, 0x780003c0u, 0x001e0000u },
+    { "R32_SFLOAT", VK_FORMAT_R32_SFLOAT, 0x3f800000u, 0, VK_FORMAT_UNDEFINED },
+    { "R8G8B8A8_UNORM", VK_FORMAT_R8G8B8A8_UNORM, 0x00ff00ffu, 0xff00ff00u,
+      VK_FORMAT_UNDEFINED },
+    { "R16G16_SFLOAT", VK_FORMAT_R16G16_SFLOAT, 0x00003c00u, 0x3c000000u, VK_FORMAT_UNDEFINED },
+    { "B10G11R11_UFLOAT", VK_FORMAT_B10G11R11_UFLOAT_PACK32, 0x780003c0u, 0x001e0000u,
+      VK_FORMAT_UNDEFINED },
+    { "R8G8B8A8_UNORM+SNORM", VK_FORMAT_R8G8B8A8_UNORM, 0xffffffffu, 0x7f7f7f7fu,
+      VK_FORMAT_R8G8B8A8_SNORM },
 };
 
 static VkPhysicalDevice physical;
@@ -140,6 +169,8 @@ static VkCommandBuffer cmd;
 static VkFence fence;
 static VkPipelineLayout pipeline_layout;
 static VkPipeline pipelines[STAGES][SHAPES];
+static const char *msl_path;
+static bool fence_missing;
 static VkImage images[FORMATS];
 static VkDescriptorSet sets[FORMATS];
 static VkBuffer readback;
@@ -271,7 +302,18 @@ static bool create_readback(void)
     return true;
 }
 
-/* The image of formats[i], and its view in sets[i]. */
+static bool stores_to(VkFormat format, const char *name)
+{
+    VkFormatProperties properties;
+
+    vkGetPhysicalDeviceFormatProperties(physical, format, &properties);
+    if (properties.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) return true;
+    printf("vkstoreorder: %s is no format of storage images\n", name);
+    return false;
+}
+
+/* The image of formats[i], and its two views in sets[i]: the same view twice
+ * if the format has no second one. */
 static bool create_image(uint32_t i)
 {
     VkImageCreateInfo info = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
@@ -292,30 +334,37 @@ static bool create_image(uint32_t i)
                                         .format = formats[i].format,
                                         .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0,
                                                               1 } };
-    VkDescriptorImageInfo image_info = { .imageLayout = VK_IMAGE_LAYOUT_GENERAL };
+    VkDescriptorImageInfo views[2] = { { .imageLayout = VK_IMAGE_LAYOUT_GENERAL },
+                                       { .imageLayout = VK_IMAGE_LAYOUT_GENERAL } };
     VkWriteDescriptorSet write = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                                    .dstSet = sets[i],
-                                   .descriptorCount = 1,
+                                   .descriptorCount = 2,
                                    .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-                                   .pImageInfo = &image_info };
-    VkFormatProperties properties;
+                                   .pImageInfo = views };
     VkMemoryRequirements req;
     VkDeviceMemory memory;
 
-    vkGetPhysicalDeviceFormatProperties(physical, formats[i].format, &properties);
-    if (!(properties.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT))
+    if (!stores_to(formats[i].format, formats[i].name)) return false;
+    if (formats[i].second_view)
     {
-        printf("vkstoreorder: %s is no format of storage images\n", formats[i].name);
-        return false;
+        if (!stores_to(formats[i].second_view, formats[i].name)) return false;
+        info.flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
     }
     if (!ok(vkCreateImage(device, &info, NULL, &images[i]), "vkCreateImage")) return false;
     vkGetImageMemoryRequirements(device, images[i], &req);
     view_info.image = images[i];
     if (!allocate(req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &memory) ||
         !ok(vkBindImageMemory(device, images[i], memory, 0), "vkBindImageMemory") ||
-        !ok(vkCreateImageView(device, &view_info, NULL, &image_info.imageView),
-            "vkCreateImageView"))
+        !ok(vkCreateImageView(device, &view_info, NULL, &views[0].imageView), "vkCreateImageView"))
         return false;
+    views[1] = views[0];
+    if (formats[i].second_view)
+    {
+        view_info.format = formats[i].second_view;
+        if (!ok(vkCreateImageView(device, &view_info, NULL, &views[1].imageView),
+                "vkCreateImageView"))
+            return false;
+    }
     vkUpdateDescriptorSets(device, 1, &write, 0, NULL);
     return true;
 }
@@ -424,9 +473,57 @@ static bool create_draw_pipeline(enum stage stage, const VkSpecializationInfo *s
               "vkCreateGraphicsPipelines");
 }
 
+static long msl_size(void)
+{
+    struct stat st;
+
+    return stat(msl_path, &st) ? 0 : (long)st.st_size;
+}
+
+static uint32_t count_in(const char *text, const char *word)
+{
+    uint32_t count = 0;
+
+    while ((text = strstr(text, word)))
+    {
+        text++;
+        count++;
+    }
+    return count;
+}
+
+/* Checks that each store but the last has a fence in the MSL that the driver
+ * wrote for "exit" from start on. False if there is none. */
+static bool check_fences(enum stage stage, long start)
+{
+    static char msl[1 << 20];
+    FILE *file = fopen(msl_path, "rb");
+    uint32_t stores, fences;
+
+    msl[0] = 0;
+    if (file)
+    {
+        fseek(file, start, SEEK_SET);
+        msl[fread(msl, 1, sizeof(msl) - 1, file)] = 0;
+        fclose(file);
+    }
+    stores = count_in(msl, ".write(");
+    fences = count_in(msl, ".fence()");
+    if (stores < 2)
+    {
+        printf("vkstoreorder: %s exit: MESA_LOG_FILE has the MSL of %u stores\n", stages[stage],
+               stores);
+        return false;
+    }
+    printf("vkstoreorder: %s exit: %u stores and %u fences: %s\n", stages[stage], stores, fences,
+           fences + 1 == stores ? "ok" : "not one for each store but the last");
+    fence_missing |= fences + 1 != stores;
+    return true;
+}
+
 static bool create_pipelines(void)
 {
-    VkDescriptorSetLayoutBinding binding = { 0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1,
+    VkDescriptorSetLayoutBinding binding = { 0, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2,
                                              store_stages, NULL };
     VkDescriptorSetLayoutCreateInfo set_info = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
@@ -440,7 +537,7 @@ static bool create_pipelines(void)
                                                .pSetLayouts = &set_layout,
                                                .pushConstantRangeCount = 1,
                                                .pPushConstantRanges = &push };
-    VkDescriptorPoolSize size = { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, FORMATS };
+    VkDescriptorPoolSize size = { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2 * FORMATS };
     VkDescriptorPoolCreateInfo pool_info = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
                                              .maxSets = FORMATS,
                                              .poolSizeCount = 1,
@@ -473,12 +570,18 @@ static bool create_pipelines(void)
     info.layout = pipeline_layout;
     for (shape = 0; shape < SHAPES; shape++)
     {
-        if (!ok(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, NULL,
-                                         &pipelines[COMPUTE][shape]),
-                "vkCreateComputePipelines"))
-            return false;
-        for (stage = FRAGMENT; stage < STAGES; stage++)
-            if (!create_draw_pipeline(stage, &spec, &pipelines[stage][shape])) return false;
+        for (stage = COMPUTE; stage < STAGES; stage++)
+        {
+            const long start = msl_size();
+
+            if (stage == COMPUTE
+                    ? !ok(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, NULL,
+                                                   &pipelines[COMPUTE][shape]),
+                          "vkCreateComputePipelines")
+                    : !create_draw_pipeline(stage, &spec, &pipelines[stage][shape]))
+                return false;
+            if (shape == EXIT && !check_fences(stage, start)) return false;
+        }
     }
     return true;
 }
@@ -574,6 +677,11 @@ int main(int argc, char **argv)
         printf("usage: vkstoreorder <libvulkan.1.dylib>\n");
         return 2;
     }
+    if (!(msl_path = getenv("MESA_LOG_FILE")) || !getenv("MESA_KK_DEBUG"))
+    {
+        printf("vkstoreorder: run it with MESA_KK_DEBUG=msl and MESA_LOG_FILE set\n");
+        return 2;
+    }
     signal(SIGALRM, watchdog);
     alarm(WATCHDOG_SECONDS);
     if (!(loader = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL)))
@@ -613,6 +721,9 @@ int main(int argc, char **argv)
             {
                 uint32_t first = 0, other = 0;
 
+                if ((shape == VIEWS) != (formats[i].second_view != VK_FORMAT_UNDEFINED) ||
+                    (shape == AHEAD && stage >= VERTEX))
+                    continue;
                 for (round = 0; round < ROUNDS; round++)
                 {
                     if (!run_round(stage, shape, i)) return 2;
@@ -632,5 +743,5 @@ int main(int argc, char **argv)
                 else
                     printf("ok\n");
             }
-    return failed;
+    return failed || fence_missing;
 }

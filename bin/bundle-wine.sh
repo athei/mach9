@@ -3846,6 +3846,7 @@ check_vkmsltext_host() {
         return 0
     fi
     cat "$log"
+    grep -sE '^MESA[^ ]*: (error|warning):' "$TMP_DIR/vkmsltext-msl.log" || true
     exit 1
 }
 
@@ -4239,10 +4240,14 @@ check_vknest_host() {
 # on the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
 # smoke/vkalias.c. Exit unless the last of a shader invocation's stores to a
 # texel stays, in compute, fragment, vertex and tessellation evaluation shaders
-# and in images of four formats the shader only writes. Metal can keep the
-# first of two such stores unless a texture fence is between them, which
-# KosmicKrisp puts there (#417, #491). The program's watchdog ends it 20 s
-# after the start, and the limit is 2 s above that.
+# and in images of four formats the shader only writes, one of them also through
+# a second view. Metal can keep the first of two such stores unless a texture
+# fence is between them, which KosmicKrisp puts there (#417, #491). Metal kept
+# the order of one of the cases without a fence too, so for that one the
+# program also counts the fences in the MSL that KosmicKrisp writes into
+# MESA_LOG_FILE, with its shader cache off, as a cached shader has no MSL text.
+# The program's watchdog ends it 20 s after the start, and the limit is 2 s
+# above that.
 # Skipped like check_vkalias_host on a Mac without a Metal 4 GPU.
 check_vkstoreorder_host() {
     local log="$TMP_DIR/vkstoreorder.log"
@@ -4258,18 +4263,20 @@ check_vkstoreorder_host() {
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkstoreorder" "$REPO_DIR/smoke/vkstoreorder.c"
     echo "  Running the host check of the order of image stores on lib/external/libvulkan.1.dylib..."
     run_limited 22 "$log" env -i PATH=/usr/bin:/bin VK_DRIVER_FILES="$WINE_DIR/share/vulkan/icd.d" \
+        MESA_KK_DEBUG=msl MESA_LOG_FILE="$TMP_DIR/vkstoreorder-msl.log" MESA_SHADER_CACHE_DISABLE=true \
         "$TMP_DIR/vkstoreorder" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkstoreorder.c did not exit within 22 seconds"
     elif [ "$RUN_STATUS" -eq 1 ]; then
-        echo "Error: on the bundle's KosmicKrisp a texel kept the first of two stores of one invocation"
+        echo "Error: on the bundle's KosmicKrisp a texel kept the first of two stores of one invocation, or no texture fence follows a store that another one follows"
     elif [ "$RUN_STATUS" -ne 0 ]; then
-        echo "Error: smoke/vkstoreorder.c could not run a case on the bundle's KosmicKrisp, a missing feature, a failed setup, submit or wait or its watchdog included (status $RUN_STATUS)"
+        echo "Error: smoke/vkstoreorder.c could not run a case on the bundle's KosmicKrisp, a missing feature, no MSL in MESA_LOG_FILE, a failed setup, submit or wait or its watchdog included (status $RUN_STATUS)"
     else
         echo "    KosmicKrisp: the last of a shader invocation's stores to a texel stays, in every stage it runs"
         return 0
     fi
     cat "$log"
+    grep -sE '^MESA[^ ]*: (error|warning):' "$TMP_DIR/vkstoreorder-msl.log" || true
     exit 1
 }
 

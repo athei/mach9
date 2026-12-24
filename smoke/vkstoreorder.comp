@@ -25,15 +25,17 @@ layout(local_size_x = 8, local_size_y = 8) in;
 #endif
 
 layout(set = 0, binding = 0) uniform writeonly image2D image;
-// the same image for SHAPE_INDEXED
-layout(set = 0, binding = 0) uniform writeonly image2D images[1];
+// the same image for SHAPE_INDEXED, and a second view of it for SHAPE_VIEWS,
+// whose format makes other bits of ONE
+layout(set = 0, binding = 0) uniform writeonly image2D images[2];
 
 layout(push_constant) uniform Push
 {
     // 0: added to coordinates, so no compiler sees that two stores share a
     // texel, and the index of SHAPE_INDEXED, as vkd3d-proton gets its indices
     int zero;
-    // 1: the branches of SHAPE_BRANCH and SHAPE_NESTED are taken
+    // 1: the branches of SHAPE_BRANCH and SHAPE_NESTED are taken. The index of
+    // the second view, so no compiler sees that it is not the first
     int one;
 };
 
@@ -45,10 +47,15 @@ const uint SHAPE_STRAIGHT = 2u; // two stores, no control flow
 const uint SHAPE_BRANCH = 3u;   // the first store in a branch
 const uint SHAPE_INDEXED = 4u;  // SHAPE_LOOPS on an image of an array
 const uint SHAPE_NESTED = 5u;   // SHAPE_BRANCH with a loop in the first loop
+const uint SHAPE_AHEAD = 6u;    // one loop: FIRST to the texel of the next turn,
+                                // LAST to that of this one
+const uint SHAPE_VIEWS = 7u;    // SHAPE_LOOPS with ONE through both views
+const uint SHAPE_EXIT = 8u;     // SHAPE_AHEAD with the second store behind the loop
 
 const int ROWS = 8;
 const vec4 FIRST = vec4(1, 0, 1, 0);
 const vec4 LAST = vec4(0, 1, 0, 1);
+const vec4 ONE = vec4(1);
 
 ivec2 texel(int row)
 {
@@ -89,6 +96,36 @@ void main()
     {
         for (int i = 0; i < ROWS; i++) imageStore(images[zero], texel(i), FIRST);
         for (int i = 0; i < ROWS; i++) imageStore(images[zero], texel(i + zero), LAST);
+    }
+    else if (SHAPE == SHAPE_VIEWS)
+    {
+        for (int i = 0; i < ROWS; i++) imageStore(images[zero], texel(i), ONE);
+        for (int i = 0; i < ROWS; i++) imageStore(images[one], texel(i + zero), ONE);
+    }
+    else if (SHAPE == SHAPE_AHEAD)
+    {
+        // One texel and a constant added to it, not texel(i + 1): a driver has
+        // to see that the two texels of a turn differ. With more turns between
+        // the stores no missing fence shows.
+        for (int i = 0; i < ROWS * one; i++)
+        {
+            ivec2 own = texel(i);
+            if (i < ROWS - 1) imageStore(image, own + ivec2(0, 256), FIRST);
+            imageStore(image, own, LAST);
+        }
+    }
+    else if (SHAPE == SHAPE_EXIT)
+    {
+        // The loop leaves y at the texel its last turn stored to. LAST in the
+        // other rows comes first, as a driver fences the loop's store for
+        // later ones it cannot tell apart.
+        ivec2 own = texel(0);
+        int y = own.y;
+        for (int i = 0; i < ROWS; i++)
+            if (i != one) imageStore(image, texel(i), LAST);
+        for (int end = y + one * 256; y < end; y += 256)
+            imageStore(image, ivec2(own.x, y + 256), FIRST);
+        imageStore(image, ivec2(own.x, y), LAST);
     }
     else if (SHAPE == SHAPE_NESTED)
     {
