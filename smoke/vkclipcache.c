@@ -1,11 +1,12 @@
 /*
- * vkclipcache <libvulkan.1.dylib>: check that two pipelines that differ only
- * in their depth clip state do not get each other's shaders from a pipeline
- * cache. Metal has one switch for depth clipping and clamping, so KosmicKrisp
- * adds code to the shaders when both are on (the fragment shader clamps the
- * depth it writes) or both are off (the vertex shader keeps the depth from
- * being clamped). A driver that leaves this state out of the key it caches
- * shaders under builds the second pipeline from the first one's shaders.
+ * vkclipcache <libvulkan.1.dylib> [save|load <file>]: check that two pipelines
+ * that differ only in their depth clip state do not get each other's shaders
+ * from a pipeline cache. Metal has one switch for depth clipping and clamping,
+ * so KosmicKrisp adds code to the shaders when both are on (the fragment
+ * shader clamps the depth it writes) or both are off (the vertex shader keeps
+ * the depth from being clamped). A driver that leaves this state out of the
+ * key it caches shaders under builds the second pipeline from the first one's
+ * shaders.
  *
  * Each case creates a first pipeline and then a second one that differs from
  * it only in depthClipEnable, and draws with the second one: a triangle that
@@ -30,6 +31,12 @@
  * For shared and saved it also creates the first pipeline again, which has to
  * be a cache hit by its creation feedback: a driver that takes nothing from
  * the cache cannot give the second pipeline the wrong shaders either.
+ *
+ * With "save" it draws nothing. It creates the first pipeline of the first
+ * case and writes the data of its cache to the file. With "load" it makes a
+ * cache from that file, creates the pipeline again, which has to be a hit, and
+ * destroys the instance. The caller then checks what the driver put into its
+ * disk cache.
  *
  * Prints a line per draw with the depth read back. Exits with 2 as soon as a
  * draw could not run, a failed setup, submit or wait or a missing cache hit
@@ -82,6 +89,8 @@
     X(vkCreateShaderModule)                                                                        \
     X(vkCreatePipelineLayout)                                                                      \
     X(vkCreatePipelineCache)                                                                       \
+    X(vkDestroyDevice)                                                                             \
+    X(vkDestroyInstance)                                                                           \
     X(vkGetPipelineCacheData)                                                                      \
     X(vkDestroyPipelineCache)                                                                      \
     X(vkCreateGraphicsPipelines)                                                                   \
@@ -436,6 +445,24 @@ static bool save_and_load(VkPipelineCache *cache)
     return true;
 }
 
+static bool save_file(const char *path)
+{
+    static char data[1 << 20];
+    size_t size = sizeof(data);
+    VkPipelineCache cache;
+    VkPipeline pipeline;
+    FILE *file;
+
+    if (!create_cache(NULL, 0, &cache) ||
+        !create_pipeline(&cases[0], cases[0].first_clip, cache, NULL, &pipeline) ||
+        !ok(vkGetPipelineCacheData(device, cache, &size, data), "vkGetPipelineCacheData"))
+        return false;
+    if ((file = fopen(path, "wb")) && fwrite(data, 1, size, file) == size && !fclose(file))
+        return true;
+    printf("vkclipcache: cannot write %zu bytes to %s\n", size, path);
+    return false;
+}
+
 /* Creates the first pipeline of a case again and returns whether it came from
  * the cache. */
 static bool first_is_cached(const struct clip_case *c, enum source source, VkPipelineCache cache)
@@ -451,6 +478,28 @@ static bool first_is_cached(const struct clip_case *c, enum source source, VkPip
            "feedback flags %#x\n",
            c->name, source_names[source], feedback.flags);
     return false;
+}
+
+static bool load_file(const char *path)
+{
+    static char data[1 << 20];
+    FILE *file = fopen(path, "rb");
+    size_t size = file ? fread(data, 1, sizeof(data), file) : 0;
+    VkPipelineCache cache;
+    bool cached;
+
+    if (!size)
+    {
+        printf("vkclipcache: cannot read %s\n", path);
+        return false;
+    }
+    fclose(file);
+    if (!create_cache(data, size, &cache)) return false;
+    cached = first_is_cached(&cases[0], SAVED, cache);
+    vkDestroyPipelineCache(device, cache, NULL);
+    vkDestroyDevice(device, NULL);
+    vkDestroyInstance(instance, NULL);
+    return cached;
 }
 
 /* Creates the second pipeline of a case with the cache source says. The first
@@ -598,16 +647,16 @@ int main(int argc, char **argv)
     void *loader;
 
     setvbuf(stdout, NULL, _IOLBF, 0);
-    if (argc != 2)
+    if (argc != 2 && (argc != 4 || (strcmp(argv[2], "save") && strcmp(argv[2], "load"))))
     {
-        printf("usage: %s <libvulkan.1.dylib>\n", argv[0]);
+        printf("usage: %s <libvulkan.1.dylib> [save|load <file>]\n", argv[0]);
         return 2;
     }
     /* A Mesa driver with a disk cache looks there for what an application's
      * pipeline cache lacks, and reports that as a hit too. The shaders the
      * alone draw stored would then hide both a wrong key and an unused
      * cache. */
-    if (setenv("MESA_SHADER_CACHE_DISABLE", "true", 1))
+    if (argc == 2 && setenv("MESA_SHADER_CACHE_DISABLE", "true", 1))
     {
         printf("vkclipcache: cannot set MESA_SHADER_CACHE_DISABLE\n");
         return 2;
@@ -636,6 +685,8 @@ int main(int argc, char **argv)
     FUNCS(LOAD)
 #undef LOAD
     if (!create_device() || !create_objects()) return 2;
+    if (argc == 4 && !strcmp(argv[2], "save")) return save_file(argv[3]) ? 0 : 2;
+    if (argc == 4) return load_file(argv[3]) ? 0 : 2;
 
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
     {

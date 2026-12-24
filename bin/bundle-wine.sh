@@ -4374,9 +4374,13 @@ disk_cache_stats() {
 # blit shaders with too. Without the disk cache every start of a game
 # translated all its shaders to MSL again. The entries have to be in
 # mach9_shader_cache, which no other Mesa of the user writes to and evicts
-# from. Skipped like check_vkalias_host on a Mac without a Metal 4 GPU.
+# from. Then exit unless vkclipcache, which check_vkclipcache_host built,
+# loads cache data that another process of it saved without an entry in a new
+# directory: the application keeps that data, and programs load it at each
+# start or, as Vulkan's conformance tests, for each pipeline. Skipped like
+# check_vkalias_host on a Mac without a Metal 4 GPU.
 check_disk_cache_host() {
-    local dir="$TMP_DIR/mesa-cache-host" run log hits misses option mode
+    local dir="$TMP_DIR/mesa-cache-host" run log hits misses option mode entries
     if [ "$METAL4" -eq 0 ]; then
         echo "  Skipping the host check of Mesa's disk cache: it needs a KosmicKrisp device."
         return 0
@@ -4406,7 +4410,28 @@ check_disk_cache_host() {
         cat "$log"
         exit 1
     done
-    echo "    KosmicKrisp: a second process gets every shader from the disk cache, and none with another driver option or device robustness"
+    dir="$TMP_DIR/mesa-cache-load"
+    log="$TMP_DIR/vkclipcache-load.log"
+    for run in save load; do
+        run_limited 6 "$log" "${HOST_ENV[@]}" MESA_SHADER_CACHE_DISABLE=false \
+            MESA_SHADER_CACHE_DIR="$TMP_DIR/mesa-cache-$run" \
+            "$TMP_DIR/vkclipcache" "$EXT_DIR/libvulkan.1.dylib" "$run" "$TMP_DIR/vkclipcache.data"
+        if [ "$RUN_STATUS" -ne 0 ]; then
+            echo "Error: smoke/vkclipcache.c could not $run pipeline cache data (status $RUN_STATUS)"
+            cat "$log"
+            exit 1
+        fi
+    done
+    if [ ! -d "$dir/mach9_shader_cache" ]; then
+        echo "Error: KosmicKrisp made no disk cache for smoke/vkclipcache.c in $dir"
+        exit 1
+    fi
+    entries=$(find "$dir/mach9_shader_cache" -type f ! -name index ! -name marker)
+    if [ -n "$entries" ]; then
+        echo "Error: KosmicKrisp put pipeline cache data that a program loaded into its disk cache: $entries"
+        exit 1
+    fi
+    echo "    KosmicKrisp: a second process gets every shader from the disk cache, and none with another driver option or device robustness, and loaded pipeline cache data stays out of it"
 }
 
 # check_gl_host <program> <what> [validation]: build smoke/<program>.c for the
