@@ -201,7 +201,7 @@ misbehave with many.
 FEX runs the x86 code of a process; Wine loads it as the emulator DLLs of
 `aarch64-windows` and `i386-windows`. FEX is
 [athei/FEX](https://github.com/athei/FEX) at the ref in
-[`fex-src.ref`](../pins/fex-src.ref): upstream FEX plus our commits. Two
+[`fex-src.ref`](../pins/fex-src.ref): upstream FEX plus our commits. Three
 of its modes differ from upstream. They are emulator settings, changed
 with FEX's own variables, not compatdb settings.
 
@@ -217,22 +217,33 @@ with FEX's own variables, not compatdb settings.
   would have to change at every call between x86 and native code, which
   costs more than AFP saves. `enableafp` in `FEX_HOSTFEATURES` turns it
   back on. i386 programs keep AFP.
+- Split locks. Arm has no atomic for a locked operation whose operand
+  crosses a 16-byte boundary, so FEX makes it in two steps. With
+  `FEX_STRICTINPROCESSSPLITLOCKS` unset or `1`, one lock per process keeps
+  these operations apart; with `0` two of them on one operand can lose an
+  update. A thread that another process ends while it holds the lock keeps
+  the others waiting for at most about 10 ms. Operations of another
+  process, and stores or aligned atomics that hit a part of the operand,
+  do not take the lock.
 - FEX reads its options from the Windows environment block, which
   compatdb.so has already rewritten, so a compatdb `env` entry sets one
   for one program. A FEX config file does not override such an entry.
 
 Self-modifying code also differs. In FEX's default mode (`FEX_SMCCHECKS`
 unset or `mtrack`), FEX write-protects a writable page once it compiles
-code from it, and a write to the page faults and drops that code. A page
-whose writes keep faulting at addresses that faulted before, such as
-variables in the code section of a patch DLL, stays writable from then on,
-and the code compiled from it checks each instruction before it runs it,
-as all code does under `FEX_SMCCHECKS=full`. A protect that makes the page
-read-only or not executable, or a free or unmap of it, ends that. Code in a
-view of a section that another mapping can write is never write-protected
-and runs checked: a write through another view, in this process or another,
-takes no fault on the view FEX compiled from. FEX asks Wine once for the
-code it compiles from a view, and Wine's answer is final until the view is
+code from it, and a write to the page faults and drops that code. A
+system call that writes into the page takes no such fault: Wine writes
+anyway and queues the write for FEX, which drops the code before the
+call returns to the program. A page whose writes keep faulting at
+addresses that faulted before, such as variables in the code section of
+a patch DLL, stays writable from then on, and the code compiled from it
+checks each instruction before it runs it, as all code does under
+`FEX_SMCCHECKS=full`. A protect that makes the page read-only or not
+executable, or a free or unmap of it, ends that. Code in a view of a
+section that another mapping can write is never write-protected and runs
+checked: a write through another view, in this process or another, takes
+no fault on the view FEX compiled from. FEX asks Wine once for the code
+it compiles from a view, and Wine's answer is final until the view is
 unmapped:
 
 - For a section made from a file, the answer is yes when the file was
@@ -251,9 +262,10 @@ So a loader that unpacks a program into such a section, unmaps the writable
 view and closes the section before it runs the code, as the one of the
 OctoWoW Forever client does, runs that code without checks. A
 `WriteProcessMemory` from another process into such a view reaches code that
-is already compiled only when FEX next processes the work other processes
-queued, as for private memory: an x86_64 program can run the old code until
-then, while an i686 one ran the new code at once when tested.
+is already compiled when FEX next processes the work other processes
+queued, as for private memory: when a thread compiles code or returns from
+a system call. A thread that learns of the write from memory alone, without
+either, can run the old code.
 
 Once the program flushes the instruction cache on any such view, as a JIT
 does after each method it writes, FEX stops checking all of them in that

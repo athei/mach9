@@ -981,11 +981,19 @@ FEX to a newer tag:
     report FEX's protection, so FEX keeps a page writable when another
     process gives it back read-only after changing its protection;
   - FEX's `__wine_notify_memory_write` export, which they call around
-    `NtWriteVirtualMemory` into the current process, and around the
-    second try of `NtReadVirtualMemory` and `NtQuerySystemInformation`
-    after the first one failed with `STATUS_ACCESS_VIOLATION`, so that
-    the write of the wineserver or of the unix side gets through a page
-    FEX write-protected;
+    `NtWriteVirtualMemory` into the current process, so that the write
+    of the wineserver gets through a page FEX write-protected;
+  - the flag `PAGE_WINE_TRAP_WRITES` (0x01000000) that FEX adds to the
+    protection when it write-protects a page (`include/winternl.h` in
+    Wine, `Source/Windows/include/winternl.h` in FEX). For such a page
+    the unix side of ntdll writes the data of a read or receive, and lets
+    its own stores through, then queues `CrossProcessMemoryWrite` on the
+    process's cross-process work list. The wow64 and ARM64EC wrappers
+    take the flag out of the program's calls. Either side works without
+    the other, but then system calls that write into such a page fail.
+    Recheck that every new helper that lets the kernel write guest memory
+    goes through `check_write_access` or a buffer of its own, as `read`
+    and `recvmsg` lose the data when they fail with `EFAULT`;
   - the cross-process work list, on which Wine queues the allocations,
     frees, protects and instruction cache flushes another process makes
     in this one, the protects around a WriteProcessMemory included. The
@@ -998,7 +1006,12 @@ FEX to a newer tag:
     WriteProcessMemory and FlushInstructionCache; its VirtualProtectEx
     and VirtualAllocEx queue nothing. When the list is full, Wine asks
     for the heavy flush, and FEX drops the queued work and flushes all
-    code;
+    code. FEX processes the list when it compiles and on every way from
+    native code into x86 code: `enter_jit` in
+    `Source/Windows/ARM64EC/Module.S`, which reads the first word of
+    `work_list` directly, and `HandleSyscallImpl` in the WOW64 module.
+    Its declarations of the list and of `CHPEV2_PROCESS_INFO` are in
+    `Source/Windows/include/winternl.h`;
   - the Wine class `MemoryWineSharedWrite` (1100) of
     `NtQueryVirtualMemory`, which says whether another mapping can write
     the view at an address of the current process, now or later. Wine sets
