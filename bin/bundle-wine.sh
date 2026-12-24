@@ -1504,6 +1504,7 @@ smoke_test() {
     check_modeclip_runs "${wine_env[@]}"
     check_colorkey_run "${wine_env[@]}"
     check_layers_runs "${wine_env[@]}"
+    check_sizing_run "${wine_env[@]}"
     smoke_stop
     echo "  Programs for $SMOKE_PE_ARCHS run and load their Direct3D trees."
 }
@@ -6335,6 +6336,43 @@ check_layers_runs() {
         fi
         echo "    $api: $first IOSurfaces after 5, $last after 25"
     done
+}
+
+# check_sizing_run <env-command>...: build smoke/sizing.c for aarch64 and run
+# it in the booted throwaway prefix through smoke/edgedrag.m, which drags an
+# edge of its window that nothing covers with posted mouse events. The program
+# renders with OpenGL in a second thread, and for each WM_SIZING waits for that
+# thread's next frames. Exit with the log unless each wait ended: winemac used
+# to send WM_SIZING with a lock held that presenting takes, so the program hung
+# for as long as it waited. Posting events needs the Accessibility permission
+# of the app that runs this step; without it, and without Zink (ZINK_GL), the
+# run is left out, and the step says so. The architecture does not matter: the
+# code is on the unix side. The program takes the focus and the pointer for
+# about two seconds. A clean run takes about 5; the limit of 40 covers the 15
+# for which the program waits for a resize on a loaded machine.
+check_sizing_run() {
+    local exe="$TMP_DIR/sizing-aarch64.exe" log="$TMP_DIR/sizing.log"
+    if [ "$ZINK_GL" -eq 0 ]; then
+        echo "  Skipping sizing.exe: OpenGL on Zink needs a Metal 4 GPU."
+        return 0
+    fi
+    "$MINGW_DIR/bin/aarch64-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/sizing.c" -lgdi32 -lopengl32
+    xcrun clang -fobjc-arc -O2 -framework Cocoa -o "$TMP_DIR/edgedrag" "$REPO_DIR/smoke/edgedrag.m"
+    time_mark "smoke: sizing.exe"
+    echo "  Running sizing.exe..."
+    run_limited 40 "$log" "$TMP_DIR/edgedrag" "$@" "$WINE_DIR/bin/wine" "$exe"
+    if grep -qx "edgedrag: no access to post events" "$log"; then
+        echo "    Not run: no Accessibility permission for the app that runs this step."
+        return 0
+    fi
+    smoke_check "sizing.exe" 40 "$log"
+    if ! grep -q "wine-build smoke test: aarch64 sizing ok" "$log"; then
+        echo "Error: sizing.exe did not print 'sizing ok'"
+        cat "$log"
+        smoke_stop
+        exit 1
+    fi
+    grep "WM_SIZING, longest wait" "$log" | sed 's/^/    /'
 }
 
 # linger_status <what> <log>: after a run_limited of linger.exe or of
