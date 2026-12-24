@@ -4318,8 +4318,8 @@ check_vkupdate_host() {
     exit 1
 }
 
-# check_vkoffset_host: build smoke/vkoffset.c for the host and run its plain
-# and robust cases on the bundle's lib/external/libvulkan.1.dylib as
+# check_vkoffset_host: build smoke/vkoffset.c for the host and run its plain,
+# robust and texel cases on the bundle's lib/external/libvulkan.1.dylib as
 # check_vkalias_host runs smoke/vkalias.c, each in a process of its own.
 # Exit unless compute shaders read a constant table and a storage buffer,
 # write and count in one, and count in and read one through its address, at
@@ -4328,8 +4328,10 @@ check_vkupdate_host() {
 # drops when it widens the offset into an address, and vkd3d-proton's GDeflate
 # shader never ended on the zeros it read there (#441). The robust case also
 # loads a coherent vector whose later components pass 4 GiB, which has to give
-# 0 (#170). A case takes well under a second; the program's watchdog ends it
-# 7 s after the start, and each limit is 2 s above that. Skipped like
+# 0 (#170). And unless accesses to a texel buffer out of its view's bounds do
+# nothing and read 0, wherever the view starts (#507). A case takes well under a
+# second; the program's watchdog ends it 7 s after the start, and each limit is
+# 2 s above that. Skipped like
 # check_vkalias_host on a Mac without a Metal 4 GPU.
 check_vkoffset_host() {
     local log case
@@ -4344,7 +4346,7 @@ check_vkoffset_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkoffset" "$REPO_DIR/smoke/vkoffset.c"
     echo "  Running the host shader offset check on lib/external/libvulkan.1.dylib..."
-    for case in plain robust; do
+    for case in plain robust texel; do
         log="$TMP_DIR/vkoffset-$case.log"
         run_limited 9 "$log" "${HOST_ENV[@]}" \
             "$TMP_DIR/vkoffset" "$EXT_DIR/libvulkan.1.dylib" "$case"
@@ -4354,6 +4356,8 @@ check_vkoffset_host() {
             echo "Error: smoke/vkoffset.c $case did not exit within 9 seconds"
         elif [ "$RUN_STATUS" -eq 1 ]; then
             echo "Error: on the bundle's KosmicKrisp the compute shader of smoke/vkoffset.c $case did not end within 5 s"
+        elif [ "$RUN_STATUS" -eq 3 ] && [ "$case" = texel ]; then
+            echo "Error: on the bundle's KosmicKrisp a compute shader reached texels out of its view's bounds, or not those in it (smoke/vkoffset.c $case)"
         elif [ "$RUN_STATUS" -eq 3 ]; then
             echo "Error: on the bundle's KosmicKrisp a compute shader accessed memory at a wrong place, with an index from a selection with a subtraction or past 4 GiB (smoke/vkoffset.c $case)"
         else
@@ -4362,7 +4366,7 @@ check_vkoffset_host() {
         cat "$log"
         exit 1
     done
-    echo "    KosmicKrisp: loads, stores and atomics with an index from a selection with a subtraction access the right place, with and without robustness"
+    echo "    KosmicKrisp: loads, stores and atomics with an index from a selection with a subtraction access the right place, with and without robustness, and texel buffer accesses stay in their view"
 }
 
 # check_vknest_host: build smoke/vknest.c for the host and run it on the

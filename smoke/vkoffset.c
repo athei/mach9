@@ -1,5 +1,5 @@
 /*
- * vkoffset <libvulkan.1.dylib> plain|robust: check that a compute shader's
+ * vkoffset <libvulkan.1.dylib> plain|robust|texel: check that a compute shader's
  * accesses land at the right place when their 32-bit offset comes from a
  * selection with a subtraction on one side (#441). A pipeline each of
  * vkoffset.comp reads a constant table, reads a storage buffer, writes one
@@ -12,12 +12,21 @@
  *   plain   the device has no robustness feature on.
  *   robust  the device has robustBufferAccess2 on, as vkd3d-proton's, so
  *           KosmicKrisp checks each buffer access against its bound.
+ *   texel   the same device, with vkoffset-texel.comp instead: it reads,
+ *           fetches, stores to and counts in a texel buffer, inside and up to
+ *           16 texels before and after the view. Only the accesses inside may
+ *           reach the buffer, and a load outside has to return 0 (#507).
  *
  * Metal's compiler (macOS 27.3) keeps the bits a 32-bit shift drops when the
  * result is widened into an address, so a wrapped subtraction in the index
  * moves the access 16 GiB up: a load returns 0, a store and an atomic do
  * nothing. KosmicKrisp avoids the pattern with its workaround 22;
  * MESA_KK_DISABLE_WORKAROUNDS=22 brings it back and has to fail here.
+ *
+ * Metal lets a texel buffer start at multiples of 16 bytes only. KosmicKrisp
+ * starts it before a view that begins elsewhere and adds the distance to the
+ * index, which must not wrap for an index below 2^32. So the texel case uses a
+ * view at each of the four words of 16 bytes.
  *
  * The work takes well under a second; each wait for it gives up after 5 s,
  * and a watchdog ends the program after 7 s. The program always ends with
@@ -40,6 +49,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "vkoffset-texel.comp.h"
 #include "vkoffset.comp.h"
 
 #define WAIT_NS 5000000000ull
@@ -50,6 +60,12 @@
 #define WORDS 264
 #define ROW_WORDS 4 /* the words of a row of vkoffset.comp's RowArray */
 #define STEP_WORDS 3 /* the words the nested access's second index steps over */
+#define TEXELS 32 /* the texels of the texel case's view */
+#define OUTSIDE 16 /* the texels before and after the view it aims at */
+#define VIEW_WORD 64 /* the word its first view starts at */
+#define VIEWS 4 /* the words of the 16 bytes Metal aligns a texel buffer to */
+#define MAX_BINDINGS 4
+#define MAX_ACCESSES 7
 
 #define FUNCS(X)                                                                                   \
     X(vkEnumeratePhysicalDevices)                                                                  \
@@ -63,6 +79,7 @@
     X(vkGetBufferMemoryRequirements)                                                               \
     X(vkBindBufferMemory)                                                                          \
     X(vkGetBufferDeviceAddress)                                                                    \
+    X(vkCreateBufferView)                                                                          \
     X(vkAllocateMemory)                                                                            \
     X(vkMapMemory)                                                                                 \
     X(vkCreateShaderModule)                                                                        \
@@ -89,7 +106,8 @@
 FUNCS(DECLARE)
 #undef DECLARE
 
-/* The bindings of vkoffset.comp. */
+/* The bindings of vkoffset.comp. vkoffset-texel.comp has two views of the
+ * words instead of them. */
 enum
 {
     INPUTS,
@@ -119,10 +137,53 @@ static const char *const access_names[ACCESSES] = {
     "nested load through an address", "vector load past 4 GiB", "load of a vector's last component"
 };
 
-/* The Input structure of vkoffset.comp. */
+/* The values of ACCESS in vkoffset-texel.comp. */
+enum
+{
+    TEXEL_LOAD,
+    TEXEL_FETCH,
+    TEXEL_STORE,
+    TEXEL_ATOMIC,
+    TEXEL_ACCESSES
+};
+
+static const char *const texel_access_names[TEXEL_ACCESSES] = {
+    "storage texel buffer load", "uniform texel buffer fetch", "storage texel buffer store",
+    "storage texel buffer atomic"
+};
+
+/* The Input structure of vkoffset.comp. That of vkoffset-texel.comp has the
+ * index in symbol. */
 struct input
 {
     uint32_t symbol, second;
+};
+
+/* A shader with a pipeline per access. */
+struct program
+{
+    const uint32_t *code;
+    size_t size;
+    uint32_t accesses, binding_count;
+    VkDescriptorType types[MAX_BINDINGS];
+};
+
+static const struct program offset_program = {
+    vkoffset_comp,
+    sizeof(vkoffset_comp),
+    ACCESSES,
+    3,
+    { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+      VK_DESCRIPTOR_TYPE_STORAGE_BUFFER },
+};
+
+static const struct program texel_program = {
+    vkoffset_texel_comp,
+    sizeof(vkoffset_texel_comp),
+    TEXEL_ACCESSES,
+    4,
+    { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+      VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER },
 };
 
 static const VkDeviceSize sizes[BUFFERS] = {
@@ -264,7 +325,9 @@ static bool create_buffer(uint32_t which)
     VkBufferCreateInfo info = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
                                 .size = sizes[which],
                                 .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-                                         VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                                         VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
+                                         VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT |
+                                         VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT,
                                 .sharingMode = VK_SHARING_MODE_EXCLUSIVE };
     VkMemoryAllocateFlagsInfo flags = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,
                                         .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT };
@@ -294,26 +357,28 @@ static bool create_buffer(uint32_t which)
     return true;
 }
 
-/* A pipeline of vkoffset.comp per access, their layout and a set with every
- * buffer. */
-static bool create_pipelines(VkPipeline *pipelines, VkPipelineLayout *layout, VkDescriptorSet *set)
+/* A pipeline of <program> per access, their layout and a set with every
+ * buffer, and with <view> where the program has a view of the words. */
+static bool create_pipelines(const struct program *program, const VkBufferView *view,
+                             VkPipeline *pipelines, VkPipelineLayout *layout, VkDescriptorSet *set)
 {
     static const VkSpecializationMapEntry entry = { 0, 0, sizeof(uint32_t) };
-    VkDescriptorPoolSize pool_size = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BUFFERS };
-    VkDescriptorSetLayoutBinding bindings[BUFFERS];
-    VkDescriptorBufferInfo infos[BUFFERS];
+    VkDescriptorPoolSize pool_sizes[MAX_BINDINGS];
+    VkDescriptorSetLayoutBinding bindings[MAX_BINDINGS];
+    VkDescriptorBufferInfo info = { .range = VK_WHOLE_SIZE };
     VkWriteDescriptorSet write = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                                    .descriptorCount = 1,
-                                   .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER };
+                                   .pBufferInfo = &info,
+                                   .pTexelBufferView = view };
     VkDescriptorSetLayoutCreateInfo set_info = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-        .bindingCount = BUFFERS,
+        .bindingCount = program->binding_count,
         .pBindings = bindings
     };
     VkDescriptorPoolCreateInfo pool_info = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
                                              .maxSets = 1,
-                                             .poolSizeCount = 1,
-                                             .pPoolSizes = &pool_size };
+                                             .poolSizeCount = program->binding_count,
+                                             .pPoolSizes = pool_sizes };
     VkDescriptorSetAllocateInfo set_alloc = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
                                               .descriptorSetCount = 1 };
     VkPushConstantRange constants = { VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(VkDeviceAddress) };
@@ -322,8 +387,8 @@ static bool create_pipelines(VkPipeline *pipelines, VkPipelineLayout *layout, Vk
                                                .pushConstantRangeCount = 1,
                                                .pPushConstantRanges = &constants };
     VkShaderModuleCreateInfo module_info = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-                                             .codeSize = sizeof(vkoffset_comp),
-                                             .pCode = vkoffset_comp };
+                                             .codeSize = program->size,
+                                             .pCode = program->code };
     VkComputePipelineCreateInfo pipeline_info = {
         .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
         .stage = { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -335,9 +400,12 @@ static bool create_pipelines(VkPipeline *pipelines, VkPipelineLayout *layout, Vk
     VkDescriptorPool pool;
     uint32_t i;
 
-    for (i = 0; i < BUFFERS; i++)
-        bindings[i] = (VkDescriptorSetLayoutBinding){ i, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1,
+    for (i = 0; i < program->binding_count; i++)
+    {
+        bindings[i] = (VkDescriptorSetLayoutBinding){ i, program->types[i], 1,
                                                       VK_SHADER_STAGE_COMPUTE_BIT, NULL };
+        pool_sizes[i] = (VkDescriptorPoolSize){ program->types[i], 1 };
+    }
     if (!ok(vkCreateDescriptorSetLayout(device, &set_info, NULL, &set_layout),
             "vkCreateDescriptorSetLayout"))
         return false;
@@ -350,11 +418,11 @@ static bool create_pipelines(VkPipeline *pipelines, VkPipelineLayout *layout, Vk
     if (!ok(vkAllocateDescriptorSets(device, &set_alloc, set), "vkAllocateDescriptorSets"))
         return false;
     write.dstSet = *set;
-    for (i = 0; i < BUFFERS; i++)
+    for (i = 0; i < program->binding_count; i++)
     {
-        infos[i] = (VkDescriptorBufferInfo){ buffers[i], 0, VK_WHOLE_SIZE };
+        info.buffer = buffers[i < BUFFERS ? i : WORDS_BUFFER];
         write.dstBinding = i;
-        write.pBufferInfo = &infos[i];
+        write.descriptorType = program->types[i];
         vkUpdateDescriptorSets(device, 1, &write, 0, NULL);
     }
     pipeline_info.layout = *layout;
@@ -362,7 +430,7 @@ static bool create_pipelines(VkPipeline *pipelines, VkPipelineLayout *layout, Vk
     if (!ok(vkCreateShaderModule(device, &module_info, NULL, &pipeline_info.stage.module),
             "vkCreateShaderModule"))
         return false;
-    for (i = 0; i < ACCESSES; i++)
+    for (i = 0; i < program->accesses; i++)
     {
         specialization.pData = &i;
         if (!ok(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipeline_info, NULL,
@@ -461,19 +529,93 @@ static uint32_t count_wrong(uint32_t access)
     return wrong;
 }
 
+/* The index an invocation of the texel case accesses the view at. */
+static int32_t texel_index(uint32_t i)
+{
+    return (int32_t)(i % (TEXELS + 2 * OUTSIDE)) - OUTSIDE;
+}
+
+/* The wrong values <access> left with a view that starts at word <first>, and
+ * the index of the first of them in <example>. */
+static uint32_t count_wrong_texels(uint32_t access, uint32_t first, int32_t *example)
+{
+    const uint32_t *results = maps[RESULTS], *words = maps[WORDS_BUFFER];
+    uint32_t wrong = 0, i;
+
+    for (i = 0; i < INVOCATIONS && access <= TEXEL_FETCH; i++)
+    {
+        int32_t index = texel_index(i);
+        bool inside = index >= 0 && index < TEXELS;
+
+        if (results[i] != (inside ? word(first + index) : 0) && !wrong++) *example = index;
+    }
+    for (i = 0; i < WORDS; i++)
+    {
+        bool inside = i >= first && i < first + TEXELS;
+        uint32_t want = word(i);
+
+        if (inside && access == TEXEL_STORE) want = i - first;
+        if (inside && access == TEXEL_ATOMIC) want += INVOCATIONS / (TEXELS + 2 * OUTSIDE);
+        if (words[i] != want && !wrong++) *example = (int32_t)(i - first);
+    }
+    return wrong;
+}
+
+static int run_texels(void)
+{
+    uint32_t *words = maps[WORDS_BUFFER], access, wrong, v, i;
+    struct input *inputs = maps[INPUTS];
+    int status, result = 0;
+
+    for (i = 0; i < INVOCATIONS; i++) inputs[i] = (struct input){ (uint32_t)texel_index(i), 0 };
+    for (v = 0; v < VIEWS; v++)
+    {
+        const uint32_t first = VIEW_WORD + v;
+        VkBufferViewCreateInfo view_info = { .sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO,
+                                             .buffer = buffers[WORDS_BUFFER],
+                                             .format = VK_FORMAT_R32_UINT,
+                                             .offset = first * sizeof(uint32_t),
+                                             .range = TEXELS * sizeof(uint32_t) };
+        VkPipeline pipelines[MAX_ACCESSES];
+        VkPipelineLayout layout;
+        VkDescriptorSet set;
+        VkBufferView view;
+
+        if (!ok(vkCreateBufferView(device, &view_info, NULL, &view), "vkCreateBufferView") ||
+            !create_pipelines(&texel_program, &view, pipelines, &layout, &set))
+            return 2;
+        for (access = 0; access < TEXEL_ACCESSES; access++)
+        {
+            int32_t example = 0;
+
+            memset(maps[RESULTS], 0xff, sizes[RESULTS]);
+            for (i = 0; i < WORDS; i++) words[i] = word(i);
+            if ((status = dispatch(pipelines[access], layout, set))) return status;
+            wrong = count_wrong_texels(access, first, &example);
+            printf("vkoffset: texel: %s, view at byte %u: %u wrong", texel_access_names[access],
+                   (unsigned int)view_info.offset, wrong);
+            if (wrong) printf(", the first at index %d", example);
+            printf("\n");
+            if (wrong) result = 3;
+        }
+    }
+    return result;
+}
+
 static int run(const char *mode)
 {
-    VkPipeline pipelines[ACCESSES];
+    VkPipeline pipelines[MAX_ACCESSES];
     VkPipelineLayout layout;
     VkDescriptorSet set;
     struct input *inputs;
     uint32_t *words, access, wrong, i;
     int status, result = 0;
 
-    if (!create_device(!strcmp(mode, "robust"))) return 2;
+    if (!create_device(strcmp(mode, "plain"))) return 2;
     for (i = 0; i < BUFFERS; i++)
         if (!create_buffer(i)) return 2;
-    if (!create_pipelines(pipelines, &layout, &set)) return 2;
+    if (!strcmp(mode, "texel")) return run_texels();
+    if (!create_pipelines(&offset_program, NULL, pipelines, &layout, &set)) return 2;
     inputs = maps[INPUTS];
     words = maps[WORDS_BUFFER];
     for (i = 0; i < INVOCATIONS; i++) inputs[i] = input(i);
@@ -505,9 +647,10 @@ int main(int argc, char **argv)
     int status;
 
     setvbuf(stdout, NULL, _IOLBF, 0);
-    if (argc != 3 || (strcmp(argv[2], "plain") && strcmp(argv[2], "robust")))
+    if (argc != 3 || (strcmp(argv[2], "plain") && strcmp(argv[2], "robust") &&
+                      strcmp(argv[2], "texel")))
     {
-        printf("usage: %s <libvulkan.1.dylib> plain|robust\n", argv[0]);
+        printf("usage: %s <libvulkan.1.dylib> plain|robust|texel\n", argv[0]);
         return 2;
     }
     sigemptyset(&action.sa_mask);
