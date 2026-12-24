@@ -1503,6 +1503,7 @@ smoke_test() {
     check_registrymode_runs "${wine_env[@]}"
     check_modeclip_runs "${wine_env[@]}"
     check_colorkey_run "${wine_env[@]}"
+    check_layers_runs "${wine_env[@]}"
     smoke_stop
     echo "  Programs for $SMOKE_PE_ARCHS run and load their Direct3D trees."
 }
@@ -6289,6 +6290,51 @@ check_colorkey_run() {
     fi
     grep "^wincapture: " "$log" | sed 's/^/    /'
     smoke_stop
+}
+
+# check_layers_runs <env-command>...: build smoke/layers.c for aarch64 and run
+# it in the booted throwaway prefix through smoke/surfaces.c, with OpenGL on
+# Zink and with Direct3D 11 on the default dxgi tree, and exit with the log if
+# the program has more than 5 IOSurfaces more after 25 windows or swap chains
+# than after 5. The drivers kept the Metal layer of each, with a surface, until
+# the thread ended, which adds 20; without that the count changes by one at
+# most. The architecture does not matter: the code is on the unix side. Without
+# a Metal 4 GPU (METAL4=0, see metal4_probe) neither runs. A clean run takes
+# about 4 seconds, and surfaces counts for up to 5 more while there are too
+# many; the limit of 20 is about twice both.
+check_layers_runs() {
+    local exe="$TMP_DIR/layers-aarch64.exe" api log first last room=5
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the layers.exe runs: Zink and DXMT need a Metal 4 GPU."
+        return 0
+    fi
+    "$MINGW_DIR/bin/aarch64-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/layers.c" \
+        -ld3d11 -ldxgi -ldxguid -lopengl32 -lgdi32
+    xcrun clang -O2 -o "$TMP_DIR/surfaces" "$REPO_DIR/smoke/surfaces.c"
+    for api in opengl d3d11; do
+        log="$TMP_DIR/layers-$api.log"
+        time_mark "smoke: layers.exe $api"
+        echo "  Running layers.exe with $api..."
+        run_limited 20 "$log" "$@" "$TMP_DIR/surfaces" "$room" "$WINE_DIR/bin/wine" "$exe" "$api"
+        smoke_check "layers.exe with $api" 20 "$log"
+        [ "$api" != opengl ] || check_egl_used "layers.exe with $api" "$log"
+        first=$(sed -n 's/^surfaces: \([0-9]*\) after .*/\1/p' "$log" | sed -n 1p)
+        last=$(sed -n 's/^surfaces: \([0-9]*\) after .*/\1/p' "$log" | sed -n 2p)
+        if ! grep -q "wine-build smoke test: aarch64 layers ok" "$log" || [ -z "$last" ] || [ "${first:-0}" -eq 0 ]; then
+            echo "Error: layers.exe with $api did not print two counts above 0 and 'layers ok'"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+        if [ $((last - first)) -gt "$room" ]; then
+            echo "Error: layers.exe with $api has $first IOSurfaces after 5 windows or swap chains and"
+            echo "$last after 25: their Metal layers stay"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+        echo "    $api: $first IOSurfaces after 5, $last after 25"
+    done
 }
 
 # linger_status <what> <log>: after a run_limited of linger.exe or of
