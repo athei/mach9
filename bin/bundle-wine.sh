@@ -1314,8 +1314,9 @@ check_default_trees() {
 # arch, FEX_DISKCACHE=1 on two others and both on a third,
 # check_streamout_runs and check_dxmt_runs turn off the shader cache of DXMT
 # or Mullion for their runs and turn on Metal shader validation,
-# check_dxmt_runs for a second run of each case, check_child_env_runs
-# exports FEX_X87REDUCEDPRECISION=0 on one run per arch, and
+# check_dxmt_runs for a second run of each case, check_storeorder_runs
+# turns off DXMT's shader cache, check_child_env_runs exports
+# FEX_X87REDUCEDPRECISION=0 on one run per arch, and
 # check_linger_runs sets WINE_COMPATDB_APP_PID on one run.
 # check_modeset_runs and one leg of check_registrymode_runs set a
 # WINE_COMPATDB rule that turns emulate_modeset off for every process.
@@ -1559,6 +1560,8 @@ smoke_test() {
     check_nvdriver_runs "${wine_env[@]}"
     check_otherwindow_runs "${wine_env[@]}"
     check_sharedres_runs "${wine_env[@]}"
+    echo "  The order of a thread's texture stores on DXMT..."
+    check_storeorder_runs "${wine_env[@]}"
     check_d3d_devices "${wine_env[@]}"
     check_wined3d_cs_runs "${wine_env[@]}"
     check_wmadec_runs "${wine_env[@]}"
@@ -2776,6 +2779,99 @@ check_dxmt_log() {
         if ! grep -q "$want" "$log"; then
             echo "Error: dxmt.exe $name for $arch did not print '$want'"
             cat "$log"
+            smoke_stop
+            exit 1
+        fi
+    done
+}
+
+# check_storeorder_runs <env-command>...: build smoke/storeorder.c for
+# x86_64, i686 and aarch64 and run it in the booted throwaway prefix on
+# DXMT, and exit unless the last store or atomic of each thread to a texel
+# stays: Metal can keep an earlier store of the same thread unless a texture
+# fence follows it, which DXMT's shader converter adds. After an atomic it
+# makes the store an atomic one, or puts a fence over device memory before
+# it, and before a read after an atomic it puts that fence too. Without the
+# texture fence the GPU loses about a third of the texels of a store
+# before an atomic, so one run finds a DXMT without any. Between two stores
+# it loses some 40 to 200 texels in a million, in some shaders none that a run
+# has shown, and in a typed buffer some in few runs. So the aarch64 program
+# also has DXMT convert the shaders to Metal libraries, and metal-objdump,
+# from the Metal toolchain build-dxmt.sh needs too, counts the stores and the
+# fences in them: a fence after each store that a later one of the same thread
+# can hit with another value, and none where no other can, since a fence costs
+# several times the store. A loop of stores in a vertex, hull or domain shader
+# gets one where it ends: one in each turn can make the shader run so long
+# that Metal stops it. The shader cache is off, as in check_dxmt_runs. On a
+# Mac without a Metal 4 GPU the program only converts, as dxmt.exe does not
+# run there either. A clean run takes about a second; the limit of 10 seconds
+# leaves room for a loaded machine.
+check_storeorder_runs() {
+    local arch exe log case name stores atomic_stores fences memory_fences want got
+    local dir="$TMP_DIR/storeorder"
+    mkdir -p "$dir"
+    for arch in x86_64 i686 aarch64; do
+        exe="$dir/storeorder-$arch.exe"
+        "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/storeorder.c" -ld3d11
+        dxgi_rule "$DXGI_DEFAULT" "$(basename "$exe")"
+        [ "$METAL4" -eq 1 ] || continue
+        time_mark "smoke: storeorder.exe $arch"
+        echo "  Running storeorder.exe for $arch..."
+        log="$TMP_DIR/storeorder-$arch.log"
+        run_limited 10 "$log" "$@" "${DXGI_RULE[@]}" DXMT_SHADER_CACHE=0 "$WINE_DIR/bin/wine" "$exe" run
+        smoke_check "storeorder.exe for $arch" 10 "$log"
+        check_storeorder_log "$arch" "store order check ok" "$log"
+        grep "wine-build smoke test: $arch " "$log" | sed 's/^/    /'
+    done
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping storeorder.exe's shaders on the GPU: the path for Apple GPUs needs one."
+    fi
+    echo "  Counting the texture fences in the shaders DXMT converts for storeorder.exe..."
+    log="$TMP_DIR/storeorder-convert.log"
+    # The program writes the libraries to its working directory.
+    run_limited 10 "$log" env -C "$dir" "$@" "${DXGI_RULE[@]}" "$WINE_DIR/bin/wine" "$exe" convert
+    smoke_check "storeorder.exe convert" 10 "$log"
+    check_storeorder_log aarch64 "store order shaders converted" "$log"
+    # <case> <stores> <atomic stores> <texture fences> <memory fences>. The
+    # memory fence of atomic-chain is for the second store: Metal does not order
+    # a store after an atomic one either. domain-loops has one texture fence more
+    # than the other stages, after its last store: DXMT runs a domain shader for
+    # several vertices in one thread, and the next one's stores follow.
+    for case in "store-atomic 0 1 0 0" "loops 2 0 1 0" "after-loop 2 0 2 0" "apart 2 0 0 0" "once 1 0 0 0" \
+        "atomic-store 0 1 0 0" "atomic-branch 1 0 0 1" "atomic-chain 1 1 0 1" "atomic-read 0 0 1 1" "clear 1 0 0 0" \
+        "turns 1 0 0 0" "turns-meet 1 0 1 0" "buffer 2 0 1 0" "buffer-apart 2 0 0 0" \
+        "vertex 0 1 0 0" "vertex-loops 4 0 3 0" "domain 0 1 0 0" "hull-loops 4 0 3 0" "domain-loops 4 0 4 0"; do
+        read -r name stores atomic_stores fences memory_fences <<< "$case"
+        want="$stores stores, $atomic_stores atomic stores, $fences texture fences, $memory_fences memory fences"
+        log="$dir/$name.txt"
+        if ! xcrun metal-objdump --disassemble "$dir/$name.metallib" > "$log" 2>&1; then
+            echo "Error: metal-objdump cannot read the shader DXMT converted for $name:"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+        got="$(grep -c 'call .*@air\.write_texture' "$log" || true) stores"
+        got="$got, $(grep -c 'call .*@air\.atomic_store' "$log" || true) atomic stores"
+        got="$got, $(grep -c 'call .*@air\.fence_texture' "$log" || true) texture fences"
+        got="$got, $(grep -c 'call .*@air\.atomic\.fence' "$log" || true) memory fences"
+        if [ "$got" != "$want" ]; then
+            echo "Error: the shader DXMT converted for $name has $got, not $want:"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+        echo "    $name: $got"
+    done
+}
+
+# check_storeorder_log <arch> <want> <log>: exit with the log unless
+# storeorder.exe printed <want> and got the tree of dxgi_rule.
+check_storeorder_log() {
+    local want
+    for want in "wine-build smoke test: $1 $2" "$DXGI_WANT"; do
+        if ! grep -q "$want" "$3"; then
+            echo "Error: storeorder.exe for $1 did not print '$want'"
+            cat "$3"
             smoke_stop
             exit 1
         fi
