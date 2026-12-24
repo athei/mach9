@@ -1,25 +1,23 @@
 ## A benchmark run of Godot's Third Person Shooter demo
 ## (github.com/godotengine/tps-demo): moves a camera along the demo's
 ## walkways, once to load everything and once to measure, prints the frame
-## rate of the second pass and quits. In the demo's directory:
+## rate of the second pass and quits. tps-demo.sh exports the demo with this
+## file as its main loop:
 ##
-##   Godot_v4.8-stable_win64.exe --path . --script <this file>
-##       --rendering-driver d3d12 --audio-driver Dummy
+##   tps-demo.exe --rendering-driver d3d12 --audio-driver Dummy
 ##       --windowed --resolution 1600x900 [-- --shots <dir>]
-##
-## With --rendering-method gl_compatibility --rendering-driver opengl3_angle
-## the demo draws with D3D11, through ANGLE, and with fewer effects.
 ##
 ## The first pass lasts at least 12 s, the second one 20 s at every frame rate.
 ## The settings are high ones without vsync and frame limit, and the scene is
-## drawn at twice the window's width and height, 3200x1800. With D3D12 the GPU
-## then limits the frame rate; through ANGLE it need not.
+## drawn at twice the window's width and height, 3200x1800, so that the GPU
+## limits the frame rate.
 ## There is no player, so the enemies stand still. A frame moves the camera of
 ## the first pass by 0.1 s at most, so the pass lasts longer when shaders
 ## compile, and still shows the whole way.
 ##
 ## --shots checks a start: passes of 10 s, and eight pictures of the second one
 ## in an existing directory.
+class_name TpsDemo
 extends SceneTree
 
 const EYE := 1.0
@@ -58,16 +56,14 @@ func _initialize() -> void:
 
 
 func _begin() -> void:
-	# That renderer has no TAA.
-	var compatibility := RenderingServer.get_current_rendering_method() == "gl_compatibility"
 	var config: ConfigFile = root.get_node("Settings").config_file
 	config.set_value("video", "display_mode", Window.MODE_WINDOWED)
 	config.set_value("video", "vsync", DisplayServer.VSYNC_DISABLED)
 	config.set_value("video", "max_fps", 0)
 	config.set_value("video", "resolution_scale", 2.0)
 	config.set_value("video", "scale_filter", Viewport.SCALING_3D_MODE_BILINEAR)
-	config.set_value("rendering", "taa", not compatibility)
-	config.set_value("rendering", "msaa", Viewport.MSAA_4X if compatibility else Viewport.MSAA_DISABLED)
+	config.set_value("rendering", "taa", true)
+	config.set_value("rendering", "msaa", Viewport.MSAA_DISABLED)
 	config.set_value("rendering", "gi_type", 0) # SDFGI
 	config.set_value("rendering", "gi_quality", 2) # High
 	config.set_value("rendering", "ssil_quality", RenderingServer.ENV_SSIL_QUALITY_HIGH)
