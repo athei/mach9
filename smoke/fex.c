@@ -14,7 +14,8 @@
  * and protections a child changes, other syscalls and reads of files, pipes and
  * sockets that write their buffer on a compiled page, stores into a page that
  * another thread takes execute from, locked operations over a cache line
- * boundary, x87 code that a fault or a write to its own page interrupts,
+ * boundary, x87 code that a fault or a write to its own page interrupts, the x87
+ * registers in the contexts of handlers and of GetThreadContext,
  * stores into the code's own page after instructions that must run once, a page
  * its code keeps storing to and whose code then changes, also one below code
  * that compiles before it, code in a view of a section that the program, or a
@@ -36,13 +37,14 @@
  *
  * The cases run in order in one process, or just those named on the command
  * line; trapped_write_other, cross_process_smc, cross_process_smc_wait,
- * cross_process_rx, cross_process_restore, cross_process_restore_twice,
- * cross_process_protect, cross_process_write_race, alias_view_child,
- * alias_view_child_writer and alias_view_child_ended also run the program as a
- * child. Each prints its name first. A failed case prints why and ends the process with 1; the usual
- * failure is a hang, and the last line then names the case. There is no
- * watchdog thread, since a stalled JIT stops that as well, so the caller's time
- * limit ends a hang. The exit code is 0 only when every case passed.
+ * cross_process_smc_threads, cross_process_rx, cross_process_restore,
+ * cross_process_restore_twice, cross_process_protect, cross_process_write_race,
+ * alias_view_child, alias_view_child_writer and alias_view_child_ended also run
+ * the program as a child. Each prints its name first. A failed case prints why
+ * and ends the process with 1; the usual failure is a hang, and the last line
+ * then names the case. There is no watchdog thread, since a stalled JIT stops
+ * that as well, so the caller's time limit ends a hang. The exit code is 0 only
+ * when every case passed.
  *
  * Do not use TerminateThread on a thread that has just started, which can leave
  * the guest's loader lock held. */
@@ -97,6 +99,11 @@
 #define VALIDATED_BELOW_STRIDE 16
 /* trapped_read_many: the trapped pages, more than the 408 entries of the list */
 #define TRAPPED_MANY 600
+/* cross_process_smc_threads: the flushes, fewer than the list has entries, of
+ * how much memory each, and the rounds */
+#define FLOOD_FLUSHES 300
+#define FLOOD_SIZE 0x100000
+#define FLOOD_ROUNDS 20
 /* split_lock: the threads and the locked adds of each */
 #define SPLIT_THREADS 4
 #define SPLIT_ADDS 10000
@@ -900,6 +907,9 @@ static void trapped_write_self_cow(void)
  * writer_child maps the same view, closes the section, and then, each time this
  * process sets the event fex-smoke-go-<pid>, writes that code and unmaps the
  * view. It sets fex-smoke-done-<pid> after each of the three steps.
+ * flood_child works in rounds, each started with fex-smoke-go-<pid>: it queues
+ * FLOOD_FLUSHES flushes of the memory after the page, writes mov eax, the
+ * number of the round; ret to the page and sets fex-smoke-ready-<pid>.
  * Returns the exit code. */
 static int other_child(int argc, char **argv)
 {
@@ -985,6 +995,29 @@ static int other_child(int argc, char **argv)
         if (WaitForSingleObject(popped, 20000)) return 8;
         if (!WriteProcessMemory(process, addr, code2, sizeof(code2), &written) || written != sizeof(code2)) return 5;
         return VirtualProtectEx(process, addr, PAGE, old, &tmp) ? 0 : 6;
+    }
+    if (!strcmp(argv[1], "flood_child"))
+    {
+        HANDLE go_event;
+        BYTE flood_code[6];
+        int i, round;
+
+        snprintf(name, sizeof(name), "fex-smoke-go-%lu", pid);
+        if (!(go_event = OpenEventA(SYNCHRONIZE, FALSE, name))) return 7;
+        snprintf(name, sizeof(name), "fex-smoke-ready-%lu", pid);
+        if (!(ready = OpenEventA(EVENT_MODIFY_STATE, FALSE, name))) return 7;
+        for (round = 1; round <= FLOOD_ROUNDS; round++)
+        {
+            if (WaitForSingleObject(go_event, 20000)) return 8;
+            for (i = 0; i < FLOOD_FLUSHES; i++)
+                if (!FlushInstructionCache(process, (BYTE *)addr + PAGE, FLOOD_SIZE)) return 5;
+            put_code(flood_code, round);
+            if (!WriteProcessMemory(process, addr, flood_code, sizeof(flood_code), &written)
+                    || written != sizeof(flood_code)) return 4;
+            if (!FlushInstructionCache(process, addr, sizeof(flood_code))) return 5;
+            SetEvent(ready);
+        }
+        return 0;
     }
     if (!strcmp(argv[1], "smc_child"))
     {
@@ -1086,6 +1119,72 @@ static void cross_process_smc_wait(void)
         run_child("smc_child", page);
         if ((r = fn()) != 3) FAIL("round %d: the call after the wait returned %d, wanted 3", i, r);
     }
+}
+
+static struct
+{
+    HANDLE ready, called, next;
+    int (*fn)(void);
+    int result;
+} flood;
+
+static DWORD WINAPI flood_caller(void *arg)
+{
+    int round;
+
+    for (round = 1; round <= FLOOD_ROUNDS; round++)
+    {
+        WaitForSingleObject(flood.ready, 20000);
+        flood.result = flood.fn();
+        SetEvent(flood.called);
+        WaitForSingleObject(flood.next, 20000);
+    }
+    return 0;
+}
+
+/* Two threads wait for flood_child's write and then call the code. The first
+ * one takes all the queued work, of which the write is the last, and is busy
+ * with it for a while. The other one finds nothing queued and must not run the
+ * old code meanwhile. */
+static void cross_process_smc_threads(void)
+{
+    BYTE *page = new_pages(PAGE + FLOOD_SIZE, PAGE_EXECUTE_READWRITE);
+    HANDLE go_event, thread, child;
+    int round, r, old = 0;
+    char name[64];
+
+    snprintf(name, sizeof(name), "fex-smoke-go-%lu", GetCurrentProcessId());
+    if (!(go_event = CreateEventA(NULL, FALSE, FALSE, name))) FAIL("CreateEvent: %lu", GetLastError());
+    snprintf(name, sizeof(name), "fex-smoke-ready-%lu", GetCurrentProcessId());
+    if (!(flood.ready = CreateEventA(NULL, TRUE, FALSE, name))) FAIL("CreateEvent: %lu", GetLastError());
+    ResetEvent(flood.ready);
+    flood.called = CreateEventA(NULL, FALSE, FALSE, NULL);
+    flood.next = CreateEventA(NULL, FALSE, FALSE, NULL);
+    flood.fn = (void *)page;
+    put_code(page, 0);
+    put_code(page + PAGE, 1);
+    call_again(page + PAGE);
+    if (!(thread = CreateThread(NULL, 0, flood_caller, NULL, 0, NULL))) FAIL("CreateThread: %lu", GetLastError());
+    child = start_child("flood_child", page);
+    for (round = 1; round <= FLOOD_ROUNDS; round++)
+    {
+        if ((r = flood.fn()) != round - 1) FAIL("round %d: %d before the write", round, r);
+        SetEvent(go_event);
+        if (WaitForSingleObject(flood.ready, 20000)) FAIL("round %d: the flood_child did not write", round);
+        r = flood.fn();
+        if (WaitForSingleObject(flood.called, 20000)) FAIL("round %d: the other thread hangs", round);
+        old += r != round || flood.result != round;
+        ResetEvent(flood.ready);
+        SetEvent(flood.next);
+    }
+    WaitForSingleObject(thread, 20000);
+    end_child("flood_child", child);
+    CloseHandle(thread);
+    CloseHandle(go_event);
+    CloseHandle(flood.ready);
+    CloseHandle(flood.called);
+    CloseHandle(flood.next);
+    if (old) FAIL("a thread ran the old code in %d of %d rounds", old, FLOOD_ROUNDS);
 }
 
 /* A trapped page that rw_child patches through PAGE_READWRITE and gives back
@@ -1215,6 +1314,17 @@ static void check_read(const char *what, BYTE *page, DWORD offset, BOOL ret, DWO
     if ((r = fn()) != (offset ? 1 : 2)) FAIL("%s at %#lx: the call after it returned %d", what, offset, r);
 }
 
+static DWORD WINAPI late_sender(void *arg)
+{
+    BYTE data[TRAPPED_READ_SIZE];
+
+    memset(data, 0x5a, sizeof(data));
+    put_code(data, 2);
+    Sleep(50);
+    send((SOCKET)(ULONG_PTR)arg, (char *)data, sizeof(data), 0);
+    return 0;
+}
+
 static void trapped_read(void)
 {
     static const DWORD offsets[] = {0x800, 0};
@@ -1222,7 +1332,7 @@ static void trapped_read(void)
     char path[MAX_PATH], name[64];
     struct sockaddr_in addr = {0};
     int i, len = sizeof(addr), ret;
-    HANDLE file, ofile, rd, wr;
+    HANDLE file, ofile, rd, wr, thread;
     SOCKET listener, client, server;
     OVERLAPPED ov;
     WSADATA wsa;
@@ -1290,6 +1400,37 @@ static void trapped_read(void)
         if (send(client, (char *)data, sizeof(data), 0) != sizeof(data)) FAIL("send: %d", WSAGetLastError());
         ret = recv(server, (char *)page + offset, sizeof(data), 0);
         check_read("recv", page, offset, ret >= 0, ret, data);
+
+        /* The page is trapped, and the receive waits */
+        page = trapped_page();
+        if (!(thread = CreateThread(NULL, 0, late_sender, (void *)(ULONG_PTR)client, 0, NULL)))
+            FAIL("CreateThread: %lu", GetLastError());
+        ret = recv(server, (char *)page + offset, sizeof(data), 0);
+        check_read("recv that waits", page, offset, ret >= 0, ret, data);
+        WaitForSingleObject(thread, INFINITE);
+        CloseHandle(thread);
+
+        /* The receive waits when the page is trapped, and starts in a page that isn't */
+        {
+            BYTE head[16], message[sizeof(head) + sizeof(data)];
+            WSABUF bufs[2] = {{sizeof(head), (char *)head}, {sizeof(data), NULL}};
+            DWORD flags = 0;
+
+            page = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
+            put_code(page, 1);
+            bufs[1].buf = (char *)page + offset;
+            ResetEvent(ov.hEvent);
+            if (!WSARecv(server, bufs, 2, NULL, &flags, &ov, NULL) || WSAGetLastError() != WSA_IO_PENDING)
+                FAIL("the overlapped receive did not wait: %d", WSAGetLastError());
+            call_again(page);
+            memset(message, 0x33, sizeof(head));
+            memcpy(message + sizeof(head), data, sizeof(data));
+            if (send(client, (char *)message, sizeof(message), 0) != sizeof(message)) FAIL("send: %d", WSAGetLastError());
+            done = 0;
+            ret = WSAGetOverlappedResult(server, &ov, &done, TRUE, &flags);
+            check_read("overlapped WSARecv", page, offset, ret, done - sizeof(head), data);
+            if (memcmp(head, message, sizeof(head))) FAIL("overlapped WSARecv: wrong data in the first buffer");
+        }
         CloseHandle(ov.hEvent);
     }
 
@@ -2034,6 +2175,91 @@ static void split_lock(void)
     for (i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++) split_adds(pages, offsets[i]);
 }
 
+struct split_operand
+{
+    BYTE *p;
+    int size;
+};
+
+static volatile LONG split_storing;
+
+static DWORD WINAPI split_storer(void *arg)
+{
+    const struct split_operand *op = arg;
+    volatile BYTE *below = op->p - 1, *above = op->p + op->size;
+
+    split_storing = 1;
+    while (split_storing)
+    {
+        ++*below;
+        ++*above;
+    }
+    return 0;
+}
+
+/* Locked operations of one thread on an operand over a 16-byte and a cache line
+ * boundary, while another one stores to the bytes on both sides of it. Arm needs
+ * two exchanges for the operand, which cover such bytes too. Every operation has
+ * to take place once and to report that. */
+static void split_lock_neighbour(void)
+{
+    static const struct {DWORD offset; int size;} operands[] = {{14, 4}, {62, 4}, {10, 8}, {58, 8}};
+    BYTE *page = new_pages(PAGE, PAGE_READWRITE);
+    unsigned int i, j;
+
+    for (i = 0; i < sizeof(operands) / sizeof(operands[0]); i++)
+    {
+        struct split_operand op = {page + operands[i].offset, operands[i].size};
+        const ULONGLONG step = op.size == 4 ? 0x10001 : 0x1000000010001ull;
+        ULONGLONG want = 0, got = 0;
+        unsigned int failed = 0;
+        HANDLE thread;
+
+        memset(op.p, 0, op.size);
+        split_storing = 0;
+        if (!(thread = CreateThread(NULL, 0, split_storer, &op, 0, NULL))) FAIL("CreateThread: %lu", GetLastError());
+        while (!split_storing) Sleep(1);
+        if (op.size == 4)
+        {
+            for (j = 0; j < SPLIT_ADDS; j++, want += step)
+                __asm__ volatile("lock addl %1, %0" : "+m"(*(DWORD *)op.p) : "r"((DWORD)step) : "cc");
+            memcpy(&got, op.p, op.size);
+            if ((DWORD)got != (DWORD)want)
+                FAIL("offset %lu: %#lx after the adds, wanted %#lx", operands[i].offset, (DWORD)got, (DWORD)want);
+        }
+        for (j = 0; j < SPLIT_ADDS && !failed; j++, want += step)
+        {
+            const ULONGLONG next = want + step;
+            BYTE stored;
+
+            if (op.size == 4)
+            {
+                DWORD old = want;
+
+                __asm__ volatile("lock cmpxchgl %3, %0\n\tsete %2" : "+m"(*(DWORD *)op.p), "+a"(old), "=q"(stored)
+                                 : "r"((DWORD)next) : "cc");
+            }
+            else
+            {
+                DWORD low = want, high = want >> 32;
+
+                __asm__ volatile("lock cmpxchg8b %0\n\tsete %%cl" : "+m"(*(ULONGLONG *)op.p), "+a"(low), "+d"(high),
+                                 "=c"(stored) : "b"((DWORD)next), "3"((DWORD)(next >> 32)) : "cc");
+            }
+            if (!stored) failed = j + 1;
+        }
+        memcpy(&got, op.p, op.size);
+        split_storing = 0;
+        WaitForSingleObject(thread, INFINITE);
+        CloseHandle(thread);
+        if (failed)
+            FAIL("offset %lu: compare exchange %u of %d bytes failed, the value is %#llx", operands[i].offset, failed,
+                 op.size, got);
+        if (op.size == 4) want = (DWORD)want;
+        if (got != want) FAIL("offset %lu: %#llx, wanted %#llx", operands[i].offset, got, want);
+    }
+}
+
 /* A write to an RWX page racing a first compile of it, then a call from the
  * writing thread, which must run what it wrote. FEX write-protects the page at
  * the end of the compile, so a write after the compile read the code takes no
@@ -2755,6 +2981,215 @@ static void x87_fault(void)
     }
     x87_bad = 0;
     RemoveVectoredExceptionHandler(veh);
+}
+
+/* The x87_context cases read and change the x87 registers in a context, which
+ * has them from ST(0) on as 80-bit floats. FEX keeps them by physical number
+ * and, with reduced precision, as 64-bit floats. The three registers in use
+ * hold 3, 2 and 1. x87_context_handler skips the faulting instruction, a
+ * two-byte mov from (%eax). A call ends FEX's block. */
+#define X87_THREE_TWO_ONE "fld1\n\tfld1\n\tfadd %%st(1), %%st\n\tfld1\n\tfadd %%st(1), %%st\n\t"
+#define X87_FAULT "movl (%[bad]), %%ecx\n\t"
+#define X87_END_BLOCK "call 9f\n\tjmp 8f\n\t9:\n\tret\n\t8:\n\t"
+
+static const BYTE x87_ext[3][10] =
+{
+    {0, 0, 0, 0, 0, 0, 0, 0xc0, 0x00, 0x40},
+    {0, 0, 0, 0, 0, 0, 0, 0x80, 0x00, 0x40},
+    {0, 0, 0, 0, 0, 0, 0, 0x80, 0xff, 0x3f},
+};
+static const BYTE x87_ext_five[10] = {0, 0, 0, 0, 0, 0, 0, 0xa0, 0x01, 0x40};
+static enum {X87_READ, X87_CHANGE, X87_OVERWRITE} x87_action;
+static CONTEXT __attribute__((aligned(16))) x87_seen;
+
+static XSAVE_FORMAT *x87_registers(CONTEXT *c)
+{
+#ifdef __x86_64__
+    return (XSAVE_FORMAT *)&c->FltSave;
+#else
+    return (XSAVE_FORMAT *)c->ExtendedRegisters;
+#endif
+}
+
+/* Gives every register another value and leaves TOP, the tags and the control
+ * word alone, as any code a handler runs may do */
+static void x87_overwrite(void)
+{
+    BYTE __attribute__((aligned(16))) fx[512];
+    int i;
+
+    asm volatile("fxsave %0" : "=m"(fx));
+    for (i = 0; i < 8; i++) memcpy(fx + 32 + 16 * i, x87_ext_five, sizeof(x87_ext_five));
+    asm volatile("fxrstor %0" : : "m"(fx));
+}
+
+static LONG CALLBACK x87_context_handler(EXCEPTION_POINTERS *e)
+{
+    EXCEPTION_RECORD *r = e->ExceptionRecord;
+
+    if (r->ExceptionCode != AV || r->NumberParameters < 2 || !x87_bad || r->ExceptionInformation[1] != x87_bad)
+        return EXCEPTION_CONTINUE_SEARCH;
+    InterlockedIncrement(&x87_faults);
+    x87_seen = *e->ContextRecord;
+    if (x87_action == X87_CHANGE)
+        memcpy(&x87_registers(e->ContextRecord)->FloatRegisters[0], x87_ext_five, sizeof(x87_ext_five));
+    else if (x87_action == X87_OVERWRITE)
+        x87_overwrite();
+    CTX_PC(e->ContextRecord) += 2;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static void x87_check_registers(const char *what, CONTEXT *c)
+{
+    const XSAVE_FORMAT *fx = x87_registers(c);
+    int i;
+
+    for (i = 0; i < 3; i++)
+    {
+        const BYTE *reg = (const BYTE *)&fx->FloatRegisters[i];
+
+        if (memcmp(reg, x87_ext[i], 10))
+            FAIL("%s: ST(%d) is %02x%02x %02x%02x%02x%02x%02x%02x%02x%02x, wanted %d", what, i, reg[9], reg[8], reg[7],
+                 reg[6], reg[5], reg[4], reg[3], reg[2], reg[1], reg[0], 3 - i);
+#ifdef __i386__
+        if (memcmp(c->FloatSave.RegisterArea + 10 * i, x87_ext[i], 10))
+            FAIL("%s: ST(%d) differs in FloatSave", what, i);
+#endif
+    }
+#ifdef __i386__
+    /* Physical registers 5 to 7 are valid, the others are empty */
+    if ((WORD)c->FloatSave.TagWord != 0x3ff) FAIL("%s: tag word %#lx in FloatSave", what, c->FloatSave.TagWord);
+#endif
+}
+
+static void x87_context_fault(int action)
+{
+    x87_action = action;
+    x87_faults = 0;
+    if (!x87_bad) x87_bad = (ULONG_PTR)new_pages(PAGE, PAGE_NOACCESS);
+}
+
+/* A handler reads 3, 2 and 1 */
+static void x87_context_read(void)
+{
+    void *veh = AddVectoredExceptionHandler(1, x87_context_handler);
+    double st[3];
+    WORD fsw;
+
+    x87_context_fault(X87_READ);
+    asm volatile(X87_THREE_TWO_ONE X87_FAULT "fstpl %0\n\tfstpl %1\n\tfstpl %2"
+                 : "=m"(st[0]), "=m"(st[1]), "=m"(st[2]) : [bad] "a"(x87_bad) : "ecx", "memory");
+    x87_bad = 0;
+    RemoveVectoredExceptionHandler(veh);
+    if (x87_faults != 1) FAIL("%ld faults, wanted 1", x87_faults);
+    x87_check_registers("handler", &x87_seen);
+    fsw = x87_registers(&x87_seen)->StatusWord;
+    if ((fsw >> 11 & 7) != 5 || x87_registers(&x87_seen)->TagWord != 0xe0)
+        FAIL("handler: TOP %d and tags %#x, wanted 5 and 0xe0", fsw >> 11 & 7, x87_registers(&x87_seen)->TagWord);
+    if (st[0] != 3.0 || st[1] != 2.0 || st[2] != 1.0) FAIL("after the fault: %g %g %g, wanted 3 2 1", st[0], st[1], st[2]);
+}
+
+/* A handler makes ST(0) a 5 */
+static void x87_context_write(void)
+{
+    void *veh = AddVectoredExceptionHandler(1, x87_context_handler);
+    double st[3];
+
+    x87_context_fault(X87_CHANGE);
+    asm volatile(X87_THREE_TWO_ONE X87_FAULT "fstpl %0\n\tfstpl %1\n\tfstpl %2"
+                 : "=m"(st[0]), "=m"(st[1]), "=m"(st[2]) : [bad] "a"(x87_bad) : "ecx", "memory");
+    x87_bad = 0;
+    RemoveVectoredExceptionHandler(veh);
+    if (x87_faults != 1) FAIL("%ld faults, wanted 1", x87_faults);
+    if (st[0] != 5.0 || st[1] != 2.0 || st[2] != 1.0) FAIL("got %g %g %g, wanted 5 2 1", st[0], st[1], st[2]);
+}
+
+static volatile LONG x87_spinning;
+
+static DWORD WINAPI x87_spinner(void *arg)
+{
+    asm volatile(X87_THREE_TWO_ONE "movl $1, %0\n\t1:\n\tpause\n\tcmpl $1, %0\n\tje 1b\n\t"
+                 "fstp %%st(0)\n\tfstp %%st(0)\n\tfstp %%st(0)" : "+m"(x87_spinning) : : "memory");
+    return 0;
+}
+
+/* GetThreadContext of a thread that spins with 3, 2 and 1. On x86_64 the
+ * context comes by way of an ARM64EC one, which has the registers, but no x87
+ * status and tag words. */
+static void x87_context_thread(void)
+{
+    CONTEXT __attribute__((aligned(16))) c;
+    HANDLE thread;
+
+    x87_spinning = 0;
+    if (!(thread = CreateThread(NULL, 0, x87_spinner, NULL, 0, NULL))) FAIL("CreateThread: %lu", GetLastError());
+    while (!x87_spinning) Sleep(1);
+    if (SuspendThread(thread) == ~0u) FAIL("SuspendThread: %lu", GetLastError());
+    memset(&c, 0, sizeof(c));
+    c.ContextFlags = CONTEXT_FULL | CONTEXT_FLOATING_POINT;
+#ifdef __i386__
+    c.ContextFlags |= CONTEXT_EXTENDED_REGISTERS;
+#endif
+    if (!GetThreadContext(thread, &c)) FAIL("GetThreadContext: %lu", GetLastError());
+    x87_spinning = 2;
+    ResumeThread(thread);
+    WaitForSingleObject(thread, INFINITE);
+    CloseHandle(thread);
+    x87_check_registers("GetThreadContext", &c);
+}
+
+/* A handler that changes nothing in the context leaves the registers as they
+ * were, whatever its own code does to them: an integer a 64-bit float can't
+ * hold, a NaN, the smallest denormal, -infinity, -0 and the empty registers,
+ * then MMX contents, two of which look like a NaN and an infinity. The values
+ * are loaded in a block before the one that faults: within one, FEX writes MMX
+ * registers and such an integer to its state only at the end. */
+static void x87_context_keep(void)
+{
+    static const LONGLONG integer = (1ll << 53) + 1;
+    static const ULONGLONG values[4] = {0x7ff8dead0000beefull, 1, 0xfff0000000000000ull, 0x8000000000000000ull};
+    static const ULONGLONG mmx[4] = {0xc000000000000000ull, 0x8000000000000000ull, 0xff000000ff000000ull, 0x0123456789abcdefull};
+    void *veh = AddVectoredExceptionHandler(1, x87_context_handler);
+    BYTE __attribute__((aligned(16))) before[512], after[512];
+    ULONGLONG got[4];
+    LONGLONG stored = 0;
+    WORD fcw;
+    int i;
+
+    memset(before, 0, sizeof(before));
+    memset(after, 0, sizeof(after));
+    x87_context_fault(X87_OVERWRITE);
+    asm volatile("fnstcw %[fcw]\n\tfildll %[integer]\n\tfldl %[v0]\n\tfldl %[v1]\n\tfldl %[v2]\n\tfldl %[v3]\n\t"
+                 "fxsave %[before]\n\t" X87_END_BLOCK X87_FAULT "fxsave %[after]\n\t"
+                 "fstp %%st(0)\n\tfstp %%st(0)\n\tfstp %%st(0)\n\tfstp %%st(0)\n\tfistpll %[stored]\n\t"
+                 "fnclex\n\tfldcw %[fcw]"
+                 : [before] "=m"(before), [after] "=m"(after), [stored] "=m"(stored), [fcw] "=m"(fcw)
+                 : [integer] "m"(integer), [v0] "m"(values[0]), [v1] "m"(values[1]), [v2] "m"(values[2]),
+                   [v3] "m"(values[3]), [bad] "a"(x87_bad)
+                 : "ecx", "memory");
+    if (x87_faults != 1) FAIL("%ld faults, wanted 1", x87_faults);
+    if (stored != integer) FAIL("the integer came back as %lld, wanted %lld", stored, integer);
+    if (memcmp(before, after, 5)) FAIL("the control, status or tag word changed");
+    for (i = 0; i < 8; i++)
+    {
+        const BYTE *b = before + 32 + 16 * i, *a = after + 32 + 16 * i;
+
+        if (memcmp(b, a, 10))
+            FAIL("ST(%d) was %04x %016llx, is %04x %016llx", i, *(const WORD *)(b + 8), *(const ULONGLONG *)b,
+                 *(const WORD *)(a + 8), *(const ULONGLONG *)a);
+    }
+
+    x87_faults = 0;
+    asm volatile("movq %[m0], %%mm0\n\tmovq %[m1], %%mm1\n\tmovq %[m2], %%mm2\n\tmovq %[m3], %%mm7\n\t" X87_END_BLOCK X87_FAULT
+                 "movq %%mm0, %[g0]\n\tmovq %%mm1, %[g1]\n\tmovq %%mm2, %[g2]\n\tmovq %%mm7, %[g3]\n\temms"
+                 : [g0] "=m"(got[0]), [g1] "=m"(got[1]), [g2] "=m"(got[2]), [g3] "=m"(got[3])
+                 : [m0] "m"(mmx[0]), [m1] "m"(mmx[1]), [m2] "m"(mmx[2]), [m3] "m"(mmx[3]), [bad] "a"(x87_bad)
+                 : "ecx", "memory");
+    x87_bad = 0;
+    RemoveVectoredExceptionHandler(veh);
+    if (x87_faults != 1) FAIL("MMX: %ld faults, wanted 1", x87_faults);
+    for (i = 0; i < 4; i++)
+        if (got[i] != mmx[i]) FAIL("MMX value %d came back as %#llx, wanted %#llx", i, got[i], mmx[i]);
 }
 
 /* The same values in code on an RWX page that writes to its own page, which FEX
@@ -4477,6 +4912,7 @@ static const struct
     CASE(trapped_write_other),
     CASE(cross_process_smc),
     CASE(cross_process_smc_wait),
+    CASE(cross_process_smc_threads),
     CASE(cross_process_rx),
     CASE(cross_process_restore),
     CASE(cross_process_restore_twice),
@@ -4492,12 +4928,17 @@ static const struct
     CASE(rwx_to_rw_store),
     CASE(rwx_to_readonly_write),
     CASE(split_lock),
+    CASE(split_lock_neighbour),
     CASE(rwx_write_race),
     CASE(cross_process_write_race),
     CASE(rx_to_rwx_race),
     CASE(x87_fault),
     CASE(x87_inline_smc),
     CASE(x87_push_smc),
+    CASE(x87_context_read),
+    CASE(x87_context_write),
+    CASE(x87_context_thread),
+    CASE(x87_context_keep),
     CASE(inline_smc_rerun),
     CASE(validated_page),
     CASE(validated_page_below),
@@ -4550,7 +4991,7 @@ int main(int argc, char **argv)
     if (argc > 1 && (!strcmp(argv[1], "wpm_child") || !strcmp(argv[1], "smc_child") || !strcmp(argv[1], "rx_child")
                      || !strcmp(argv[1], "rw_child") || !strcmp(argv[1], "rw2_child")
                      || !strcmp(argv[1], "denied_child") || !strcmp(argv[1], "section_child")
-                     || !strcmp(argv[1], "writer_child")))
+                     || !strcmp(argv[1], "writer_child") || !strcmp(argv[1], "flood_child")))
         return other_child(argc, argv);
     setvbuf(stdout, NULL, _IONBF, 0);
     srand(GetTickCount());
