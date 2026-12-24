@@ -1291,9 +1291,11 @@ full commits are in the table: set `MULLION_REF=<commit>` for both
 effect of one fork, keep today's Wine and the other forks.
 
 A Mullion commit without `src/dxgi/d3d12_contract.hpp` does not build with
-today's scripts: check out the repository at the commit that pinned it, and
-build the bundle there. When that file differs between Mullion and DXMT, the
-bundle step refuses the pair: take DXMT back with Mullion.
+today's scripts: check out the parent of the oldest commit that
+`git log -S d3d12_contract.hpp -- bin/build-mullion.sh` names, and build the
+bundle there, with `MULLION_REF` and the others set as above. When that file
+differs between Mullion and DXMT, the bundle step refuses the pair: take DXMT
+back with Mullion.
 
 A bundle without `lib/wine/d3d12/mullion` calls its trees `dxmt` and `mullion`:
 compare it with `--trees mullion,dxmt-mullion` or `--trees dxmt,dxmt-vkd3d`. For
