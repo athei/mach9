@@ -71,6 +71,19 @@
  * can check what the screen shows, and prints "other window gdi ok". Before
  * win32u gave such a DC the window's surface, winemac dropped the drawing.
  *
+ * Run as "otherwindow.exe parent <d3d11|opengl> <quit file>", it checks that
+ * a window keeps showing what another process renders into it when SetParent
+ * makes it a child, as a host program does that embeds a browser or a player.
+ * The first process shows a toplevel and two popups. A second process clears
+ * the left popup to green, and a third one a child window that it creates in
+ * the right popup to blue, both with Direct3D 11 or both with OpenGL. Then the
+ * first process moves the popups into the halves of the toplevel, waits for
+ * more frames of both, prints "parent drawing" and goes on until the quit
+ * file exists, as above. winemac hosted the layers of the renderers in the
+ * popups' Cocoa windows only, so both halves went blank with the move, while
+ * Present and SwapBuffers still succeeded. It prints "other window parent ok"
+ * and exits with 0 when both renderers ran through.
+ *
  * The few Vulkan declarations it needs are written out here, since
  * llvm-mingw has no Vulkan headers. Their layout is that of vulkan_core.h
  * and vulkan_win32.h. */
@@ -145,7 +158,7 @@ static void report(const char *what, long code)
     fflush(stdout);
 }
 
-/* The event that stops the drawers of the opengl and gdi cases, once the
+/* The event that stops the drawers of the opengl, gdi and parent cases, once the
  * first process started them: a failure sets it, so they end with it. */
 static HANDLE drawers_quit;
 
@@ -332,7 +345,7 @@ static void wait_all_pumping(HANDLE *handles, DWORD count, DWORD timeout)
 }
 
 /* Clear the window to the color with OpenGL and swap until quit is set, and
- * set drawn after the tenth swap. */
+ * set drawn after every tenth swap. */
 static void draw_opengl(HWND hwnd, HANDLE quit, HANDLE drawn, const GLfloat color[3], const char *who)
 {
     PIXELFORMATDESCRIPTOR pfd = {0};
@@ -361,14 +374,57 @@ static void draw_opengl(HWND hwnd, HANDLE quit, HANDLE drawn, const GLfloat colo
         glClearColor(color[0], color[1], color[2], 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         if (!SwapBuffers(hdc)) fail("SwapBuffers", GetLastError());
-        if (++frames == 10) SetEvent(drawn);
+        if (!(++frames % 10)) SetEvent(drawn);
     }
     wglMakeCurrent(NULL, NULL);
     wglDeleteContext(context);
     ReleaseDC(hwnd, hdc);
 }
 
-/* Milliseconds the opengl and gdi cases wait for each step, below the 30 s
+/* The same with Direct3D 11. */
+static void draw_d3d11(HWND hwnd, HANDLE quit, HANDLE drawn, const float color[4])
+{
+    DXGI_SWAP_CHAIN_DESC desc = {0};
+    ID3D11RenderTargetView *view;
+    ID3D11DeviceContext *context;
+    ID3D11Texture2D *texture;
+    IDXGISwapChain *swapchain;
+    ID3D11Device *device;
+    unsigned int frames = 0;
+    HRESULT hr;
+
+    desc.BufferDesc.Width = 64;
+    desc.BufferDesc.Height = 64;
+    desc.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    desc.BufferCount = 2;
+    desc.OutputWindow = hwnd;
+    desc.Windowed = TRUE;
+    desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    if (FAILED(hr = D3D11CreateDeviceAndSwapChain(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, NULL, 0, D3D11_SDK_VERSION,
+                                                  &desc, &swapchain, &device, NULL, &context)))
+        fail("D3D11CreateDeviceAndSwapChain", hr);
+    if (FAILED(hr = IDXGISwapChain_GetBuffer(swapchain, 0, &IID_ID3D11Texture2D, (void **)&texture)))
+        fail("GetBuffer", hr);
+    if (FAILED(hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)texture, NULL, &view)))
+        fail("CreateRenderTargetView", hr);
+    ID3D11Texture2D_Release(texture);
+
+    while (MsgWaitForMultipleObjects(1, &quit, FALSE, 16, QS_ALLINPUT) != WAIT_OBJECT_0)
+    {
+        pump_messages();
+        ID3D11DeviceContext_ClearRenderTargetView(context, view, color);
+        if (FAILED(hr = IDXGISwapChain_Present(swapchain, 0, 0))) fail("Present", hr);
+        if (!(++frames % 10)) SetEvent(drawn);
+    }
+    ID3D11RenderTargetView_Release(view);
+    IDXGISwapChain_Release(swapchain);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+}
+
+/* Milliseconds the opengl, gdi and parent cases wait for each step, below the 30 s
  * bundle-wine.sh gives the run, so a step that stalls names itself. */
 #define STEP_WAIT 10000
 
@@ -426,6 +482,90 @@ static int run_opengl(const char *quit_file)
     GetExitCodeProcess(child_process, &code);
     if (code) fail("the child's process", code);
     printf(PREFIX "other window opengl ok\n");
+    return 0;
+}
+
+/* A renderer of the parent case: draw into the popup, or into a child window
+ * of this process that covers it. */
+static int draw_popup(const char *api, BOOL own_child, HWND hwnd, HANDLE quit, HANDLE drawn)
+{
+    static const float green[4] = {0.0f, 1.0f, 0.0f, 1.0f}, blue[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+    const float *color = own_child ? blue : green;
+    RECT rect;
+
+    if (own_child)
+    {
+        register_class(child_class);
+        if (!GetClientRect(hwnd, &rect)) fail("GetClientRect of the popup", GetLastError());
+        if (!(hwnd = CreateWindowExA(WS_EX_NOPARENTNOTIFY, child_class, NULL, WS_CHILD | WS_VISIBLE, 0, 0,
+                                     rect.right, rect.bottom, hwnd, NULL, GetModuleHandleA(NULL), NULL)))
+            fail("CreateWindowEx of the child", GetLastError());
+    }
+    if (!strcmp(api, "d3d11")) draw_d3d11(hwnd, quit, drawn, color);
+    else draw_opengl(hwnd, quit, drawn, color, own_child ? "its child of another process's popup"
+                                                         : "another process's popup");
+    return 0;
+}
+
+/* The parent case of the first process, see the header. */
+static int run_parent(const char *api, const char *quit_file)
+{
+    HANDLE quit, drawn[2], processes[2];
+    HWND toplevel, popups[2];
+    char args[160];
+    DWORD code, start;
+    RECT rect;
+    int i;
+
+    register_class(toplevel_class);
+    if (!(toplevel = CreateWindowExA(0, toplevel_class, "otherwindow parent",
+                                     WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN, 100, 100, 400, 300, NULL,
+                                     NULL, GetModuleHandleA(NULL), NULL)))
+        fail("CreateWindowEx of the toplevel", GetLastError());
+    if (!GetClientRect(toplevel, &rect)) fail("GetClientRect of the toplevel", GetLastError());
+
+    quit = drawers_quit = create_inherited_event();
+    for (i = 0; i < 2; i++)
+    {
+        if (!(popups[i] = CreateWindowExA(0, toplevel_class, NULL, WS_POPUP | WS_VISIBLE, 550 + i * 250, 100,
+                                          rect.right / 2, rect.bottom, NULL, NULL, GetModuleHandleA(NULL), NULL)))
+            fail("CreateWindowEx of a popup", GetLastError());
+        drawn[i] = create_inherited_event();
+        snprintf(args, sizeof(args), "popup %s %d %#lx %#lx %#lx", api, i, (unsigned long)(UINT_PTR)popups[i],
+                 (unsigned long)(UINT_PTR)quit, (unsigned long)(UINT_PTR)drawn[i]);
+        processes[i] = start_self(args);
+    }
+    wait_all_pumping(drawn, 2, STEP_WAIT);
+
+    for (i = 0; i < 2; i++)
+    {
+        SetWindowLongA(popups[i], GWL_STYLE, WS_CHILD | WS_VISIBLE);
+        if (!SetParent(popups[i], toplevel)) fail("SetParent", GetLastError());
+        if (!SetWindowPos(popups[i], NULL, i * (rect.right / 2), 0, rect.right / 2, rect.bottom, SWP_NOZORDER))
+            fail("SetWindowPos", GetLastError());
+    }
+    pump_messages();
+    for (i = 0; i < 2; i++) ResetEvent(drawn[i]);
+    wait_all_pumping(drawn, 2, STEP_WAIT);
+    /* the frames have to reach the screen, and wincapture takes the first
+     * capture with two colors */
+    for (start = GetTickCount(); GetTickCount() - start < 500;)
+    {
+        MsgWaitForMultipleObjects(0, NULL, FALSE, 50, QS_ALLINPUT);
+        pump_messages();
+    }
+    printf(PREFIX "parent drawing\n");
+    fflush(stdout);
+
+    wait_quit_file(quit_file);
+    SetEvent(quit);
+    wait_all_pumping(processes, 2, STEP_WAIT);
+    for (i = 0; i < 2; i++)
+    {
+        GetExitCodeProcess(processes[i], &code);
+        if (code) fail("a renderer", code);
+    }
+    printf(PREFIX "other window parent ok\n");
     return 0;
 }
 
@@ -906,6 +1046,10 @@ int main(int argc, char **argv)
 
     if (argc == 3 && !strcmp(argv[1], "opengl")) return run_opengl(argv[2]);
     if ((argc == 3 || argc == 4) && !strcmp(argv[1], "gdi")) return run_gdi(argv[2], argc == 4 ? argv[3] : NULL);
+    if (argc == 4 && !strcmp(argv[1], "parent")) return run_parent(argv[2], argv[3]);
+    if (argc == 7 && !strcmp(argv[1], "popup"))
+        return draw_popup(argv[2], atoi(argv[3]), (HWND)(UINT_PTR)strtoull(argv[4], NULL, 0),
+                          (HANDLE)(UINT_PTR)strtoull(argv[5], NULL, 0), (HANDLE)(UINT_PTR)strtoull(argv[6], NULL, 0));
     if (argc == 6 && !strcmp(argv[1], "gdidraw"))
         return draw_gdi((HWND)(UINT_PTR)strtoull(argv[2], NULL, 0), (HANDLE)(UINT_PTR)strtoull(argv[3], NULL, 0),
                         (HANDLE)(UINT_PTR)strtoull(argv[4], NULL, 0), (HANDLE)(UINT_PTR)strtoull(argv[5], NULL, 0));

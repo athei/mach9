@@ -2687,7 +2687,11 @@ check_dxmt_log() {
 # (run_otherwindow_opengl), which no dxgi tree changes either, on Zink with
 # the built-in rules when the Mac has Zink (ZINK_GL), and on Apple's OpenGL
 # with an opengl=cgl rule when it has an accelerated renderer (ACCEL_GL); the
-# step says which runs it leaves out.
+# step says which runs it leaves out. The x86_64 program runs its parent case
+# (run_otherwindow_parent) with Direct3D 11 on each tree, and with OpenGL on
+# Zink; Apple's OpenGL shows such a window without a hosted layer, which is
+# what the case is about. Which code winemac runs for it does not depend on
+# the arch.
 check_otherwindow_runs() {
     local impl="$1" arch exe log want
     shift
@@ -2715,6 +2719,9 @@ check_otherwindow_runs() {
             fi
         done
         run_otherwindow_gdi x86_64 i686 "$@"
+        if [ "$ZINK_GL" -eq 1 ]; then
+            run_otherwindow_parent opengl default "$@"
+        fi
     fi
     if [ "$METAL4" -eq 0 ]; then
         echo "  Skipping the otherwindow.exe runs on $impl: $impl and KosmicKrisp need a Metal 4 GPU."
@@ -2738,6 +2745,8 @@ check_otherwindow_runs() {
         done
         grep "wine-build smoke test: $arch " "$log" | sed 's/^/    /'
     done
+    dxgi_rule "$impl" otherwindow-x86_64.exe
+    run_otherwindow_parent d3d11 "$impl" "$@" "${DXGI_RULE[@]}"
 }
 
 # check_sharedres_runs <impl> <env-command>...: build smoke/sharedres.c for
@@ -2871,6 +2880,39 @@ run_otherwindow_gdi() {
     fi
     check_window_halves "$what" "$log"
     grep -e "wine-build smoke test: $arch " -e "^wincapture: " "$log" | sed 's/^/    /'
+}
+
+# run_otherwindow_parent <api> <name> <env-command>...: run the parent case of
+# otherwindow.exe for x86_64 under <env-command>, as the run <name>, through
+# smoke/wincapture.c. Two processes render with <api> (d3d11 or opengl), green
+# into a popup of the first process and blue into a child window of their own
+# in another one, and the first process makes both popups children of its
+# toplevel with SetParent. Exit unless the run ended cleanly and the halves of
+# the toplevel show the two colors (check_window_halves). winemac used to host
+# the renderers' layers in the popups' Cocoa windows only, and both halves
+# went blank with the move. A clean run takes about 3 seconds, three Wine
+# processes and the capture; the limit of 30 seconds leaves room for a loaded
+# machine.
+run_otherwindow_parent() {
+    local api="$1" name="$2" what log quit
+    shift 2
+    what="otherwindow.exe parent $api for x86_64 ($name)"
+    log="$TMP_DIR/otherwindow-parent-$api-$name.log"
+    quit="$TMP_DIR/otherwindow-parent-$api-$name.quit"
+    rm -f "$quit"
+    time_mark "smoke: $what"
+    echo "  Running $what..."
+    run_limited 30 "$log" "$TMP_DIR/wincapture" "$TMP_DIR/otherwindow-parent-$api-$name.png" "$quit" \
+        "$@" "$WINE_DIR/bin/wine" "$TMP_DIR/otherwindow-x86_64.exe" parent "$api" "Z:${quit//\//\\}"
+    smoke_check "$what" 30 "$log"
+    if ! grep -q "wine-build smoke test: x86_64 other window parent ok" "$log"; then
+        echo "Error: $what did not print 'other window parent ok'"
+        cat "$log"
+        smoke_stop
+        exit 1
+    fi
+    check_window_halves "$what" "$log"
+    grep -e "wine-build smoke test: x86_64 " -e "^wincapture: " "$log" | sed 's/^/    /'
 }
 
 # check_window_halves <what> <log>: exit unless the capture smoke/wincapture.c
