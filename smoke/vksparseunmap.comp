@@ -1,0 +1,33 @@
+#version 460
+// Reads and writes 64 tiles of a sparse buffer or image, for vksparseunmap.c.
+// Each tile holds its number plus 1 and a tag, the last round that wrote it.
+//
+// glslangValidator -V --target-env vulkan1.3 --vn vksparseunmap_comp -o vksparseunmap.comp.h vksparseunmap.comp
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) buffer Tiles { uint tiles[]; };
+layout(set = 0, binding = 1, r32ui) uniform uimage2D image;
+layout(set = 0, binding = 2, std430) buffer Results { uvec2 results[]; };
+layout(push_constant) uniform Push { uint mode, turn; };
+
+const uint BUFFER = 0, IMAGE = 1, INIT = 2;
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x;
+    uint at = i * 16384 + 12500;
+    ivec2 texel = ivec2(i % 8, i / 8) * 128 + 5;
+    if ((mode & INIT) == 0)
+        results[turn * 64 + i] = (mode & IMAGE) != 0
+            ? uvec2(imageLoad(image, texel).x, imageLoad(image, texel + ivec2(1, 0)).x)
+            : uvec2(tiles[at], tiles[at + 1]);
+    if ((mode & IMAGE) != 0)
+    {
+        if ((mode & INIT) != 0) imageStore(image, texel, uvec4(i + 1));
+        imageStore(image, texel + ivec2(1, 0), uvec4(turn));
+    }
+    else
+    {
+        if ((mode & INIT) != 0) tiles[at] = i + 1;
+        tiles[at + 1] = turn;
+    }
+}

@@ -1357,6 +1357,7 @@ smoke_test() {
     check_vkscratch_host
     check_vksparse_host
     check_vksparsealias_host
+    check_vksparseunmap_host
     check_vkupdate_host
     check_vkoffset_host
     check_vknest_host
@@ -4390,6 +4391,47 @@ check_vksparsealias_host() {
         echo "Error: the bundle's KosmicKrisp read wrong texels through a sparse image whose memory was written through another one"
     else
         echo "Error: smoke/vksparsealias.c could not run on the bundle's KosmicKrisp, a failed setup, submit or wait included (status $RUN_STATUS)"
+    fi
+    cat "$log"
+    exit 1
+}
+
+# check_vksparseunmap_host: build smoke/vksparseunmap.c for the host and run it
+# on the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless tiles of a sparse buffer and of a sparse storage
+# image read 0 and take no writes in a dispatch that waits for the
+# vkQueueBindSparse that unmapped them, with nothing mapped after them. Metal
+# can apply such unmaps too late (#511). Without other GPU work only the reads
+# of the buffer show that KosmicKrisp's workaround is missing: the image, the
+# only one that can take a write, hardly ever fails then. So after a change to
+# the driver's sparse binds run the program beside such work too. A clean run
+# takes one to two seconds; the program's alarm ends a run after 10 seconds with
+# the status of the limit, which is a second above it. Skipped like
+# check_vkalias_host on a Mac without a Metal 4 GPU.
+check_vksparseunmap_host() {
+    local log="$TMP_DIR/vksparseunmap.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host sparse unmap check: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vksparseunmap.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vksparseunmap" "$REPO_DIR/smoke/vksparseunmap.c"
+    echo "  Running the host sparse unmap check on lib/external/libvulkan.1.dylib..."
+    run_limited 11 "$log" "${HOST_ENV[@]}" \
+        "$TMP_DIR/vksparseunmap" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 0 ]; then
+        echo "    KosmicKrisp: sparse tiles that were unmapped last read 0 and take no writes"
+        return 0
+    elif [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vksparseunmap.c did not finish in time"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: a shader on the bundle's KosmicKrisp read or wrote the memory of sparse tiles that were unmapped before it"
+    else
+        echo "Error: smoke/vksparseunmap.c could not run on the bundle's KosmicKrisp, a failed setup, submit or wait included (status $RUN_STATUS)"
     fi
     cat "$log"
     exit 1

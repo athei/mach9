@@ -61,5 +61,3 @@ vkd3d-proton/d3d12/test_quad_tessellation_wrong_pso_topology_dxil issue=434  # K
 vkd3d-proton/d3d12/test_resolve_image_exhaustive_descriptors issue=555  # 65,536 resolves in one command list run into Metal's time limit on KosmicKrisp, and the device is lost
 vkd3d-proton/d3d12/test_structured_buffer_addressing_wrap  # accepted: with strides 16 and 32 KosmicKrisp wraps index * stride at 32 bits before the bounds check, as Nvidia's and Intel's Windows drivers do; upstream's test allows it for vkd3d-proton, which a Windows build cannot detect
 vkd3d-proton/d3d12/test_unused_attachments_mix_and_match issue=414 slow  # passes in 20 s once Metal's cache has its 130,560 pipeline variants; before that a run can print nothing for 45 s and count as a stall
-vkd3d-proton/d3d12/test_update_tile_mappings_remap_smem issue=511 flaky  # a run can still read the old mapping after the last unmaps
-vkd3d-proton/d3d12/test_update_tile_mappings_remap_vmem issue=511 flaky  # a run can still read the old mapping after the last unmaps
