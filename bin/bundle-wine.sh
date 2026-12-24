@@ -3144,10 +3144,12 @@ check_vkdepthbias_host() {
 # memory type to an instance without an engine name and to vkd3d-proton's
 # "vkd3d", and to idTech's "idTech" a DEVICE_LOCAL-only type before it on
 # the same heap, which a buffer and an image copy through and an image with
-# HOST_TRANSFER usage cannot take: idTech put every resource into small
-# host-visible blocks while that was the only type, and vkd3d-proton reports
-# a device as UMA only when every type is host visible. Skipped like
-# check_vkalias_host on a Mac without a Metal 4 GPU.
+# HOST_TRANSFER usage cannot take: DOOM Eternal expects such a type, and
+# vkd3d-proton reports a device as UMA only when every type is host visible.
+# Exit too unless it reports Intel's vendor ID to Wolfenstein: Youngblood,
+# whose blocks of host-visible memory are too small for it with Apple's, and
+# Apple's to the rest. Skipped like check_vkalias_host on a Mac without a
+# Metal 4 GPU.
 check_vkmemtypes_host() {
     local log="$TMP_DIR/vkmemtypes.log"
     local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
@@ -3166,11 +3168,11 @@ check_vkmemtypes_host() {
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkmemtypes.c did not exit within 10 seconds"
     elif [ "$RUN_STATUS" -eq 1 ]; then
-        echo "Error: the bundle's KosmicKrisp reported other memory types than expected for an engine, or a copy through its DEVICE_LOCAL-only type read back wrong"
+        echo "Error: the bundle's KosmicKrisp reported other memory types or another vendor ID than expected for an engine or application, or a copy through its DEVICE_LOCAL-only type read back wrong"
     elif [ "$RUN_STATUS" -ne 0 ]; then
         echo "Error: smoke/vkmemtypes.c could not run a step on the bundle's KosmicKrisp, a failed submit or wait included (status $RUN_STATUS)"
     else
-        echo "    KosmicKrisp: one host-visible memory type, and a DEVICE_LOCAL-only one before it for idTech"
+        echo "    KosmicKrisp: one host-visible memory type, and a DEVICE_LOCAL-only one before it for idTech, and Intel's vendor ID for Wolfenstein: Youngblood"
         return 0
     fi
     cat "$log"

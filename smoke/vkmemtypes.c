@@ -1,22 +1,28 @@
 /*
- * vkmemtypes <libvulkan.1.dylib>: check the memory types KosmicKrisp reports
- * for an application by its engine name, as bundle-wine.sh checks.
+ * vkmemtypes <libvulkan.1.dylib>: check the memory types and the vendor ID
+ * KosmicKrisp reports for an application by its engine and application name,
+ * as bundle-wine.sh checks.
  *
  * KosmicKrisp reports one memory type, DEVICE_LOCAL | HOST_VISIBLE |
  * HOST_COHERENT | HOST_CACHED (0xf), on one heap. Its driconf option
  * kk_expose_device_local_only_memory_type, which 00-kk-defaults.conf turns on
  * for the engine "idTech", adds a type with DEVICE_LOCAL alone (0x1) on the
  * same heap, at index 0 since the spec orders a type whose flags are a strict
- * subset of another's first. idTech allocates host-visible memory in small
- * blocks and puts every resource there when no other type exists; vkd3d-proton
+ * subset of another's first. DOOM Eternal expects such a type; vkd3d-proton
  * reports a device as UMA only when every type is HOST_VISIBLE, so it has to
  * keep the one type.
  *
- * One instance per engine name: none, "idTech" and "vkd3d". Each prints the
+ * The vendor ID is Apple's, 0x106b. Wolfenstein: Youngblood gets Intel's,
+ * 0x8086, from force_vk_vendor in the same file: it takes host-visible memory
+ * in blocks of 32 MiB, or of 40 MiB on Intel, and needs 36 MiB for one buffer.
+ *
+ * One instance per engine name: none, "idTech" and "vkd3d", and one with the
+ * engine and application name of Wolfenstein: Youngblood. Each prints the
  * vendor ID, device type, heaps and types, and is checked for:
  *
- *   none, vkd3d   one type, 0xf on heap 0
- *   idTech        two types, 0x1 then 0xf, both on heap 0
+ *   none, vkd3d   one type, 0xf on heap 0, vendor ID 0x106b
+ *   idTech        two types, 0x1 then 0xf, both on heap 0, vendor ID 0x106b
+ *   Youngblood    the types of idTech, vendor ID 0x8086
  *
  * and in each, a buffer and an optimal image that may take every type, an
  * image with HOST_TRANSFER usage that may not take the DEVICE_LOCAL-only type
@@ -45,6 +51,9 @@
 #define HEIGHT 64
 #define WORDS (WIDTH * HEIGHT)
 #define SIZE (WORDS * 4)
+
+#define VENDOR_APPLE 0x106b
+#define VENDOR_INTEL 0x8086
 
 #define ALL_FLAGS                                                                                  \
     (VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |                   \
@@ -328,12 +337,14 @@ static bool type_bits(uint32_t *buffer_bits, uint32_t *image_bits, uint32_t *hos
     return true;
 }
 
-/* Creates an instance with <engine> as its engine name and checks what its
- * device reports. Returns 0, 1 or 2 like main. */
-static int check_engine(const char *engine, bool device_local_only)
+/* Creates an instance with <application>, or this program's name when it is
+ * NULL, and <engine> as its names and checks what its device reports. Returns
+ * 0, 1 or 2 like main. */
+static int check_engine(const char *application, const char *engine, bool device_local_only,
+                        uint32_t vendor)
 {
     VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
-                              .pApplicationName = "mach9 vkmemtypes",
+                              .pApplicationName = application ? application : "mach9 vkmemtypes",
                               .pEngineName = engine,
                               .apiVersion = VK_API_VERSION_1_4 };
     VkInstanceCreateInfo info = { .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
@@ -343,13 +354,17 @@ static int check_engine(const char *engine, bool device_local_only)
     };
     VkPhysicalDeviceProperties2 props = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
                                           .pNext = &host_copy };
-    const char *name = engine ? engine : "none";
     uint32_t count = 1, i, all, buffer_bits, image_bits, host_transfer_bits;
     uint32_t host_type = device_local_only ? 1 : 0, want_count = device_local_only ? 2 : 1;
     VkInstance instance;
+    char name[128];
     int status = 0;
     VkResult res;
 
+    if (application)
+        snprintf(name, sizeof(name), "application %s", application);
+    else
+        snprintf(name, sizeof(name), "engine %s", engine ? engine : "none");
     if (!ok(create_instance(&info, NULL, &instance), "vkCreateInstance")) return 2;
 #define LOAD(fn)                                                                                   \
     if (!(fn = (PFN_##fn)get_instance_proc(instance, #fn)))                                        \
@@ -367,23 +382,29 @@ static int check_engine(const char *engine, bool device_local_only)
     }
     vkGetPhysicalDeviceProperties2(physical, &props);
     vkGetPhysicalDeviceMemoryProperties(physical, &memory_properties);
-    printf("vkmemtypes: engine %s: device %s, driverVersion %#x, vendorID %#x, deviceType %d\n",
+    printf("vkmemtypes: %s: device %s, driverVersion %#x, vendorID %#x, deviceType %d\n",
            name, props.properties.deviceName, props.properties.driverVersion,
            props.properties.vendorID, (int)props.properties.deviceType);
     for (i = 0; i < memory_properties.memoryHeapCount; i++)
-        printf("vkmemtypes: engine %s: heap %u: size %llu, flags %#x\n", name, i,
+        printf("vkmemtypes: %s: heap %u: size %llu, flags %#x\n", name, i,
                (unsigned long long)memory_properties.memoryHeaps[i].size,
                memory_properties.memoryHeaps[i].flags);
     for (i = 0; i < memory_properties.memoryTypeCount; i++)
-        printf("vkmemtypes: engine %s: type %u: flags %#x, heap %u\n", name, i,
+        printf("vkmemtypes: %s: type %u: flags %#x, heap %u\n", name, i,
                memory_properties.memoryTypes[i].propertyFlags,
                memory_properties.memoryTypes[i].heapIndex);
-    printf("vkmemtypes: engine %s: identicalMemoryTypeRequirements %u\n", name,
+    printf("vkmemtypes: %s: identicalMemoryTypeRequirements %u\n", name,
            host_copy.identicalMemoryTypeRequirements);
 
+    if (props.properties.vendorID != vendor)
+    {
+        printf("vkmemtypes: %s: vendorID %#x, expected %#x\n", name,
+               props.properties.vendorID, vendor);
+        status = 1;
+    }
     if (memory_properties.memoryTypeCount != want_count)
     {
-        printf("vkmemtypes: engine %s: %u memory types, expected %u\n", name,
+        printf("vkmemtypes: %s: %u memory types, expected %u\n", name,
                memory_properties.memoryTypeCount, want_count);
         return 1;
     }
@@ -391,29 +412,29 @@ static int check_engine(const char *engine, bool device_local_only)
                                   VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT ||
                               memory_properties.memoryTypes[0].heapIndex != 0))
     {
-        printf("vkmemtypes: engine %s: type 0 is not DEVICE_LOCAL alone on heap 0\n", name);
+        printf("vkmemtypes: %s: type 0 is not DEVICE_LOCAL alone on heap 0\n", name);
         status = 1;
     }
     if (memory_properties.memoryTypes[host_type].propertyFlags != ALL_FLAGS ||
         memory_properties.memoryTypes[host_type].heapIndex != 0)
     {
-        printf("vkmemtypes: engine %s: type %u is not %#x on heap 0\n", name, host_type, ALL_FLAGS);
+        printf("vkmemtypes: %s: type %u is not %#x on heap 0\n", name, host_type, ALL_FLAGS);
         status = 1;
     }
     if (!host_copy.identicalMemoryTypeRequirements != device_local_only)
     {
-        printf("vkmemtypes: engine %s: identicalMemoryTypeRequirements is %u\n", name,
+        printf("vkmemtypes: %s: identicalMemoryTypeRequirements is %u\n", name,
                host_copy.identicalMemoryTypeRequirements);
         status = 1;
     }
 
     if (!create_device() || !type_bits(&buffer_bits, &image_bits, &host_transfer_bits)) return 2;
     all = (1u << want_count) - 1;
-    printf("vkmemtypes: engine %s: memoryTypeBits buffer %#x, image %#x, HOST_TRANSFER image %#x\n",
+    printf("vkmemtypes: %s: memoryTypeBits buffer %#x, image %#x, HOST_TRANSFER image %#x\n",
            name, buffer_bits, image_bits, host_transfer_bits);
     if (buffer_bits != all || image_bits != all || host_transfer_bits != (1u << host_type))
     {
-        printf("vkmemtypes: engine %s: expected %#x for the buffer and the image and %#x for the "
+        printf("vkmemtypes: %s: expected %#x for the buffer and the image and %#x for the "
                "HOST_TRANSFER image\n",
                name, all, 1u << host_type);
         status = 1;
@@ -428,7 +449,7 @@ static int check_engine(const char *engine, bool device_local_only)
 
     vkDestroyDevice(device, NULL);
     vkDestroyInstance(instance, NULL);
-    if (!status) printf("vkmemtypes: engine %s: ok\n", name);
+    if (!status) printf("vkmemtypes: %s: ok\n", name);
     return status;
 }
 
@@ -438,9 +459,15 @@ int main(int argc, char **argv)
     void *loader;
     static const struct
     {
-        const char *engine;
+        const char *application, *engine;
         bool device_local_only;
-    } engines[] = { { NULL, false }, { "idTech", true }, { "vkd3d", false } };
+        uint32_t vendor;
+    } engines[] = {
+        { NULL, NULL, false, VENDOR_APPLE },
+        { NULL, "idTech", true, VENDOR_APPLE },
+        { NULL, "vkd3d", false, VENDOR_APPLE },
+        { "Wolfenstein: Youngblood", "idTech", true, VENDOR_INTEL },
+    };
 
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc != 2)
@@ -470,7 +497,8 @@ int main(int argc, char **argv)
      * the next engine, so the output shows all of them. */
     for (i = 0; i < (int)(sizeof(engines) / sizeof(engines[0])); i++)
     {
-        res = check_engine(engines[i].engine, engines[i].device_local_only);
+        res = check_engine(engines[i].application, engines[i].engine, engines[i].device_local_only,
+                           engines[i].vendor);
         if (res == 2) return 2;
         if (res) status = 1;
     }
