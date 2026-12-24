@@ -1588,6 +1588,7 @@ smoke_test() {
     check_colorkey_run "${wine_env[@]}"
     check_layers_runs "${wine_env[@]}"
     check_sizing_run "${wine_env[@]}"
+    check_serverkill_runs "${wine_env[@]}"
     smoke_stop
     echo "  Programs for $SMOKE_PE_ARCHS run and load their Direct3D trees."
 }
@@ -6687,6 +6688,111 @@ check_sizing_run() {
         exit 1
     fi
     grep "WM_SIZING, longest wait" "$log" | sed 's/^/    /'
+}
+
+# wineserver_clients: print the pids of the processes connected to the
+# throwaway prefix's wineserver, one per line. The wineserver is the process
+# that has the lock file in the prefix's server directory open, and a client
+# has a unix socket whose peer is one of the wineserver's, so processes of
+# other prefixes are left out. For a client that connected through the socket
+# file, lsof shows the peer only on the client's side.
+wineserver_clients() {
+    local lock server
+    lock=$(perl -e 'printf "/private/tmp/.wine-%d/server-%x-%x/lock", $<, (stat shift)[0, 1]' "$TMP_DIR/prefix")
+    server=$(lsof -w -t -- "$lock" || true)
+    [ -n "$server" ] || return 0
+    lsof -w -U -Fpdn | perl -e '
+        my $server = shift;
+        my ($pid, $addr, %own, %peer, @all);
+        while (<STDIN>) {
+            $pid = $1 if /^p(\d+)$/;
+            if (/^d(0x[0-9a-f]+)$/) {
+                $addr = $1;
+                $own{$addr} = 1 if $pid == $server;
+            }
+            if (/^n->(0x[0-9a-f]+)$/) {
+                $peer{$1} = 1 if $pid == $server;
+                push @all, [$pid, $addr, $1];
+            }
+        }
+        my %client = map { $_->[0] => 1 } grep { $own{$_->[2]} || $peer{$_->[1]} } @all;
+        delete $client{$server};
+        print "$_\n" for sort { $a <=> $b } keys %client;
+    ' "$server"
+}
+
+# check_serverkill_runs <env-command>...: build smoke/waits.c for each arch of
+# SMOKE_PE_ARCHS and leave the programs waiting in the throwaway prefix, once
+# with msync and once with WINEMSYNC=0, each time in a session of its own.
+# Then send the prefix's wineserver a SIGKILL and exit unless every process
+# of the session is gone within a second: its threads sleep where they do not
+# notice the end of the wineserver, so ntdll has to watch for it. wineserver
+# -k9 signals the process that holds the lock of this prefix's server
+# directory. The first program's start includes that of the session's
+# services.
+check_serverkill_runs() {
+    local arch exe log mode started pids left tries setting
+    for arch in $SMOKE_PE_ARCHS; do
+        "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/waits-$arch.exe" "$REPO_DIR/smoke/waits.c"
+    done
+    for mode in on off; do
+        setting=WINEMSYNC=1
+        [ "$mode" = on ] || setting=WINEMSYNC=0
+        smoke_stop
+        "$@" "$WINE_DIR/bin/wineserver" -w
+        time_mark "smoke: a killed wineserver, msync $mode"
+        echo "  Killing the wineserver under waiting programs, msync $mode..."
+        : > "$TMP_DIR/serverkill-$mode.log"
+        for arch in $SMOKE_PE_ARCHS; do
+            exe="$TMP_DIR/waits-$arch.exe"
+            log="$TMP_DIR/serverkill-$mode-$arch.log"
+            "$@" "$setting" "$WINE_DIR/bin/wine" "$exe" > "$log" 2>&1 &
+            tries=0
+            until grep -q "wine-build smoke test: $arch waits for ever" "$log"; do
+                tries=$((tries + 1))
+                if [ "$tries" -gt 200 ]; then
+                    echo "Error: waits.exe for $arch did not start within 20 seconds"
+                    cat "$log"
+                    smoke_stop
+                    exit 1
+                fi
+                sleep 0.1
+            done
+            cat "$log" >> "$TMP_DIR/serverkill-$mode.log"
+        done
+        log="$TMP_DIR/serverkill-$mode.log"
+        started=off
+        ! grep -qF "msync: up and running." "$log" || started=on
+        if [ "$started" != "$mode" ]; then
+            echo "Error: the session does not run with msync $mode"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+        pids=$(wineserver_clients | tr '\n' ',' | sed 's/,$//')
+        for arch in $SMOKE_PE_ARCHS; do
+            if ! ps -o comm= -p "${pids:-0}" | grep -q "waits-$arch.exe"; then
+                echo "Error: waits.exe for $arch is not among the clients of the wineserver: ${pids:-none}"
+                smoke_stop
+                exit 1
+            fi
+        done
+        "$@" "$WINE_DIR/bin/wineserver" -k9
+        tries=0
+        # A process that only waits for its parent to collect it is gone.
+        while left=$(ps -o pid=,stat=,comm= -p "$pids" | awk '$2 !~ /^Z/') && [ -n "$left" ]; do
+            tries=$((tries + 1))
+            [ "$tries" -le 20 ] || break
+            sleep 0.05
+        done
+        if [ -n "$left" ]; then
+            echo "Error: these processes outlived their wineserver by a second, msync $mode:"
+            echo "$left"
+            echo "$left" | awk '{ print $1 }' | xargs kill -9
+            exit 1
+        fi
+        echo "    $(echo "$pids" | tr ',' '\n' | wc -l | tr -d ' ') processes ended with it"
+    done
 }
 
 # linger_status <what> <log>: after a run_limited of linger.exe or of
