@@ -27,3 +27,39 @@ vulkan-1/vulkan/test_physical_device_groups VUID-VkPhysicalDeviceGroupProperties
 # waiting for the queue; queue work of winevulkan's own present is not ruled
 # out.
 vulkan-1/vulkan/test_win32_surface VUID-vkDestroySwapchainKHR-swapchain-01282
+
+# The vkd3d-proton tests' own Direct3D 12 usage. Direct3D drops a write to a
+# target that is missing or null, which Vulkan's layers only warn about.
+vkd3d-proton/d3d12/test_deferred_clears_dsv_layout Undefined-Value-ShaderOutputNotConsumed-DynamicRendering
+vkd3d-proton/d3d12/test_mismatching_rtv_dsv_size Undefined-Value-ShaderOutputNotConsumed-DynamicRendering
+vkd3d-proton/d3d12/test_null_rtv Undefined-Value-ShaderOutputNotConsumed-DynamicRendering
+vkd3d-proton/d3d12/test_render_pass_suspend_resume_opts_* Undefined-Value-ShaderOutputNotConsumed-DynamicRendering
+vkd3d-proton/d3d12/test_renderpass_rendering Undefined-Value-ShaderOutputNotConsumed-DynamicRendering
+vkd3d-proton/d3d12/test_resolve_subresource_depth Undefined-Value-ShaderOutputNotConsumed-DynamicRendering
+vkd3d-proton/d3d12/test_unbound_rtv_rendering Undefined-Value-ShaderOutputNotConsumed-DynamicRendering
+vkd3d-proton/d3d12/test_bufinfo_instruction_dxbc Undefined-Value-ShaderFragmentOutputMismatch-DynamicRendering  # a uint output on a float target
+vkd3d-proton/d3d12/test_bufinfo_instruction_dxil Undefined-Value-ShaderFragmentOutputMismatch-DynamicRendering  # a uint output on a float target
+vkd3d-proton/d3d12/test_multisample_rendering VUID-vkCmdDraw-multisampledRenderToSingleSampled-07285  # a multisampled pipeline on a single-sampled target, on purpose
+vkd3d-proton/d3d12/test_shader_io_mismatch VUID-VkGraphicsPipelineCreateInfo-Input-08733  # a uint vertex format for a float input
+vkd3d-proton/d3d12/test_srgb_unorm_mismatch_usage_aliasing VUID-VkCopyImageToBufferInfo2-srcImageLayout-00189  # reads a texture through another one on the same memory, on purpose
+
+# The tests go past what KosmicKrisp reports, and vkd3d-proton passes it on.
+vkd3d-proton/d3d12/test_custom_border_color_limits VUID-vkCreateSampler-maxSamplerAllocationCount-04110  # more samplers than the limit, on purpose
+vkd3d-proton/d3d12/test_custom_border_color_limits_compute VUID-vkCreateSampler-maxSamplerAllocationCount-04110  # more samplers than the limit, on purpose
+vkd3d-proton/d3d12/test_execute_indirect_state VUID-vkCmdExecuteGeneratedCommandsEXT-deviceGeneratedCommandsTransformFeedback-11057  # ExecuteIndirect with stream output active; vkd3d-proton does not check the property
+vkd3d-proton/d3d12/test_large_texel_buffer_view VUID-VkBufferViewCreateInfo-range-00930  # 2^28 texels, 15 more than the limit; vkd3d-proton clamps only the views of raw and structured buffers
+vkd3d-proton/d3d12/test_vs_instance_input_nonuniform_workarounds VUID-RuntimeSpirv-None-06343  # wave operations in a vertex shader; subgroups are reported for fragment and compute only
+
+# vkd3d-proton imports the memory of a write-watch heap from a host pointer,
+# but names the handle type only for the buffers of cross-adapter resources.
+vkd3d-proton/d3d12/test_write_watch VUID-VkBindBufferMemoryInfo-memory-02985
+
+# Wine has no host handle type for shared semaphores on macOS and passes 0 on
+# when vkd3d-proton asks for the properties of a D3D12 fence handle.
+vkd3d-proton/d3d12/test_fence_*_shared VUID-VkPhysicalDeviceExternalSemaphoreInfo-handleType-parameter
+
+# Metal times out on the test's 65,536 resolves, with and without the layers.
+# The device is lost, and what vkd3d-proton then frees or leaves behind is
+# reported.
+vkd3d-proton/d3d12/test_resolve_image_exhaustive_descriptors VUID-vkQueueSubmit2-commandBuffer-03874
+vkd3d-proton/d3d12/test_resolve_image_exhaustive_descriptors VUID-vkDestroyDevice-device-05137
