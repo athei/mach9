@@ -44,7 +44,6 @@ dxgi/dxgi/test_inexact_modes issue=113  # AppKit moves the restored window below
 dxgi/dxgi/d3d10:test_resize_target issue=97
 dxgi/dxgi/d3d12:test_resize_target issue=97
 vkd3d-proton/d3d12/test_custom_border_color_srgb  # accepted: wants a custom border color swizzled by the view, an order D3D leaves undefined; both drivers return it unswizzled
-vkd3d-proton/d3d12/test_depth_bias_formats issue=422  # D24 is stored as a 32-bit float, and Metal counts the bias in float units; the failing case has depth clip off
 vkd3d-proton/d3d12/test_fence_signal_ordering_raced_signal flaky  # accepted: skips a varying number of iterations, which the test calls possible in a valid implementation
 vkd3d-proton/d3d12/test_fence_signal_ordering_raced_signal_shared flaky  # accepted: skips a varying number of iterations, which the test calls possible in a valid implementation
 vkd3d-proton/d3d12/test_fence_wait_robustness_shared  # accepted: KosmicKrisp cannot export semaphores, so shared fences are not supported; the test then reads a null fence
