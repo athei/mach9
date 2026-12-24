@@ -4116,7 +4116,8 @@ check_vkhidden_host() {
 # smoke/vkalias.c, each in a process of its own. Exit unless a compute
 # dispatch that does not end loses the device 9 to 20 s after its submit,
 # with KosmicKrisp's message once, which has to count one outstanding
-# command buffer and name no wait, and ends the creation of a pipeline with a
+# command buffer, name no wait and name the dispatch's shader by the hash
+# vkd3d-proton would give it, and ends the creation of a pipeline with a
 # 64-bit image atomic and a submit that wait for the dispatch (#546); and
 # unless a submit that waits 12 s for a host signal, run once the first
 # process is gone, completes without losing the device, with one warning
@@ -4134,6 +4135,7 @@ check_vkhang_host() {
     local log="$TMP_DIR/vkhang-hang.log" held_log="$TMP_DIR/vkhang-held.log"
     local headers="$MESA_BUILD_DIR/vulkan-headers-install/include" count
     local lost="A command buffer did not complete within 10 s;"
+    local loops="last shaders with loops: CS 0336033603360336.dxil)"
     local waits="A wait for a semaphore has lasted 10 s:" waits_count
     local held="A wait for a semaphore signal to be submitted has lasted 10 s:"
     local idle="value 1 (signaled 0, pending 0), command buffers outstanding: 0, waits since the last commit: none"
@@ -4164,6 +4166,8 @@ check_vkhang_host() {
         echo "Error: the bundle's KosmicKrisp printed its message about a command buffer that did not complete $count times, not once"
     elif ! grep "$lost" "$log" | grep "command buffers outstanding: 1, waits: none" >/dev/null; then
         echo "Error: the bundle's KosmicKrisp did not say that the command buffer that did not complete was the only one and waited for nothing"
+    elif ! grep "$lost" "$log" | grep -F "$loops" >/dev/null; then
+        echo "Error: the bundle's KosmicKrisp did not name the shader of the compute dispatch that does not end"
     else
         run_limited 40 "$held_log" "${HOST_ENV[@]}" \
             "$TMP_DIR/vkhang" "$EXT_DIR/libvulkan.1.dylib" held
@@ -4185,7 +4189,7 @@ check_vkhang_host() {
         elif ! grep "$held" "$log" | grep -F "$idle" >/dev/null; then
             echo "Error: the bundle's KosmicKrisp did not say that nothing signaled the value the held-back submit waits for"
         else
-            echo "    KosmicKrisp: a compute dispatch that does not end loses the device after 10 s and ends the pipeline creation and the submit that wait for it, a submit held 12 s for a host signal does not, and both say what the wait is for"
+            echo "    KosmicKrisp: a compute dispatch that does not end loses the device after 10 s, with its shader named, and ends the pipeline creation and the submit that wait for it, a submit held 12 s for a host signal does not, and both say what the wait is for"
             return 0
         fi
     fi

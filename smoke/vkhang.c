@@ -9,12 +9,13 @@
  *   hang   one invocation loops on a word nothing writes. The wait for the
  *          submit's signal has to return VK_ERROR_DEVICE_LOST 9 to 20 s
  *          after the submit; it gives up at 20 s. KosmicKrisp's error line
- *          counts one outstanding command buffer, without waits. Metal
- *          cannot cancel the dispatch and vkDestroyDevice would wait for
- *          it, so the process then ends with _exit, without vkDestroyDevice
- *          or destructors, and its exit ends the GPU work. The dispatch also
- *          ends by itself after a bounded number of iterations, about a
- *          minute on an M5 Max.
+ *          counts one outstanding command buffer, without waits, and names
+ *          the shader with SHADER_NAME, which the SPIR-V has in an OpString
+ *          as vkd3d-proton writes it. Metal cannot cancel the dispatch and
+ *          vkDestroyDevice would wait for it, so the process then ends with
+ *          _exit, without vkDestroyDevice or destructors, and its exit ends
+ *          the GPU work. The dispatch also ends by itself after a bounded
+ *          number of iterations, about a minute on an M5 Max.
  *          Two more threads start calls while the dispatch runs: 1 s after
  *          it, the creation of a pipeline with a 64-bit image atomic
  *          (vkatomic64.comp), which KosmicKrisp runs under a lock and lets
@@ -62,6 +63,11 @@
 
 #include "vkatomic64.comp.h"
 #include "vkhang.comp.h"
+
+/* bundle-wine.sh looks for it in KosmicKrisp's error line. */
+#define SHADER_NAME "0336033603360336.dxil"
+#define NAME_WORDS (2 + (sizeof(SHADER_NAME) + 3) / 4)
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 
 #define HELD_SIGNAL_SECONDS 12
 #define HELD_WAIT_NS 30000000000ull
@@ -222,6 +228,29 @@ static bool create_timeline(VkDevice device, VkSemaphore *out)
     return ok(vkCreateSemaphore(device, &info, NULL, out), "vkCreateSemaphore");
 }
 
+/* Copies the SPIR-V of vkhang.comp to <out> with an OpString of SHADER_NAME
+ * ahead of its first OpSource, where the debug instructions start. */
+static bool name_shader(uint32_t out[ARRAY_SIZE(vkhang_comp) + NAME_WORDS])
+{
+    const uint32_t op_source = 3, op_string = 7, header_words = 5;
+    const size_t words = ARRAY_SIZE(vkhang_comp);
+    size_t at = header_words;
+
+    while (at < words && (vkhang_comp[at] & 0xffff) != op_source) at += vkhang_comp[at] >> 16;
+    if (at >= words)
+    {
+        printf("vkhang: no OpSource in vkhang.comp.h\n");
+        return false;
+    }
+    memcpy(out, vkhang_comp, at * 4);
+    memset(out + at, 0, NAME_WORDS * 4);
+    out[at] = (uint32_t)NAME_WORDS << 16 | op_string;
+    out[at + 1] = out[3]++; /* the bound of the ids */
+    memcpy(out + at + 2, SHADER_NAME, sizeof(SHADER_NAME));
+    memcpy(out + at + NAME_WORDS, vkhang_comp + at, (words - at) * 4);
+    return true;
+}
+
 /* A device with the pipeline of vkhang.comp, its control buffer bound, and a
  * command buffer recorded with one dispatch of <limit> chunks. With
  * <image_atomics>, the device can also run vkatomic64.comp. */
@@ -273,9 +302,10 @@ static bool create_dev(uint32_t limit, bool image_atomics, struct dev *d)
                                              .pPoolSizes = &pool_size };
     VkDescriptorSetAllocateInfo set_alloc = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
                                               .descriptorSetCount = 1 };
+    uint32_t code[ARRAY_SIZE(vkhang_comp) + NAME_WORDS];
     VkShaderModuleCreateInfo module_info = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-                                             .codeSize = sizeof(vkhang_comp),
-                                             .pCode = vkhang_comp };
+                                             .codeSize = sizeof(code),
+                                             .pCode = code };
     VkComputePipelineCreateInfo pipeline_info = {
         .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
         .stage = { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
@@ -347,7 +377,8 @@ static bool create_dev(uint32_t limit, bool image_atomics, struct dev *d)
     write.dstSet = set;
     vkUpdateDescriptorSets(d->device, 1, &write, 0, NULL);
 
-    if (!ok(vkCreateShaderModule(d->device, &module_info, NULL, &pipeline_info.stage.module),
+    if (!name_shader(code) ||
+        !ok(vkCreateShaderModule(d->device, &module_info, NULL, &pipeline_info.stage.module),
             "vkCreateShaderModule"))
         return false;
     pipeline_info.layout = pipeline_layout;
