@@ -191,6 +191,10 @@ built before, which runs under Rosetta.
   crate on macOS; its header says when it runs. The graphics tests
   themselves run locally only
   ([conformance runner](internals.md#conformance-runner)).
+- [`windows.yml`](../.github/workflows/windows.yml) measures on Windows
+  what tests of ours expect
+  ([measurements on Windows](internals.md#measurements-on-windows)); its
+  header says when it runs.
 
 ### Cutting a release
 

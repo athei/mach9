@@ -1,0 +1,2411 @@
+# Windows build 26100.34034
+# d3dcompiler_47.dll build 26100.34029
+# adapter Microsoft Basic Render Driver, vendor 0x1414, device 0x8c, software yes
+# D3D11 feature level 0xb100, output-merger logic operations 1
+# d3d11.dll build 26100.33648
+# d3d10warp.dll build 26100.33648
+
+D3D11, 1 samples, mask 0xffffffff, plain input
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D11, 1 samples, mask 0xffffffff, centroid input
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D11, 1 samples, mask 0xffffffff, centroid input, no UAV
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  pixels written: whole of 1714: 1x 1714
+
+D3D11, 1 samples, mask 0xffffffff, centroid input, per sample
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D11, 1 samples, mask 0xffffffff, EvaluateAttributeCentroid
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D11, 1 samples, mask 0xffffffff, centroid SV_Position
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D11, 1 samples, mask 0xffffffff, centroid input beside EvaluateAttributeSnapped(4, -4)
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+  evaluated at (4, -4): (0.75, 0.25) 1714
+
+D3D11, 4 samples, mask 0xffffffff, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: center 133 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D11, 4 samples, mask 0xf, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: center 133 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D11, 4 samples, mask 0x6, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       116: center 116 | fits center
+  part, not in mask, by neighbour      13: center 13 | fits center
+  uncovered, by neighbour             105: center 105 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 116: 1x 116; part, not in mask of 17: none
+  SV_Coverage of 1766: the primitive's 24, with the mask 1766
+
+D3D11, 4 samples, mask 0x8, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: center 65 | fits center
+  part, not in mask, by neighbour      52: center 52 | fits center
+  uncovered, by neighbour              68: center 68 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: none
+  SV_Coverage of 1715: the primitive's 0, with the mask 1715
+
+D3D11, 4 samples, mask 0xc, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        96: center 96 | fits center
+  part, not in mask, by neighbour      29: center 29 | fits center
+  uncovered, by neighbour              91: center 91 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 96: 1x 96; part, not in mask of 37: none
+  SV_Coverage of 1746: the primitive's 41, with the mask 1746
+
+D3D11, 4 samples, mask 0x1, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        61: center 61 | fits center
+  part, not in mask, by neighbour      62: center 62 | fits center
+  uncovered, by neighbour              56: center 56 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: none
+  SV_Coverage of 1711: the primitive's 17, with the mask 1711
+
+D3D11, 4 samples, mask 0x10, plain input
+  runs per pixel: whole of 1650: none; part, not in mask of 133: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D11, 4 samples, mask 0xffffffff, centroid input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D11, 4 samples, mask 0xf, centroid input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D11, 4 samples, mask 0x6, centroid input
+  whole                              1650: s1 1650 | fits first covered in the mask; first of the mask
+  part, in mask                       116: s1 65, s2 51 | fits first covered in the mask
+  part, not in mask, by neighbour      13: s1 13 | fits first of the mask
+  uncovered, by neighbour             105: s1 105 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 116: 1x 116; part, not in mask of 17: none
+  SV_Coverage of 1766: the primitive's 24, with the mask 1766
+
+D3D11, 4 samples, mask 0x8, centroid input
+  whole                              1650: s3 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        65: s3 65 | fits first covered in the mask; first of the mask
+  part, not in mask, by neighbour      52: s3 52 | fits first of the mask
+  uncovered, by neighbour              68: s3 68 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: none
+  SV_Coverage of 1715: the primitive's 0, with the mask 1715
+
+D3D11, 4 samples, mask 0xc, centroid input
+  whole                              1650: s2 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        96: s2 67, s3 29 | fits first covered in the mask
+  part, not in mask, by neighbour      29: s2 29 | fits first of the mask
+  uncovered, by neighbour              91: s2 91 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 96: 1x 96; part, not in mask of 37: none
+  SV_Coverage of 1746: the primitive's 41, with the mask 1746
+
+D3D11, 4 samples, mask 0x1, centroid input
+  whole                              1650: s0 1650 | fits first covered; first covered in the mask; first of the mask
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask, by neighbour      62: s0 62 | fits first of the mask
+  uncovered, by neighbour              56: s0 56 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: none
+  SV_Coverage of 1711: the primitive's 17, with the mask 1711
+
+D3D11, 4 samples, mask 0x10, centroid input
+  runs per pixel: whole of 1650: none; part, not in mask of 133: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D11, 4 samples, mask 0xffffffff, centroid input, no UAV
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  pixels written: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+
+D3D11, 4 samples, mask 0xf, centroid input, no UAV
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  pixels written: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+
+D3D11, 4 samples, mask 0x6, centroid input, no UAV
+  whole                              1650: s1 1650 | fits first covered in the mask; first of the mask
+  part, in mask                       116: s1 65, s2 51 | fits first covered in the mask
+  pixels written: whole of 1650: 1x 1650; part, in mask of 116: 1x 116; part, not in mask of 17: none
+
+D3D11, 4 samples, mask 0x8, centroid input, no UAV
+  whole                              1650: s3 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        65: s3 65 | fits first covered in the mask; first of the mask
+  pixels written: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: none
+
+D3D11, 4 samples, mask 0xc, centroid input, no UAV
+  whole                              1650: s2 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        96: s2 67, s3 29 | fits first covered in the mask
+  pixels written: whole of 1650: 1x 1650; part, in mask of 96: 1x 96; part, not in mask of 37: none
+
+D3D11, 4 samples, mask 0x1, centroid input, no UAV
+  whole                              1650: s0 1650 | fits first covered; first covered in the mask; first of the mask
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  pixels written: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: none
+
+D3D11, 4 samples, mask 0x10, centroid input, no UAV
+  pixels written: whole of 1650: none; part, not in mask of 133: none
+
+D3D11, 4 samples, mask 0xffffffff, centroid input, per sample
+  whole                              6600: center 6600 | fits center
+  part, in mask                       258: s0 138, s1 52, s2 68 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 4x 1650; part, in mask of 133: 1x 41, 2x 59, 3x 33
+  SV_Coverage of 6858: the primitive's 6858, with the mask 6858
+
+D3D11, 4 samples, mask 0xf, centroid input, per sample
+  whole                              6600: center 6600 | fits center
+  part, in mask                       258: s0 138, s1 52, s2 68 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 4x 1650; part, in mask of 133: 1x 41, 2x 59, 3x 33
+  SV_Coverage of 6858: the primitive's 6858, with the mask 6858
+
+D3D11, 4 samples, mask 0x6, centroid input, per sample
+  whole                              3300: s1 3300 | fits first covered in the mask; first of the mask
+  part, in mask                       132: s1 81, s2 51 | fits first covered in the mask
+  part, not in mask, by neighbour      13: s1 13 | fits first of the mask
+  uncovered, by neighbour             105: s1 105 | fits first of the mask
+  runs per pixel: whole of 1650: 2x 1650; part, in mask of 116: 1x 100, 2x 16; part, not in mask of 17: none
+  SV_Coverage of 3432: the primitive's 24, with the mask 3432
+
+D3D11, 4 samples, mask 0x8, centroid input, per sample
+  whole                              1650: s3 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        65: s3 65 | fits first covered in the mask; first of the mask
+  part, not in mask, by neighbour      52: s3 52 | fits first of the mask
+  uncovered, by neighbour              68: s3 68 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: none
+  SV_Coverage of 1715: the primitive's 0, with the mask 1715
+
+D3D11, 4 samples, mask 0xc, centroid input, per sample
+  whole                              3300: s2 3300 | fits first covered in the mask; first of the mask
+  part, in mask                       132: s2 103, s3 29 | fits first covered in the mask
+  part, not in mask, by neighbour      29: s2 29 | fits first of the mask
+  uncovered, by neighbour              91: s2 91 | fits first of the mask
+  runs per pixel: whole of 1650: 2x 1650; part, in mask of 96: 1x 60, 2x 36; part, not in mask of 37: none
+  SV_Coverage of 3432: the primitive's 68, with the mask 3432
+
+D3D11, 4 samples, mask 0x1, centroid input, per sample
+  whole                              1650: s0 1650 | fits first covered; first covered in the mask; first of the mask
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask, by neighbour      62: s0 62 | fits first of the mask
+  uncovered, by neighbour              56: s0 56 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: none
+  SV_Coverage of 1711: the primitive's 17, with the mask 1711
+
+D3D11, 4 samples, mask 0x10, centroid input, per sample
+  runs per pixel: whole of 1650: none; part, not in mask of 133: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D11, 4 samples, mask 0xffffffff, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D11, 4 samples, mask 0xf, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D11, 4 samples, mask 0x6, EvaluateAttributeCentroid
+  whole                              1650: s1 1650 | fits first covered in the mask; first of the mask
+  part, in mask                       116: s1 65, s2 51 | fits first covered in the mask
+  part, not in mask, by neighbour      13: s1 13 | fits first of the mask
+  uncovered, by neighbour             105: s1 105 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 116: 1x 116; part, not in mask of 17: none
+  SV_Coverage of 1766: the primitive's 24, with the mask 1766
+
+D3D11, 4 samples, mask 0x8, EvaluateAttributeCentroid
+  whole                              1650: s3 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        65: s3 65 | fits first covered in the mask; first of the mask
+  part, not in mask, by neighbour      52: s3 52 | fits first of the mask
+  uncovered, by neighbour              68: s3 68 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: none
+  SV_Coverage of 1715: the primitive's 0, with the mask 1715
+
+D3D11, 4 samples, mask 0xc, EvaluateAttributeCentroid
+  whole                              1650: s2 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        96: s2 67, s3 29 | fits first covered in the mask
+  part, not in mask, by neighbour      29: s2 29 | fits first of the mask
+  uncovered, by neighbour              91: s2 91 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 96: 1x 96; part, not in mask of 37: none
+  SV_Coverage of 1746: the primitive's 41, with the mask 1746
+
+D3D11, 4 samples, mask 0x1, EvaluateAttributeCentroid
+  whole                              1650: s0 1650 | fits first covered; first covered in the mask; first of the mask
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask, by neighbour      62: s0 62 | fits first of the mask
+  uncovered, by neighbour              56: s0 56 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: none
+  SV_Coverage of 1711: the primitive's 17, with the mask 1711
+
+D3D11, 4 samples, mask 0x10, EvaluateAttributeCentroid
+  runs per pixel: whole of 1650: none; part, not in mask of 133: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D11, 4 samples, mask 0xffffffff, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D11, 4 samples, mask 0xf, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D11, 4 samples, mask 0x6, centroid SV_Position
+  whole                              1650: s1 1650 | fits first covered in the mask; first of the mask
+  part, in mask                       116: s1 65, s2 51 | fits first covered in the mask
+  part, not in mask, by neighbour      13: s1 13 | fits first of the mask
+  uncovered, by neighbour             105: s1 105 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 116: 1x 116; part, not in mask of 17: none
+  SV_Coverage of 1766: the primitive's 24, with the mask 1766
+
+D3D11, 4 samples, mask 0x8, centroid SV_Position
+  whole                              1650: s3 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        65: s3 65 | fits first covered in the mask; first of the mask
+  part, not in mask, by neighbour      52: s3 52 | fits first of the mask
+  uncovered, by neighbour              68: s3 68 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: none
+  SV_Coverage of 1715: the primitive's 0, with the mask 1715
+
+D3D11, 4 samples, mask 0xc, centroid SV_Position
+  whole                              1650: s2 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        96: s2 67, s3 29 | fits first covered in the mask
+  part, not in mask, by neighbour      29: s2 29 | fits first of the mask
+  uncovered, by neighbour              91: s2 91 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 96: 1x 96; part, not in mask of 37: none
+  SV_Coverage of 1746: the primitive's 41, with the mask 1746
+
+D3D11, 4 samples, mask 0x1, centroid SV_Position
+  whole                              1650: s0 1650 | fits first covered; first covered in the mask; first of the mask
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask, by neighbour      62: s0 62 | fits first of the mask
+  uncovered, by neighbour              56: s0 56 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: none
+  SV_Coverage of 1711: the primitive's 17, with the mask 1711
+
+D3D11, 4 samples, mask 0x10, centroid SV_Position
+  runs per pixel: whole of 1650: none; part, not in mask of 133: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D11, 4 samples, mask 0xffffffff, centroid input beside EvaluateAttributeSnapped(4, -4)
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+  evaluated at (4, -4): (0.75, 0.25) 1783
+
+D3D11, 4 samples, mask 0xf, centroid input beside EvaluateAttributeSnapped(4, -4)
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+  evaluated at (4, -4): (0.75, 0.25) 1783
+
+D3D11, 4 samples, mask 0x6, centroid input beside EvaluateAttributeSnapped(4, -4)
+  whole                              1650: s1 1650 | fits first covered in the mask; first of the mask
+  part, in mask                       116: s1 65, s2 51 | fits first covered in the mask
+  part, not in mask, by neighbour      13: s1 13 | fits first of the mask
+  uncovered, by neighbour             105: s1 105 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 116: 1x 116; part, not in mask of 17: none
+  SV_Coverage of 1766: the primitive's 24, with the mask 1766
+  evaluated at (4, -4): (0.75, 0.25) 1766
+
+D3D11, 4 samples, mask 0x8, centroid input beside EvaluateAttributeSnapped(4, -4)
+  whole                              1650: s3 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        65: s3 65 | fits first covered in the mask; first of the mask
+  part, not in mask, by neighbour      52: s3 52 | fits first of the mask
+  uncovered, by neighbour              68: s3 68 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: none
+  SV_Coverage of 1715: the primitive's 0, with the mask 1715
+  evaluated at (4, -4): (0.75, 0.25) 1715
+
+D3D11, 4 samples, mask 0xc, centroid input beside EvaluateAttributeSnapped(4, -4)
+  whole                              1650: s2 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        96: s2 67, s3 29 | fits first covered in the mask
+  part, not in mask, by neighbour      29: s2 29 | fits first of the mask
+  uncovered, by neighbour              91: s2 91 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 96: 1x 96; part, not in mask of 37: none
+  SV_Coverage of 1746: the primitive's 41, with the mask 1746
+  evaluated at (4, -4): (0.75, 0.25) 1746
+
+D3D11, 4 samples, mask 0x1, centroid input beside EvaluateAttributeSnapped(4, -4)
+  whole                              1650: s0 1650 | fits first covered; first covered in the mask; first of the mask
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask, by neighbour      62: s0 62 | fits first of the mask
+  uncovered, by neighbour              56: s0 56 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: none
+  SV_Coverage of 1711: the primitive's 17, with the mask 1711
+  evaluated at (4, -4): (0.75, 0.25) 1711
+
+D3D11, 4 samples, mask 0x10, centroid input beside EvaluateAttributeSnapped(4, -4)
+  runs per pixel: whole of 1650: none; part, not in mask of 133: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+  evaluated at (4, -4): none
+
+D3D11, 2 samples, mask 0xffffffff, plain input
+  whole                              1680: center 1680 | fits center
+  part, in mask                        66: center 66 | fits center
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1680: 1x 1680; part, in mask of 66: 1x 66
+  SV_Coverage of 1746: the primitive's 1746, with the mask 1746
+
+D3D11, 2 samples, mask 0x2, plain input
+  whole                              1680: center 1680 | fits center
+  part, in mask                        32: center 32 | fits center
+  part, not in mask, by neighbour      21: center 21 | fits center
+  uncovered, by neighbour              95: center 95 | fits center
+  runs per pixel: whole of 1680: 1x 1680; part, in mask of 32: 1x 32; part, not in mask of 34: none
+  SV_Coverage of 1712: the primitive's 32, with the mask 1712
+
+D3D11, 2 samples, mask 0xffffffff, centroid input
+  whole                              1680: center 1680 | fits center
+  part, in mask                        66: s0 34, s1 32 | fits first covered; first covered in the mask
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1680: 1x 1680; part, in mask of 66: 1x 66
+  SV_Coverage of 1746: the primitive's 1746, with the mask 1746
+
+D3D11, 2 samples, mask 0x2, centroid input
+  whole                              1680: s1 1680 | fits first covered in the mask; first of the mask
+  part, in mask                        32: s1 32 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask, by neighbour      21: s1 21 | fits first of the mask
+  uncovered, by neighbour              95: s1 95 | fits first of the mask
+  runs per pixel: whole of 1680: 1x 1680; part, in mask of 32: 1x 32; part, not in mask of 34: none
+  SV_Coverage of 1712: the primitive's 32, with the mask 1712
+
+D3D11, 2 samples, mask 0xffffffff, EvaluateAttributeCentroid
+  whole                              1680: center 1680 | fits center
+  part, in mask                        66: s0 34, s1 32 | fits first covered; first covered in the mask
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1680: 1x 1680; part, in mask of 66: 1x 66
+  SV_Coverage of 1746: the primitive's 1746, with the mask 1746
+
+D3D11, 2 samples, mask 0x2, EvaluateAttributeCentroid
+  whole                              1680: s1 1680 | fits first covered in the mask; first of the mask
+  part, in mask                        32: s1 32 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask, by neighbour      21: s1 21 | fits first of the mask
+  uncovered, by neighbour              95: s1 95 | fits first of the mask
+  runs per pixel: whole of 1680: 1x 1680; part, in mask of 32: 1x 32; part, not in mask of 34: none
+  SV_Coverage of 1712: the primitive's 32, with the mask 1712
+
+D3D11, 2 samples, mask 0xffffffff, centroid SV_Position
+  whole                              1680: center 1680 | fits center
+  part, in mask                        66: s0 34, s1 32 | fits first covered; first covered in the mask
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1680: 1x 1680; part, in mask of 66: 1x 66
+  SV_Coverage of 1746: the primitive's 1746, with the mask 1746
+
+D3D11, 2 samples, mask 0x2, centroid SV_Position
+  whole                              1680: s1 1680 | fits first covered in the mask; first of the mask
+  part, in mask                        32: s1 32 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask, by neighbour      21: s1 21 | fits first of the mask
+  uncovered, by neighbour              95: s1 95 | fits first of the mask
+  runs per pixel: whole of 1680: 1x 1680; part, in mask of 32: 1x 32; part, not in mask of 34: none
+  SV_Coverage of 1712: the primitive's 32, with the mask 1712
+
+D3D11, 8 samples, mask 0xffffffff, plain input
+  whole                              1617: center 1617 | fits center
+  part, in mask                       174: center 174 | fits center
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 174: 1x 174
+  SV_Coverage of 1791: the primitive's 1791, with the mask 1791
+
+D3D11, 8 samples, mask 0x66, plain input
+  whole                              1617: center 1617 | fits center
+  part, in mask                       141: center 141 | fits center
+  part, not in mask, by neighbour      27: center 27 | fits center
+  uncovered, by neighbour              91: center 91 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 141: 1x 141; part, not in mask of 33: none
+  SV_Coverage of 1758: the primitive's 0, with the mask 1758
+
+D3D11, 8 samples, mask 0x80, plain input
+  whole                              1617: center 1617 | fits center
+  part, in mask                        95: center 95 | fits center
+  part, not in mask, by neighbour      50: center 50 | fits center
+  uncovered, by neighbour              64: center 64 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 95: 1x 95; part, not in mask of 79: none
+  SV_Coverage of 1712: the primitive's 6, with the mask 1712
+
+D3D11, 8 samples, mask 0xffffffff, centroid input
+  whole                              1617: center 1617 | fits center
+  part, in mask                       174: s0 95, s1 27, s2 16, s3 9, s4 21, s7 6 | fits first covered; first covered in the mask
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 174: 1x 174
+  SV_Coverage of 1791: the primitive's 1791, with the mask 1791
+
+D3D11, 8 samples, mask 0x66, centroid input
+  whole                              1617: s1 1617 | fits first covered in the mask; first of the mask
+  part, in mask                       141: s1 98, s2 25, s5 18 | fits first covered in the mask
+  part, not in mask, by neighbour      27: s1 27 | fits first of the mask
+  uncovered, by neighbour              91: s1 91 | fits first of the mask
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 141: 1x 141; part, not in mask of 33: none
+  SV_Coverage of 1758: the primitive's 0, with the mask 1758
+
+D3D11, 8 samples, mask 0x80, centroid input
+  whole                              1617: s7 1617 | fits first covered in the mask; first of the mask
+  part, in mask                        95: s7 95 | fits first covered in the mask; first of the mask
+  part, not in mask, by neighbour      50: s7 50 | fits first of the mask
+  uncovered, by neighbour              64: s7 64 | fits first of the mask
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 95: 1x 95; part, not in mask of 79: none
+  SV_Coverage of 1712: the primitive's 6, with the mask 1712
+
+D3D11, 8 samples, mask 0xffffffff, EvaluateAttributeCentroid
+  whole                              1617: center 1617 | fits center
+  part, in mask                       174: s0 95, s1 27, s2 16, s3 9, s4 21, s7 6 | fits first covered; first covered in the mask
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 174: 1x 174
+  SV_Coverage of 1791: the primitive's 1791, with the mask 1791
+
+D3D11, 8 samples, mask 0x66, EvaluateAttributeCentroid
+  whole                              1617: s1 1617 | fits first covered in the mask; first of the mask
+  part, in mask                       141: s1 98, s2 25, s5 18 | fits first covered in the mask
+  part, not in mask, by neighbour      27: s1 27 | fits first of the mask
+  uncovered, by neighbour              91: s1 91 | fits first of the mask
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 141: 1x 141; part, not in mask of 33: none
+  SV_Coverage of 1758: the primitive's 0, with the mask 1758
+
+D3D11, 8 samples, mask 0x80, EvaluateAttributeCentroid
+  whole                              1617: s7 1617 | fits first covered in the mask; first of the mask
+  part, in mask                        95: s7 95 | fits first covered in the mask; first of the mask
+  part, not in mask, by neighbour      50: s7 50 | fits first of the mask
+  uncovered, by neighbour              64: s7 64 | fits first of the mask
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 95: 1x 95; part, not in mask of 79: none
+  SV_Coverage of 1712: the primitive's 6, with the mask 1712
+
+D3D11, 8 samples, mask 0xffffffff, centroid SV_Position
+  whole                              1617: center 1617 | fits center
+  part, in mask                       174: s0 95, s1 27, s2 16, s3 9, s4 21, s7 6 | fits first covered; first covered in the mask
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 174: 1x 174
+  SV_Coverage of 1791: the primitive's 1791, with the mask 1791
+
+D3D11, 8 samples, mask 0x66, centroid SV_Position
+  whole                              1617: s1 1617 | fits first covered in the mask; first of the mask
+  part, in mask                       141: s1 98, s2 25, s5 18 | fits first covered in the mask
+  part, not in mask, by neighbour      27: s1 27 | fits first of the mask
+  uncovered, by neighbour              91: s1 91 | fits first of the mask
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 141: 1x 141; part, not in mask of 33: none
+  SV_Coverage of 1758: the primitive's 0, with the mask 1758
+
+D3D11, 8 samples, mask 0x80, centroid SV_Position
+  whole                              1617: s7 1617 | fits first covered in the mask; first of the mask
+  part, in mask                        95: s7 95 | fits first covered in the mask; first of the mask
+  part, not in mask, by neighbour      50: s7 50 | fits first of the mask
+  uncovered, by neighbour              64: s7 64 | fits first of the mask
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 95: 1x 95; part, not in mask of 79: none
+  SV_Coverage of 1712: the primitive's 6, with the mask 1712
+
+D3D11, 1 samples, forced 4, mask 0xffffffff, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: center 133 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D11, 1 samples, forced 4, mask 0x1, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        61: center 61 | fits center
+  part, not in mask                    72: center 72 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: 1x 72
+  SV_Coverage of 1783: the primitive's 1783, with the mask 17
+
+D3D11, 1 samples, forced 4, mask 0x2, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: center 65 | fits center
+  part, not in mask                    68: center 68 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 10
+
+D3D11, 1 samples, forced 4, mask 0x10, plain input
+  whole                              1650: center 1650 | fits center
+  part, not in mask                   133: center 133 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, not in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D11, 1 samples, forced 4, mask 0xffffffff, centroid input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D11, 1 samples, forced 4, mask 0x1, centroid input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask                    72: s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: 1x 72
+  SV_Coverage of 1783: the primitive's 1783, with the mask 17
+
+D3D11, 1 samples, forced 4, mask 0x2, centroid input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: s0 34, s1 31 | fits first covered
+  part, not in mask                    68: s0 27, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 10
+
+D3D11, 1 samples, forced 4, mask 0x10, centroid input
+  whole                              1650: center 1650 | fits center
+  part, not in mask                   133: s0 61, s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, not in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D11, 1 samples, forced 4, mask 0xffffffff, centroid input, no UAV
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  pixels written: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+
+D3D11, 1 samples, forced 4, mask 0x1, centroid input, no UAV
+  whole                              1650: center 1650 | fits center
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask                    72: s1 31, s2 41 | fits first covered
+  pixels written: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: 1x 72
+
+D3D11, 1 samples, forced 4, mask 0x2, centroid input, no UAV
+  pixels written: whole of 1650: none; part, in mask of 65: none; part, not in mask of 68: none
+
+D3D11, 1 samples, forced 4, mask 0x10, centroid input, no UAV
+  pixels written: whole of 1650: none; part, not in mask of 133: none
+
+D3D11, 1 samples, forced 4, mask 0xffffffff, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D11, 1 samples, forced 4, mask 0x1, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask                    72: s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: 1x 72
+  SV_Coverage of 1783: the primitive's 1783, with the mask 17
+
+D3D11, 1 samples, forced 4, mask 0x2, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: s0 34, s1 31 | fits first covered
+  part, not in mask                    68: s0 27, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 10
+
+D3D11, 1 samples, forced 4, mask 0x10, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, not in mask                   133: s0 61, s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, not in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D11, 1 samples, forced 4, mask 0xffffffff, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D11, 1 samples, forced 4, mask 0x1, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask                    72: s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: 1x 72
+  SV_Coverage of 1783: the primitive's 1783, with the mask 17
+
+D3D11, 1 samples, forced 4, mask 0x2, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: s0 34, s1 31 | fits first covered
+  part, not in mask                    68: s0 27, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 10
+
+D3D11, 1 samples, forced 4, mask 0x10, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, not in mask                   133: s0 61, s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, not in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D11, 1 samples, forced 8, mask 0xffffffff, plain input
+  whole                              1617: center 1617 | fits center
+  part, in mask                       174: center 174 | fits center
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 174: 1x 174
+  SV_Coverage of 1791: the primitive's 1791, with the mask 1791
+
+D3D11, 1 samples, forced 8, mask 0x1, plain input
+  whole                              1617: center 1617 | fits center
+  part, in mask                        95: center 95 | fits center
+  part, not in mask                    79: center 79 | fits center
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 95: 1x 95; part, not in mask of 79: 1x 79
+  SV_Coverage of 1791: the primitive's 1791, with the mask 0
+
+D3D11, 1 samples, forced 8, mask 0x2, plain input
+  whole                              1617: center 1617 | fits center
+  part, in mask                        98: center 98 | fits center
+  part, not in mask                    76: center 76 | fits center
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 98: 1x 98; part, not in mask of 76: 1x 76
+  SV_Coverage of 1791: the primitive's 1791, with the mask 0
+
+D3D11, 1 samples, forced 8, mask 0xffffffff, centroid input
+  whole                              1617: center 1617 | fits center
+  part, in mask                       174: s0 95, s1 27, s2 16, s3 9, s4 21, s7 6 | fits first covered; first covered in the mask
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 174: 1x 174
+  SV_Coverage of 1791: the primitive's 1791, with the mask 1791
+
+D3D11, 1 samples, forced 8, mask 0x1, centroid input
+  whole                              1617: center 1617 | fits center
+  part, in mask                        95: s0 95 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask                    79: s1 27, s2 16, s3 9, s4 21, s7 6 | fits first covered
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 95: 1x 95; part, not in mask of 79: 1x 79
+  SV_Coverage of 1791: the primitive's 1791, with the mask 0
+
+D3D11, 1 samples, forced 8, mask 0x2, centroid input
+  whole                              1617: center 1617 | fits center
+  part, in mask                        98: s0 71, s1 27 | fits first covered
+  part, not in mask                    76: s0 24, s2 16, s3 9, s4 21, s7 6 | fits first covered
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 98: 1x 98; part, not in mask of 76: 1x 76
+  SV_Coverage of 1791: the primitive's 1791, with the mask 0
+
+D3D11, 1 samples, forced 8, mask 0xffffffff, centroid input, no UAV
+  whole                              1617: center 1617 | fits center
+  part, in mask                       174: s0 95, s1 27, s2 16, s3 9, s4 21, s7 6 | fits first covered; first covered in the mask
+  pixels written: whole of 1617: 1x 1617; part, in mask of 174: 1x 174
+
+D3D11, 1 samples, forced 8, mask 0x1, centroid input, no UAV
+  whole                              1617: center 1617 | fits center
+  part, in mask                        95: s0 95 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask                    79: s1 27, s2 16, s3 9, s4 21, s7 6 | fits first covered
+  pixels written: whole of 1617: 1x 1617; part, in mask of 95: 1x 95; part, not in mask of 79: 1x 79
+
+D3D11, 1 samples, forced 8, mask 0x2, centroid input, no UAV
+  pixels written: whole of 1617: none; part, in mask of 98: none; part, not in mask of 76: none
+
+D3D11, 1 samples, forced 8, mask 0xffffffff, EvaluateAttributeCentroid
+  whole                              1617: center 1617 | fits center
+  part, in mask                       174: s0 95, s1 27, s2 16, s3 9, s4 21, s7 6 | fits first covered; first covered in the mask
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 174: 1x 174
+  SV_Coverage of 1791: the primitive's 1791, with the mask 1791
+
+D3D11, 1 samples, forced 8, mask 0x1, EvaluateAttributeCentroid
+  whole                              1617: center 1617 | fits center
+  part, in mask                        95: s0 95 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask                    79: s1 27, s2 16, s3 9, s4 21, s7 6 | fits first covered
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 95: 1x 95; part, not in mask of 79: 1x 79
+  SV_Coverage of 1791: the primitive's 1791, with the mask 0
+
+D3D11, 1 samples, forced 8, mask 0x2, EvaluateAttributeCentroid
+  whole                              1617: center 1617 | fits center
+  part, in mask                        98: s0 71, s1 27 | fits first covered
+  part, not in mask                    76: s0 24, s2 16, s3 9, s4 21, s7 6 | fits first covered
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 98: 1x 98; part, not in mask of 76: 1x 76
+  SV_Coverage of 1791: the primitive's 1791, with the mask 0
+
+D3D11, 1 samples, forced 8, mask 0xffffffff, centroid SV_Position
+  whole                              1617: center 1617 | fits center
+  part, in mask                       174: s0 95, s1 27, s2 16, s3 9, s4 21, s7 6 | fits first covered; first covered in the mask
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 174: 1x 174
+  SV_Coverage of 1791: the primitive's 1791, with the mask 1791
+
+D3D11, 1 samples, forced 8, mask 0x1, centroid SV_Position
+  whole                              1617: center 1617 | fits center
+  part, in mask                        95: s0 95 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask                    79: s1 27, s2 16, s3 9, s4 21, s7 6 | fits first covered
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 95: 1x 95; part, not in mask of 79: 1x 79
+  SV_Coverage of 1791: the primitive's 1791, with the mask 0
+
+D3D11, 1 samples, forced 8, mask 0x2, centroid SV_Position
+  whole                              1617: center 1617 | fits center
+  part, in mask                        98: s0 71, s1 27 | fits first covered
+  part, not in mask                    76: s0 24, s2 16, s3 9, s4 21, s7 6 | fits first covered
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 98: 1x 98; part, not in mask of 76: 1x 76
+  SV_Coverage of 1791: the primitive's 1791, with the mask 0
+
+D3D11, no target, forced 4, mask 0xffffffff, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: center 133 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D11, no target, forced 4, mask 0xf, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: center 133 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D11, no target, forced 4, mask 0x1, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        61: center 61 | fits center
+  part, not in mask                    72: center 72 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: 1x 72
+  SV_Coverage of 1783: the primitive's 1783, with the mask 17
+
+D3D11, no target, forced 4, mask 0x2, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: center 65 | fits center
+  part, not in mask                    68: center 68 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 10
+
+D3D11, no target, forced 4, mask 0x8, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: center 65 | fits center
+  part, not in mask                    68: center 68 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D11, no target, forced 4, mask 0x10, plain input
+  whole                              1650: center 1650 | fits center
+  part, not in mask                   133: center 133 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, not in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D11, no target, forced 4, mask 0xffffffff, centroid input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D11, no target, forced 4, mask 0xf, centroid input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D11, no target, forced 4, mask 0x1, centroid input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask                    72: s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: 1x 72
+  SV_Coverage of 1783: the primitive's 1783, with the mask 17
+
+D3D11, no target, forced 4, mask 0x2, centroid input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: s0 34, s1 31 | fits first covered
+  part, not in mask                    68: s0 27, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 10
+
+D3D11, no target, forced 4, mask 0x8, centroid input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: s0 17, s1 21, s2 27 | fits first covered
+  part, not in mask                    68: s0 44, s1 10, s2 14 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D11, no target, forced 4, mask 0x10, centroid input
+  whole                              1650: center 1650 | fits center
+  part, not in mask                   133: s0 61, s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, not in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D11, no target, forced 4, mask 0xffffffff, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D11, no target, forced 4, mask 0xf, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D11, no target, forced 4, mask 0x1, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask                    72: s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: 1x 72
+  SV_Coverage of 1783: the primitive's 1783, with the mask 17
+
+D3D11, no target, forced 4, mask 0x2, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: s0 34, s1 31 | fits first covered
+  part, not in mask                    68: s0 27, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 10
+
+D3D11, no target, forced 4, mask 0x8, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: s0 17, s1 21, s2 27 | fits first covered
+  part, not in mask                    68: s0 44, s1 10, s2 14 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D11, no target, forced 4, mask 0x10, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, not in mask                   133: s0 61, s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, not in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D11, no target, forced 4, mask 0xffffffff, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D11, no target, forced 4, mask 0xf, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D11, no target, forced 4, mask 0x1, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask                    72: s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: 1x 72
+  SV_Coverage of 1783: the primitive's 1783, with the mask 17
+
+D3D11, no target, forced 4, mask 0x2, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: s0 34, s1 31 | fits first covered
+  part, not in mask                    68: s0 27, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 10
+
+D3D11, no target, forced 4, mask 0x8, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: s0 17, s1 21, s2 27 | fits first covered
+  part, not in mask                    68: s0 44, s1 10, s2 14 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D11, no target, forced 4, mask 0x10, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, not in mask                   133: s0 61, s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, not in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D11, no target, mask 0xffffffff, plain input
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D11, no target, mask 0x1, plain input
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D11, no target, mask 0x2, plain input
+  runs per pixel: whole of 1714: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D11, no target, mask 0x10, plain input
+  runs per pixel: whole of 1714: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D11, no target, mask 0xffffffff, centroid input
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D11, no target, mask 0x1, centroid input
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D11, no target, mask 0x2, centroid input
+  runs per pixel: whole of 1714: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D11, no target, mask 0x10, centroid input
+  runs per pixel: whole of 1714: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D11, no target, mask 0xffffffff, EvaluateAttributeCentroid
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D11, no target, mask 0x1, EvaluateAttributeCentroid
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D11, no target, mask 0x2, EvaluateAttributeCentroid
+  runs per pixel: whole of 1714: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D11, no target, mask 0x10, EvaluateAttributeCentroid
+  runs per pixel: whole of 1714: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D11, no target, mask 0xffffffff, centroid SV_Position
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D11, no target, mask 0x1, centroid SV_Position
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D11, no target, mask 0x2, centroid SV_Position
+  runs per pixel: whole of 1714: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D11, no target, mask 0x10, centroid SV_Position
+  runs per pixel: whole of 1714: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D11, 4 samples, conservative, mask 0xffffffff, centroid input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: center 133 | fits center
+  uncovered                           122: center 122 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133; uncovered of 2313: 1x 122
+  SV_Coverage of 1905: the primitive's 1650, with the mask 1650, neither: 0xf 255
+
+D3D11, 4 samples, conservative, mask 0xc, centroid input
+  whole                              1650: s2 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        96: s2 96 | fits first of the mask
+  part, not in mask                    37: s2 37 | fits first of the mask
+  uncovered                            83: s2 83 | fits first of the mask
+  uncovered, by neighbour             118: s2 118 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 96: 1x 96; part, not in mask of 37: 1x 37; uncovered of 2313: 1x 83
+  SV_Coverage of 1866: the primitive's 27, with the mask 1686, neither: 0xc 180
+
+D3D11, 4 samples, conservative, mask 0xffffffff, centroid input, per sample
+  whole                              6600: center 6600 | fits center
+  part, in mask                       532: center 532 | fits center
+  uncovered                           488: center 488 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 4x 1650; part, in mask of 133: 4x 133; uncovered of 2313: 4x 122
+  SV_Coverage of 7620: the primitive's 6600, with the mask 6600, neither: 0xf 1020
+
+D3D11, 4 samples, conservative, mask 0xc, centroid input, per sample
+  whole                              3300: s2 3300 | fits first covered in the mask; first of the mask
+  part, in mask                       192: s2 192 | fits first of the mask
+  part, not in mask                    74: s2 74 | fits first of the mask
+  uncovered                           166: s2 166 | fits first of the mask
+  uncovered, by neighbour             118: s2 118 | fits first of the mask
+  runs per pixel: whole of 1650: 2x 1650; part, in mask of 96: 2x 96; part, not in mask of 37: 2x 37; uncovered of 2313: 2x 83
+  SV_Coverage of 3732: the primitive's 54, with the mask 3372, neither: 0xc 360
+
+D3D11, 4 samples, conservative, mask 0xffffffff, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: center 133 | fits center
+  uncovered                           122: center 122 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133; uncovered of 2313: 1x 122
+  SV_Coverage of 1905: the primitive's 1650, with the mask 1650, neither: 0xf 255
+
+D3D11, 4 samples, conservative, mask 0xc, EvaluateAttributeCentroid
+  whole                              1650: s2 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        96: s2 96 | fits first of the mask
+  part, not in mask                    37: s2 37 | fits first of the mask
+  uncovered                            83: s2 83 | fits first of the mask
+  uncovered, by neighbour             118: s2 118 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 96: 1x 96; part, not in mask of 37: 1x 37; uncovered of 2313: 1x 83
+  SV_Coverage of 1866: the primitive's 27, with the mask 1686, neither: 0xc 180
+
+D3D11, 4 samples, conservative, mask 0xffffffff, EvaluateAttributeCentroid, per sample
+  whole                              6600: center 6600 | fits center
+  part, in mask                       532: center 532 | fits center
+  uncovered                           488: center 488 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 4x 1650; part, in mask of 133: 4x 133; uncovered of 2313: 4x 122
+  SV_Coverage of 7620: the primitive's 6600, with the mask 6600, neither: 0xf 1020
+
+D3D11, 4 samples, conservative, mask 0xc, EvaluateAttributeCentroid, per sample
+  whole                              3300: s2 3300 | fits first covered in the mask; first of the mask
+  part, in mask                       192: s2 192 | fits first of the mask
+  part, not in mask                    74: s2 74 | fits first of the mask
+  uncovered                           166: s2 166 | fits first of the mask
+  uncovered, by neighbour             118: s2 118 | fits first of the mask
+  runs per pixel: whole of 1650: 2x 1650; part, in mask of 96: 2x 96; part, not in mask of 37: 2x 37; uncovered of 2313: 2x 83
+  SV_Coverage of 3732: the primitive's 54, with the mask 3372, neither: 0xc 360
+
+D3D11, 4 samples, conservative, mask 0xffffffff, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: center 133 | fits center
+  uncovered                           122: center 122 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133; uncovered of 2313: 1x 122
+  SV_Coverage of 1905: the primitive's 1650, with the mask 1650, neither: 0xf 255
+
+D3D11, 4 samples, conservative, mask 0xc, centroid SV_Position
+  whole                              1650: s2 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        96: s2 96 | fits first of the mask
+  part, not in mask                    37: s2 37 | fits first of the mask
+  uncovered                            83: s2 83 | fits first of the mask
+  uncovered, by neighbour             118: s2 118 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 96: 1x 96; part, not in mask of 37: 1x 37; uncovered of 2313: 1x 83
+  SV_Coverage of 1866: the primitive's 27, with the mask 1686, neither: 0xc 180
+
+D3D11, 4 samples, conservative, mask 0xffffffff, centroid SV_Position, per sample
+  whole                              6600: center 6600 | fits center
+  part, in mask                       532: center 532 | fits center
+  uncovered                           488: center 488 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 4x 1650; part, in mask of 133: 4x 133; uncovered of 2313: 4x 122
+  SV_Coverage of 7620: the primitive's 6600, with the mask 6600, neither: 0xf 1020
+
+D3D11, 4 samples, conservative, mask 0xc, centroid SV_Position, per sample
+  whole                              3300: s2 3300 | fits first covered in the mask; first of the mask
+  part, in mask                       192: s2 192 | fits first of the mask
+  part, not in mask                    74: s2 74 | fits first of the mask
+  uncovered                           166: s2 166 | fits first of the mask
+  uncovered, by neighbour             118: s2 118 | fits first of the mask
+  runs per pixel: whole of 1650: 2x 1650; part, in mask of 96: 2x 96; part, not in mask of 37: 2x 37; uncovered of 2313: 2x 83
+  SV_Coverage of 3732: the primitive's 54, with the mask 3372, neither: 0xc 360
+
+not run: D3D11 has no variable-rate shading
+# adapter Microsoft Basic Render Driver, vendor 0x1414, device 0x8c, software yes
+# D3D12 feature level 0xc100, output-merger logic operations 1, conservative rasterization tier 3, variable-rate shading tier 1
+# d3d12.dll build 26100.33648
+# D3D12Core.dll build 26100.33648
+# d3d10warp.dll build 26100.33648
+
+D3D12, 1 samples, mask 0xffffffff, plain input
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D12, 1 samples, mask 0xffffffff, centroid input
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D12, 1 samples, mask 0xffffffff, centroid input, no UAV
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  pixels written: whole of 1714: 1x 1714
+
+D3D12, 1 samples, mask 0xffffffff, centroid input, per sample
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D12, 1 samples, mask 0xffffffff, EvaluateAttributeCentroid
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D12, 1 samples, mask 0xffffffff, centroid SV_Position
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D12, 1 samples, mask 0xffffffff, centroid input beside EvaluateAttributeSnapped(4, -4)
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+  evaluated at (4, -4): (0.75, 0.25) 1714
+
+D3D12, 4 samples, mask 0xffffffff, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: center 133 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D12, 4 samples, mask 0xf, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: center 133 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D12, 4 samples, mask 0x6, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       116: center 116 | fits center
+  part, not in mask, by neighbour      13: center 13 | fits center
+  uncovered, by neighbour             105: center 105 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 116: 1x 116; part, not in mask of 17: none
+  SV_Coverage of 1766: the primitive's 24, with the mask 1766
+
+D3D12, 4 samples, mask 0x8, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: center 65 | fits center
+  part, not in mask, by neighbour      52: center 52 | fits center
+  uncovered, by neighbour              68: center 68 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: none
+  SV_Coverage of 1715: the primitive's 0, with the mask 1715
+
+D3D12, 4 samples, mask 0xc, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        96: center 96 | fits center
+  part, not in mask, by neighbour      29: center 29 | fits center
+  uncovered, by neighbour              91: center 91 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 96: 1x 96; part, not in mask of 37: none
+  SV_Coverage of 1746: the primitive's 41, with the mask 1746
+
+D3D12, 4 samples, mask 0x1, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        61: center 61 | fits center
+  part, not in mask, by neighbour      62: center 62 | fits center
+  uncovered, by neighbour              56: center 56 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: none
+  SV_Coverage of 1711: the primitive's 17, with the mask 1711
+
+D3D12, 4 samples, mask 0x10, plain input
+  runs per pixel: whole of 1650: none; part, not in mask of 133: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D12, 4 samples, mask 0xffffffff, centroid input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D12, 4 samples, mask 0xf, centroid input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D12, 4 samples, mask 0x6, centroid input
+  whole                              1650: s1 1650 | fits first covered in the mask; first of the mask
+  part, in mask                       116: s1 65, s2 51 | fits first covered in the mask
+  part, not in mask, by neighbour      13: s1 13 | fits first of the mask
+  uncovered, by neighbour             105: s1 105 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 116: 1x 116; part, not in mask of 17: none
+  SV_Coverage of 1766: the primitive's 24, with the mask 1766
+
+D3D12, 4 samples, mask 0x8, centroid input
+  whole                              1650: s3 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        65: s3 65 | fits first covered in the mask; first of the mask
+  part, not in mask, by neighbour      52: s3 52 | fits first of the mask
+  uncovered, by neighbour              68: s3 68 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: none
+  SV_Coverage of 1715: the primitive's 0, with the mask 1715
+
+D3D12, 4 samples, mask 0xc, centroid input
+  whole                              1650: s2 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        96: s2 67, s3 29 | fits first covered in the mask
+  part, not in mask, by neighbour      29: s2 29 | fits first of the mask
+  uncovered, by neighbour              91: s2 91 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 96: 1x 96; part, not in mask of 37: none
+  SV_Coverage of 1746: the primitive's 41, with the mask 1746
+
+D3D12, 4 samples, mask 0x1, centroid input
+  whole                              1650: s0 1650 | fits first covered; first covered in the mask; first of the mask
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask, by neighbour      62: s0 62 | fits first of the mask
+  uncovered, by neighbour              56: s0 56 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: none
+  SV_Coverage of 1711: the primitive's 17, with the mask 1711
+
+D3D12, 4 samples, mask 0x10, centroid input
+  runs per pixel: whole of 1650: none; part, not in mask of 133: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D12, 4 samples, mask 0xffffffff, centroid input, no UAV
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  pixels written: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+
+D3D12, 4 samples, mask 0xf, centroid input, no UAV
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  pixels written: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+
+D3D12, 4 samples, mask 0x6, centroid input, no UAV
+  whole                              1650: s1 1650 | fits first covered in the mask; first of the mask
+  part, in mask                       116: s1 65, s2 51 | fits first covered in the mask
+  pixels written: whole of 1650: 1x 1650; part, in mask of 116: 1x 116; part, not in mask of 17: none
+
+D3D12, 4 samples, mask 0x8, centroid input, no UAV
+  whole                              1650: s3 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        65: s3 65 | fits first covered in the mask; first of the mask
+  pixels written: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: none
+
+D3D12, 4 samples, mask 0xc, centroid input, no UAV
+  whole                              1650: s2 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        96: s2 67, s3 29 | fits first covered in the mask
+  pixels written: whole of 1650: 1x 1650; part, in mask of 96: 1x 96; part, not in mask of 37: none
+
+D3D12, 4 samples, mask 0x1, centroid input, no UAV
+  whole                              1650: s0 1650 | fits first covered; first covered in the mask; first of the mask
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  pixels written: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: none
+
+D3D12, 4 samples, mask 0x10, centroid input, no UAV
+  pixels written: whole of 1650: none; part, not in mask of 133: none
+
+D3D12, 4 samples, mask 0xffffffff, centroid input, per sample
+  whole                              6600: center 6600 | fits center
+  part, in mask                       258: s0 138, s1 52, s2 68 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 4x 1650; part, in mask of 133: 1x 41, 2x 59, 3x 33
+  SV_Coverage of 6858: the primitive's 6858, with the mask 6858
+
+D3D12, 4 samples, mask 0xf, centroid input, per sample
+  whole                              6600: center 6600 | fits center
+  part, in mask                       258: s0 138, s1 52, s2 68 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 4x 1650; part, in mask of 133: 1x 41, 2x 59, 3x 33
+  SV_Coverage of 6858: the primitive's 6858, with the mask 6858
+
+D3D12, 4 samples, mask 0x6, centroid input, per sample
+  whole                              3300: s1 3300 | fits first covered in the mask; first of the mask
+  part, in mask                       132: s1 81, s2 51 | fits first covered in the mask
+  part, not in mask, by neighbour      13: s1 13 | fits first of the mask
+  uncovered, by neighbour             105: s1 105 | fits first of the mask
+  runs per pixel: whole of 1650: 2x 1650; part, in mask of 116: 1x 100, 2x 16; part, not in mask of 17: none
+  SV_Coverage of 3432: the primitive's 24, with the mask 3432
+
+D3D12, 4 samples, mask 0x8, centroid input, per sample
+  whole                              1650: s3 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        65: s3 65 | fits first covered in the mask; first of the mask
+  part, not in mask, by neighbour      52: s3 52 | fits first of the mask
+  uncovered, by neighbour              68: s3 68 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: none
+  SV_Coverage of 1715: the primitive's 0, with the mask 1715
+
+D3D12, 4 samples, mask 0xc, centroid input, per sample
+  whole                              3300: s2 3300 | fits first covered in the mask; first of the mask
+  part, in mask                       132: s2 103, s3 29 | fits first covered in the mask
+  part, not in mask, by neighbour      29: s2 29 | fits first of the mask
+  uncovered, by neighbour              91: s2 91 | fits first of the mask
+  runs per pixel: whole of 1650: 2x 1650; part, in mask of 96: 1x 60, 2x 36; part, not in mask of 37: none
+  SV_Coverage of 3432: the primitive's 68, with the mask 3432
+
+D3D12, 4 samples, mask 0x1, centroid input, per sample
+  whole                              1650: s0 1650 | fits first covered; first covered in the mask; first of the mask
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask, by neighbour      62: s0 62 | fits first of the mask
+  uncovered, by neighbour              56: s0 56 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: none
+  SV_Coverage of 1711: the primitive's 17, with the mask 1711
+
+D3D12, 4 samples, mask 0x10, centroid input, per sample
+  runs per pixel: whole of 1650: none; part, not in mask of 133: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D12, 4 samples, mask 0xffffffff, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D12, 4 samples, mask 0xf, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D12, 4 samples, mask 0x6, EvaluateAttributeCentroid
+  whole                              1650: s1 1650 | fits first covered in the mask; first of the mask
+  part, in mask                       116: s1 65, s2 51 | fits first covered in the mask
+  part, not in mask, by neighbour      13: s1 13 | fits first of the mask
+  uncovered, by neighbour             105: s1 105 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 116: 1x 116; part, not in mask of 17: none
+  SV_Coverage of 1766: the primitive's 24, with the mask 1766
+
+D3D12, 4 samples, mask 0x8, EvaluateAttributeCentroid
+  whole                              1650: s3 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        65: s3 65 | fits first covered in the mask; first of the mask
+  part, not in mask, by neighbour      52: s3 52 | fits first of the mask
+  uncovered, by neighbour              68: s3 68 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: none
+  SV_Coverage of 1715: the primitive's 0, with the mask 1715
+
+D3D12, 4 samples, mask 0xc, EvaluateAttributeCentroid
+  whole                              1650: s2 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        96: s2 67, s3 29 | fits first covered in the mask
+  part, not in mask, by neighbour      29: s2 29 | fits first of the mask
+  uncovered, by neighbour              91: s2 91 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 96: 1x 96; part, not in mask of 37: none
+  SV_Coverage of 1746: the primitive's 41, with the mask 1746
+
+D3D12, 4 samples, mask 0x1, EvaluateAttributeCentroid
+  whole                              1650: s0 1650 | fits first covered; first covered in the mask; first of the mask
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask, by neighbour      62: s0 62 | fits first of the mask
+  uncovered, by neighbour              56: s0 56 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: none
+  SV_Coverage of 1711: the primitive's 17, with the mask 1711
+
+D3D12, 4 samples, mask 0x10, EvaluateAttributeCentroid
+  runs per pixel: whole of 1650: none; part, not in mask of 133: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D12, 4 samples, mask 0xffffffff, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D12, 4 samples, mask 0xf, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D12, 4 samples, mask 0x6, centroid SV_Position
+  whole                              1650: s1 1650 | fits first covered in the mask; first of the mask
+  part, in mask                       116: s1 65, s2 51 | fits first covered in the mask
+  part, not in mask, by neighbour      13: s1 13 | fits first of the mask
+  uncovered, by neighbour             105: s1 105 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 116: 1x 116; part, not in mask of 17: none
+  SV_Coverage of 1766: the primitive's 24, with the mask 1766
+
+D3D12, 4 samples, mask 0x8, centroid SV_Position
+  whole                              1650: s3 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        65: s3 65 | fits first covered in the mask; first of the mask
+  part, not in mask, by neighbour      52: s3 52 | fits first of the mask
+  uncovered, by neighbour              68: s3 68 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: none
+  SV_Coverage of 1715: the primitive's 0, with the mask 1715
+
+D3D12, 4 samples, mask 0xc, centroid SV_Position
+  whole                              1650: s2 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        96: s2 67, s3 29 | fits first covered in the mask
+  part, not in mask, by neighbour      29: s2 29 | fits first of the mask
+  uncovered, by neighbour              91: s2 91 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 96: 1x 96; part, not in mask of 37: none
+  SV_Coverage of 1746: the primitive's 41, with the mask 1746
+
+D3D12, 4 samples, mask 0x1, centroid SV_Position
+  whole                              1650: s0 1650 | fits first covered; first covered in the mask; first of the mask
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask, by neighbour      62: s0 62 | fits first of the mask
+  uncovered, by neighbour              56: s0 56 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: none
+  SV_Coverage of 1711: the primitive's 17, with the mask 1711
+
+D3D12, 4 samples, mask 0x10, centroid SV_Position
+  runs per pixel: whole of 1650: none; part, not in mask of 133: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D12, 4 samples, mask 0xffffffff, centroid input beside EvaluateAttributeSnapped(4, -4)
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+  evaluated at (4, -4): (0.75, 0.25) 1783
+
+D3D12, 4 samples, mask 0xf, centroid input beside EvaluateAttributeSnapped(4, -4)
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+  evaluated at (4, -4): (0.75, 0.25) 1783
+
+D3D12, 4 samples, mask 0x6, centroid input beside EvaluateAttributeSnapped(4, -4)
+  whole                              1650: s1 1650 | fits first covered in the mask; first of the mask
+  part, in mask                       116: s1 65, s2 51 | fits first covered in the mask
+  part, not in mask, by neighbour      13: s1 13 | fits first of the mask
+  uncovered, by neighbour             105: s1 105 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 116: 1x 116; part, not in mask of 17: none
+  SV_Coverage of 1766: the primitive's 24, with the mask 1766
+  evaluated at (4, -4): (0.75, 0.25) 1766
+
+D3D12, 4 samples, mask 0x8, centroid input beside EvaluateAttributeSnapped(4, -4)
+  whole                              1650: s3 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        65: s3 65 | fits first covered in the mask; first of the mask
+  part, not in mask, by neighbour      52: s3 52 | fits first of the mask
+  uncovered, by neighbour              68: s3 68 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: none
+  SV_Coverage of 1715: the primitive's 0, with the mask 1715
+  evaluated at (4, -4): (0.75, 0.25) 1715
+
+D3D12, 4 samples, mask 0xc, centroid input beside EvaluateAttributeSnapped(4, -4)
+  whole                              1650: s2 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        96: s2 67, s3 29 | fits first covered in the mask
+  part, not in mask, by neighbour      29: s2 29 | fits first of the mask
+  uncovered, by neighbour              91: s2 91 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 96: 1x 96; part, not in mask of 37: none
+  SV_Coverage of 1746: the primitive's 41, with the mask 1746
+  evaluated at (4, -4): (0.75, 0.25) 1746
+
+D3D12, 4 samples, mask 0x1, centroid input beside EvaluateAttributeSnapped(4, -4)
+  whole                              1650: s0 1650 | fits first covered; first covered in the mask; first of the mask
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask, by neighbour      62: s0 62 | fits first of the mask
+  uncovered, by neighbour              56: s0 56 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: none
+  SV_Coverage of 1711: the primitive's 17, with the mask 1711
+  evaluated at (4, -4): (0.75, 0.25) 1711
+
+D3D12, 4 samples, mask 0x10, centroid input beside EvaluateAttributeSnapped(4, -4)
+  runs per pixel: whole of 1650: none; part, not in mask of 133: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+  evaluated at (4, -4): none
+
+D3D12, 2 samples, mask 0xffffffff, plain input
+  whole                              1680: center 1680 | fits center
+  part, in mask                        66: center 66 | fits center
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1680: 1x 1680; part, in mask of 66: 1x 66
+  SV_Coverage of 1746: the primitive's 1746, with the mask 1746
+
+D3D12, 2 samples, mask 0x2, plain input
+  whole                              1680: center 1680 | fits center
+  part, in mask                        32: center 32 | fits center
+  part, not in mask, by neighbour      21: center 21 | fits center
+  uncovered, by neighbour              95: center 95 | fits center
+  runs per pixel: whole of 1680: 1x 1680; part, in mask of 32: 1x 32; part, not in mask of 34: none
+  SV_Coverage of 1712: the primitive's 32, with the mask 1712
+
+D3D12, 2 samples, mask 0xffffffff, centroid input
+  whole                              1680: center 1680 | fits center
+  part, in mask                        66: s0 34, s1 32 | fits first covered; first covered in the mask
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1680: 1x 1680; part, in mask of 66: 1x 66
+  SV_Coverage of 1746: the primitive's 1746, with the mask 1746
+
+D3D12, 2 samples, mask 0x2, centroid input
+  whole                              1680: s1 1680 | fits first covered in the mask; first of the mask
+  part, in mask                        32: s1 32 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask, by neighbour      21: s1 21 | fits first of the mask
+  uncovered, by neighbour              95: s1 95 | fits first of the mask
+  runs per pixel: whole of 1680: 1x 1680; part, in mask of 32: 1x 32; part, not in mask of 34: none
+  SV_Coverage of 1712: the primitive's 32, with the mask 1712
+
+D3D12, 2 samples, mask 0xffffffff, EvaluateAttributeCentroid
+  whole                              1680: center 1680 | fits center
+  part, in mask                        66: s0 34, s1 32 | fits first covered; first covered in the mask
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1680: 1x 1680; part, in mask of 66: 1x 66
+  SV_Coverage of 1746: the primitive's 1746, with the mask 1746
+
+D3D12, 2 samples, mask 0x2, EvaluateAttributeCentroid
+  whole                              1680: s1 1680 | fits first covered in the mask; first of the mask
+  part, in mask                        32: s1 32 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask, by neighbour      21: s1 21 | fits first of the mask
+  uncovered, by neighbour              95: s1 95 | fits first of the mask
+  runs per pixel: whole of 1680: 1x 1680; part, in mask of 32: 1x 32; part, not in mask of 34: none
+  SV_Coverage of 1712: the primitive's 32, with the mask 1712
+
+D3D12, 2 samples, mask 0xffffffff, centroid SV_Position
+  whole                              1680: center 1680 | fits center
+  part, in mask                        66: s0 34, s1 32 | fits first covered; first covered in the mask
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1680: 1x 1680; part, in mask of 66: 1x 66
+  SV_Coverage of 1746: the primitive's 1746, with the mask 1746
+
+D3D12, 2 samples, mask 0x2, centroid SV_Position
+  whole                              1680: s1 1680 | fits first covered in the mask; first of the mask
+  part, in mask                        32: s1 32 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask, by neighbour      21: s1 21 | fits first of the mask
+  uncovered, by neighbour              95: s1 95 | fits first of the mask
+  runs per pixel: whole of 1680: 1x 1680; part, in mask of 32: 1x 32; part, not in mask of 34: none
+  SV_Coverage of 1712: the primitive's 32, with the mask 1712
+
+D3D12, 8 samples, mask 0xffffffff, plain input
+  whole                              1617: center 1617 | fits center
+  part, in mask                       174: center 174 | fits center
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 174: 1x 174
+  SV_Coverage of 1791: the primitive's 1791, with the mask 1791
+
+D3D12, 8 samples, mask 0x66, plain input
+  whole                              1617: center 1617 | fits center
+  part, in mask                       141: center 141 | fits center
+  part, not in mask, by neighbour      27: center 27 | fits center
+  uncovered, by neighbour              91: center 91 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 141: 1x 141; part, not in mask of 33: none
+  SV_Coverage of 1758: the primitive's 0, with the mask 1758
+
+D3D12, 8 samples, mask 0x80, plain input
+  whole                              1617: center 1617 | fits center
+  part, in mask                        95: center 95 | fits center
+  part, not in mask, by neighbour      50: center 50 | fits center
+  uncovered, by neighbour              64: center 64 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 95: 1x 95; part, not in mask of 79: none
+  SV_Coverage of 1712: the primitive's 6, with the mask 1712
+
+D3D12, 8 samples, mask 0xffffffff, centroid input
+  whole                              1617: center 1617 | fits center
+  part, in mask                       174: s0 95, s1 27, s2 16, s3 9, s4 21, s7 6 | fits first covered; first covered in the mask
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 174: 1x 174
+  SV_Coverage of 1791: the primitive's 1791, with the mask 1791
+
+D3D12, 8 samples, mask 0x66, centroid input
+  whole                              1617: s1 1617 | fits first covered in the mask; first of the mask
+  part, in mask                       141: s1 98, s2 25, s5 18 | fits first covered in the mask
+  part, not in mask, by neighbour      27: s1 27 | fits first of the mask
+  uncovered, by neighbour              91: s1 91 | fits first of the mask
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 141: 1x 141; part, not in mask of 33: none
+  SV_Coverage of 1758: the primitive's 0, with the mask 1758
+
+D3D12, 8 samples, mask 0x80, centroid input
+  whole                              1617: s7 1617 | fits first covered in the mask; first of the mask
+  part, in mask                        95: s7 95 | fits first covered in the mask; first of the mask
+  part, not in mask, by neighbour      50: s7 50 | fits first of the mask
+  uncovered, by neighbour              64: s7 64 | fits first of the mask
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 95: 1x 95; part, not in mask of 79: none
+  SV_Coverage of 1712: the primitive's 6, with the mask 1712
+
+D3D12, 8 samples, mask 0xffffffff, EvaluateAttributeCentroid
+  whole                              1617: center 1617 | fits center
+  part, in mask                       174: s0 95, s1 27, s2 16, s3 9, s4 21, s7 6 | fits first covered; first covered in the mask
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 174: 1x 174
+  SV_Coverage of 1791: the primitive's 1791, with the mask 1791
+
+D3D12, 8 samples, mask 0x66, EvaluateAttributeCentroid
+  whole                              1617: s1 1617 | fits first covered in the mask; first of the mask
+  part, in mask                       141: s1 98, s2 25, s5 18 | fits first covered in the mask
+  part, not in mask, by neighbour      27: s1 27 | fits first of the mask
+  uncovered, by neighbour              91: s1 91 | fits first of the mask
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 141: 1x 141; part, not in mask of 33: none
+  SV_Coverage of 1758: the primitive's 0, with the mask 1758
+
+D3D12, 8 samples, mask 0x80, EvaluateAttributeCentroid
+  whole                              1617: s7 1617 | fits first covered in the mask; first of the mask
+  part, in mask                        95: s7 95 | fits first covered in the mask; first of the mask
+  part, not in mask, by neighbour      50: s7 50 | fits first of the mask
+  uncovered, by neighbour              64: s7 64 | fits first of the mask
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 95: 1x 95; part, not in mask of 79: none
+  SV_Coverage of 1712: the primitive's 6, with the mask 1712
+
+D3D12, 8 samples, mask 0xffffffff, centroid SV_Position
+  whole                              1617: center 1617 | fits center
+  part, in mask                       174: s0 95, s1 27, s2 16, s3 9, s4 21, s7 6 | fits first covered; first covered in the mask
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 174: 1x 174
+  SV_Coverage of 1791: the primitive's 1791, with the mask 1791
+
+D3D12, 8 samples, mask 0x66, centroid SV_Position
+  whole                              1617: s1 1617 | fits first covered in the mask; first of the mask
+  part, in mask                       141: s1 98, s2 25, s5 18 | fits first covered in the mask
+  part, not in mask, by neighbour      27: s1 27 | fits first of the mask
+  uncovered, by neighbour              91: s1 91 | fits first of the mask
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 141: 1x 141; part, not in mask of 33: none
+  SV_Coverage of 1758: the primitive's 0, with the mask 1758
+
+D3D12, 8 samples, mask 0x80, centroid SV_Position
+  whole                              1617: s7 1617 | fits first covered in the mask; first of the mask
+  part, in mask                        95: s7 95 | fits first covered in the mask; first of the mask
+  part, not in mask, by neighbour      50: s7 50 | fits first of the mask
+  uncovered, by neighbour              64: s7 64 | fits first of the mask
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 95: 1x 95; part, not in mask of 79: none
+  SV_Coverage of 1712: the primitive's 6, with the mask 1712
+
+D3D12, 1 samples, forced 4, mask 0xffffffff, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: center 133 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D12, 1 samples, forced 4, mask 0x1, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        61: center 61 | fits center
+  part, not in mask                    72: center 72 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: 1x 72
+  SV_Coverage of 1783: the primitive's 1783, with the mask 17
+
+D3D12, 1 samples, forced 4, mask 0x2, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: center 65 | fits center
+  part, not in mask                    68: center 68 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 10
+
+D3D12, 1 samples, forced 4, mask 0x10, plain input
+  whole                              1650: center 1650 | fits center
+  part, not in mask                   133: center 133 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, not in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D12, 1 samples, forced 4, mask 0xffffffff, centroid input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D12, 1 samples, forced 4, mask 0x1, centroid input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask                    72: s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: 1x 72
+  SV_Coverage of 1783: the primitive's 1783, with the mask 17
+
+D3D12, 1 samples, forced 4, mask 0x2, centroid input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: s0 34, s1 31 | fits first covered
+  part, not in mask                    68: s0 27, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 10
+
+D3D12, 1 samples, forced 4, mask 0x10, centroid input
+  whole                              1650: center 1650 | fits center
+  part, not in mask                   133: s0 61, s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, not in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D12, 1 samples, forced 4, mask 0xffffffff, centroid input, no UAV
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  pixels written: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+
+D3D12, 1 samples, forced 4, mask 0x1, centroid input, no UAV
+  whole                              1650: center 1650 | fits center
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask                    72: s1 31, s2 41 | fits first covered
+  pixels written: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: 1x 72
+
+D3D12, 1 samples, forced 4, mask 0x2, centroid input, no UAV
+  pixels written: whole of 1650: none; part, in mask of 65: none; part, not in mask of 68: none
+
+D3D12, 1 samples, forced 4, mask 0x10, centroid input, no UAV
+  pixels written: whole of 1650: none; part, not in mask of 133: none
+
+D3D12, 1 samples, forced 4, mask 0xffffffff, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D12, 1 samples, forced 4, mask 0x1, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask                    72: s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: 1x 72
+  SV_Coverage of 1783: the primitive's 1783, with the mask 17
+
+D3D12, 1 samples, forced 4, mask 0x2, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: s0 34, s1 31 | fits first covered
+  part, not in mask                    68: s0 27, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 10
+
+D3D12, 1 samples, forced 4, mask 0x10, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, not in mask                   133: s0 61, s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, not in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D12, 1 samples, forced 4, mask 0xffffffff, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D12, 1 samples, forced 4, mask 0x1, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask                    72: s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: 1x 72
+  SV_Coverage of 1783: the primitive's 1783, with the mask 17
+
+D3D12, 1 samples, forced 4, mask 0x2, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: s0 34, s1 31 | fits first covered
+  part, not in mask                    68: s0 27, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 10
+
+D3D12, 1 samples, forced 4, mask 0x10, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, not in mask                   133: s0 61, s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, not in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D12, 1 samples, forced 8, mask 0xffffffff, plain input
+  whole                              1617: center 1617 | fits center
+  part, in mask                       174: center 174 | fits center
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 174: 1x 174
+  SV_Coverage of 1791: the primitive's 1791, with the mask 1791
+
+D3D12, 1 samples, forced 8, mask 0x1, plain input
+  whole                              1617: center 1617 | fits center
+  part, in mask                        95: center 95 | fits center
+  part, not in mask                    79: center 79 | fits center
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 95: 1x 95; part, not in mask of 79: 1x 79
+  SV_Coverage of 1791: the primitive's 1791, with the mask 0
+
+D3D12, 1 samples, forced 8, mask 0x2, plain input
+  whole                              1617: center 1617 | fits center
+  part, in mask                        98: center 98 | fits center
+  part, not in mask                    76: center 76 | fits center
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 98: 1x 98; part, not in mask of 76: 1x 76
+  SV_Coverage of 1791: the primitive's 1791, with the mask 0
+
+D3D12, 1 samples, forced 8, mask 0xffffffff, centroid input
+  whole                              1617: center 1617 | fits center
+  part, in mask                       174: s0 95, s1 27, s2 16, s3 9, s4 21, s7 6 | fits first covered; first covered in the mask
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 174: 1x 174
+  SV_Coverage of 1791: the primitive's 1791, with the mask 1791
+
+D3D12, 1 samples, forced 8, mask 0x1, centroid input
+  whole                              1617: center 1617 | fits center
+  part, in mask                        95: s0 95 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask                    79: s1 27, s2 16, s3 9, s4 21, s7 6 | fits first covered
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 95: 1x 95; part, not in mask of 79: 1x 79
+  SV_Coverage of 1791: the primitive's 1791, with the mask 0
+
+D3D12, 1 samples, forced 8, mask 0x2, centroid input
+  whole                              1617: center 1617 | fits center
+  part, in mask                        98: s0 71, s1 27 | fits first covered
+  part, not in mask                    76: s0 24, s2 16, s3 9, s4 21, s7 6 | fits first covered
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 98: 1x 98; part, not in mask of 76: 1x 76
+  SV_Coverage of 1791: the primitive's 1791, with the mask 0
+
+D3D12, 1 samples, forced 8, mask 0xffffffff, centroid input, no UAV
+  whole                              1617: center 1617 | fits center
+  part, in mask                       174: s0 95, s1 27, s2 16, s3 9, s4 21, s7 6 | fits first covered; first covered in the mask
+  pixels written: whole of 1617: 1x 1617; part, in mask of 174: 1x 174
+
+D3D12, 1 samples, forced 8, mask 0x1, centroid input, no UAV
+  whole                              1617: center 1617 | fits center
+  part, in mask                        95: s0 95 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask                    79: s1 27, s2 16, s3 9, s4 21, s7 6 | fits first covered
+  pixels written: whole of 1617: 1x 1617; part, in mask of 95: 1x 95; part, not in mask of 79: 1x 79
+
+D3D12, 1 samples, forced 8, mask 0x2, centroid input, no UAV
+  pixels written: whole of 1617: none; part, in mask of 98: none; part, not in mask of 76: none
+
+D3D12, 1 samples, forced 8, mask 0xffffffff, EvaluateAttributeCentroid
+  whole                              1617: center 1617 | fits center
+  part, in mask                       174: s0 95, s1 27, s2 16, s3 9, s4 21, s7 6 | fits first covered; first covered in the mask
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 174: 1x 174
+  SV_Coverage of 1791: the primitive's 1791, with the mask 1791
+
+D3D12, 1 samples, forced 8, mask 0x1, EvaluateAttributeCentroid
+  whole                              1617: center 1617 | fits center
+  part, in mask                        95: s0 95 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask                    79: s1 27, s2 16, s3 9, s4 21, s7 6 | fits first covered
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 95: 1x 95; part, not in mask of 79: 1x 79
+  SV_Coverage of 1791: the primitive's 1791, with the mask 0
+
+D3D12, 1 samples, forced 8, mask 0x2, EvaluateAttributeCentroid
+  whole                              1617: center 1617 | fits center
+  part, in mask                        98: s0 71, s1 27 | fits first covered
+  part, not in mask                    76: s0 24, s2 16, s3 9, s4 21, s7 6 | fits first covered
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 98: 1x 98; part, not in mask of 76: 1x 76
+  SV_Coverage of 1791: the primitive's 1791, with the mask 0
+
+D3D12, 1 samples, forced 8, mask 0xffffffff, centroid SV_Position
+  whole                              1617: center 1617 | fits center
+  part, in mask                       174: s0 95, s1 27, s2 16, s3 9, s4 21, s7 6 | fits first covered; first covered in the mask
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 174: 1x 174
+  SV_Coverage of 1791: the primitive's 1791, with the mask 1791
+
+D3D12, 1 samples, forced 8, mask 0x1, centroid SV_Position
+  whole                              1617: center 1617 | fits center
+  part, in mask                        95: s0 95 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask                    79: s1 27, s2 16, s3 9, s4 21, s7 6 | fits first covered
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 95: 1x 95; part, not in mask of 79: 1x 79
+  SV_Coverage of 1791: the primitive's 1791, with the mask 0
+
+D3D12, 1 samples, forced 8, mask 0x2, centroid SV_Position
+  whole                              1617: center 1617 | fits center
+  part, in mask                        98: s0 71, s1 27 | fits first covered
+  part, not in mask                    76: s0 24, s2 16, s3 9, s4 21, s7 6 | fits first covered
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 98: 1x 98; part, not in mask of 76: 1x 76
+  SV_Coverage of 1791: the primitive's 1791, with the mask 0
+
+D3D12, no target, forced 4, mask 0xffffffff, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: center 133 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D12, no target, forced 4, mask 0xf, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: center 133 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D12, no target, forced 4, mask 0x1, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        61: center 61 | fits center
+  part, not in mask                    72: center 72 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: 1x 72
+  SV_Coverage of 1783: the primitive's 1783, with the mask 17
+
+D3D12, no target, forced 4, mask 0x2, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: center 65 | fits center
+  part, not in mask                    68: center 68 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 10
+
+D3D12, no target, forced 4, mask 0x8, plain input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: center 65 | fits center
+  part, not in mask                    68: center 68 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D12, no target, forced 4, mask 0x10, plain input
+  whole                              1650: center 1650 | fits center
+  part, not in mask                   133: center 133 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, not in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D12, no target, forced 4, mask 0xffffffff, centroid input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D12, no target, forced 4, mask 0xf, centroid input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D12, no target, forced 4, mask 0x1, centroid input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask                    72: s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: 1x 72
+  SV_Coverage of 1783: the primitive's 1783, with the mask 17
+
+D3D12, no target, forced 4, mask 0x2, centroid input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: s0 34, s1 31 | fits first covered
+  part, not in mask                    68: s0 27, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 10
+
+D3D12, no target, forced 4, mask 0x8, centroid input
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: s0 17, s1 21, s2 27 | fits first covered
+  part, not in mask                    68: s0 44, s1 10, s2 14 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D12, no target, forced 4, mask 0x10, centroid input
+  whole                              1650: center 1650 | fits center
+  part, not in mask                   133: s0 61, s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, not in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D12, no target, forced 4, mask 0xffffffff, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D12, no target, forced 4, mask 0xf, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D12, no target, forced 4, mask 0x1, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask                    72: s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: 1x 72
+  SV_Coverage of 1783: the primitive's 1783, with the mask 17
+
+D3D12, no target, forced 4, mask 0x2, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: s0 34, s1 31 | fits first covered
+  part, not in mask                    68: s0 27, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 10
+
+D3D12, no target, forced 4, mask 0x8, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: s0 17, s1 21, s2 27 | fits first covered
+  part, not in mask                    68: s0 44, s1 10, s2 14 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D12, no target, forced 4, mask 0x10, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, not in mask                   133: s0 61, s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, not in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D12, no target, forced 4, mask 0xffffffff, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D12, no target, forced 4, mask 0xf, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 1783
+
+D3D12, no target, forced 4, mask 0x1, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask                    72: s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: 1x 72
+  SV_Coverage of 1783: the primitive's 1783, with the mask 17
+
+D3D12, no target, forced 4, mask 0x2, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: s0 34, s1 31 | fits first covered
+  part, not in mask                    68: s0 27, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 10
+
+D3D12, no target, forced 4, mask 0x8, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: s0 17, s1 21, s2 27 | fits first covered
+  part, not in mask                    68: s0 44, s1 10, s2 14 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: 1x 68
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D12, no target, forced 4, mask 0x10, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, not in mask                   133: s0 61, s1 31, s2 41 | fits first covered
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, not in mask of 133: 1x 133
+  SV_Coverage of 1783: the primitive's 1783, with the mask 0
+
+D3D12, no target, mask 0xffffffff, plain input
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D12, no target, mask 0x1, plain input
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D12, no target, mask 0x2, plain input
+  runs per pixel: whole of 1714: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D12, no target, mask 0x10, plain input
+  runs per pixel: whole of 1714: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D12, no target, mask 0xffffffff, centroid input
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D12, no target, mask 0x1, centroid input
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D12, no target, mask 0x2, centroid input
+  runs per pixel: whole of 1714: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D12, no target, mask 0x10, centroid input
+  runs per pixel: whole of 1714: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D12, no target, mask 0xffffffff, EvaluateAttributeCentroid
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D12, no target, mask 0x1, EvaluateAttributeCentroid
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D12, no target, mask 0x2, EvaluateAttributeCentroid
+  runs per pixel: whole of 1714: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D12, no target, mask 0x10, EvaluateAttributeCentroid
+  runs per pixel: whole of 1714: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D12, no target, mask 0xffffffff, centroid SV_Position
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D12, no target, mask 0x1, centroid SV_Position
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+
+D3D12, no target, mask 0x2, centroid SV_Position
+  runs per pixel: whole of 1714: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D12, no target, mask 0x10, centroid SV_Position
+  runs per pixel: whole of 1714: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+
+D3D12, 4 samples, conservative, mask 0xffffffff, centroid input
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: center 133 | fits center
+  uncovered                           122: center 122 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133; uncovered of 2313: 1x 122
+  SV_Coverage of 1905: the primitive's 1650, with the mask 1650, neither: 0xf 255
+
+D3D12, 4 samples, conservative, mask 0xc, centroid input
+  whole                              1650: s2 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        96: s2 96 | fits first of the mask
+  part, not in mask                    37: s2 37 | fits first of the mask
+  uncovered                            83: s2 83 | fits first of the mask
+  uncovered, by neighbour             118: s2 118 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 96: 1x 96; part, not in mask of 37: 1x 37; uncovered of 2313: 1x 83
+  SV_Coverage of 1866: the primitive's 27, with the mask 1686, neither: 0xc 180
+
+D3D12, 4 samples, conservative, mask 0xffffffff, centroid input, per sample
+  whole                              6600: center 6600 | fits center
+  part, in mask                       532: center 532 | fits center
+  uncovered                           488: center 488 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 4x 1650; part, in mask of 133: 4x 133; uncovered of 2313: 4x 122
+  SV_Coverage of 7620: the primitive's 6600, with the mask 6600, neither: 0xf 1020
+
+D3D12, 4 samples, conservative, mask 0xc, centroid input, per sample
+  whole                              3300: s2 3300 | fits first covered in the mask; first of the mask
+  part, in mask                       192: s2 192 | fits first of the mask
+  part, not in mask                    74: s2 74 | fits first of the mask
+  uncovered                           166: s2 166 | fits first of the mask
+  uncovered, by neighbour             118: s2 118 | fits first of the mask
+  runs per pixel: whole of 1650: 2x 1650; part, in mask of 96: 2x 96; part, not in mask of 37: 2x 37; uncovered of 2313: 2x 83
+  SV_Coverage of 3732: the primitive's 54, with the mask 3372, neither: 0xc 360
+
+D3D12, 4 samples, conservative, mask 0xffffffff, EvaluateAttributeCentroid
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: center 133 | fits center
+  uncovered                           122: center 122 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133; uncovered of 2313: 1x 122
+  SV_Coverage of 1905: the primitive's 1650, with the mask 1650, neither: 0xf 255
+
+D3D12, 4 samples, conservative, mask 0xc, EvaluateAttributeCentroid
+  whole                              1650: s2 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        96: s2 96 | fits first of the mask
+  part, not in mask                    37: s2 37 | fits first of the mask
+  uncovered                            83: s2 83 | fits first of the mask
+  uncovered, by neighbour             118: s2 118 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 96: 1x 96; part, not in mask of 37: 1x 37; uncovered of 2313: 1x 83
+  SV_Coverage of 1866: the primitive's 27, with the mask 1686, neither: 0xc 180
+
+D3D12, 4 samples, conservative, mask 0xffffffff, EvaluateAttributeCentroid, per sample
+  whole                              6600: center 6600 | fits center
+  part, in mask                       532: center 532 | fits center
+  uncovered                           488: center 488 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 4x 1650; part, in mask of 133: 4x 133; uncovered of 2313: 4x 122
+  SV_Coverage of 7620: the primitive's 6600, with the mask 6600, neither: 0xf 1020
+
+D3D12, 4 samples, conservative, mask 0xc, EvaluateAttributeCentroid, per sample
+  whole                              3300: s2 3300 | fits first covered in the mask; first of the mask
+  part, in mask                       192: s2 192 | fits first of the mask
+  part, not in mask                    74: s2 74 | fits first of the mask
+  uncovered                           166: s2 166 | fits first of the mask
+  uncovered, by neighbour             118: s2 118 | fits first of the mask
+  runs per pixel: whole of 1650: 2x 1650; part, in mask of 96: 2x 96; part, not in mask of 37: 2x 37; uncovered of 2313: 2x 83
+  SV_Coverage of 3732: the primitive's 54, with the mask 3372, neither: 0xc 360
+
+D3D12, 4 samples, conservative, mask 0xffffffff, centroid SV_Position
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: center 133 | fits center
+  uncovered                           122: center 122 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133; uncovered of 2313: 1x 122
+  SV_Coverage of 1905: the primitive's 1650, with the mask 1650, neither: 0xf 255
+
+D3D12, 4 samples, conservative, mask 0xc, centroid SV_Position
+  whole                              1650: s2 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        96: s2 96 | fits first of the mask
+  part, not in mask                    37: s2 37 | fits first of the mask
+  uncovered                            83: s2 83 | fits first of the mask
+  uncovered, by neighbour             118: s2 118 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 96: 1x 96; part, not in mask of 37: 1x 37; uncovered of 2313: 1x 83
+  SV_Coverage of 1866: the primitive's 27, with the mask 1686, neither: 0xc 180
+
+D3D12, 4 samples, conservative, mask 0xffffffff, centroid SV_Position, per sample
+  whole                              6600: center 6600 | fits center
+  part, in mask                       532: center 532 | fits center
+  uncovered                           488: center 488 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 4x 1650; part, in mask of 133: 4x 133; uncovered of 2313: 4x 122
+  SV_Coverage of 7620: the primitive's 6600, with the mask 6600, neither: 0xf 1020
+
+D3D12, 4 samples, conservative, mask 0xc, centroid SV_Position, per sample
+  whole                              3300: s2 3300 | fits first covered in the mask; first of the mask
+  part, in mask                       192: s2 192 | fits first of the mask
+  part, not in mask                    74: s2 74 | fits first of the mask
+  uncovered                           166: s2 166 | fits first of the mask
+  uncovered, by neighbour             118: s2 118 | fits first of the mask
+  runs per pixel: whole of 1650: 2x 1650; part, in mask of 96: 2x 96; part, not in mask of 37: 2x 37; uncovered of 2313: 2x 83
+  SV_Coverage of 3732: the primitive's 54, with the mask 3372, neither: 0xc 360
+
+D3D12, 4 samples, rate 1x1, mask 0xffffffff, plain input, no SV_Coverage
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: center 133 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+
+D3D12, 4 samples, rate 1x1, mask 0xc, plain input, no SV_Coverage
+  whole                              1650: center 1650 | fits center
+  part, in mask                        96: center 96 | fits center
+  part, not in mask, by neighbour      29: center 29 | fits center
+  uncovered, by neighbour              91: center 91 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 96: 1x 96; part, not in mask of 37: none
+
+D3D12, 4 samples, rate 1x1, mask 0xffffffff, centroid input, no SV_Coverage
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+
+D3D12, 4 samples, rate 1x1, mask 0xc, centroid input, no SV_Coverage
+  whole                              1650: s2 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        96: s2 67, s3 29 | fits first covered in the mask
+  part, not in mask, by neighbour      29: s2 29 | fits first of the mask
+  uncovered, by neighbour              91: s2 91 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 96: 1x 96; part, not in mask of 37: none
+
+D3D12, 4 samples, rate 1x1, mask 0xffffffff, centroid SV_Position, no SV_Coverage
+  whole                              1650: center 1650 | fits center
+  part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 133: 1x 133
+
+D3D12, 4 samples, rate 1x1, mask 0xc, centroid SV_Position, no SV_Coverage
+  whole                              1650: s2 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        96: s2 67, s3 29 | fits first covered in the mask
+  part, not in mask, by neighbour      29: s2 29 | fits first of the mask
+  uncovered, by neighbour              91: s2 91 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 96: 1x 96; part, not in mask of 37: none
+
+D3D12, 4 samples, rate 1x2, mask 0xffffffff, plain input, no SV_Coverage
+  whole              794: center 794 | fits center | runs 1x 794
+  part, in mask      126: center 126 | fits center | runs 1x 126
+
+D3D12, 4 samples, rate 1x2, mask 0xc, plain input, no SV_Coverage
+  whole              794: center 794 | fits center | runs 1x 794
+  part, in mask      110: center 110 | fits center | runs 1x 110
+  part, not in mask   16: none | fits none | runs none
+
+D3D12, 4 samples, rate 1x2, mask 0xffffffff, centroid input, no SV_Coverage
+  whole              794: center 794 | fits center | runs 1x 794
+  part, in mask      126: center 126 | fits center | runs 1x 126
+
+D3D12, 4 samples, rate 1x2, mask 0xc, centroid input, no SV_Coverage
+  whole              794: (0.125, 1.125) 794 | fits none | runs 1x 794
+  part, in mask      110: (0.125, 1.125) 110 | fits none | runs 1x 110
+  part, not in mask   16: none | fits none | runs none
+
+D3D12, 4 samples, rate 1x2, mask 0xffffffff, centroid SV_Position, no SV_Coverage
+  whole              794: center 794 | fits center | runs 1x 794
+  part, in mask      126: center 126 | fits center | runs 1x 126
+
+D3D12, 4 samples, rate 1x2, mask 0xc, centroid SV_Position, no SV_Coverage
+  whole              794: (0.125, 1.125) 794 | fits none | runs 1x 794
+  part, in mask      110: (0.125, 1.125) 110 | fits none | runs 1x 110
+  part, not in mask   16: none | fits none | runs none
+
+D3D12, 4 samples, rate 2x1, mask 0xffffffff, plain input, no SV_Coverage
+  whole              797: center 797 | fits center | runs 1x 797
+  part, in mask      124: center 124 | fits center | runs 1x 124
+
+D3D12, 4 samples, rate 2x1, mask 0xc, plain input, no SV_Coverage
+  whole              797: center 797 | fits center | runs 1x 797
+  part, in mask      105: center 105 | fits center | runs 1x 105
+  part, not in mask   19: none | fits none | runs none
+
+D3D12, 4 samples, rate 2x1, mask 0xffffffff, centroid input, no SV_Coverage
+  whole              797: center 797 | fits center | runs 1x 797
+  part, in mask      124: center 124 | fits center | runs 1x 124
+
+D3D12, 4 samples, rate 2x1, mask 0xc, centroid input, no SV_Coverage
+  whole              797: (0.625, 0.625) 797 | fits none | runs 1x 797
+  part, in mask      105: (0.625, 0.625) 105 | fits none | runs 1x 105
+  part, not in mask   19: none | fits none | runs none
+
+D3D12, 4 samples, rate 2x1, mask 0xffffffff, centroid SV_Position, no SV_Coverage
+  whole              797: center 797 | fits center | runs 1x 797
+  part, in mask      124: center 124 | fits center | runs 1x 124
+
+D3D12, 4 samples, rate 2x1, mask 0xc, centroid SV_Position, no SV_Coverage
+  whole              797: (0.625, 0.625) 797 | fits none | runs 1x 797
+  part, in mask      105: (0.625, 0.625) 105 | fits none | runs 1x 105
+  part, not in mask   19: none | fits none | runs none
+
+D3D12, 4 samples, rate 2x2, mask 0xffffffff, plain input, no SV_Coverage
+  whole              380: center 380 | fits center | runs 1x 380
+  part, in mask      100: center 100 | fits center | runs 1x 100
+
+D3D12, 4 samples, rate 2x2, mask 0xc, plain input, no SV_Coverage
+  whole              380: center 380 | fits center | runs 1x 380
+  part, in mask       90: center 90 | fits center | runs 1x 90
+  part, not in mask   10: none | fits none | runs none
+
+D3D12, 4 samples, rate 2x2, mask 0xffffffff, centroid input, no SV_Coverage
+  whole              380: center 380 | fits center | runs 1x 380
+  part, in mask      100: center 100 | fits center | runs 1x 100
+
+D3D12, 4 samples, rate 2x2, mask 0xc, centroid input, no SV_Coverage
+  whole              380: (0.625, 1.125) 380 | fits none | runs 1x 380
+  part, in mask       90: (0.625, 1.125) 90 | fits none | runs 1x 90
+  part, not in mask   10: none | fits none | runs none
+
+D3D12, 4 samples, rate 2x2, mask 0xffffffff, centroid SV_Position, no SV_Coverage
+  whole              380: center 380 | fits center | runs 1x 380
+  part, in mask      100: center 100 | fits center | runs 1x 100
+
+D3D12, 4 samples, rate 2x2, mask 0xc, centroid SV_Position, no SV_Coverage
+  whole              380: (0.625, 1.125) 380 | fits none | runs 1x 380
+  part, in mask       90: (0.625, 1.125) 90 | fits none | runs 1x 90
+  part, not in mask   10: none | fits none | runs none
+
+controls failed: 0

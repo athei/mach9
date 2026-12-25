@@ -1,0 +1,113 @@
+name: Windows
+
+# Measures on Windows what tests of ours expect: Direct3D 11 and 12 on WARP,
+# Microsoft's software renderer, and Win32 calls (docs/internals.md,
+# "Measurements on Windows"). The programs are windows/*.cpp. The bundle runs
+# the same ones, so a diff shows where it differs. They are compiled on macOS
+# with the llvm-mingw of a CI build, whose pinned archive is the only
+# download. The results are text in the log and in an artifact; the ones a
+# test relies on are kept in windows/results.
+#
+# No other workflow reads windows/, so this one starts no Build, and it is
+# not a required check. It has no pull_request trigger: a push to any branch
+# that changes the programs runs it.
+
+on:
+  push:
+    # Without branches a tag would start a run too: GitHub applies path
+    # filters to branch pushes only.
+    branches: ['**']
+    paths:
+      - 'windows/**'
+      - '.github/workflows/windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a branch cancels the run it makes pointless.
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    # macOS, as the pinned llvm-mingw archive is the one for macOS.
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install llvm-mingw
+        run: |
+          bin/ci/llvm-mingw.sh "$HOME/llvm-mingw"
+          echo "MINGW_DIR=$HOME/llvm-mingw" >> "$GITHUB_ENV"
+
+      - name: Compile the programs
+        run: windows/build.sh "$RUNNER_TEMP/programs"
+
+      - name: Upload the programs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: programs
+          path: ${{ runner.temp }}/programs
+          if-no-files-found: error
+          retention-days: 7
+
+  measure:
+    needs: build
+    # Named, not windows-latest, so the Windows release changes only with
+    # this line. Its updates still arrive with the image: every output starts
+    # with the build and the DLL versions it was measured on.
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the programs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: programs
+          path: programs
+
+      # A program exits 0 when its controls hold. Every program runs, also
+      # after one that failed. A difference from the recorded results is a
+      # warning: an update of Windows can cause it.
+      - name: Measure
+        run: |
+          mkdir measured
+          failed=0
+          for program in programs/*.exe; do
+            name=$(basename "$program" .exe)
+            status=0
+            timeout 120 "$program" warp > "measured/$name.txt" || status=$?
+            echo "==> $name, exit $status"
+            cat "measured/$name.txt"
+            if [ "$status" != 0 ]; then
+              echo "::error::$name exited with $status, so its values prove nothing"
+              failed=1
+            elif [ ! -e "windows/results/$name.txt" ]; then
+              echo "::warning::$name has no recorded results"
+            elif ! diff --strip-trailing-cr -I '^#' "windows/results/$name.txt" "measured/$name.txt"; then
+              echo "::warning::$name differs from the recorded results"
+            fi
+          done
+          exit "$failed"
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: measured
+          path: measured
+          retention-days: 90

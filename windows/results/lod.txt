@@ -1,0 +1,123 @@
+# Windows build 26100.34034
+# d3dcompiler_47.dll build 26100.34029
+# adapter Microsoft Basic Render Driver, vendor 0x1414, device 0x8c, software yes
+# D3D11 feature level 0xb100, output-merger logic operations 1
+# d3d11.dll build 26100.33648
+# d3d10warp.dll build 26100.33648
+
+linear, bias 0, MinLOD 0, MaxLOD 1000, 9 mips, resource MinLOD 0
+  Sample 5, SampleLevel 5, SampleGrad 5, of ddx and ddy 5 | expected 5
+  CalculateLevelOfDetail 5 | expected 5
+  CalculateLevelOfDetailUnclamped 5 | expected 5
+
+linear, bias 1, MinLOD 0, MaxLOD 1000, 9 mips, resource MinLOD 0
+  Sample 6, SampleLevel 6, SampleGrad 6, of ddx and ddy 6 | expected 6
+  CalculateLevelOfDetail 6 | expected 6
+  CalculateLevelOfDetailUnclamped 6 | expected 6
+
+linear, bias -1, MinLOD 0, MaxLOD 1000, 9 mips, resource MinLOD 0
+  Sample 4, SampleLevel 4, SampleGrad 4, of ddx and ddy 4 | expected 4
+  CalculateLevelOfDetail 4 | expected 4
+  CalculateLevelOfDetailUnclamped 4 | expected 4
+
+linear, bias 0.75, MinLOD 0, MaxLOD 1000, 9 mips, resource MinLOD 0
+  Sample 5.75, SampleLevel 5.75, SampleGrad 5.75, of ddx and ddy 5.75 | expected 5.75
+  CalculateLevelOfDetail 5.75 | expected 5.75
+  CalculateLevelOfDetailUnclamped 5.75 | expected 5.75
+
+linear, bias -7, MinLOD 0, MaxLOD 1000, 9 mips, resource MinLOD 0
+  Sample 0, SampleLevel 0, SampleGrad 0, of ddx and ddy 0 | expected 0
+  CalculateLevelOfDetail 0 | expected 0
+  CalculateLevelOfDetailUnclamped -2 | expected -2
+
+linear, bias 6, MinLOD 0, MaxLOD 1000, 9 mips, resource MinLOD 0
+  Sample 8, SampleLevel 8, SampleGrad 8, of ddx and ddy 8 | expected 8
+  CalculateLevelOfDetail 8 | expected 8
+  CalculateLevelOfDetailUnclamped 11 | expected 11
+
+linear, bias 1, MinLOD 0, MaxLOD 1000, 4 mips, resource MinLOD 0
+  Sample 3, SampleLevel 3, SampleGrad 3, of ddx and ddy 3 | expected 3
+  CalculateLevelOfDetail 3 | expected 3
+  CalculateLevelOfDetailUnclamped 6 | expected 6
+
+linear, bias 1, MinLOD 0, MaxLOD 5.5, 9 mips, resource MinLOD 0
+  Sample 5.5, SampleLevel 5.5, SampleGrad 5.5, of ddx and ddy 5.5 | expected 5.5
+  CalculateLevelOfDetail 5.5 | expected 5.5
+  CalculateLevelOfDetailUnclamped 6 | expected 6
+
+linear, bias -1, MinLOD 4.25, MaxLOD 1000, 9 mips, resource MinLOD 0
+  Sample 4.25, SampleLevel 4.25, SampleGrad 4.25, of ddx and ddy 4.25 | expected 4.25
+  CalculateLevelOfDetail 4.25 | expected 4.25
+  CalculateLevelOfDetailUnclamped 4 | expected 4
+
+linear, bias 1, MinLOD -1000, MaxLOD 3, 9 mips, resource MinLOD 0
+  Sample 3, SampleLevel 3, SampleGrad 3, of ddx and ddy 3 | expected 3
+  CalculateLevelOfDetail 3 | expected 3
+  CalculateLevelOfDetailUnclamped 6 | expected 6
+
+linear, bias 0, MinLOD 7, MaxLOD 3, 9 mips, resource MinLOD 0
+  Sample 7, SampleLevel 7, SampleGrad 7, of ddx and ddy 7 | expected 7
+  CalculateLevelOfDetail 7 | expected 7
+  CalculateLevelOfDetailUnclamped 5 | expected 5
+
+linear, bias -1, MinLOD 0, MaxLOD 1000, 9 mips, resource MinLOD 4.5
+  Sample 4.5, SampleLevel 4.5, SampleGrad 4.5, of ddx and ddy 4.5 | expected 4.5
+  CalculateLevelOfDetail 4.5 | expected 4.5
+  CalculateLevelOfDetailUnclamped 4 | expected 4
+
+linear, bias 1, MinLOD 0, MaxLOD 1000, 9 mips, resource MinLOD 4.5
+  Sample 6, SampleLevel 6, SampleGrad 6, of ddx and ddy 6 | expected 6
+  CalculateLevelOfDetail 6 | expected 6
+  CalculateLevelOfDetailUnclamped 6 | expected 6
+
+anisotropic, bias 1, MinLOD 0, MaxLOD 1000, 9 mips, resource MinLOD 0
+  Sample 6, SampleLevel 6, SampleGrad 6, of ddx and ddy 6 | expected 6
+  CalculateLevelOfDetail 6 | expected 6
+  CalculateLevelOfDetailUnclamped 6 | expected 6
+
+anisotropic, bias -1.5, MinLOD 0, MaxLOD 1000, 9 mips, resource MinLOD 0
+  Sample 3.5, SampleLevel 3.5, SampleGrad 3.5, of ddx and ddy 3.5 | expected 3.5
+  CalculateLevelOfDetail 3.5 | expected 3.5
+  CalculateLevelOfDetailUnclamped 3.5 | expected 3.5
+
+mip point, bias 1, MinLOD 0, MaxLOD 1000, 9 mips, resource MinLOD 0
+  Sample 6, SampleLevel 6, SampleGrad 6, of ddx and ddy 6 | expected 6
+  CalculateLevelOfDetail 6 | expected 6
+  CalculateLevelOfDetailUnclamped 6 | expected 6
+
+mip point, bias 0.5, MinLOD 0, MaxLOD 1000, 9 mips, resource MinLOD 0
+  Sample 6, SampleLevel 6, SampleGrad 6, of ddx and ddy 6 | expected 6
+  CalculateLevelOfDetail 6 | expected 5.5
+  CalculateLevelOfDetailUnclamped 5.5 | expected 5.5
+
+mip point, bias 0, MinLOD 0, MaxLOD 3.5, 9 mips, resource MinLOD 0
+  Sample 4, SampleLevel 4, SampleGrad 4, of ddx and ddy 4 | expected 4
+  CalculateLevelOfDetail 4 | expected 3.5
+  CalculateLevelOfDetailUnclamped 5 | expected 5
+
+linear, bias 0, MinLOD 0, MaxLOD 1000, no texture
+  Sample 0, SampleLevel 0, SampleGrad 0, of ddx and ddy 0 | expected 0
+  CalculateLevelOfDetail 0 | expected 0
+  CalculateLevelOfDetailUnclamped 0 | expected 0
+
+linear, bias 1, MinLOD 0, MaxLOD 1000, no texture
+  Sample 0, SampleLevel 0, SampleGrad 0, of ddx and ddy 0 | expected 0
+  CalculateLevelOfDetail 0 | expected 0
+  CalculateLevelOfDetailUnclamped 0 | expected 0
+
+linear, bias 0, MinLOD 2, MaxLOD 1000, no texture
+  Sample 0, SampleLevel 0, SampleGrad 0, of ddx and ddy 0 | expected 0
+  CalculateLevelOfDetail 0 | expected 0
+  CalculateLevelOfDetailUnclamped 0 | expected 0
+
+linear, bias 1, MinLOD 2, MaxLOD 1000, no texture
+  Sample 0, SampleLevel 0, SampleGrad 0, of ddx and ddy 0 | expected 0
+  CalculateLevelOfDetail 0 | expected 0
+  CalculateLevelOfDetailUnclamped 0 | expected 0
+
+linear, bias 0, MinLOD 7, MaxLOD 3, no texture
+  Sample 0, SampleLevel 0, SampleGrad 0, of ddx and ddy 0 | expected 0
+  CalculateLevelOfDetail 0 | expected 0
+  CalculateLevelOfDetailUnclamped 0 | expected 0
+
+controls failed: 0

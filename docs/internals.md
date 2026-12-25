@@ -1155,6 +1155,66 @@ cargo run -p conformance -- deqp-vk run --group occlusion --validation
   measurable to `d3d12`, `opengl32` and the `draw` group and about a third
   to `synchronization2`; the factor of the other sets was not measured.
 
+## Measurements on Windows
+
+Where the text of the Direct3D specification or Wine's own tests allow two
+readings, a small program measures what Windows does. The programs are
+[`windows/`](../windows), and
+[`windows.yml`](../.github/workflows/windows.yml) runs them on a GitHub
+runner, Direct3D 11 and 12 on WARP, Microsoft's software renderer.
+
+- WARP is one implementation, not the specification. A value from it is
+  evidence for a reading of the text, not proof of what every GPU does.
+- The workflow runs on a push to any branch that changes `windows/` or the
+  workflow, and by hand (`gh workflow run windows.yml --ref <branch>`). It
+  gates nothing, has no secrets and starts no Build.
+- It compiles with the llvm-mingw of a CI build and downloads nothing else.
+- Each output starts with `#` lines that name the Windows build, the
+  adapter and its features, and the builds of the DLLs that gave the
+  values. A program that asked for WARP and got another adapter stops.
+- Each program first checks cases without doubt, its controls. It exits
+  with 1 when one fails and with 2 when it could not measure; its values
+  then prove nothing, and the workflow fails. A case that the device
+  cannot run prints `not run:` and no value.
+- The runner is `windows-2025`, x86_64. `windows-11-arm` would add WARP's
+  ARM64 code generator and a client Windows, for a question that depends
+  on one of them; `build.sh` takes the architecture.
+
+| Program | What it measures |
+|---|---|
+| [`centroid.cpp`](../windows/centroid.cpp) | Where an input or `SV_Position` at the centroid is taken, by sample count, sample mask, forced sample count (also without a target), conservative rasterization and shading rate |
+| [`lod.cpp`](../windows/lod.cpp) | What a sampler's bias and clamps do to each kind of read, and `CalculateLevelOfDetail` without a texture |
+| [`minlod.cpp`](../windows/minlod.cpp) | What `SetResourceMinLOD` does to each kind of read, on a texture with and without `D3D11_RESOURCE_MISC_RESOURCE_CLAMP` |
+| [`sockets.cpp`](../windows/sockets.cpp) | TCP sockets after a refused connect, before any connect, during one and after a retry, two listeners on one address, and boolean options |
+
+A new question is a case in one of them or one more `.cpp` file;
+`build.sh` and the workflow take every file there is.
+
+The results that a test relies on are kept in
+[`windows/results/`](../windows/results), one file per program, with the
+`#` lines of the run they come from. The workflow warns when a run
+differs from them, which an update of Windows can cause. To record a run:
+
+```bash
+rm windows/results/*.txt    # gh does not overwrite a file
+gh run download <run> -n measured -D windows/results
+```
+
+To compare the bundle, run the same programs on it, without `warp`, and
+diff the results:
+
+```bash
+windows/build.sh /tmp/measure
+cp <Microsoft's d3dcompiler_47.dll> /tmp/measure/
+WINEPREFIX=/tmp/measure-prefix WINEDLLOVERRIDES=d3dcompiler_47=n \
+    dist/wine/bin/wine /tmp/measure/lod.exe > /tmp/measure/lod.txt
+diff -I '^#' windows/results/lod.txt /tmp/measure/lod.txt
+```
+
+The Direct3D programs need Microsoft's x64 `d3dcompiler_47.dll` beside
+them, from a Windows SDK: Wine's does not compile the pull-model and LOD
+methods of shader model 5.
+
 ## DXMT
 
 DXMT is [athei/dxmt](https://github.com/athei/dxmt) at the ref in

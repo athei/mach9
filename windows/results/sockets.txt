@@ -1,0 +1,311 @@
+# Windows build 26100.34034
+# ws2_32.dll build 26100.34029
+
+IPv4, blocking, never connected
+  select(), no wait: nothing
+  SO_ERROR: 0 | assumed 0
+  send(): WSAENOTCONN | assumed WSAENOTCONN
+  recv(): WSAENOTCONN | assumed WSAENOTCONN
+  WSASend() overlapped: WSAENOTCONN, event not set | assumed WSAENOTCONN, event not set
+  WSARecv() overlapped: WSAENOTCONN, event not set | assumed WSAENOTCONN, event not set
+
+IPv4, blocking, after a refused connect()
+  connect(): WSAECONNREFUSED | assumed WSAECONNREFUSED
+  select(), no wait: except
+  SO_ERROR: 0
+  SO_ERROR again: 0
+  send(): WSAENOTCONN | assumed WSAENOTCONN
+  recv(): WSAENOTCONN | assumed WSAENOTCONN
+  WSASend() overlapped: WSAENOTCONN, event not set | assumed WSAENOTCONN, event not set
+  WSARecv() overlapped: WSAENOTCONN, event not set | assumed WSAENOTCONN, event not set
+
+IPv4, non-blocking, never connected
+  select(), no wait: nothing
+  SO_ERROR: 0 | assumed 0
+  send(): WSAENOTCONN | assumed WSAENOTCONN
+  recv(): WSAENOTCONN | assumed WSAENOTCONN
+  WSASend() overlapped: WSAENOTCONN, event not set | assumed WSAENOTCONN, event not set
+  WSARecv() overlapped: WSAENOTCONN, event not set | assumed WSAENOTCONN, event not set
+
+IPv4, non-blocking, after a refused connect()
+  connect(): WSAEWOULDBLOCK | assumed WSAEWOULDBLOCK
+  select(), up to 10 s: except | assumed except
+  select() again, no wait: except | assumed except
+  SO_ERROR: WSAECONNREFUSED | assumed WSAECONNREFUSED
+  SO_ERROR again: WSAECONNREFUSED | assumed WSAECONNREFUSED
+  select() after SO_ERROR, no wait: except | assumed except
+  send(): WSAENOTCONN | assumed WSAENOTCONN
+  recv(): WSAENOTCONN | assumed WSAENOTCONN
+  WSASend() overlapped: WSAENOTCONN, event not set | assumed WSAENOTCONN, event not set
+  WSARecv() overlapped: WSAENOTCONN, event not set | assumed WSAENOTCONN, event not set
+
+IPv6, blocking, never connected
+  select(), no wait: nothing
+  SO_ERROR: 0 | assumed 0
+  send(): WSAENOTCONN | assumed WSAENOTCONN
+  recv(): WSAENOTCONN | assumed WSAENOTCONN
+  WSASend() overlapped: WSAENOTCONN, event not set | assumed WSAENOTCONN, event not set
+  WSARecv() overlapped: WSAENOTCONN, event not set | assumed WSAENOTCONN, event not set
+
+IPv6, blocking, after a refused connect()
+  connect(): WSAECONNREFUSED | assumed WSAECONNREFUSED
+  select(), no wait: except
+  SO_ERROR: 0
+  SO_ERROR again: 0
+  send(): WSAENOTCONN | assumed WSAENOTCONN
+  recv(): WSAENOTCONN | assumed WSAENOTCONN
+  WSASend() overlapped: WSAENOTCONN, event not set | assumed WSAENOTCONN, event not set
+  WSARecv() overlapped: WSAENOTCONN, event not set | assumed WSAENOTCONN, event not set
+
+IPv6, non-blocking, never connected
+  select(), no wait: nothing
+  SO_ERROR: 0 | assumed 0
+  send(): WSAENOTCONN | assumed WSAENOTCONN
+  recv(): WSAENOTCONN | assumed WSAENOTCONN
+  WSASend() overlapped: WSAENOTCONN, event not set | assumed WSAENOTCONN, event not set
+  WSARecv() overlapped: WSAENOTCONN, event not set | assumed WSAENOTCONN, event not set
+
+IPv6, non-blocking, after a refused connect()
+  connect(): WSAEWOULDBLOCK | assumed WSAEWOULDBLOCK
+  select(), up to 10 s: except | assumed except
+  select() again, no wait: except | assumed except
+  SO_ERROR: WSAECONNREFUSED | assumed WSAECONNREFUSED
+  SO_ERROR again: WSAECONNREFUSED | assumed WSAECONNREFUSED
+  select() after SO_ERROR, no wait: except | assumed except
+  send(): WSAENOTCONN | assumed WSAENOTCONN
+  recv(): WSAENOTCONN | assumed WSAENOTCONN
+  WSASend() overlapped: WSAENOTCONN, event not set | assumed WSAENOTCONN, event not set
+  WSARecv() overlapped: WSAENOTCONN, event not set | assumed WSAENOTCONN, event not set
+
+IPv4, non-blocking, a second connect() after a refused one
+  set SO_KEEPALIVE: 0 | assumed 0
+  set TCP_NODELAY: 0 | assumed 0
+  set IP_DONTFRAGMENT: 0 | assumed 0
+  select(), up to 10 s: except | assumed except
+  SO_KEEPALIVE after the failure: 1 | assumed 1
+  TCP_NODELAY after the failure: 1 | assumed 1
+  IP_DONTFRAGMENT after the failure: 1 | assumed 1
+  set TCP_KEEPALIVE after the failure: 0 | assumed 0
+  set IP_TTL after the failure: 0 | assumed 0
+  set SO_OOBINLINE after the failure: 0 | assumed 0
+  connect() to a listener: WSAEWOULDBLOCK | assumed WSAEWOULDBLOCK
+  SO_ERROR right after it: 0
+  select(), up to 10 s: write | assumed write
+  SO_ERROR: 0 | assumed 0
+  the listener accepts it: yes | assumed yes
+  its port is the one bound before the failure: yes | assumed yes
+  SO_KEEPALIVE after the retry: 1 | assumed 1
+  TCP_KEEPALIVE after the retry: 77 | assumed 77
+  TCP_NODELAY after the retry: 1 | assumed 1
+  IP_TTL after the retry: 33 | assumed 33
+  IP_DONTFRAGMENT after the retry: 1 | assumed 1
+  SO_OOBINLINE after the retry: 1 | assumed 1
+  SO_RCVBUF as before the failure: yes | assumed yes
+  SO_SNDBUF as before the failure: yes | assumed yes
+  send(): 4 | assumed 4
+  the peer's recv(): 4 | assumed 4
+
+IPv6, non-blocking, a second connect() after a refused one
+  set SO_KEEPALIVE: 0 | assumed 0
+  set TCP_NODELAY: 0 | assumed 0
+  set IPV6_V6ONLY: 0 | assumed 0
+  select(), up to 10 s: except | assumed except
+  SO_KEEPALIVE after the failure: 1 | assumed 1
+  TCP_NODELAY after the failure: 1 | assumed 1
+  IPV6_V6ONLY after the failure: 0 | assumed 0
+  set TCP_KEEPALIVE after the failure: 0 | assumed 0
+  set IPV6_UNICAST_HOPS after the failure: 0 | assumed 0
+  set SO_OOBINLINE after the failure: 0 | assumed 0
+  connect() to a listener: WSAEWOULDBLOCK | assumed WSAEWOULDBLOCK
+  SO_ERROR right after it: 0
+  select(), up to 10 s: write | assumed write
+  SO_ERROR: 0 | assumed 0
+  the listener accepts it: yes | assumed yes
+  its port is the one bound before the failure: yes | assumed yes
+  SO_KEEPALIVE after the retry: 1 | assumed 1
+  TCP_KEEPALIVE after the retry: 77 | assumed 77
+  TCP_NODELAY after the retry: 1 | assumed 1
+  IPV6_UNICAST_HOPS after the retry: 33 | assumed 33
+  IPV6_V6ONLY after the retry: 0 | assumed 0
+  SO_OOBINLINE after the retry: 1 | assumed 1
+  SO_RCVBUF as before the failure: yes | assumed yes
+  SO_SNDBUF as before the failure: yes | assumed yes
+  send(): 4 | assumed 4
+  the peer's recv(): 4 | assumed 4
+
+IPv4, listen() after a refused connect()
+  select(), up to 10 s: except | assumed except
+  listen(): 0 | assumed 0
+  a client's select(), up to 10 s: write | assumed write
+
+a WSADuplicateSocket() handle of a socket whose connect() was refused
+  WSADuplicateSocket(): 0 | assumed 0
+  select(), up to 10 s: except | assumed except
+  set TCP_NODELAY on the copy: 0 | assumed 0
+  select() after a retry, up to 10 s: write | assumed write
+  TCP_NODELAY of the socket: 1 | assumed 1
+  send() on the copy: 4 | assumed 4
+  the peer's recv(): 4 | assumed 4
+
+ConnectEx() refused, then ConnectEx() with 4 bytes
+  ConnectEx(): WSA_IO_PENDING | assumed WSA_IO_PENDING
+  its end: ERROR_CONNECTION_REFUSED | assumed ERROR_CONNECTION_REFUSED
+  ConnectEx(): WSA_IO_PENDING | assumed WSA_IO_PENDING
+  its end: 4 | assumed 4
+  the listener accepts it: yes | assumed yes
+
+ConnectEx() refused, then connect()
+  ConnectEx(): WSA_IO_PENDING | assumed WSA_IO_PENDING
+  its end: ERROR_CONNECTION_REFUSED | assumed ERROR_CONNECTION_REFUSED
+  connect(): WSAEWOULDBLOCK
+  select(), up to 10 s: write
+  the listener accepts it: yes
+
+WSAEventSelect(), called once, across a refused connect() and a retry
+  events of the refused one: FD_CONNECT WSAECONNREFUSED | assumed FD_CONNECT WSAECONNREFUSED
+  events of the retry: FD_CONNECT 0, FD_WRITE | assumed FD_CONNECT 0, FD_WRITE
+  events of data: FD_READ | assumed FD_READ
+
+right after a non-blocking connect() that will be refused
+  send(): WSAENOTCONN
+    its connect(), select() before, after, and within 10 s: WSAEWOULDBLOCK, nothing, nothing, except | assumed WSAEWOULDBLOCK, nothing, nothing, except
+  recv(): WSAENOTCONN
+    its connect(), select() before, after, and within 10 s: WSAEWOULDBLOCK, nothing, nothing, except | assumed WSAEWOULDBLOCK, nothing, nothing, except
+  WSASend() overlapped: WSAENOTCONN, event not set
+    its connect(), select() before, after, and within 10 s: WSAEWOULDBLOCK, nothing, nothing, except | assumed WSAEWOULDBLOCK, nothing, nothing, except
+  WSARecv() overlapped: WSAENOTCONN, event not set
+    its connect(), select() before, after, and within 10 s: WSAEWOULDBLOCK, nothing, nothing, except | assumed WSAEWOULDBLOCK, nothing, nothing, except
+
+a refused connect() of a socket that shares its port with a listener, the listener bound first
+  bind() of the second: 0 | assumed 0
+  listen(): 0 | assumed 0
+  the refused one's select(), up to 10 s: except | assumed except
+  a client's select(), up to 10 s: write | assumed write
+  the listener's select(), up to 5 s: read | assumed read
+  the refused one's select() after a retry elsewhere: write | assumed write
+  its port is the shared one: yes | assumed yes
+
+a refused connect() of a socket that shares its port with a listener, the refused one bound first
+  bind() of the second: 0 | assumed 0
+  listen(): 0 | assumed 0
+  the refused one's select(), up to 10 s: except | assumed except
+  a client's select(), up to 10 s: write | assumed write
+  the listener's select(), up to 5 s: read | assumed read
+  the refused one's select() after a retry elsewhere: write | assumed write
+  its port is the shared one: yes | assumed yes
+
+listen() after a refused connect() of a socket that was never bound
+  select(), up to 10 s: except | assumed except
+  getsockname(): 0 | assumed 0
+  it has a port: yes | assumed yes
+  listen(): 0 | assumed 0
+  a client's select() at that port of 127.0.0.1, up to 10 s: write | assumed write
+
+WSARecv() started before the connect(), on a socket whose first connect() was refused
+  select(), up to 10 s: except | assumed except
+  WSARecv(): WSAENOTCONN, event not set | assumed WSAENOTCONN, event not set
+  select() after the connect(), up to 10 s: write | assumed write
+  data arrives: yes | assumed yes
+  WSARecv() with data there: 0, event set | assumed 0, event set
+  its end: 4 | assumed 4
+  the bytes are right: yes | assumed yes
+
+WSARecv() started after it, with the data there, on a socket whose first connect() was refused
+  select(), up to 10 s: except | assumed except
+  select() after the connect(), up to 10 s: write | assumed write
+  data arrives: yes | assumed yes
+  WSARecv() with data there: 0, event set | assumed 0, event set
+  its end: 4 | assumed 4
+  the bytes are right: yes | assumed yes
+
+WSARecv() started after it, before the data, on a socket whose first connect() was refused
+  select(), up to 10 s: except | assumed except
+  select() after the connect(), up to 10 s: write | assumed write
+  WSARecv(): WSA_IO_PENDING, event not set | assumed WSA_IO_PENDING, event not set
+  its end after the peer's send(): 4 | assumed 4
+  the bytes are right: yes | assumed yes
+
+WSARecv() started before the connect(), on a new socket
+  WSARecv(): WSAENOTCONN, event not set | assumed WSAENOTCONN, event not set
+  select() after the connect(), up to 10 s: write | assumed write
+  data arrives: yes | assumed yes
+  WSARecv() with data there: 0, event set | assumed 0, event set
+  its end: 4 | assumed 4
+  the bytes are right: yes | assumed yes
+
+WSARecv() started after it, with the data there, on a new socket
+  select() after the connect(), up to 10 s: write | assumed write
+  data arrives: yes | assumed yes
+  WSARecv() with data there: 0, event set | assumed 0, event set
+  its end: 4 | assumed 4
+  the bytes are right: yes | assumed yes
+
+WSARecv() started after it, before the data, on a new socket
+  select() after the connect(), up to 10 s: write | assumed write
+  WSARecv(): WSA_IO_PENDING, event not set | assumed WSA_IO_PENDING, event not set
+  its end after the peer's send(): 4 | assumed 4
+  the bytes are right: yes | assumed yes
+
+a peer that sends 5 bytes and closes at once, after a refused connect(), by recv(), 100 times
+  refused: 100 | assumed 100
+  select() reports except: 0 | assumed 0
+  select() reports nothing in 5 s: 0 | assumed 0
+  the 5 bytes and the end arrive: 100 of 100 | assumed 100 of 100
+
+a peer that sends 5 bytes and closes at once, after a refused connect(), by WSARecv(), 100 times
+  refused: 100 | assumed 100
+  select() reports except: 0 | assumed 0
+  select() reports nothing in 5 s: 0 | assumed 0
+  the 5 bytes and the end arrive: 100 of 100 | assumed 100 of 100
+
+a peer that sends 5 bytes and closes at once, on a new socket, by recv(), 1000 times
+  select() reports except: 0 | assumed 0
+  select() reports nothing in 5 s: 0 | assumed 0
+  the 5 bytes and the end arrive: 1000 of 1000 | assumed 1000 of 1000
+
+a peer that sends 5 bytes and closes at once, on a new socket, by WSARecv(), 1000 times
+  select() reports except: 0 | assumed 0
+  select() reports nothing in 5 s: 0 | assumed 0
+  the 5 bytes and the end arrive: 1000 of 1000 | assumed 1000 of 1000
+
+two sockets with SO_REUSEADDR on one address, the second listens too
+  listen() of the first: 0 | assumed 0
+  bind() of the second: 0 | assumed 0
+  listen() of the second: 0 | assumed 0
+  of 4 connections: 4 to the first, 0 to the second, 0 refused | assumed 4 to the first, 0 to the second, 0 refused
+
+two sockets with SO_REUSEADDR on one address, the second does not listen
+  listen() of the first: 0 | assumed 0
+  bind() of the second: 0 | assumed 0
+  of 4 connections: 4 to the first, 0 to the second, 0 refused | assumed 4 to the first, 0 to the second, 0 refused
+
+boolean options, read into 4 bytes of 0xcc
+  SO_BROADCAST set to 1: 1, size 4 | assumed 1, size 4
+  SO_BROADCAST set to 2: 1, size 4 | assumed 1, size 4
+  SO_KEEPALIVE set to 1: 1, size 1 | assumed 1, size 1
+  SO_KEEPALIVE set to 2: 1, size 1 | assumed 1, size 1
+  SO_OOBINLINE set to 1: 1, size 4 | assumed 1, size 4
+  SO_OOBINLINE set to 2: 1, size 4 | assumed 1, size 4
+  TCP_NODELAY set to 1: 1, size 1 | assumed 1, size 1
+  TCP_NODELAY set to 2: 1, size 1 | assumed 1, size 1
+  SO_REUSEADDR set to 1: 1, size 4
+  SO_REUSEADDR set to 2: 1, size 4
+  SO_EXCLUSIVEADDRUSE set to 1: 1, size 4
+  SO_EXCLUSIVEADDRUSE set to 2: 1, size 4
+  SO_DONTLINGER set to 1: 1, size 4
+  SO_DONTLINGER set to 2: 1, size 4
+  SO_DEBUG set to 1: 1, size 4
+  SO_DEBUG set to 2: 1, size 4
+  SO_DONTROUTE set to 1: 1, size 1
+  SO_DONTROUTE set to 2: 1, size 1
+  IP_DONTFRAGMENT set to 1: 1, size 4
+  IP_DONTFRAGMENT set to 2: 1, size 4
+  IP_MULTICAST_LOOP set to 1: 1, size 4
+  IP_MULTICAST_LOOP set to 2: 1, size 4
+  IP_PKTINFO set to 1: 1, size 4
+  IP_PKTINFO set to 2: 1, size 4
+  IPV6_V6ONLY set to 1: 1, size 4
+  IPV6_V6ONLY set to 2: 1, size 4
+
+lines that differ from what we assume: 0
+controls failed: 0

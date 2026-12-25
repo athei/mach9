@@ -1,0 +1,48 @@
+# Windows build 26100.34034
+# d3dcompiler_47.dll build 26100.34029
+# adapter Microsoft Basic Render Driver, vendor 0x1414, device 0x8c, software yes
+# D3D11 feature level 0xb100, output-merger logic operations 1
+# d3d11.dll build 26100.33648
+# d3d10warp.dll build 26100.33648
+
+with the flag, clamp 0, mips 0 to 5 in the view, GetResourceMinLOD 0
+  SampleLevel 0 1, alpha 1, Load of mips 0 to 2 1 2 3, Gather 1 | expected 1, 1, 1 2 3, 1
+  GetDimensions width 32, mips 6
+
+with the flag, clamp 1.5, mips 0 to 5 in the view, GetResourceMinLOD 1.5
+  SampleLevel 0 2.5, alpha 1, Load of mips 0 to 2 0 2 3, Gather 0 | expected 2.5, 1, 0 2 3, 0
+  GetDimensions width 32, mips 6
+
+with the flag, clamp 1.5, mips 1 to 5 in the view, GetResourceMinLOD 1.5
+  SampleLevel 0 2.5, alpha 1, Load of mips 0 to 2 2 3 4, Gather 0 | expected 2.5, 1, 2 3 4, 2
+  GetDimensions width 16, mips 5
+
+with the flag, clamp 1.5, mips 0 to 1 in the view, GetResourceMinLOD 1.5
+  SampleLevel 0 0, alpha 0, Load of mips 0 to 2 0 0 0, Gather 0 | expected 0, 1, 0 0 0, 0
+  GetDimensions width 32, mips 2
+
+with the flag, clamp 0, mips 0 to 5 in the view, GetResourceMinLOD 0
+  SampleLevel 0 1, alpha 1, Load of mips 0 to 2 1 2 3, Gather 1 | expected 1, 1, 1 2 3, 1
+  GetDimensions width 32, mips 6
+
+without the flag, clamp 0, mips 0 to 5 in the view, GetResourceMinLOD 0
+  SampleLevel 0 1, alpha 1, Load of mips 0 to 2 1 2 3, Gather 1 | expected 1, 1, 1 2 3, 1
+  GetDimensions width 32, mips 6
+
+without the flag, clamp 1.5, mips 0 to 5 in the view, GetResourceMinLOD 0
+  SampleLevel 0 1, alpha 1, Load of mips 0 to 2 1 2 3, Gather 1
+  GetDimensions width 32, mips 6
+
+without the flag, clamp 1.5, mips 1 to 5 in the view, GetResourceMinLOD 0
+  SampleLevel 0 2, alpha 1, Load of mips 0 to 2 2 3 4, Gather 2
+  GetDimensions width 16, mips 5
+
+without the flag, clamp 1.5, mips 0 to 1 in the view, GetResourceMinLOD 0
+  SampleLevel 0 1, alpha 1, Load of mips 0 to 2 1 2 0, Gather 1
+  GetDimensions width 32, mips 2
+
+without the flag, clamp 0, mips 0 to 5 in the view, GetResourceMinLOD 0
+  SampleLevel 0 1, alpha 1, Load of mips 0 to 2 1 2 3, Gather 1 | expected 1, 1, 1 2 3, 1
+  GetDimensions width 32, mips 6
+
+controls failed: 0
