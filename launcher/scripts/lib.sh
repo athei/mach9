@@ -5,9 +5,9 @@
 # release.yml sources it too, for is_candidate.
 #
 # Sets REPO_ROOT, LAUNCHER_DIR, BUILD_DIR, SPARKLE_DIR, SPARKLE_BIN, PLIST,
-# INFO_REL and INFO_SRC and defines usage, die, require_macos and the version
-# helpers. Written for the bash 3.2 that ships with macOS, like the scripts
-# that source it.
+# INFO_REL, INFO_SRC and CREATE_ATTEMPTS and defines usage, die,
+# require_macos, retry, create_image and the version helpers. Written for the
+# bash 3.2 that ships with macOS, like the scripts that source it.
 
 LAUNCHER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_ROOT="$(cd "$LAUNCHER_DIR/.." && pwd)"
@@ -54,6 +54,55 @@ die() {
 # needs from it, for the message.
 require_macos() {
   [[ "$(uname)" == "Darwin" ]] || die "this script requires macOS${1:+ ($1)}"
+}
+
+# --- disk images ----------------------------------------------------------------
+
+# Run the command after the first two arguments until it succeeds, up to $1
+# attempts, with a growing pause between them, 1 s doubling up to 8 s. The
+# attempts are counted rather than timed, since how long one takes on a hosted
+# runner differs: up to 20 s for the create of make-dmg.sh, about 90 s for
+# that of codesign-bundle.sh notarize. The output of each failed attempt goes
+# to the log as "$2 attempt <n> failed". Returns 1 when no attempt succeeded.
+# The caller sets RETRY_OUT to a file that takes the output of each attempt.
+retry() {
+  local attempts="$1" what="$2" start=$SECONDS delay=1 attempt=0
+  shift 2
+  while :; do
+    attempt=$((attempt + 1))
+    if "$@" >"$RETRY_OUT" 2>&1; then
+      return 0
+    fi
+    echo "    $what attempt $attempt failed after $((SECONDS - start)) s:"
+    sed 's/^/      /' "$RETRY_OUT"
+    if (( attempt >= attempts )); then
+      return 1
+    fi
+    sleep "$delay"
+    if (( delay < 8 )); then
+      delay=$((delay * 2))
+    fi
+  done
+}
+
+# hdiutil create -srcfolder attaches a temporary volume, copies the folder
+# onto it and detaches it, and that detach can fail with "Resource busy"
+# while another process still has the new volume open. Run create_image,
+# which takes hdiutil create's arguments, under retry with CREATE_ATTEMPTS
+# attempts, 23 s of pauses between them, and with -ov, which replaces what a
+# failed attempt left, but not -quiet, which would hide why it failed. On a
+# hosted runner six failed attempts of notarize can take about 10 minutes,
+# those of make-dmg.sh about 2. After a failed attempt, the log also gets
+# what hdiutil info lists, to show which images were attached then.
+CREATE_ATTEMPTS=6
+create_image() {
+  local status=0
+  hdiutil create "$@" || status=$?
+  if (( status != 0 )); then
+    echo "hdiutil info after the failed create:"
+    hdiutil info || true
+  fi
+  return "$status"
 }
 
 # --- versions -------------------------------------------------------------------

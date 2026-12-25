@@ -3,8 +3,9 @@ name: Launcher
 # Checks the crates of Mach9.app's launcher (launcher/) on macOS, which they
 # need: the formatting of the workspace, then clippy and the tests of the
 # launcher, its Dock tile plug-in and their shared code, then the release
-# scripts appcast.sh, make-release.sh and make-dmg.sh
-# (launcher/scripts/test-appcast.sh, launcher/scripts/test-make-dmg.sh).
+# scripts appcast.sh, make-release.sh, make-dmg.sh and codesign-bundle.sh
+# notarize (launcher/scripts/test-appcast.sh, test-make-dmg.sh and
+# test-codesign-bundle.sh).
 # It runs on a change to them, to compatdb-core, which the launcher builds
 # on, or to the workspace files,
 # so a change to the launcher alone does not start the Wine build of
@@ -108,3 +109,10 @@ jobs:
       # whose create always fails.
       - name: Test make-dmg.sh
         run: launcher/scripts/test-make-dmg.sh
+
+      # codesign-bundle.sh notarize on a stand-in app, with stand-ins for
+      # hdiutil, codesign, spctl and xcrun, so nothing is signed or uploaded:
+      # once with an hdiutil whose first create fails, once with one whose
+      # create always fails.
+      - name: Test codesign-bundle.sh notarize
+        run: launcher/scripts/test-codesign-bundle.sh

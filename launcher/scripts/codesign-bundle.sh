@@ -36,10 +36,11 @@
 # notarization-ready (valid Developer ID signature, hardened runtime, secure
 # timestamp, no get-task-allow), so a bad bundle never costs an upload and a
 # round trip through Apple's queue. Then it packs a compressed DMG (hdiutil,
-# multithreaded LZFSE), submits with `notarytool submit --wait`, staples the
-# ticket, and Gatekeeper-assesses the result. It also takes a Wine bundle's
-# wine.app on its own, which holds the whole Wine tree; sign refuses that
-# one, since bin/bundle-wine.sh signs it with its provisioning profile.
+# multithreaded LZFSE, up to six attempts), submits with `notarytool submit
+# --wait`, staples the ticket, and Gatekeeper-assesses the result. It also
+# takes a Wine bundle's wine.app on its own, which holds the whole Wine tree;
+# sign refuses that one, since bin/bundle-wine.sh signs it with its
+# provisioning profile.
 #
 # sign options:
 #   --identity <name|sha1>    Signing identity. Default: the single "Developer
@@ -610,8 +611,10 @@ if [[ "$COMMAND" == "notarize" ]]; then
 
   echo "==> Packing DMG"
   DMG="$TMP_DIR/$(basename "$APP" .app).dmg"
-  hdiutil create -srcfolder "$APP" -volname "$(basename "$APP" .app)" \
-    -fs HFS+ -format ULFO -ov -quiet "$DMG"
+  RETRY_OUT="$TMP_DIR/retry.out"
+  retry "$CREATE_ATTEMPTS" create create_image -srcfolder "$APP" \
+    -volname "$(basename "$APP" .app)" -fs HFS+ -format ULFO -ov "$DMG" \
+    || die "could not create $DMG"
   echo "    $(du -h "$DMG" | cut -f1)"
 
   echo "==> Notarizing ($NOTARY_AUTH_LABEL)"
