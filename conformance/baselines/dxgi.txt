@@ -1,11 +1,11 @@
 # Conformance baseline of dxgi_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record dxgi`: do not edit.
-# wine: wine-12.0-rc3-113-ga25001c6138
-# component: dxmt=d505458e0aafbe106a2dd7a3880b9b020844995b
-# component: fex=0d4222b68e057d3e0c94de7035224ddeb782cfa0
-# component: mesa=353b75a027ca4c5624f618e4db4c1d0f812ab265
-# component: mullion=fb5e73f06c0b1373e9d299052bc9caffd5eff988
-# component: vkd3d-proton=91190923cf40c06cf7cbecff1553f6b3da6d14b5
+# wine: wine-12.0-rc3-177-gb849ae3b222
+# component: dxmt=c98b08cb5d405aaf2ed049728e2f665728bc1ae3
+# component: fex=bad26c8bf3fa950cb862ea8fb9e35324182b0222
+# component: mesa=cd66aa6bb7a9cfbf00c83a5a950324c47d648d59
+# component: mullion=319351326bb1c22680084eff0dad849e5eb745d5
+# component: vkd3d-proton=20ad9f8a32126abf8f68349aa8b1da09f1f0aa9f
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 
 [i386-windows dxgi]
@@ -24,7 +24,7 @@ d3d10:test_swapchain_backbuffer_index ok failed=0 sites=0 todo_succeeded=0 skipp
 d3d10:test_swapchain_formats ok failed=0 sites=0 todo_succeeded=0 skipped=1
 d3d10:test_swapchain_present ok failed=0 sites=0 todo_succeeded=0 skipped=1
 d3d10:test_swapchain_present_count ok failed=0 sites=0 todo_succeeded=4 skipped=1
-d3d10:test_swapchain_resize fail failed=17 sites=13 todo_succeeded=8 skipped=1
+d3d10:test_swapchain_resize fail failed=14 sites=10 todo_succeeded=15 skipped=1
 d3d10:test_swapchain_window_messages ok failed=0 sites=0 todo_succeeded=2 skipped=1
 d3d10:test_window_association fail failed=3 sites=1 todo_succeeded=0 skipped=1
 d3d10:test_zero_size ok failed=0 sites=0 todo_succeeded=0 skipped=1
@@ -67,7 +67,7 @@ d3d10:test_swapchain_backbuffer_index ok failed=0 sites=0 todo_succeeded=0 skipp
 d3d10:test_swapchain_formats ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d10:test_swapchain_present ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d10:test_swapchain_present_count ok failed=0 sites=0 todo_succeeded=4 skipped=0
-d3d10:test_swapchain_resize fail failed=17 sites=13 todo_succeeded=8 skipped=0
+d3d10:test_swapchain_resize fail failed=14 sites=10 todo_succeeded=15 skipped=0
 d3d10:test_swapchain_window_messages ok failed=0 sites=0 todo_succeeded=2 skipped=0
 d3d10:test_window_association fail failed=3 sites=1 todo_succeeded=0 skipped=0
 d3d10:test_zero_size ok failed=0 sites=0 todo_succeeded=0 skipped=0

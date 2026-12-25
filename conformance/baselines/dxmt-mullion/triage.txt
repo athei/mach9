@@ -29,8 +29,8 @@ vkd3d-proton/d3d12/test_device_configuration issue=361  # a return code or cap
 vkd3d-proton/d3d12/test_update_tile_mappings issue=388  # Metal 3D sparse tiles are 1-texel slabs; D3D12 standard 32x32x16 tile shape cannot be built
 
 # The mullion suite, under Metal's API validation.
-mullion/native/d3d12_archive_memory_dxil issue=620  # fails until #620, as d3d12_archive_folders_dxil; then flaky again, what it measures changes by tens of MB (#453)
-mullion/native_metal3/d3d12_archive_memory_dxil issue=620  # fails until #620, as d3d12_archive_folders_dxil; then flaky again, what it measures changes by tens of MB (#453)
+mullion/native/d3d12_archive_memory_dxil issue=453 flaky  # the memory it measures changes by tens of MB between runs
+mullion/native_metal3/d3d12_archive_memory_dxil issue=453 flaky  # the memory it measures changes by tens of MB between runs
 mullion/native/d3d12_attachments_dxbc issue=414 slow  # passes, in 67 to 189 s: Metal compiles its pipeline variants one after another
 mullion/native/d3d12_attachments_dxil issue=414 slow  # passes, in 67 to 189 s: Metal compiles its pipeline variants one after another
 mullion/native_metal3/d3d12_attachments_dxbc issue=414 slow  # passes, in 67 to 189 s: Metal compiles its pipeline variants one after another
@@ -56,30 +56,24 @@ mullion/native/d3d12_depth_stencil_dxbc  # accepted: D24 is a float depth on App
 mullion/native/d3d12_depth_stencil_dxil  # accepted: D24 is a float depth on Apple GPUs, whose compare does not round to 24 bits
 mullion/native_metal3/d3d12_depth_stencil_dxbc  # accepted: D24 is a float depth on Apple GPUs, whose compare does not round to 24 bits
 mullion/native_metal3/d3d12_depth_stencil_dxil  # accepted: D24 is a float depth on Apple GPUs, whose compare does not round to 24 bits
-mullion/native/d3d12_raster_bias_dxbc  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range
-mullion/native/d3d12_raster_bias_dxil  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range
-mullion/native/d3d12_raster_bias_views_dxbc  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range
-mullion/native/d3d12_raster_bias_views_dxil  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range
-mullion/native_metal3/d3d12_raster_bias_dxbc  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range
-mullion/native_metal3/d3d12_raster_bias_dxil  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range
-mullion/native_metal3/d3d12_raster_bias_views_dxbc  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range
-mullion/native_metal3/d3d12_raster_bias_views_dxil  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range
+mullion/native/d3d12_raster_bias_dxbc  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range; an INT_MAX bias below the range with depth clip off gives MinDepth
+mullion/native/d3d12_raster_bias_dxil  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range; an INT_MAX bias below the range with depth clip off gives MinDepth
+mullion/native/d3d12_raster_bias_views_dxbc  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range; an INT_MAX bias below the range with depth clip off gives MinDepth; D24's bias unit is a float's through viewports of different depth ranges
+mullion/native/d3d12_raster_bias_views_dxil  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range; an INT_MAX bias below the range with depth clip off gives MinDepth; D24's bias unit is a float's through viewports of different depth ranges
+mullion/native_metal3/d3d12_raster_bias_dxbc  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range; an INT_MAX bias below the range with depth clip off gives MinDepth
+mullion/native_metal3/d3d12_raster_bias_dxil  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range; an INT_MAX bias below the range with depth clip off gives MinDepth
+mullion/native_metal3/d3d12_raster_bias_views_dxbc  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range; an INT_MAX bias below the range with depth clip off gives MinDepth; D24's bias unit is a float's through viewports of different depth ranges
+mullion/native_metal3/d3d12_raster_bias_views_dxil  # accepted: Metal clamps a biased depth to [0, 1], not to the viewport's range; an INT_MAX bias below the range with depth clip off gives MinDepth; D24's bias unit is a float's through viewports of different depth ranges
 mullion/native/d3d12_minmax_dxbc  # accepted: its values are right; it counts the clamps of its own float-to-uint conversion as precise min and max calls
 mullion/native/d3d12_minmax_dxil  # accepted: its values are right; it counts the clamps of its own float-to-uint conversion as precise min and max calls
 mullion/native_metal3/d3d12_minmax_dxbc  # accepted: its values are right; it counts the clamps of its own float-to-uint conversion as precise min and max calls
 mullion/native_metal3/d3d12_minmax_dxil  # accepted: its values are right; it counts the clamps of its own float-to-uint conversion as precise min and max calls
 
 # The mullion suite, for DXMT's DXGI and D3D11 in place of Mullion's own.
-mullion/native/d3d12_swapchain_dxbc issue=603  # DXMT's DXGI lists no display modes for 16-bit float buffers
-mullion/native_metal3/d3d12_swapchain_dxbc issue=603  # DXMT's DXGI lists no display modes for 16-bit float buffers
-mullion/native/d3d12_swapchain_dxil issue=603  # DXMT's DXGI lists no display modes for 16-bit float buffers
-mullion/native_metal3/d3d12_swapchain_dxil issue=603  # DXMT's DXGI lists no display modes for 16-bit float buffers
 mullion/native/dxgi_replace issue=583  # DXMT gives a window a second D3D11 flip swap chain; its D3D12 rounds pass
 mullion/native_metal3/dxgi_replace issue=583  # DXMT gives a window a second D3D11 flip swap chain; its D3D12 rounds pass
 mullion/native/d3d12_shared_names  # accepted: DXMT's D3D11 has no NV12, so the test stops before it counts the names
 mullion/native_metal3/d3d12_shared_names  # accepted: DXMT's D3D11 has no NV12, so the test stops before it counts the names
-mullion/native/d3d12_archive_folders_dxil issue=620  # fails until #620: DXMT's dxgi.dll names Metal's cache folder first, so the test cannot
-mullion/native_metal3/d3d12_archive_folders_dxil issue=620  # fails until #620: DXMT's dxgi.dll names Metal's cache folder first, so the test cannot
 mullion/native/config_integer  # accepted: passes with exit status 0 but prints no result line, which the harness wants
 mullion/native/d3d12_d3d11on12  # accepted: D3D11On12 needs Mullion's own D3D11
 mullion/native/d3d12_shared_fence_dxbc issue=274  # DXMT's D3D11 cannot open a shared fence

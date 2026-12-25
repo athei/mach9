@@ -40,6 +40,7 @@ fn the_caller_s_wine_and_graphics_variables_are_removed() {
         "DXMT_SHADER_CACHE_PATH",
         "MULLION_SHADER_CACHE",
         "MULLION_SHADER_CACHE_PATH",
+        "MULLION_METAL_CACHE_LIMIT",
         "GST_DEBUG",
         "ZINK_DEBUG",
         "WT_ONLY",
@@ -107,6 +108,7 @@ fn the_runner_s_settings_are_set_once() {
         ("VKD3D_SHADER_CACHE_PATH", "/s/work"),
         ("DXMT_SHADER_CACHE_PATH", "/s/work"),
         ("MULLION_SHADER_CACHE_PATH", "/s/work"),
+        ("MULLION_METAL_CACHE_LIMIT", "0"),
         ("MESA_SHADER_CACHE_DIR", "/s/work/mesa-shader-cache"),
     ] {
         assert_eq!(value(&env, name), Some(OsStr::new(expected)), "{name}");
@@ -115,7 +117,7 @@ fn the_runner_s_settings_are_set_once() {
     // compatdb's built-in rules decide the DLL overrides, as they do for a
     // game.
     assert_eq!(value(&env, "WINEDLLOVERRIDES"), None);
-    assert_eq!(env.len(), 9);
+    assert_eq!(env.len(), 10);
 }
 
 #[test]
@@ -136,6 +138,7 @@ fn without_channels_the_environment_is_the_default_one() {
         ("VKD3D_SHADER_CACHE_PATH", "/s/work"),
         ("DXMT_SHADER_CACHE_PATH", "/s/work"),
         ("MULLION_SHADER_CACHE_PATH", "/s/work"),
+        ("MULLION_METAL_CACHE_LIMIT", "0"),
         ("MESA_SHADER_CACHE_DIR", "/s/work/mesa-shader-cache"),
     ]
     .iter()

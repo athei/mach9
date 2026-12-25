@@ -250,12 +250,13 @@ run() {
     start=$(date +%s)
     # The alarm ends only the first process, so the prefix's wineserver ends
     # the session after each run. Without METAL_PERFORMANCE_PER_FRAME_SIGNPOSTS
-    # the trace has the counters but no frame times.
+    # the trace has the counters but no frame times. Mullion must not empty the
+    # Metal caches of the user's programs past its limit.
     perl -e 'alarm shift; exec @ARGV or die "$ARGV[0]: $!\n"' "$limit" \
         "${clean[@]}" WINEPREFIX="$home" WINEDEBUG=-all WINE_COMPATDB="exe=$exe;dxgi=$tree" \
         VKD3D_SHADER_CACHE_PATH="$out/cache/$label" MESA_SHADER_CACHE_DIR="$out/cache/$label" \
         DXMT_SHADER_CACHE_PATH="$out/cache/$label/dxmt" MULLION_SHADER_CACHE_PATH="$out/cache/$label/mullion" \
-        METAL_PERFORMANCE_PER_FRAME_SIGNPOSTS=1 \
+        MULLION_METAL_CACHE_LIMIT=0 METAL_PERFORMANCE_PER_FRAME_SIGNPOSTS=1 \
         "$bundle/bin/wine" "$@" > "$out/$run.log" 2>&1 || status=$?
     end_session
     trap - EXIT

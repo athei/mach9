@@ -1,12 +1,12 @@
 # Conformance baseline of d3d12_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record --dxgi dxmt-mullion d3d12`: do not edit.
 # dxgi: dxmt-mullion
-# wine: wine-12.0-rc3-125-g3341135948e
-# component: dxmt=6bf452620c75a1f359a75b1911fe74f519722d9e
-# component: fex=0272cec28263666dd799d007f795f56d3855921d
-# component: mesa=2c83ec821e481af4a9b59c8ffa7e19b892838cfe
-# component: mullion=9fc2e86f0b27f3ff9b07229db1fa99d084cc553f
-# component: vkd3d-proton=1a7ecf691fd9f4976e513430fb96957af135c7fb
+# wine: wine-12.0-rc3-177-gb849ae3b222
+# component: dxmt=c98b08cb5d405aaf2ed049728e2f665728bc1ae3
+# component: fex=bad26c8bf3fa950cb862ea8fb9e35324182b0222
+# component: mesa=cd66aa6bb7a9cfbf00c83a5a950324c47d648d59
+# component: mullion=319351326bb1c22680084eff0dad849e5eb745d5
+# component: vkd3d-proton=20ad9f8a32126abf8f68349aa8b1da09f1f0aa9f
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 
 [x86_64-windows d3d12]

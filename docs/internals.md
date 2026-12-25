@@ -1417,6 +1417,15 @@ D3D10 and D3D11 stay on [DXMT](#dxmt). How it is built is the header of
 - Shaders and pipelines are cached under `app.mach9/mullion/<exe>/` in
   Metal's cache directory, with a hash of the converter's sources in each
   file name, so two Mullion builds never read each other's entries.
+- Metal's own cache is in the folder DXMT names, `app.mach9/dxmt/<exe>/`.
+  When a program makes its first D3D12 device, Mullion removes what Metal
+  left there for ended processes. At most once a day it empties the folders
+  of the D3D12 programs started longest ago, until all are below
+  `MULLION_METAL_CACHE_LIMIT` MB (8192).
+- A program that runs D3D11 alone loads nothing of Mullion. DXMT therefore
+  holds `dxmt.lock` in the folder of every running program, on the default
+  tree too. Mullion empties a folder only under that lock, and leaves one
+  without the file alone.
 - `check_d3d12_runs`, `check_d3dboth_runs` and `check_nvext_runs` run under
   `dxmt-mullion` as well, with a `WINE_COMPATDB` rule for the program, and
   want the compatdb line that names that rule. The other D3D10 and D3D11

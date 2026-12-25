@@ -1341,6 +1341,9 @@ smoke_test() {
     # must not fill the one the user's games have, nor pass on what an
     # earlier bundle step left in it.
     wine_env+=(MESA_SHADER_CACHE_DIR="$TMP_DIR/mesa-cache")
+    # Past its limit, Mullion empties the Metal caches of the programs the
+    # user started longest ago. The checks must not.
+    wine_env+=(MULLION_METAL_CACHE_LIMIT=0)
     # The host programs on the bundle's Vulkan or EGL. They run without the
     # cache: some read the MSL text KosmicKrisp logs when it translates a
     # shader, which a cache hit does not do.

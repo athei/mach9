@@ -1,11 +1,11 @@
 # Conformance baseline of d3d10core_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record d3d10core`: do not edit.
-# wine: wine-12.0-rc3-113-ga25001c6138
-# component: dxmt=d505458e0aafbe106a2dd7a3880b9b020844995b
-# component: fex=0d4222b68e057d3e0c94de7035224ddeb782cfa0
-# component: mesa=353b75a027ca4c5624f618e4db4c1d0f812ab265
-# component: mullion=fb5e73f06c0b1373e9d299052bc9caffd5eff988
-# component: vkd3d-proton=91190923cf40c06cf7cbecff1553f6b3da6d14b5
+# wine: wine-12.0-rc3-177-gb849ae3b222
+# component: dxmt=c98b08cb5d405aaf2ed049728e2f665728bc1ae3
+# component: fex=bad26c8bf3fa950cb862ea8fb9e35324182b0222
+# component: mesa=cd66aa6bb7a9cfbf00c83a5a950324c47d648d59
+# component: mullion=319351326bb1c22680084eff0dad849e5eb745d5
+# component: vkd3d-proton=20ad9f8a32126abf8f68349aa8b1da09f1f0aa9f
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 
 [i386-windows d3d10core]
@@ -13,7 +13,7 @@ test_alpha_to_coverage ok failed=0 sites=0 todo_succeeded=8 skipped=0
 test_blend fail failed=1 sites=1 todo_succeeded=0 skipped=0
 test_buffer_srv ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_cb_relative_addressing ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_check_multisample_quality_levels fail failed=1 sites=1 todo_succeeded=0 skipped=0
+test_check_multisample_quality_levels ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_clear_after_draw ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_clear_depth_stencil_view ok failed=0 sites=0 todo_succeeded=3 skipped=0
 test_clear_render_target_view_1d ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -37,7 +37,7 @@ test_create_sampler_state ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_create_shader fail failed=3 sites=3 todo_succeeded=0 skipped=0
 test_create_shader_resource_view fail failed=1 sites=1 todo_succeeded=0 skipped=0
 test_create_texture1d fail failed=3 sites=3 todo_succeeded=0 skipped=0
-test_create_texture2d fail failed=10 sites=5 todo_succeeded=6 skipped=0
+test_create_texture2d fail failed=10 sites=5 todo_succeeded=9 skipped=0
 test_create_texture3d fail failed=4 sites=4 todo_succeeded=3 skipped=0
 test_cube_maps ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_ddy ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -128,7 +128,7 @@ test_alpha_to_coverage ok failed=0 sites=0 todo_succeeded=8 skipped=0
 test_blend fail failed=1 sites=1 todo_succeeded=0 skipped=0
 test_buffer_srv ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_cb_relative_addressing ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_check_multisample_quality_levels fail failed=1 sites=1 todo_succeeded=0 skipped=0
+test_check_multisample_quality_levels ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_clear_after_draw ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_clear_depth_stencil_view ok failed=0 sites=0 todo_succeeded=3 skipped=0
 test_clear_render_target_view_1d ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -152,7 +152,7 @@ test_create_sampler_state ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_create_shader fail failed=3 sites=3 todo_succeeded=0 skipped=0
 test_create_shader_resource_view fail failed=1 sites=1 todo_succeeded=0 skipped=0
 test_create_texture1d fail failed=3 sites=3 todo_succeeded=0 skipped=0
-test_create_texture2d fail failed=10 sites=5 todo_succeeded=6 skipped=0
+test_create_texture2d fail failed=10 sites=5 todo_succeeded=9 skipped=0
 test_create_texture3d fail failed=4 sites=4 todo_succeeded=3 skipped=0
 test_cube_maps ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_ddy ok failed=0 sites=0 todo_succeeded=0 skipped=0

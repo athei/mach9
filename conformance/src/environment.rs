@@ -100,6 +100,9 @@ pub fn check_winedebug(channels: &str) -> Result<(), String> {
 ///   `work` directory too, so the tests neither read the shader libraries
 ///   an earlier run of DXMT or Mullion cached in the user's cache directory
 ///   nor add theirs to it;
+/// - `MULLION_METAL_CACHE_LIMIT=0`: past its limit, Mullion empties the
+///   Metal caches of the programs the user started longest ago, which a
+///   test must not do;
 /// - `MESA_SHADER_CACHE_DIR` a directory in `work`, for the same reason:
 ///   `KosmicKrisp` and Zink keep the shaders they translate there.
 ///
@@ -135,6 +138,7 @@ pub fn wine_env(
         ("VKD3D_SHADER_CACHE_PATH", work.as_os_str()),
         ("DXMT_SHADER_CACHE_PATH", work.as_os_str()),
         ("MULLION_SHADER_CACHE_PATH", work.as_os_str()),
+        ("MULLION_METAL_CACHE_LIMIT", OsStr::new("0")),
         ("MESA_SHADER_CACHE_DIR", mesa_cache.as_os_str()),
     ] {
         env.push((OsString::from(name), value.to_owned()));
