@@ -2596,8 +2596,14 @@ check_streamout_runs() {
 # nothing (atomic-bounds), a buffer of which a shader uses only the counter or
 # the size works (uav-usage), textures take their initial data at any pitch
 # (data-pitch), updates and copies of staging textures work, also between
-# compressed and uncompressed ones (staging-copies), and the output has its
-# modes for 16-bit float buffers too (display-modes); smoke/dxmt.c says how.
+# compressed and uncompressed ones (staging-copies), the output has its modes
+# for 16-bit float buffers too (display-modes), a refused ResizeBuffers leaves
+# the swap chain as it was (failed-resize), a swap chain refuses a frame
+# latency it cannot have (frame-latency), WaitForVBlank waits for refreshes
+# (vertical-blank), an output a pixel shader does not write is 0
+# (unset-outputs), derivatives of inputs are right in a quad some pixels of
+# which have returned (quad-derivatives), and a LOD halfway between two mips
+# reads the upper one (mip-rounding); smoke/dxmt.c says how.
 # Each case is a process of its own, so a case that crashes cannot hide the
 # result of another, and each has to get DXMT's tree from compatdb.so, since
 # Wine's own d3d11 passes them too. DXMT's shader cache is off, so that a
@@ -2615,16 +2621,16 @@ check_streamout_runs() {
 # (METAL4=0, see metal4_probe) DXMT takes its experimental path for other GPUs
 # (dxmt_device.cpp), which the check is not for, so the programs are only built
 # there. A clean run of a case takes about 0.5 seconds with validation as
-# without, shared-flush up to twice that, so the validation runs add about 8
-# seconds; the limits of 5 and 10 seconds leave room for a loaded machine and
-# for winedbg's backtrace of a case that crashes.
+# without, shared-flush up to twice that; the limits of 5 and 10 seconds leave
+# room for a loaded machine and for winedbg's backtrace of a case that crashes.
 check_dxmt_runs() {
     local arch exe log name cases
     cases=(bytecode swap-state deferred depth-bias geometry-index tessellation-index
            release-after-draw pass-through swap-chain-detach factory7 cube-layers query-end
            typed-buffers depth-copy shared-flush initial-data view-hazard list-discard textures
            scissors fence-events depth-toggle atomic-bounds uav-usage data-pitch staging-copies
-           display-modes)
+           display-modes failed-resize frame-latency vertical-blank unset-outputs
+           quad-derivatives mip-rounding)
     for arch in x86_64 i686 aarch64; do
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/dxmt-$arch.exe" \
             "$REPO_DIR/smoke/dxmt.c" -ld3d11 -ldxgi

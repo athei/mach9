@@ -161,6 +161,26 @@
  *   16 pairs. A block is copied as a texel, to a place below the first row.
  * - display-modes: the output has the same modes for R16G16B16A16_FLOAT as
  *   for R10G10B10A2_UNORM, in its list and as the closest one to each.
+ * - failed-resize: a swap chain wider than a texture is not created. A
+ *   ResizeBuffers to a size or format a swap chain cannot have fails and
+ *   leaves the description and the buffer, which can still be presented.
+ *   An allowed one after it works. All for a blt and a flip effect.
+ * - frame-latency: only a swap chain with the waitable object flag has a
+ *   maximum frame latency, of 1 to 16, and only one with a flip effect can
+ *   have the flag. Everything else gets DXGI_ERROR_INVALID_CALL.
+ * - vertical-blank: ten calls of WaitForVBlank behind a first one take at
+ *   least nine refreshes of the current mode. There is no upper limit, since
+ *   a loaded machine can miss refreshes. Without a display that has a
+ *   refresh rate the case says that it is skipped.
+ * - unset-outputs: an output a pixel shader writes in one branch only is 0
+ *   in a pixel that does not take it. Direct3D leaves the value open; DXMT
+ *   starts it at 0, as WARP does, and not at the value of another pixel.
+ * - quad-derivatives: ddx_fine and ddy_fine of an input are right in the
+ *   pixels of a quad others of which have returned before, for every set of
+ *   those.
+ * - mip-rounding: a nearest mip filter reads the upper of two mips at a LOD
+ *   halfway between them, also where the bias or a clamp of the sampler puts
+ *   it there, and the nearest one at other LODs.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -4250,6 +4270,648 @@ static int check_display_modes(ID3D11Device *device, ID3D11DeviceContext *contex
     return ok ? 0 : 1;
 }
 
+/* A triangle over the whole target, clockwise
+   struct V { float4 uv : UV; float4 pos : SV_Position; };
+   V main(uint id : SV_VertexID) {
+     V v;
+     v.pos = float4(id == 2 ? 3 : -1, id == 1 ? 3 : -1, 0, 1);
+     v.uv = v.pos * float4(160, 15, 1, 1);
+     return v;
+   }
+*/
+static const DWORD corners_vs_code[] = {
+    0x43425844, 0xc4faf1a0, 0x78342732, 0x12db3f86, 0x875f013c, 0x00000001, 0x000002e0, 0x00000005,
+    0x00000034, 0x000000a0, 0x000000d4, 0x00000124, 0x00000244, 0x46454452, 0x00000064, 0x00000000,
+    0x00000000, 0x00000000, 0x0000003c, 0xfffe0500, 0x00000100, 0x0000003c, 0x31314452, 0x0000003c,
+    0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x7263694d, 0x666f736f,
+    0x52282074, 0x4c482029, 0x53204c53, 0x65646168, 0x6f432072, 0x6c69706d, 0x31207265, 0x00312e30,
+    0x4e475349, 0x0000002c, 0x00000001, 0x00000008, 0x00000020, 0x00000000, 0x00000006, 0x00000001,
+    0x00000000, 0x00000101, 0x565f5653, 0x65747265, 0x00444978, 0x4e47534f, 0x00000048, 0x00000002,
+    0x00000008, 0x00000038, 0x00000000, 0x00000000, 0x00000003, 0x00000000, 0x0000000f, 0x0000003b,
+    0x00000000, 0x00000001, 0x00000003, 0x00000001, 0x0000000f, 0x53005655, 0x6f505f56, 0x69746973,
+    0xab006e6f, 0x58454853, 0x00000118, 0x00010050, 0x00000046, 0x0100086a, 0x04000060, 0x00101012,
+    0x00000000, 0x00000006, 0x03000065, 0x001020f2, 0x00000000, 0x04000067, 0x001020f2, 0x00000001,
+    0x00000001, 0x02000068, 0x00000001, 0x0a000020, 0x00100032, 0x00000000, 0x00101006, 0x00000000,
+    0x00004002, 0x00000002, 0x00000001, 0x00000000, 0x00000000, 0x0f000037, 0x00100032, 0x00000000,
+    0x00100046, 0x00000000, 0x00004002, 0x00000003, 0x00000003, 0x00000000, 0x00000000, 0x00004002,
+    0xffffffff, 0xffffffff, 0x00000000, 0x00000000, 0x0500002b, 0x00100032, 0x00000000, 0x00100046,
+    0x00000000, 0x08000036, 0x001000c2, 0x00000000, 0x00004002, 0x00000000, 0x00000000, 0x00000000,
+    0x3f800000, 0x0a000038, 0x001020f2, 0x00000000, 0x00100e46, 0x00000000, 0x00004002, 0x43200000,
+    0x41700000, 0x3f800000, 0x3f800000, 0x05000036, 0x001020f2, 0x00000001, 0x00100e46, 0x00000000,
+    0x0100003e, 0x54415453, 0x00000094, 0x00000007, 0x00000001, 0x00000000, 0x00000003, 0x00000001,
+    0x00000001, 0x00000000, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000002, 0x00000001,
+    0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+};
+
+/* The pixels of an odd column write the first target, those of an odd row the second one
+   struct V { float4 uv : UV; float4 pos : SV_Position; };
+   void main(V v, out float4 first : SV_Target0, out float4 second : SV_Target1) {
+     const uint2 at = uint2(v.pos.xy);
+     [branch] if (at.x & 1)
+       first = float4(1, 2, 3, 4);
+     [branch] if (at.y & 1)
+       second = float4(5, 6, 7, 8);
+   }
+*/
+static const DWORD unset_ps_code[] = {
+    0x43425844, 0xd3642f90, 0x76d954c4, 0x7a6b8fea, 0x3f6bd997, 0x00000001, 0x000002bc, 0x00000005,
+    0x00000034, 0x000000a0, 0x000000f0, 0x0000013c, 0x00000220, 0x46454452, 0x00000064, 0x00000000,
+    0x00000000, 0x00000000, 0x0000003c, 0xffff0500, 0x00000100, 0x0000003c, 0x31314452, 0x0000003c,
+    0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x7263694d, 0x666f736f,
+    0x52282074, 0x4c482029, 0x53204c53, 0x65646168, 0x6f432072, 0x6c69706d, 0x31207265, 0x00312e30,
+    0x4e475349, 0x00000048, 0x00000002, 0x00000008, 0x00000038, 0x00000000, 0x00000000, 0x00000003,
+    0x00000000, 0x0000000f, 0x0000003b, 0x00000000, 0x00000001, 0x00000003, 0x00000001, 0x0000030f,
+    0x53005655, 0x6f505f56, 0x69746973, 0xab006e6f, 0x4e47534f, 0x00000044, 0x00000002, 0x00000008,
+    0x00000038, 0x00000000, 0x00000000, 0x00000003, 0x00000000, 0x0000000f, 0x00000038, 0x00000001,
+    0x00000000, 0x00000003, 0x00000001, 0x0000000f, 0x545f5653, 0x65677261, 0xabab0074, 0x58454853,
+    0x000000dc, 0x00000050, 0x00000037, 0x0100086a, 0x04002064, 0x00101032, 0x00000001, 0x00000001,
+    0x03000065, 0x001020f2, 0x00000000, 0x03000065, 0x001020f2, 0x00000001, 0x02000068, 0x00000001,
+    0x0500001c, 0x00100032, 0x00000000, 0x00101046, 0x00000001, 0x0a000001, 0x00100032, 0x00000000,
+    0x00100046, 0x00000000, 0x00004002, 0x00000001, 0x00000001, 0x00000000, 0x00000000, 0x0304001f,
+    0x0010000a, 0x00000000, 0x08000036, 0x001020f2, 0x00000000, 0x00004002, 0x3f800000, 0x40000000,
+    0x40400000, 0x40800000, 0x01000015, 0x0304001f, 0x0010001a, 0x00000000, 0x08000036, 0x001020f2,
+    0x00000001, 0x00004002, 0x40a00000, 0x40c00000, 0x40e00000, 0x41000000, 0x01000015, 0x0100003e,
+    0x54415453, 0x00000094, 0x00000009, 0x00000001, 0x00000000, 0x00000003, 0x00000000, 0x00000000,
+    0x00000001, 0x00000001, 0x00000002, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000002, 0x00000000, 0x00000001,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+};
+
+/* The pixels of a quad whose bits its number has return early
+   struct V { float4 uv : UV; float4 pos : SV_Position; };
+   RWStructuredBuffer<float2> shown : register(u1);
+   float4 main(V v) : SV_Target {
+     const uint2 at = uint2(v.pos.xy);
+     [branch] if (at.x >> 1 >> ((at.x & 1) + 2 * at.y) & 1)
+       return 0;
+     shown[at.y * 32 + at.x] = float2(ddx_fine(v.uv.x), ddy_fine(v.uv.y));
+     return 1;
+   }
+*/
+static const DWORD leave_ps_code[] = {
+    0x43425844, 0x6fe647ef, 0xff37d9a6, 0x8f8e9d41, 0xa9975830, 0x00000001, 0x00000420, 0x00000005,
+    0x00000034, 0x0000013c, 0x0000018c, 0x000001c0, 0x00000384, 0x46454452, 0x00000100, 0x00000001,
+    0x00000064, 0x00000001, 0x0000003c, 0xffff0500, 0x00000100, 0x000000d8, 0x31314452, 0x0000003c,
+    0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x0000005c, 0x00000006,
+    0x00000006, 0x00000001, 0x00000008, 0x00000001, 0x00000001, 0x00000001, 0x776f6873, 0xabab006e,
+    0x0000005c, 0x00000001, 0x0000007c, 0x00000008, 0x00000000, 0x00000003, 0x000000a4, 0x00000000,
+    0x00000008, 0x00000002, 0x000000b4, 0x00000000, 0xffffffff, 0x00000000, 0xffffffff, 0x00000000,
+    0x656c4524, 0x746e656d, 0x6f6c6600, 0x00327461, 0x00030001, 0x00020001, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x000000ad, 0x7263694d, 0x666f736f, 0x52282074,
+    0x4c482029, 0x53204c53, 0x65646168, 0x6f432072, 0x6c69706d, 0x31207265, 0x00312e30, 0x4e475349,
+    0x00000048, 0x00000002, 0x00000008, 0x00000038, 0x00000000, 0x00000000, 0x00000003, 0x00000000,
+    0x0000030f, 0x0000003b, 0x00000000, 0x00000001, 0x00000003, 0x00000001, 0x0000030f, 0x53005655,
+    0x6f505f56, 0x69746973, 0xab006e6f, 0x4e47534f, 0x0000002c, 0x00000001, 0x00000008, 0x00000020,
+    0x00000000, 0x00000000, 0x00000003, 0x00000000, 0x0000000f, 0x545f5653, 0x65677261, 0xabab0074,
+    0x58454853, 0x000001bc, 0x00000050, 0x0000006f, 0x0100086a, 0x0400009e, 0x0011e000, 0x00000001,
+    0x00000008, 0x03001062, 0x00101032, 0x00000000, 0x04002064, 0x00101032, 0x00000001, 0x00000001,
+    0x03000065, 0x001020f2, 0x00000000, 0x02000068, 0x00000002, 0x0500001c, 0x00100032, 0x00000000,
+    0x00101046, 0x00000001, 0x07000055, 0x00100042, 0x00000000, 0x0010000a, 0x00000000, 0x00004001,
+    0x00000001, 0x0b00008c, 0x00100082, 0x00000000, 0x00004001, 0x0000001f, 0x00004001, 0x00000001,
+    0x0010001a, 0x00000000, 0x0010000a, 0x00000000, 0x07000055, 0x00100042, 0x00000000, 0x0010002a,
+    0x00000000, 0x0010003a, 0x00000000, 0x07000001, 0x00100042, 0x00000000, 0x0010002a, 0x00000000,
+    0x00004001, 0x00000001, 0x0304001f, 0x0010002a, 0x00000000, 0x08000036, 0x001020f2, 0x00000000,
+    0x00004002, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x0100003e, 0x01000015, 0x07000029,
+    0x00100022, 0x00000000, 0x0010001a, 0x00000000, 0x00004001, 0x00000005, 0x0700001e, 0x00100012,
+    0x00000000, 0x0010000a, 0x00000000, 0x0010001a, 0x00000000, 0x0500007b, 0x00100012, 0x00000001,
+    0x0010100a, 0x00000000, 0x0500007d, 0x00100022, 0x00000001, 0x0010101a, 0x00000000, 0x090000a8,
+    0x0011e032, 0x00000001, 0x0010000a, 0x00000000, 0x00004001, 0x00000000, 0x00100046, 0x00000001,
+    0x08000036, 0x001020f2, 0x00000000, 0x00004002, 0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000,
+    0x0100003e, 0x54415453, 0x00000094, 0x00000010, 0x00000002, 0x00000000, 0x00000003, 0x00000002,
+    0x00000002, 0x00000003, 0x00000002, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000002, 0x00000000,
+    0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001,
+};
+
+/* Two samplers with a nearest mip filter, at LODs in steps of 1/64
+   Texture2D<float> image : register(t0);
+   SamplerState plain : register(s0);
+   SamplerState clamped : register(s1);
+   RWStructuredBuffer<float2> mips : register(u0);
+   [numthreads(64, 1, 1)] void main(uint i : SV_DispatchThreadID) {
+     mips[i] = float2(image.SampleLevel(plain, 0.5, i / 64.0), image.SampleLevel(clamped, 0.5, i / 64.0));
+   }
+*/
+static const DWORD mips_cs_code[] = {
+    0x43425844, 0x90610925, 0x1ce18674, 0xaab2f04d, 0x733a7053, 0x00000001, 0x000003a8, 0x00000005,
+    0x00000034, 0x000001b0, 0x000001c0, 0x000001d0, 0x0000030c, 0x46454452, 0x00000174, 0x00000001,
+    0x000000d8, 0x00000004, 0x0000003c, 0x43530500, 0x00000100, 0x0000014c, 0x31314452, 0x0000003c,
+    0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x000000bc, 0x00000003,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000001, 0x000000c2, 0x00000003,
+    0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000001, 0x00000001, 0x000000ca, 0x00000002,
+    0x00000005, 0x00000004, 0xffffffff, 0x00000000, 0x00000001, 0x00000001, 0x000000d0, 0x00000006,
+    0x00000006, 0x00000001, 0x00000008, 0x00000000, 0x00000001, 0x00000001, 0x69616c70, 0x6c63006e,
+    0x65706d61, 0x6d690064, 0x00656761, 0x7370696d, 0xababab00, 0x000000d0, 0x00000001, 0x000000f0,
+    0x00000008, 0x00000000, 0x00000003, 0x00000118, 0x00000000, 0x00000008, 0x00000002, 0x00000128,
+    0x00000000, 0xffffffff, 0x00000000, 0xffffffff, 0x00000000, 0x656c4524, 0x746e656d, 0x6f6c6600,
+    0x00327461, 0x00030001, 0x00020001, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000121, 0x7263694d, 0x666f736f, 0x52282074, 0x4c482029, 0x53204c53, 0x65646168,
+    0x6f432072, 0x6c69706d, 0x31207265, 0x00312e30, 0x4e475349, 0x00000008, 0x00000000, 0x00000008,
+    0x4e47534f, 0x00000008, 0x00000000, 0x00000008, 0x58454853, 0x00000134, 0x00050050, 0x0000004d,
+    0x0100086a, 0x0300005a, 0x00106000, 0x00000000, 0x0300005a, 0x00106000, 0x00000001, 0x04001858,
+    0x00107000, 0x00000000, 0x00005555, 0x0400009e, 0x0011e000, 0x00000000, 0x00000008, 0x0200005f,
+    0x00020012, 0x02000068, 0x00000001, 0x0400009b, 0x00000040, 0x00000001, 0x00000001, 0x04000056,
+    0x00100012, 0x00000000, 0x0002000a, 0x07000038, 0x00100012, 0x00000000, 0x0010000a, 0x00000000,
+    0x00004001, 0x3c800000, 0x90000048, 0x800000c2, 0x00155543, 0x00100022, 0x00000000, 0x00004002,
+    0x3f000000, 0x3f000000, 0x00000000, 0x00000000, 0x00107d26, 0x00000000, 0x00106000, 0x00000000,
+    0x0010000a, 0x00000000, 0x90000048, 0x800000c2, 0x00155543, 0x00100042, 0x00000000, 0x00004002,
+    0x3f000000, 0x3f000000, 0x00000000, 0x00000000, 0x00107c66, 0x00000000, 0x00106000, 0x00000001,
+    0x0010000a, 0x00000000, 0x080000a8, 0x0011e032, 0x00000000, 0x0002000a, 0x00004001, 0x00000000,
+    0x00100596, 0x00000000, 0x0100003e, 0x54415453, 0x00000094, 0x00000006, 0x00000001, 0x00000000,
+    0x00000001, 0x00000001, 0x00000000, 0x00000000, 0x00000001, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000002, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000001,
+};
+
+#define CHAIN_SIZE 64
+#define TEXTURE_LIMIT D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION
+
+/* The device's factory and a window that is not shown, for the cases that make swap chains. */
+static HRESULT get_factory(ID3D11Device *device, IDXGIFactory2 **factory, HWND *window)
+{
+    IDXGIAdapter *adapter = NULL;
+    IDXGIDevice *dxgi = NULL;
+    HRESULT hr;
+
+    if (SUCCEEDED(hr = ID3D11Device_QueryInterface(device, &IID_IDXGIDevice, (void **)&dxgi))
+        && SUCCEEDED(hr = IDXGIDevice_GetAdapter(dxgi, &adapter)))
+        hr = IDXGIAdapter_GetParent(adapter, &IID_IDXGIFactory2, (void **)factory);
+    if (adapter)
+        IDXGIAdapter_Release(adapter);
+    if (dxgi)
+        IDXGIDevice_Release(dxgi);
+    if (SUCCEEDED(hr) && !(*window = CreateWindowA("static", "dxmt swap chain", WS_POPUP, 0, 0, CHAIN_SIZE, CHAIN_SIZE,
+                                                   NULL, NULL, NULL, NULL)))
+        hr = HRESULT_FROM_WIN32(GetLastError());
+    return hr;
+}
+
+/* Whether the swap chain has the size, format and buffers, and presents a buffer that carries the stamp. */
+static BOOL chain_works(IDXGISwapChain1 *chain, UINT width, DXGI_FORMAT format, UINT buffers, UINT stamp)
+{
+    UINT stored = 0, size = sizeof(stored);
+    ID3D11Texture2D *buffer = NULL;
+    DXGI_SWAP_CHAIN_DESC1 desc;
+
+    /* A swap chain that lost its buffer can crash in GetBuffer, so its description comes first. */
+    if (FAILED(IDXGISwapChain1_GetDesc1(chain, &desc)) || desc.Width != width || desc.Height != CHAIN_SIZE
+        || desc.Format != format || desc.BufferCount != buffers
+        || FAILED(IDXGISwapChain1_GetBuffer(chain, 0, &IID_ID3D11Texture2D, (void **)&buffer)))
+        return FALSE;
+    ID3D11Texture2D_GetPrivateData(buffer, &tracker_key, &size, &stored);
+    ID3D11Texture2D_Release(buffer);
+    return stored == stamp && SUCCEEDED(IDXGISwapChain1_Present(chain, 0, 0));
+}
+
+static int check_failed_resize(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    static const DXGI_SWAP_EFFECT effects[] = {DXGI_SWAP_EFFECT_DISCARD, DXGI_SWAP_EFFECT_FLIP_DISCARD};
+    static const struct
+    {
+        const char *what;
+        UINT width, height;
+        DXGI_FORMAT format;
+    } refused[] = {
+        {"to 16385 wide", TEXTURE_LIMIT + 1, CHAIN_SIZE, DXGI_FORMAT_UNKNOWN},
+        {"to 16385 high in another format", CHAIN_SIZE, TEXTURE_LIMIT + 1, DXGI_FORMAT_R10G10B10A2_UNORM},
+        {"to BC1", CHAIN_SIZE, CHAIN_SIZE, DXGI_FORMAT_BC1_UNORM},
+    };
+    IDXGIFactory2 *factory = NULL;
+    UINT e, i, bad = 0;
+    HWND window = NULL;
+    HRESULT hr;
+
+    if (FAILED(hr = get_factory(device, &factory, &window)))
+    {
+        printf(PREFIX "failed-resize: setup failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    for (e = 0; e < ARRAYSIZE(effects); e++)
+    {
+        DXGI_SWAP_CHAIN_DESC1 desc = {.Width = TEXTURE_LIMIT + 1, .Height = CHAIN_SIZE,
+                                      .Format = DXGI_FORMAT_R8G8B8A8_UNORM, .SampleDesc = {1, 0},
+                                      .BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT, .BufferCount = 2,
+                                      .SwapEffect = effects[e]};
+        IDXGISwapChain1 *chain = NULL;
+        ID3D11Texture2D *buffer = NULL;
+        UINT stamp = e + 1;
+        BOOL works = TRUE;
+
+        hr = IDXGIFactory2_CreateSwapChainForHwnd(factory, (IUnknown *)device, window, &desc, NULL, NULL, &chain);
+        printf(PREFIX "failed-resize: effect %u, a swap chain 16385 wide: %#lx\n", effects[e], (unsigned long)hr);
+        bad += SUCCEEDED(hr);
+        if (chain)
+            IDXGISwapChain1_Release(chain);
+        chain = NULL;
+        desc.Width = CHAIN_SIZE;
+        if (FAILED(hr = IDXGIFactory2_CreateSwapChainForHwnd(factory, (IUnknown *)device, window, &desc, NULL, NULL,
+                                                             &chain))
+            || FAILED(hr = IDXGISwapChain1_GetBuffer(chain, 0, &IID_ID3D11Texture2D, (void **)&buffer))
+            || FAILED(hr = ID3D11Texture2D_SetPrivateData(buffer, &tracker_key, sizeof(stamp), &stamp)))
+        {
+            printf(PREFIX "failed-resize: no swap chain, %#lx\n", (unsigned long)hr);
+            return 3;
+        }
+        ID3D11Texture2D_Release(buffer);
+        for (i = 0; i < ARRAYSIZE(refused) && works; i++)
+        {
+            hr = IDXGISwapChain1_ResizeBuffers(chain, 3, refused[i].width, refused[i].height, refused[i].format, 0);
+            works = chain_works(chain, CHAIN_SIZE, DXGI_FORMAT_R8G8B8A8_UNORM, 2, stamp);
+            printf(PREFIX "failed-resize: effect %u, a resize %s: %#lx, the swap chain is %s\n", effects[e],
+                   refused[i].what, (unsigned long)hr, works ? "as before" : "broken");
+            bad += SUCCEEDED(hr) || !works;
+        }
+        if (works)
+        {
+            hr = IDXGISwapChain1_ResizeBuffers(chain, 3, 2 * CHAIN_SIZE, CHAIN_SIZE, DXGI_FORMAT_R10G10B10A2_UNORM, 0);
+            works = chain_works(chain, 2 * CHAIN_SIZE, DXGI_FORMAT_R10G10B10A2_UNORM, 3, 0);
+            printf(PREFIX "failed-resize: effect %u, an allowed resize: %#lx, the swap chain %s\n", effects[e],
+                   (unsigned long)hr, works ? "has it" : "does not have it");
+            bad += FAILED(hr) || !works;
+        }
+        /* A flip swap chain keeps the window until the context has let go of the buffer. */
+        IDXGISwapChain1_Release(chain);
+        ID3D11DeviceContext_ClearState(context);
+        ID3D11DeviceContext_Flush(context);
+    }
+    printf(PREFIX "failed-resize check %s\n", bad ? "FAILED" : "ok");
+
+    DestroyWindow(window);
+    IDXGIFactory2_Release(factory);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
+static int check_frame_latency(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    static const UINT latencies[] = {0, 17, 1, 16};
+    DXGI_SWAP_CHAIN_DESC1 desc = {.Width = CHAIN_SIZE, .Height = CHAIN_SIZE, .Format = DXGI_FORMAT_R8G8B8A8_UNORM,
+                                  .SampleDesc = {1, 0}, .BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                                  .BufferCount = 2, .SwapEffect = DXGI_SWAP_EFFECT_DISCARD,
+                                  .Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT};
+    IDXGIFactory2 *factory = NULL;
+    IDXGISwapChain1 *chain = NULL;
+    UINT waitable, i, bad = 0;
+    HWND window = NULL;
+    HRESULT hr, want;
+
+    if (FAILED(hr = get_factory(device, &factory, &window)))
+    {
+        printf(PREFIX "frame-latency: setup failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    hr = IDXGIFactory2_CreateSwapChainForHwnd(factory, (IUnknown *)device, window, &desc, NULL, NULL, &chain);
+    printf(PREFIX "frame-latency: a waitable swap chain without a flip effect: %#lx\n", (unsigned long)hr);
+    bad += hr != DXGI_ERROR_INVALID_CALL;
+    if (chain)
+        IDXGISwapChain1_Release(chain);
+
+    desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    for (waitable = 0; waitable < 2; waitable++)
+    {
+        IDXGISwapChain2 *chain2 = NULL;
+        UINT latency = 77;
+        HANDLE event;
+
+        desc.Flags = waitable ? DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT : 0;
+        chain = NULL;
+        if (FAILED(hr = IDXGIFactory2_CreateSwapChainForHwnd(factory, (IUnknown *)device, window, &desc, NULL, NULL,
+                                                             &chain))
+            || FAILED(hr = IDXGISwapChain1_QueryInterface(chain, &IID_IDXGISwapChain2, (void **)&chain2)))
+        {
+            printf(PREFIX "frame-latency: no swap chain, %#lx\n", (unsigned long)hr);
+            return 3;
+        }
+        hr = IDXGISwapChain2_GetMaximumFrameLatency(chain2, &latency);
+        printf(PREFIX "frame-latency: %s, GetMaximumFrameLatency: %#lx, %u\n", waitable ? "waitable" : "not waitable",
+               (unsigned long)hr, latency);
+        bad += waitable ? hr != S_OK || latency != 1 : hr != DXGI_ERROR_INVALID_CALL || latency != 77;
+        for (i = 0; i < ARRAYSIZE(latencies); i++)
+        {
+            want = waitable && latencies[i] >= 1 && latencies[i] <= 16 ? S_OK : DXGI_ERROR_INVALID_CALL;
+            hr = IDXGISwapChain2_SetMaximumFrameLatency(chain2, latencies[i]);
+            if (hr == want)
+                continue;
+            printf(PREFIX "frame-latency: %s, SetMaximumFrameLatency(%u): %#lx, want %#lx\n",
+                   waitable ? "waitable" : "not waitable", latencies[i], (unsigned long)hr, (unsigned long)want);
+            bad++;
+        }
+        if ((event = IDXGISwapChain2_GetFrameLatencyWaitableObject(chain2)))
+            CloseHandle(event);
+        IDXGISwapChain2_Release(chain2);
+        IDXGISwapChain1_Release(chain);
+        ID3D11DeviceContext_ClearState(context);
+        ID3D11DeviceContext_Flush(context);
+    }
+    printf(PREFIX "frame-latency check %s\n", bad ? "FAILED" : "ok");
+
+    DestroyWindow(window);
+    IDXGIFactory2_Release(factory);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
+#define BLANK_WAITS 10
+
+static int check_vertical_blank(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    LARGE_INTEGER frequency, before, after;
+    DEVMODEW mode = {.dmSize = sizeof(mode)};
+    IDXGIAdapter *adapter = NULL;
+    IDXGIOutput *output = NULL;
+    IDXGIDevice *dxgi = NULL;
+    DXGI_OUTPUT_DESC desc;
+    double periods;
+    HRESULT hr;
+    int i, ok;
+
+    if (FAILED(hr = ID3D11Device_QueryInterface(device, &IID_IDXGIDevice, (void **)&dxgi))
+        || FAILED(hr = IDXGIDevice_GetAdapter(dxgi, &adapter)))
+        return 3;
+    if (FAILED(hr = IDXGIAdapter_EnumOutputs(adapter, 0, &output)) || FAILED(hr = IDXGIOutput_GetDesc(output, &desc))
+        || !EnumDisplaySettingsW(desc.DeviceName, ENUM_CURRENT_SETTINGS, &mode) || mode.dmDisplayFrequency <= 1)
+    {
+        printf(PREFIX "vertical-blank check ok, skipped: no display with a refresh rate, %#lx\n", (unsigned long)hr);
+        return 0;
+    }
+    /* The first wait ends anywhere in a refresh, and the ones behind it take a whole one each. */
+    hr = IDXGIOutput_WaitForVBlank(output);
+    QueryPerformanceCounter(&before);
+    for (i = 0; i < BLANK_WAITS && SUCCEEDED(hr); i++)
+        hr = IDXGIOutput_WaitForVBlank(output);
+    QueryPerformanceCounter(&after);
+    QueryPerformanceFrequency(&frequency);
+    periods = (double)(after.QuadPart - before.QuadPart) / frequency.QuadPart * mode.dmDisplayFrequency;
+    /* The mode has a rate cut off to whole Hz, so up to 1 Hz too low. */
+    ok = SUCCEEDED(hr)
+         && periods > (double)(BLANK_WAITS - 1) * mode.dmDisplayFrequency / (mode.dmDisplayFrequency + 1);
+    printf(PREFIX "vertical-blank: %u waits returned %#lx after %.1f refreshes at %lu Hz\n", BLANK_WAITS,
+           (unsigned long)hr, periods, mode.dmDisplayFrequency);
+    printf(PREFIX "vertical-blank check %s\n", ok ? "ok" : "FAILED");
+
+    IDXGIOutput_Release(output);
+    IDXGIAdapter_Release(adapter);
+    IDXGIDevice_Release(dxgi);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return !ok;
+}
+
+/* Maps a copy of the buffer. */
+static HRESULT map_buffer(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Buffer *buffer, UINT size,
+                          ID3D11Buffer **staging, D3D11_MAPPED_SUBRESOURCE *map)
+{
+    HRESULT hr;
+
+    if (FAILED(hr = create_buffer(device, size, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, staging)))
+        return hr;
+    ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)*staging, (ID3D11Resource *)buffer);
+    return ID3D11DeviceContext_Map(context, (ID3D11Resource *)*staging, 0, D3D11_MAP_READ, 0, map);
+}
+
+/* Draws a triangle over two new targets with corners_vs_code, the pixel shader and, unless it is NULL, the view behind
+   the first target, and maps a copy of each target. */
+static HRESULT draw_corners(ID3D11Device *device, ID3D11DeviceContext *context, const DWORD *code, SIZE_T size,
+                            UINT width, UINT height, ID3D11UnorderedAccessView *uav, ID3D11Texture2D **copies,
+                            D3D11_MAPPED_SUBRESOURCE *maps)
+{
+    D3D11_TEXTURE2D_DESC desc = {width, height, 1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT,
+                                 D3D11_BIND_RENDER_TARGET, 0, 0};
+    static const float before[4] = {9, 9, 9, 9};
+    D3D11_VIEWPORT viewport = {0, 0, width, height, 0, 1};
+    ID3D11RenderTargetView *rtvs[2] = {0};
+    ID3D11Texture2D *targets[2] = {0};
+    ID3D11VertexShader *vs = NULL;
+    ID3D11PixelShader *ps = NULL;
+    HRESULT hr;
+    UINT i;
+
+    if (FAILED(hr = ID3D11Device_CreateVertexShader(device, corners_vs_code, sizeof(corners_vs_code), NULL, &vs))
+        || FAILED(hr = ID3D11Device_CreatePixelShader(device, code, size, NULL, &ps)))
+        return hr;
+    for (i = 0; i < 2; i++)
+    {
+        if (FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &targets[i]))
+            || FAILED(hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)targets[i], NULL, &rtvs[i])))
+            return hr;
+        ID3D11DeviceContext_ClearRenderTargetView(context, rtvs[i], before);
+    }
+    ID3D11DeviceContext_RSSetViewports(context, 1, &viewport);
+    ID3D11DeviceContext_IASetPrimitiveTopology(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11DeviceContext_VSSetShader(context, vs, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(context, ps, NULL, 0);
+    if (uav)
+        ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews(context, 1, rtvs, NULL, 1, 1, &uav, NULL);
+    else
+        ID3D11DeviceContext_OMSetRenderTargets(context, 2, rtvs, NULL);
+    ID3D11DeviceContext_Draw(context, 3, 0);
+    ID3D11DeviceContext_ClearState(context);
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    for (i = 0; i < 2; i++)
+    {
+        if (FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &copies[i])))
+            return hr;
+        ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)copies[i], (ID3D11Resource *)targets[i]);
+        if (FAILED(hr = ID3D11DeviceContext_Map(context, (ID3D11Resource *)copies[i], 0, D3D11_MAP_READ, 0, &maps[i])))
+            return hr;
+        ID3D11RenderTargetView_Release(rtvs[i]);
+        ID3D11Texture2D_Release(targets[i]);
+    }
+    ID3D11PixelShader_Release(ps);
+    ID3D11VertexShader_Release(vs);
+    return S_OK;
+}
+
+#define UNSET_SIZE 4
+
+static int check_unset_outputs(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    static const float written[2][4] = {{1, 2, 3, 4}, {5, 6, 7, 8}}, zeros[4];
+    D3D11_MAPPED_SUBRESOURCE maps[2];
+    ID3D11Texture2D *copies[2];
+    UINT i, x, y, bad = 0;
+    const float *got;
+    HRESULT hr;
+
+    if (FAILED(hr = draw_corners(device, context, unset_ps_code, sizeof(unset_ps_code), UNSET_SIZE, UNSET_SIZE, NULL,
+                                 copies, maps)))
+    {
+        printf(PREFIX "unset-outputs: a call failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    for (i = 0; i < 2; i++)
+    {
+        for (y = 0; y < UNSET_SIZE; y++)
+        {
+            for (x = 0; x < UNSET_SIZE; x++)
+            {
+                got = (const float *)((const char *)maps[i].pData + y * maps[i].RowPitch) + 4 * x;
+                if (!memcmp(got, (i ? y : x) & 1 ? written[i] : zeros, sizeof(zeros)))
+                    continue;
+                if (!bad++)
+                    printf(PREFIX "unset-outputs: target %u, pixel %u, %u, which is %s: %g %g %g %g\n", i, x, y,
+                           (i ? y : x) & 1 ? "written" : "not written", got[0], got[1], got[2], got[3]);
+            }
+        }
+        ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)copies[i], 0);
+        ID3D11Texture2D_Release(copies[i]);
+    }
+    printf(PREFIX "unset-outputs: %u of %u values wrong\n", bad, 2 * UNSET_SIZE * UNSET_SIZE);
+    printf(PREFIX "unset-outputs check %s\n", bad ? "FAILED" : "ok");
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
+static BOOL is_near(float got, float want)
+{
+    return got > want - 0.0625f && got < want + 0.0625f;
+}
+
+#define QUAD_PIXELS 64
+
+static int check_quad_derivatives(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    ID3D11Buffer *buffer = NULL, *staging = NULL;
+    ID3D11UnorderedAccessView *uav = NULL;
+    D3D11_MAPPED_SUBRESOURCE map, maps[2];
+    ID3D11Texture2D *copies[2];
+    UINT x, y, left, bad = 0;
+    const float *got;
+    HRESULT hr;
+
+    if (FAILED(hr = create_uav(device, QUAD_PIXELS * 8, 8, DXGI_FORMAT_UNKNOWN, QUAD_PIXELS, 0, &buffer, &uav))
+        || FAILED(hr = draw_corners(device, context, leave_ps_code, sizeof(leave_ps_code), QUAD_PIXELS / 2, 2, uav,
+                                    copies, maps))
+        || FAILED(hr = map_buffer(device, context, buffer, QUAD_PIXELS * 8, &staging, &map)))
+    {
+        printf(PREFIX "quad-derivatives: a call failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    for (y = 0; y < 2; y++)
+    {
+        for (x = 0; x < QUAD_PIXELS / 2; x++)
+        {
+            got = (const float *)map.pData + 2 * (y * QUAD_PIXELS / 2 + x);
+            left = (x / 2) >> ((x & 1) + 2 * y) & 1;
+            if (left ? !got[0] && !got[1] : is_near(got[0], 10) && is_near(got[1], -15))
+                continue;
+            if (!bad++)
+                printf(PREFIX "quad-derivatives: pixel %u of quad %#x: %g %g, want %s\n", (x & 1) + 2 * y, x / 2, got[0],
+                       got[1], left ? "0 0" : "10 -15");
+        }
+    }
+    printf(PREFIX "quad-derivatives: %u of %u pixels wrong\n", bad, QUAD_PIXELS);
+    printf(PREFIX "quad-derivatives check %s\n", bad ? "FAILED" : "ok");
+    ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
+    for (x = 0; x < 2; x++)
+    {
+        ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)copies[x], 0);
+        ID3D11Texture2D_Release(copies[x]);
+    }
+    ID3D11Buffer_Release(staging);
+    ID3D11UnorderedAccessView_Release(uav);
+    ID3D11Buffer_Release(buffer);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
+#define ROUND_SIZE 16
+#define ROUND_MIPS 5
+#define ROUND_LODS (64 * ROUND_MIPS)
+
+static int check_mip_rounding(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    D3D11_TEXTURE2D_DESC desc = {ROUND_SIZE, ROUND_SIZE, ROUND_MIPS, 1, DXGI_FORMAT_R32_FLOAT, {1, 0},
+                                 D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0};
+    D3D11_SAMPLER_DESC sampler = {.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT, .AddressU = D3D11_TEXTURE_ADDRESS_CLAMP,
+                                  .AddressV = D3D11_TEXTURE_ADDRESS_CLAMP, .AddressW = D3D11_TEXTURE_ADDRESS_CLAMP,
+                                  .MaxAnisotropy = 1, .ComparisonFunc = D3D11_COMPARISON_NEVER,
+                                  .MaxLOD = D3D11_FLOAT32_MAX};
+    static float texels[ROUND_MIPS][ROUND_SIZE * ROUND_SIZE];
+    ID3D11Buffer *buffer = NULL, *staging = NULL;
+    D3D11_SUBRESOURCE_DATA data[ROUND_MIPS];
+    ID3D11ShaderResourceView *srv = NULL;
+    ID3D11UnorderedAccessView *uav = NULL;
+    ID3D11SamplerState *samplers[2] = {0};
+    ID3D11ComputeShader *cs = NULL;
+    ID3D11Texture2D *image = NULL;
+    D3D11_MAPPED_SUBRESOURCE map;
+    UINT i, lod, bad = 0;
+    HRESULT hr;
+
+    for (i = 0; i < ROUND_MIPS; i++)
+    {
+        for (lod = 0; lod < ROUND_SIZE * ROUND_SIZE; lod++)
+            texels[i][lod] = i;
+        data[i] = (D3D11_SUBRESOURCE_DATA){texels[i], ROUND_SIZE * sizeof(float), 0};
+    }
+    if (SUCCEEDED(hr = ID3D11Device_CreateSamplerState(device, &sampler, &samplers[0])))
+    {
+        sampler.Filter = D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+        sampler.MipLODBias = 0.5f;
+        sampler.MinLOD = 1.5f;
+        sampler.MaxLOD = 3.5f;
+        hr = ID3D11Device_CreateSamplerState(device, &sampler, &samplers[1]);
+    }
+    if (FAILED(hr) || FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, data, &image))
+        || FAILED(hr = ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)image, NULL, &srv))
+        || FAILED(hr = ID3D11Device_CreateComputeShader(device, mips_cs_code, sizeof(mips_cs_code), NULL, &cs))
+        || FAILED(hr = create_uav(device, ROUND_LODS * 8, 8, DXGI_FORMAT_UNKNOWN, ROUND_LODS, 0, &buffer, &uav)))
+    {
+        printf(PREFIX "mip-rounding: setup failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    ID3D11DeviceContext_CSSetShader(context, cs, NULL, 0);
+    ID3D11DeviceContext_CSSetShaderResources(context, 0, 1, &srv);
+    ID3D11DeviceContext_CSSetSamplers(context, 0, 2, samplers);
+    ID3D11DeviceContext_CSSetUnorderedAccessViews(context, 0, 1, &uav, NULL);
+    ID3D11DeviceContext_Dispatch(context, ROUND_LODS / 64, 1, 1);
+    ID3D11DeviceContext_ClearState(context);
+    if (FAILED(hr = map_buffer(device, context, buffer, ROUND_LODS * 8, &staging, &map)))
+        return 3;
+    for (i = 0; i < 2 * ROUND_LODS; i++)
+    {
+        /* In 64ths of a mip */
+        UINT at = i / 2, clamped = i & 1, want;
+        float got = ((const float *)map.pData)[i];
+
+        lod = clamped ? max(min(at + 32, 224), 96) : min(at, 64 * (ROUND_MIPS - 1));
+        want = (lod + 32) / 64;
+        if (got == want)
+            continue;
+        if (!bad++)
+            printf(PREFIX "mip-rounding: the %s sampler reads mip %g at LOD %g, want %u\n", clamped ? "clamped" : "plain",
+                   got, at / 64.0, want);
+    }
+    ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
+    printf(PREFIX "mip-rounding: %u of %u samples wrong\n", bad, 2 * ROUND_LODS);
+    printf(PREFIX "mip-rounding check %s\n", bad ? "FAILED" : "ok");
+
+    ID3D11Buffer_Release(staging);
+    ID3D11UnorderedAccessView_Release(uav);
+    ID3D11Buffer_Release(buffer);
+    ID3D11ComputeShader_Release(cs);
+    ID3D11ShaderResourceView_Release(srv);
+    ID3D11Texture2D_Release(image);
+    ID3D11SamplerState_Release(samplers[0]);
+    ID3D11SamplerState_Release(samplers[1]);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
 static const struct
 {
     const char *name;
@@ -4282,6 +4944,12 @@ static const struct
     {"data-pitch", check_data_pitch},
     {"staging-copies", check_staging_copies},
     {"display-modes", check_display_modes},
+    {"failed-resize", check_failed_resize},
+    {"frame-latency", check_frame_latency},
+    {"vertical-blank", check_vertical_blank},
+    {"unset-outputs", check_unset_outputs},
+    {"quad-derivatives", check_quad_derivatives},
+    {"mip-rounding", check_mip_rounding},
 };
 
 int main(int argc, char **argv)
@@ -4301,7 +4969,8 @@ int main(int argc, char **argv)
                       "|release-after-draw|pass-through|swap-chain-detach|factory7|cube-layers|query-end"
                       "|typed-buffers|depth-copy|shared-flush|initial-data|view-hazard|list-discard"
                       "|textures|scissors|fence-events|depth-toggle|atomic-bounds|uav-usage|data-pitch"
-                      "|staging-copies|display-modes\n");
+                      "|staging-copies|display-modes|failed-resize|frame-latency|vertical-blank"
+                      "|unset-outputs|quad-derivatives|mip-rounding\n");
         return 4;
     }
 
