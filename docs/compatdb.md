@@ -55,7 +55,7 @@
   share a texture or a fence between the two, and has no D3D11On12.
 - A second D3D12 swapchain on a window that has one fails with
   `E_ACCESSDENIED` under `dxmt-mullion`, as on Windows, and works under
-  `dxmt-vkd3d`. DXMT's D3D11 allows a second one under both
+  `dxmt-vkd3d`. DXMT's D3D11 allows a second one under both and logs it
   ([#583](https://github.com/athei/mach9/issues/583)).
 - `dxmt-mullion` is never the default. The built-in rule
   [`builtin::world_of_warcraft_x64`][wow-x64] sets it for the x64 World of
