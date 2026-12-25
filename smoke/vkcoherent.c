@@ -1,13 +1,21 @@
 /*
  * vkcoherent <libvulkan.1.dylib>: check that workgroups that wait for each
  * other's stores to coherent memory finish, as those that cull for Unreal
- * Engine 5's Nanite do (#170). KosmicKrisp had five faults that kept them
+ * Engine 5's Nanite do (#170). KosmicKrisp had six faults that kept them
  * waiting, and one that kept a shader from compiling. Each has its rounds:
  *
  * - "scans": the loop has a subgroup prefix sum. Lowered to shuffles, it let
- *   the workgroups that wait keep others, that had work, from running.
+ *   the workgroups that wait keep others, that had work, from running. The
+ *   driver now starts these workgroups in parts, which can hide that fault.
  * - "loads": the loop has only barriers of the workgroup's memory. Metal's
  *   coherent loads then did not see another workgroup's store any more.
+ * - "busy": each node has much to compute, with values that stay in registers
+ *   over the loop, and buffer accesses are robust (vkbusyqueue.comp). If all
+ *   4096 workgroups start at one time, those that wait keep one that has work
+ *   from running. KosmicKrisp now starts 4 a GPU core at one time.
+ * - "meeting": not a fault. All workgroups wait until the last has started, so
+ *   KosmicKrisp must not start them in parts. It has 8 a core, which can all
+ *   run at one time, and is left out where the system does not tell the cores.
  * - "image", "texels": the loop loads from a coherent image or texel buffer
  *   (#523). Metal's loads then saw another workgroup's store after tens of
  *   thousands of turns, or not at all.
@@ -23,11 +31,11 @@
  *   and use its result after the loop (#615). Metal's compiler refused the
  *   shader, as its MSL declared the result in the loop.
  *
- * Each round of the first two walks a tree of NODES nodes through a queue in a
- * coherent buffer (vkcoherent.comp). Every node has to be visited once, none
- * may be pending, and no workgroup may have given up. With a lock and in
+ * Each round of the first three walks a tree of NODES nodes, whose numbers the
+ * workgroups hand each other in a coherent buffer. Every node has to be visited
+ * once, none may be open, and no workgroup may have given up. With a lock and in
  * "result" each invocation has to count up its workgroup's word (vklock.comp).
- * In the others each workgroup waits for the one before it
+ * In "image" to "words view" each workgroup waits for the one before it
  * (vkcoherentimage.comp), and none may have given up: on an M5 Max with macOS
  * 27.3 such a wait took at least 62014 turns with the fault and at most 621
  * without, and the limit is 32768. The shaders give up after a bounded number
@@ -37,7 +45,12 @@
  * Prints a line per round. Exits with 2 when a round cannot run (a failed
  * setup, submit or wait) or the watchdog fires, else with 1 when a round has
  * a wrong result, 0 otherwise. Build it against the Vulkan headers (-I) the
- * loader was built with.
+ * loader was built with, together with gpucores.m and with the frameworks
+ * Foundation, IOKit and Metal.
+ *
+ * vkcoherent.comp.h, vkbusyqueue.comp.h and vkmeet.comp.h are the SPIR-V of the
+ * shader each is named for:
+ * glslangValidator -V --target-env vulkan1.3 --vn <name>_comp -o <name>.comp.h <name>.comp
  */
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
@@ -50,14 +63,20 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "vkbusyqueue.comp.h"
 #include "vkcoherent.comp.h"
 #include "vkcoherentimage-model.comp.h"
 #include "vkcoherentimage.comp.h"
 #include "vklock.comp.h"
+#include "vkmeet.comp.h"
 
-#define NODES 4194304u /* as in vkcoherent.comp */
+uint32_t gpu_cores(void); /* gpucores.m */
+
+#define NODES 4194304u /* of the tree */
+#define TURN_LIMIT 4194304u /* of all workgroups together */
 #define CHAIN 64 /* workgroups in a chain, or with a lock each */
 #define LOCAL_SIZE 64u /* as in vklock.comp */
+#define A_CORE 0x80000000u /* groups of a round that are for each core of the GPU */
 #define WAIT_NS 3000000000ull
 #define WATCHDOG_SECONDS 8
 
@@ -65,6 +84,8 @@ enum
 {
     LOADS,
     SCANS,
+    BUSY,
+    MEETING,
     IMAGE,
     TEXELS,
     IMAGE_VIEW,
@@ -90,6 +111,8 @@ static const struct
 } kinds[PIPELINES] = {
     [LOADS] = { "loads", vkcoherent_comp, sizeof(vkcoherent_comp), 0 },
     [SCANS] = { "scans", vkcoherent_comp, sizeof(vkcoherent_comp), 1 },
+    [BUSY] = { "busy", vkbusyqueue_comp, sizeof(vkbusyqueue_comp), 0 },
+    [MEETING] = { "meeting", vkmeet_comp, sizeof(vkmeet_comp), 0 },
     [IMAGE] = { "image", vkcoherentimage_comp, sizeof(vkcoherentimage_comp), 0 },
     [TEXELS] = { "texels", vkcoherentimage_comp, sizeof(vkcoherentimage_comp), 1 },
     [IMAGE_VIEW] = { "image view", vkcoherentimage_comp, sizeof(vkcoherentimage_comp), 2 },
@@ -112,6 +135,7 @@ static const struct
     int pipeline;
     uint32_t groups;
 } rounds[] = { { SCANS, 4096 },    { SCANS, 4096 },    { LOADS, 1440 },   { LOADS, 4096 },
+               { MEETING, A_CORE | 8 },
                { IMAGE, CHAIN },   { IMAGE, CHAIN },   { TEXELS, CHAIN }, { TEXELS, CHAIN },
                { IMAGE_VIEW, CHAIN },
                { TEXELS_VIEW, CHAIN },
@@ -121,7 +145,8 @@ static const struct
                { WORDS_VIEW_MODEL, CHAIN },
                { LOCK, CHAIN },    { LOCK, CHAIN },    { TICKETS, CHAIN },
                { TICKETS, CHAIN }, { SHARED, CHAIN },  { SHARED, CHAIN },
-               { RESULT, CHAIN },  { RESULT, CHAIN } };
+               { RESULT, CHAIN },  { RESULT, CHAIN },  { BUSY, 4096 },   { BUSY, 4096 },
+               { BUSY, 4096 } };
 
 #define FUNCS(X)                                                                                   \
     X(vkEnumeratePhysicalDevices)                                                                  \
@@ -166,10 +191,37 @@ static const struct
 FUNCS(DECLARE)
 #undef DECLARE
 
-/* The State buffer of the shaders. */
+/* The State buffer of vkcoherentimage.comp and vklock.comp. */
 struct state
 {
     uint32_t taken, filled, pending, turns, gave_up;
+};
+
+/* The words of the first buffer of vkcoherent.comp and vkbusyqueue.comp. */
+enum
+{
+    NODE_COUNT = 0,
+    TREE_TURN_LIMIT = 1,
+    STEP_FACTOR = 2,
+    STEP_ADDEND = 3,
+    OPEN_NODES = 128 / 4,
+    PLACES_FILLED = 256 / 4,
+    PLACES_CLAIMED = 384 / 4,
+    TREE_TURNS = 512 / 4,
+    TREE_GROUPS_STOPPED = 640 / 4,
+    HELD_CHANGED = 768 / 4,
+    HELD_SOURCE = 896 / 4,
+    COUNTERS = 1152 / 4
+};
+
+/* The words of the buffer of vkmeet.comp. */
+enum
+{
+    GROUP_COUNT = 0,
+    MEET_LIMIT = 1,
+    GROUPS_ARRIVED = 128 / 4,
+    MEET_TURNS = 256 / 4,
+    MEET_STOPPED = 384 / 4
 };
 
 /* The bindings, buffers but for the image between them. The last is VISITS again. */
@@ -204,20 +256,33 @@ static void watchdog(int sig)
     _exit(2);
 }
 
-static bool create_device(void)
+/* The round "busy" needs robust buffer accesses. They change every shader, so it
+ * has a device of its own. */
+static bool create_device(bool robust)
 {
+    static const char *const extension = VK_EXT_ROBUSTNESS_2_EXTENSION_NAME;
+    const VkPhysicalDeviceFeatures features = { .robustBufferAccess = VK_TRUE };
+    VkPhysicalDeviceRobustness2FeaturesEXT robustness = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT,
+        .robustBufferAccess2 = VK_TRUE,
+        .nullDescriptor = VK_TRUE
+    };
     float priority = 1.0f;
     VkDeviceQueueCreateInfo queue_info = { .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
                                            .queueCount = 1,
                                            .pQueuePriorities = &priority };
     VkPhysicalDeviceVulkan12Features use12 = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+        .pNext = robust ? &robustness : NULL,
         .vulkanMemoryModel = VK_TRUE
     };
     VkDeviceCreateInfo info = { .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
                                 .pNext = &use12,
                                 .queueCreateInfoCount = 1,
-                                .pQueueCreateInfos = &queue_info };
+                                .pQueueCreateInfos = &queue_info,
+                                .enabledExtensionCount = robust,
+                                .ppEnabledExtensionNames = &extension,
+                                .pEnabledFeatures = robust ? &features : NULL };
     VkPhysicalDeviceProperties props;
     VkQueueFamilyProperties families[16];
     uint32_t count = 1;
@@ -310,9 +375,9 @@ static bool create_image(VkImageView *view)
            ok(vkCreateImageView(device, &view_info, NULL, view), "vkCreateImageView");
 }
 
-static bool create_pipelines(void)
+static bool create_pipelines(bool robust)
 {
-    static const VkDeviceSize sizes[BINDINGS] = { [STATE] = sizeof(struct state),
+    static const VkDeviceSize sizes[BINDINGS] = { [STATE] = COUNTERS * sizeof(uint32_t),
                                                   [QUEUE] = NODES * sizeof(uint32_t),
                                                   [VISITS] = NODES * sizeof(uint32_t),
                                                   [CHAIN_BUFFER] = CHAIN * sizeof(uint32_t) };
@@ -410,6 +475,7 @@ static bool create_pipelines(void)
     pipeline_info.layout = pipeline_layout;
     for (i = 0; i < PIPELINES; i++)
     {
+        if ((i == BUSY) != robust) continue;
         constants.pData = &kinds[i].constant;
         module_info.codeSize = kinds[i].size;
         module_info.pCode = kinds[i].code;
@@ -451,6 +517,72 @@ static void clear_image(void)
                          0, NULL, 0, NULL, 1, &barrier);
 }
 
+static bool is_tree(int pipeline)
+{
+    return pipeline == LOADS || pipeline == SCANS || pipeline == BUSY;
+}
+
+/* Fills the buffers for a round. A place without a node is 0, the root is 1. */
+static void prepare(int pipeline, uint32_t count)
+{
+    uint32_t *words = maps[STATE];
+    uint32_t i;
+
+    memset(maps[STATE], 0, COUNTERS * sizeof(uint32_t));
+    memset(maps[QUEUE], 0, NODES * sizeof(uint32_t));
+    memset(maps[VISITS], 0, NODES * sizeof(uint32_t));
+    memset(maps[CHAIN_BUFFER], 0, CHAIN * sizeof(uint32_t));
+    if (is_tree(pipeline))
+    {
+        words[NODE_COUNT] = NODES;
+        words[TREE_TURN_LIMIT] = TURN_LIMIT;
+        words[OPEN_NODES] = words[PLACES_FILLED] = 1;
+        *(uint32_t *)maps[QUEUE] = 1;
+        /* With these the steps for a node end at its own number again. */
+        words[STEP_FACTOR] = 0x00400001;
+        words[STEP_ADDEND] = 0x5ac00000;
+        for (i = HELD_SOURCE; i < COUNTERS; i++) words[i] = (i + 1) * 0x9e3779b9u;
+    }
+    else if (pipeline == MEETING)
+    {
+        words[GROUP_COUNT] = count;
+        words[MEET_LIMIT] = TURN_LIMIT;
+    }
+    else
+    {
+        *(struct state *)maps[STATE] = (struct state){ .filled = 1, .pending = 1 };
+    }
+}
+
+static int check_tree(int pipeline, uint32_t count)
+{
+    const volatile uint32_t *words = maps[STATE];
+    const uint32_t *visits = maps[VISITS];
+    uint32_t i, wrong = 0;
+    bool good;
+
+    for (i = 0; i < NODES; i++) wrong += visits[i] != 1;
+    good = !wrong && !words[TREE_GROUPS_STOPPED] && !words[OPEN_NODES] && !words[HELD_CHANGED] &&
+           words[PLACES_FILLED] == NODES && words[PLACES_CLAIMED] == NODES + count * LOCAL_SIZE;
+    printf("vkcoherent: %s, %u groups: %s, %u turns, %u groups gave up, %u nodes open, "
+           "%u of %u not visited once, %u places claimed, %u kept words changed\n",
+           kinds[pipeline].name, count, good ? "ok" : "wrong", words[TREE_TURNS],
+           words[TREE_GROUPS_STOPPED], words[OPEN_NODES], wrong, NODES,
+           words[PLACES_CLAIMED], words[HELD_CHANGED]);
+    return good ? 0 : 1;
+}
+
+static int check_meeting(uint32_t count)
+{
+    const volatile uint32_t *words = maps[STATE];
+    const bool good = !words[MEET_STOPPED] && words[GROUPS_ARRIVED] == count;
+
+    printf("vkcoherent: %s, %u groups: %s, %u turns, %u groups gave up, %u arrived\n",
+           kinds[MEETING].name, count, good ? "ok" : "wrong", words[MEET_TURNS],
+           words[MEET_STOPPED], words[GROUPS_ARRIVED]);
+    return good ? 0 : 1;
+}
+
 static int run_round(int pipeline, uint32_t count)
 {
     VkCommandBufferBeginInfo begin = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
@@ -460,17 +592,10 @@ static int run_round(int pipeline, uint32_t count)
                             .pCommandBuffers = &cmd };
     const volatile struct state *state = maps[STATE];
     const uint32_t *visits = maps[VISITS];
-    const bool tree = pipeline == LOADS || pipeline == SCANS;
     uint32_t i, wrong = 0;
     bool good;
 
-    /* The root is in the queue. */
-    memset(maps[QUEUE], 0xff, NODES * sizeof(uint32_t));
-    *(uint32_t *)maps[QUEUE] = 0;
-    memset(maps[VISITS], 0, NODES * sizeof(uint32_t));
-    memset(maps[CHAIN_BUFFER], 0, CHAIN * sizeof(uint32_t));
-    *(struct state *)maps[STATE] = (struct state){ .filled = 1, .pending = 1 };
-
+    prepare(pipeline, count);
     if (!ok(vkResetFences(device, 1, &fence), "vkResetFences") ||
         !ok(vkBeginCommandBuffer(cmd, &begin), "vkBeginCommandBuffer"))
         return 2;
@@ -484,6 +609,8 @@ static int run_round(int pipeline, uint32_t count)
         !ok(vkWaitForFences(device, 1, &fence, VK_TRUE, WAIT_NS), "vkWaitForFences"))
         return 2;
 
+    if (is_tree(pipeline)) return check_tree(pipeline, count);
+    if (pipeline == MEETING) return check_meeting(count);
     if (pipeline == LOCK || pipeline == TICKETS || pipeline == SHARED || pipeline == RESULT)
     {
         /* VISITS has the locks: the turn, the word and the tickets. TAKEN is the
@@ -497,21 +624,10 @@ static int run_round(int pipeline, uint32_t count)
                wrong);
         return good ? 0 : 1;
     }
-    if (!tree)
-    {
-        printf("vkcoherent: %s, %u groups: %s, at most %u turns, %u invocations gave up\n",
-               kinds[pipeline].name, count, state->gave_up ? "wrong" : "ok", state->turns,
-               state->gave_up);
-        return state->gave_up ? 1 : 0;
-    }
-    for (i = 0; i < NODES; i++)
-        wrong += visits[i] != 1;
-    good = !wrong && !state->pending && !state->gave_up && state->filled == NODES;
-    printf("vkcoherent: %s, %u groups: %s, %u turns, %u groups gave up, %u nodes pending, "
-           "%u of %u not visited once\n",
-           kinds[pipeline].name, count, good ? "ok" : "wrong", state->turns, state->gave_up,
-           state->pending, wrong, NODES);
-    return good ? 0 : 1;
+    printf("vkcoherent: %s, %u groups: %s, at most %u turns, %u invocations gave up\n",
+           kinds[pipeline].name, count, state->gave_up ? "wrong" : "ok", state->turns,
+           state->gave_up);
+    return state->gave_up ? 1 : 0;
 }
 
 int main(int argc, char **argv)
@@ -559,11 +675,25 @@ int main(int argc, char **argv)
     }
     FUNCS(LOAD)
 #undef LOAD
-    if (!create_device() || !create_pipelines()) return 2;
+    if (!create_device(false) || !create_pipelines(false)) return 2;
     for (i = 0; i < sizeof(rounds) / sizeof(rounds[0]); i++)
     {
-        int result = run_round(rounds[i].pipeline, rounds[i].groups);
+        uint32_t groups = rounds[i].groups;
+        int result;
 
+        if (rounds[i].pipeline == BUSY && !pipelines[BUSY])
+        {
+            /* The first device is left, with its objects, to the end of the process. */
+            if (!create_device(true) || !create_pipelines(true)) return 2;
+        }
+        if (groups & A_CORE) groups = (groups & ~A_CORE) * gpu_cores();
+        if (!groups)
+        {
+            printf("vkcoherent: %s: left out, the system does not tell the GPU's cores\n",
+                   kinds[rounds[i].pipeline].name);
+            continue;
+        }
+        result = run_round(rounds[i].pipeline, groups);
         if (result == 2) return 2;
         status |= result;
     }

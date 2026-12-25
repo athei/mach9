@@ -1,122 +1,129 @@
-#version 450
+#version 460
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_KHR_shader_subgroup_basic : require
 #extension GL_KHR_shader_subgroup_arithmetic : require
 #extension GL_KHR_shader_subgroup_ballot : require
-// The queue of smoke/vkcoherent.c: workgroups that feed each other through
-// coherent buffers, as Unreal Engine 5's Nanite culls its node tree. A group
-// takes the next BATCH places of the queue, waits until other groups have
-// filled them, stores the children of the nodes it finds at the queue's end,
-// and leaves when no node is pending anywhere. TURNS, over all groups, ends a
-// wait that does not end.
-// With SCANS a subgroup takes its places with one atomic and gives them to
-// its invocations with a prefix sum, and each turn starts with a device
-// barrier. Without it each invocation takes its own, and the loop has only
-// barriers of the workgroup's memory, so that the waiting is plain coherent
-// loads. vkcoherent.comp.h is its SPIR-V:
-// glslangValidator -V --target-env vulkan1.3 --vn vkcoherent_comp -o vkcoherent.comp.h vkcoherent.comp
 
-#define NODES 4194304u
-#define TURNS 4000000u
-#define FANOUT 4u
-#define BATCH 16u
-#define EMPTY 0xffffffffu
+/* Workgroups that make work for each other through coherent buffers. They walk a binary tree:
+ * node n leads to the nodes 2n and 2n + 1. An invocation claims a place in the list, often before
+ * a node is there, and reads that place each turn until another group has stored one. A read that
+ * keeps returning old contents leaves the node unvisited, and the dispatch ends at the turn limit. */
 
 layout(local_size_x = 64) in;
-layout(constant_id = 0) const bool SCANS = false;
 
-layout(set = 0, binding = 0, std430) coherent buffer State
+/* false: every invocation does its own atomics, and the loop has no device memory barrier.
+ * true: one atomic for a subgroup, and a barrier for buffer memory at the start of a turn. */
+layout(constant_id = 0) const bool PER_SUBGROUP = false;
+
+/* Each counter has 128 bytes of its own: an atomic beside it could refresh a stale cache line. */
+layout(set = 0, binding = 0, std430) coherent buffer Tally
 {
-    uint taken;   // places given out to groups that wait for them
-    uint filled;  // places given out to children
-    uint pending; // nodes stored and not done
-    uint turns;   // turns of all groups
-    uint gave_up; // groups that TURNS ended
-};
-layout(set = 0, binding = 1, std430) coherent buffer Queue
-{
-    uint queue[];
-};
-layout(set = 0, binding = 2, std430) buffer Visits
-{
-    uint visits[];
+    uint node_count;
+    uint turn_limit;
+    layout(offset = 128) uint open_nodes;
+    layout(offset = 256) uint places_filled;
+    layout(offset = 384) uint places_claimed;
+    layout(offset = 512) uint turns_taken;
+    layout(offset = 640) uint groups_stopped;
 };
 
-shared uint batch;
-shared uint done;
-shared uint finished;
-shared uint late;
-shared uint nodes[BATCH];
-
-// The place of an invocation that has a child.
-uint fill(uint has)
+/* The node in each place, 0 while there is none. */
+layout(set = 0, binding = 1, std430) coherent buffer Places
 {
-    uint was = 0u;
-    if (!SCANS)
-    {
-        if (has != 0u) was = atomicAdd(filled, 1u);
-        return was;
-    }
-    uint before = subgroupExclusiveAdd(has), sum = subgroupAdd(has);
-    if (subgroupElect() && sum != 0u) was = atomicAdd(filled, sum);
-    return subgroupBroadcastFirst(was) + before;
+    uint place_node[];
+};
+
+/* How often node n was visited, at n - 1. */
+layout(set = 0, binding = 2, std430) coherent buffer Visits
+{
+    uint visit_count[];
+};
+
+const uint CONTINUE = 0;
+const uint ALL_VISITED = 1;
+const uint LIMIT_REACHED = 2;
+
+shared uint outcome;
+
+uint claim_place(bool wanted)
+{
+    uint base = 0;
+
+    if (!PER_SUBGROUP) return wanted ? atomicAdd(places_claimed, 1) : 0;
+
+    uint total = subgroupAdd(uint(wanted));
+    uint before = subgroupExclusiveAdd(uint(wanted));
+    if (total != 0 && subgroupElect()) base = atomicAdd(places_claimed, total);
+    return subgroupBroadcastFirst(base) + before;
 }
 
-void count_pending(uint change)
+/* Counts the children as open and this node as done, then returns the place of the first child.
+ * One atomic does both, so the count cannot pass through 0. The places are only taken once it has
+ * returned, because a child that is stored earlier could be done before it is counted. The count
+ * includes this node, so it was not 0; if it was, the children are left out and the host sees it. */
+uint open_children(bool visited, uint children)
 {
-    if (SCANS)
+    uint base = ~0u;
+
+    if (!PER_SUBGROUP)
     {
-        change = subgroupAdd(change);
-        if (!subgroupElect()) return;
+        if (visited && atomicAdd(open_nodes, children - 1) != 0)
+            base = atomicAdd(places_filled, children);
+        return base;
     }
-    if (change != 0u) atomicAdd(pending, change);
+
+    uint nodes = subgroupAdd(uint(visited));
+    uint total = subgroupAdd(children);
+    uint before = subgroupExclusiveAdd(children);
+    if (nodes != 0 && subgroupElect())
+    {
+        if (atomicAdd(open_nodes, total - nodes) != 0) base = atomicAdd(places_filled, total);
+    }
+    base = subgroupBroadcastFirst(base);
+    return base == ~0u ? base : base + before;
+}
+
+uint check_end(uint limit)
+{
+    if (open_nodes == 0) return ALL_VISITED;
+    if (atomicAdd(turns_taken, 1) < limit) return CONTINUE;
+    atomicAdd(groups_stopped, 1);
+    return LIMIT_REACHED;
 }
 
 void main()
 {
-    uint slot = gl_LocalInvocationIndex / FANOUT, child = gl_LocalInvocationIndex % FANOUT;
+    uint nodes = node_count;
+    uint limit = turn_limit;
+    uint place = claim_place(true);
 
-    for (uint turn = 0u;; turn++)
+    for (;;)
     {
-        if (SCANS) memoryBarrier();
+        if (PER_SUBGROUP)
+            controlBarrier(gl_ScopeWorkgroup, gl_ScopeDevice,
+                           gl_StorageSemanticsBuffer | gl_StorageSemanticsShared,
+                           gl_SemanticsAcquireRelease);
+        else
+            barrier();
+        /* One invocation decides for the group, so that all leave in the same turn. */
+        if (gl_LocalInvocationIndex == 0) outcome = check_end(limit);
         barrier();
-        if (gl_LocalInvocationIndex == 0u)
+        if (outcome != CONTINUE) break;
+
+        /* There are as many places as nodes; a place past the end stays empty. */
+        uint node = place < nodes ? place_node[place] : 0;
+        bool visited = node != 0;
+        uint first = 2 * node;
+        uint children = visited && first <= nodes ? min(nodes - first + 1, 2) : 0;
+
+        if (visited) atomicAdd(visit_count[node - 1], 1);
+        uint base = open_children(visited, children);
+        if (base != ~0u)
         {
-            if (turn == 0u || done == (1u << BATCH) - 1u)
-            {
-                batch = atomicAdd(taken, BATCH);
-                done = 0u;
-            }
-            finished = pending == 0u ? 1u : 0u;
-            late = atomicAdd(turns, 1u) >= TURNS ? 1u : 0u;
+            for (uint i = 0; i < children; i++) place_node[base + i] = first + i;
         }
-        memoryBarrierShared();
-        barrier();
-        if (finished != 0u) break;
-        if (late != 0u)
-        {
-            if (gl_LocalInvocationIndex == 0u) atomicAdd(gave_up, 1u);
-            break;
-        }
-        if (child == 0u)
-        {
-            uint place = batch + slot;
-            nodes[slot] = (done >> slot & 1u) != 0u || place >= NODES ? EMPTY : queue[place];
-        }
-        memoryBarrierShared();
-        barrier();
-        uint node = nodes[slot], next = node * FANOUT + 1u + child;
-        uint has = node != EMPTY && next < NODES ? 1u : 0u;
-        // pending before it is in the queue, and before its parent is done
-        count_pending(has);
-        uint place = fill(has);
-        if (has != 0u) queue[place] = next;
-        memoryBarrierShared();
-        barrier();
-        bool leaves = node != EMPTY && child == 0u;
-        if (leaves)
-        {
-            atomicAdd(visits[node], 1u);
-            atomicOr(done, 1u << slot);
-        }
-        count_pending(leaves ? EMPTY : 0u);
+
+        uint next = claim_place(visited);
+        if (visited) place = next;
     }
 }

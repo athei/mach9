@@ -1,0 +1,142 @@
+#version 460
+#pragma use_vulkan_memory_model
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_ballot : require
+
+/* The tree walk of vkcoherent.comp in the Vulkan memory model, with work that takes time: groups
+ * wait longer for a place that is taken but not yet filled, and hold registers while they wait. */
+
+layout(local_size_x = 64) in;
+
+const uint STEPS = 1024;
+const uint HELD_WORDS = 24;
+
+/* Each counter has 128 bytes of its own: an atomic beside it could refresh a stale cache line. */
+layout(set = 0, binding = 0, std430) queuefamilycoherent buffer Tally
+{
+    uint node_count;
+    uint turn_limit;
+    uint step_factor;
+    uint step_addend;
+    layout(offset = 128) uint open_nodes;
+    layout(offset = 256) uint places_filled;
+    layout(offset = 384) uint places_claimed;
+    layout(offset = 512) uint turns_taken;
+    layout(offset = 640) uint groups_stopped;
+    layout(offset = 768) uint held_changed;
+    layout(offset = 896) uint held_source[64];
+};
+
+/* The node in each place, 0 while there is none. */
+layout(set = 0, binding = 1, std430) queuefamilycoherent buffer Places
+{
+    uint place_node[];
+};
+
+/* How often node n was visited, at n - 1. */
+layout(set = 0, binding = 2, std430) queuefamilycoherent buffer Visits
+{
+    uint visit_count[];
+};
+
+const uint CONTINUE = 0;
+const uint ALL_VISITED = 1;
+const uint LIMIT_REACHED = 2;
+
+shared uint outcome;
+
+/* An atomic without an order of its own, visible to all groups. */
+#define ADD(word, value) atomicAdd(word, value, gl_ScopeQueueFamily, 0, 0)
+
+uint claim_place(bool wanted)
+{
+    uint base = 0;
+    uint total = subgroupAdd(uint(wanted));
+    uint before = subgroupExclusiveAdd(uint(wanted));
+
+    if (total != 0 && subgroupElect()) base = ADD(places_claimed, total);
+    return subgroupBroadcastFirst(base) + before;
+}
+
+/* Counts the children as open and the visited nodes as done in one atomic, so that the count cannot
+ * pass through 0, and only then takes places for the children. See vkcoherent.comp. */
+uint open_children(bool visited, uint children)
+{
+    uint base = ~0u;
+    uint nodes = subgroupAdd(uint(visited));
+    uint total = subgroupAdd(children);
+    uint before = subgroupExclusiveAdd(children);
+
+    if (nodes != 0 && subgroupElect())
+    {
+        if (ADD(open_nodes, total - nodes) != 0) base = ADD(places_filled, total);
+    }
+    base = subgroupBroadcastFirst(base);
+    return base == ~0u ? base : base + before;
+}
+
+/* Returns the node it is given, but only the host knows that: with its factor and addend the steps
+ * come back to the start. A compiler has to do all of them, and a wrong one breaks the tree. */
+uint work_on(uint node, uint factor, uint addend)
+{
+    for (uint i = 0; i < STEPS; i++) node = node * factor + addend;
+    return node;
+}
+
+uint check_end(uint limit)
+{
+    if (open_nodes == 0) return ALL_VISITED;
+    if (ADD(turns_taken, 1) < limit) return CONTINUE;
+    ADD(groups_stopped, 1);
+    return LIMIT_REACHED;
+}
+
+void main()
+{
+    uint nodes = node_count;
+    uint limit = turn_limit;
+    uint factor = step_factor;
+    uint addend = step_addend;
+    uint held[HELD_WORDS];
+
+    for (uint i = 0; i < HELD_WORDS; i++) held[i] = held_source[(gl_LocalInvocationIndex + i) % 64];
+
+    uint place = claim_place(true);
+
+    for (;;)
+    {
+        controlBarrier(gl_ScopeWorkgroup, gl_ScopeQueueFamily,
+                       gl_StorageSemanticsBuffer | gl_StorageSemanticsShared,
+                       gl_SemanticsAcquireRelease | gl_SemanticsMakeAvailable |
+                           gl_SemanticsMakeVisible);
+        /* One invocation decides for the group, so that all leave in the same turn. */
+        if (gl_LocalInvocationIndex == 0) outcome = check_end(limit);
+        barrier();
+        if (outcome != CONTINUE) break;
+
+        /* There are as many places as nodes; a place past the end stays empty. */
+        uint node = place < nodes ? place_node[place] : 0;
+        bool visited = node != 0;
+        uint first = 2 * node;
+        uint children = visited && first <= nodes ? min(nodes - first + 1, 2) : 0;
+
+        if (visited) ADD(visit_count[node - 1], 1);
+        uint base = open_children(visited, children);
+        if (base != ~0u)
+        {
+            for (uint i = 0; i < children; i++)
+                place_node[base + i] = work_on(first + i, factor, addend);
+        }
+
+        uint next = claim_place(visited);
+        if (visited) place = next;
+    }
+
+    /* Loaded again to compare, so the words cannot be summed up before the loop. */
+    uint changed = 0;
+    for (uint i = 0; i < HELD_WORDS; i++)
+        changed += uint(held[i] != held_source[(gl_LocalInvocationIndex + i) % 64]);
+    if (changed != 0) ADD(held_changed, changed);
+}

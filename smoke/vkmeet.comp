@@ -1,0 +1,48 @@
+#version 460
+
+/* All workgroups of a dispatch wait for each other, which only ends when the device runs all of
+ * them at one time. The turn limit ends it otherwise. */
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) coherent buffer Roll
+{
+    uint group_count;
+    uint turn_limit;
+    layout(offset = 128) uint groups_arrived;
+    layout(offset = 256) uint turns_taken;
+    layout(offset = 384) uint groups_stopped;
+};
+
+const uint CONTINUE = 0;
+const uint ALL_ARRIVED = 1;
+const uint LIMIT_REACHED = 2;
+
+shared uint outcome;
+
+/* The arrivals are read with an atomic, since a load may keep returning an old count. */
+uint check_roll(uint expected, uint limit)
+{
+    uint turn = atomicAdd(turns_taken, 1);
+
+    if (atomicOr(groups_arrived, 0) >= expected) return ALL_ARRIVED;
+    if (turn < limit) return CONTINUE;
+    atomicAdd(groups_stopped, 1);
+    return LIMIT_REACHED;
+}
+
+void main()
+{
+    uint expected = group_count;
+    uint limit = turn_limit;
+
+    if (gl_LocalInvocationIndex == 0) atomicAdd(groups_arrived, 1);
+
+    for (;;)
+    {
+        barrier();
+        if (gl_LocalInvocationIndex == 0) outcome = check_roll(expected, limit);
+        barrier();
+        if (outcome != CONTINUE) break;
+    }
+}
