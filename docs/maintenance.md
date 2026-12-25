@@ -88,7 +88,7 @@ how:
 
 | Pin | Moves to |
 |-----|----------|
-| Wine | The newest upstream tag, a release candidate included ([Wine](#wine)) |
+| Wine | Upstream master ([Wine](#wine)) |
 | FEX | The newest release tag, `FEX-YYMM` or a point release `FEX-YYMM.N` ([FEX](#fex)) |
 | vkd3d-proton | The newest release tag ([DXMT and vkd3d-proton](#dxmt-and-vkd3d-proton)) |
 | DXMT | Upstream main ([DXMT and vkd3d-proton](#dxmt-and-vkd3d-proton)) |
@@ -777,15 +777,14 @@ setting; the bundle step checks the `force_nx`, `opengl`,
 ### Wine
 
 Our series on
-[`arm64-patched`](https://github.com/athei/wine/tree/arm64-patched) moves
-from one upstream tag to the newest one, `wine-X.Y` or a release
-candidate `wine-X.Y-rcN`. The two test selection commits stay at the top
-of the series. On a rebase:
+[`arm64-patched`](https://github.com/athei/wine/tree/arm64-patched)
+follows upstream master, not a tag. To move it to a newer master:
 
-1. Rebase onto the new tag without "tests: Make the test functions of the
-   graphics tests selectable.": drop it, so no generated file conflicts.
-   "include: Add winetest_selected() to run single test functions." is
-   rebased like the other commits.
+1. Rebase onto upstream master without "tests: Make the test functions of
+   the graphics tests selectable.": drop it, so no generated file
+   conflicts. "include: Add winetest_selected() to run single test
+   functions." is rebased like the other commits. Drop the commits
+   upstream has merged.
 2. In this repository, run
    `cargo run -p conformance -- wine-macros --write <wine-src>`. It
    writes nothing, and the `--check` of `build-wine.sh` stops, while:
@@ -798,8 +797,8 @@ of the series. On a rebase:
    [`wine-tests.toml`](../conformance/wine-tests.toml) (its header says
    how), or its name in the executable's `unlisted` when it is not to run,
    and run `--write` again.
-4. Commit the result in Wine with the dropped commit's message, and the
-   config change in this repository.
+4. Commit the result on top of the Wine series with the dropped commit's
+   message, and the config change in this repository.
 5. Run `build-wine.sh` and a full bundle step: the runner needs the full
    bundle's `lib/wine/tests`.
 6. Run all suites with the
@@ -809,7 +808,7 @@ of the series. On a rebase:
    `release.yml` checks the tip of the Wine branch with this repository's
    crate, so a run between the two pushes fails.
 
-When the new tag moves `WINE_MONO_VERSION` in
+When the new base moves `WINE_MONO_VERSION` in
 `dlls/mscoree/mscoree_private.h`, the bundle step stops in its preflight:
 pin that Wine Mono release in [`redist.env`](../pins/redist.env) (its
 comment says how) and take
@@ -946,10 +945,8 @@ Vulkan loader.
 
 FEX is our fork at the ref in [`fex-src.ref`](../pins/fex-src.ref)
 ([FEX](internals.md#fex)). It moves from one upstream release tag
-(`FEX-YYMM`, or a point release `FEX-YYMM.N`) to the newest one, as our
-Wine series on
-[`arm64-patched`](https://github.com/athei/wine/tree/arm64-patched) moves
-between upstream Wine tags. To move FEX to a newer tag:
+(`FEX-YYMM`, or a point release `FEX-YYMM.N`) to the newest one. To move
+FEX to a newer tag:
 
 - Rebase our commits onto the new tag with `git rerere` enabled, as for
   Mesa, and drop the ones upstream has merged.
