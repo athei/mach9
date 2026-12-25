@@ -69,7 +69,7 @@ impl Workload {
 ///
 /// A limit is above the highest ratio that `--repeat` prints for an engine
 /// against a copy of itself, which is what the noise of a run alone gives.
-pub const WORKLOADS: [Workload; 14] = [
+pub const WORKLOADS: [Workload; 20] = [
     workload("loader", PeDir::X86_64, 1.5),
     workload("loader", PeDir::I386, 1.5),
     workload("coldstart", PeDir::X86_64, 1.25),
@@ -81,6 +81,12 @@ pub const WORKLOADS: [Workload; 14] = [
     workload("server", PeDir::X86_64, 1.25),
     workload("threads", PeDir::X86_64, 1.25),
     workload("threads", PeDir::I386, 1.25),
+    workload("integer", PeDir::X86_64, 1.25),
+    workload("integer", PeDir::I386, 1.25),
+    workload("sse", PeDir::X86_64, 1.25),
+    workload("sse", PeDir::I386, 1.25),
+    workload("x87", PeDir::X86_64, 1.25),
+    workload("x87", PeDir::I386, 1.25),
     workload("d3d11", PeDir::X86_64, 1.25),
     workload("d3d11", PeDir::I386, 1.25),
     workload("d3d12", PeDir::X86_64, 1.25),
@@ -244,7 +250,7 @@ impl Comparison<'_> {
         for (&workload, times) in workloads.iter().zip(&mut times) {
             if times.ratio() > workload.limit {
                 println!(
-                    "conformance: {} is at {:.2}, over its limit {:.2}; measuring it again",
+                    "conformance: {} is at {:.3}, over its limit {:.2}; measuring it again",
                     workload.label(),
                     times.ratio(),
                     workload.limit
@@ -440,7 +446,7 @@ fn table(workloads: &[&Workload], times: &[Times]) -> String {
         let ratio = times.ratio();
         let _ = writeln!(
             text,
-            "{:<20}{:>11.1}{:>11.1}{ratio:>8.2}{:>8.2}{}",
+            "{:<20}{:>11.1}{:>11.1}{ratio:>8.3}{:>8.2}{}",
             workload.label(),
             fastest(&times.base),
             fastest(&times.new),
@@ -465,7 +471,7 @@ fn ranges(workloads: &[&Workload], ratios: &[Vec<f64>]) -> String {
     for (workload, ratios) in workloads.iter().zip(ratios) {
         let _ = writeln!(
             text,
-            "{:<20}{:>8.2}{:>8.2}{:>8.2}",
+            "{:<20}{:>8.3}{:>8.3}{:>8.2}",
             workload.label(),
             fastest(ratios),
             ratios.iter().copied().fold(0.0, f64::max),

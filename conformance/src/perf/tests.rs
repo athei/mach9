@@ -88,8 +88,8 @@ fn the_table_has_a_line_per_workload_and_marks_the_slower_ones() {
     assert_eq!(
         text,
         "workload                base ms     new ms   ratio   limit\n\
-         loader-x86_64              10.0      300.0   30.00    1.50  slower\n\
-         threads-i686                8.0        4.0    0.50    1.25\n"
+         loader-x86_64              10.0      300.0  30.000    1.50  slower\n\
+         threads-i686                8.0        4.0   0.500    1.25\n"
     );
 }
 
@@ -98,7 +98,7 @@ fn the_ranges_are_the_lowest_and_highest_ratio() {
     assert_eq!(
         ranges(&[&THREADS], &[vec![1.04, 0.97, 1.01]]),
         "workload              lowest highest   limit\n\
-         threads-i686            0.97    1.04    1.25\n"
+         threads-i686           0.970   1.040    1.25\n"
     );
 }
 

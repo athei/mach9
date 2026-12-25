@@ -18,6 +18,9 @@
  *               the address space and on a file.
  *   server      system calls that ask the wineserver.
  *   threads     start a thread and wait for its end.
+ *   integer     sort numbers: compares, branches and memory.
+ *   sse         multiply points with a matrix, four floats at a time.
+ *   x87         the same multiplication on the x87 stack.
  *   d3d11       draws with a constant buffer update each, into a texture.
  *   d3d12       the same scene on Direct3D 12, x86_64 only.
  *
@@ -36,6 +39,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <windows.h>
+#include <xmmintrin.h>
 #include <initguid.h>
 #include <d3d11.h>
 #include <d3d12.h>
@@ -59,6 +63,14 @@
 #define READ_CALLS 20000
 #define SERVER_CALLS 5000
 #define THREADS 500
+
+#define NUMBERS 65536
+#define SORTS 24
+#define POINTS 4096
+/* One more than a multiple of 4: after a multiple the points are back in their
+ * places, and a loop that did nothing would look right. */
+#define SSE_TURNS 12001
+#define X87_TURNS 101
 
 #define WIDTH 1280
 #define HEIGHT 720
@@ -292,6 +304,127 @@ static DWORD WINAPI count_thread(void *arg)
 {
     InterlockedIncrement(arg);
     return 0;
+}
+
+static void sift(DWORD *heap, unsigned int root, unsigned int count)
+{
+    DWORD value = heap[root];
+    unsigned int child;
+
+    while ((child = 2 * root + 1) < count)
+    {
+        if (child + 1 < count && heap[child + 1] > heap[child]) child++;
+        if (heap[child] <= value) break;
+        heap[root] = heap[child];
+        root = child;
+    }
+    heap[root] = value;
+}
+
+static double integer(void)
+{
+    static DWORD numbers[NUMBERS];
+    double start = now_ms();
+    DWORD value = 1, sum = 0;
+    unsigned int i, sort;
+
+    for (sort = 0; sort < SORTS; sort++)
+    {
+        for (i = 0; i < NUMBERS; i++) sum += numbers[i] = value = value * 1664525 + 1013904223;
+        for (i = NUMBERS / 2; i--;) sift(numbers, i, NUMBERS);
+        for (i = NUMBERS; --i;)
+        {
+            DWORD largest = numbers[0];
+
+            numbers[0] = numbers[i];
+            numbers[i] = largest;
+            sift(numbers, 0, i);
+        }
+        for (i = 0; i < NUMBERS; i++)
+        {
+            if (i && numbers[i - 1] > numbers[i]) fail("number %u is not in order", i);
+            sum -= numbers[i];
+        }
+    }
+    if (sum) fail("the numbers changed by %#lx", sum);
+    return now_ms() - start;
+}
+
+/* A quarter turn, by columns. Its results are exact in every precision. It is
+ * volatile, or the compiler leaves out the products with 0, 1 and -1. */
+static const volatile float turn[4][4] = {{0, 1, 0, 0}, {-1, 0, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
+static _Alignas(16) float matrix[4][4], points[POINTS][4];
+
+static void put_matrix_and_points(void)
+{
+    unsigned int i;
+
+    for (i = 0; i < 16; i++) matrix[i / 4][i % 4] = turn[i / 4][i % 4];
+    for (i = 0; i < POINTS * 4; i++) points[i / 4][i % 4] = i + 1;
+}
+
+static void check_points(void)
+{
+    unsigned int i;
+
+    for (i = 0; i < POINTS; i++)
+    {
+        const float *p = points[i], x = i * 4 + 1;
+
+        if (p[0] != -(x + 1) || p[1] != x || p[2] != x + 2 || p[3] != x + 3)
+            fail("point %u is at %f %f %f %f", i, p[0], p[1], p[2], p[3]);
+    }
+}
+
+static double sse(void)
+{
+    __m128 columns[4], p, sum;
+    double start, elapsed;
+    unsigned int i, turns;
+
+    put_matrix_and_points();
+    for (i = 0; i < 4; i++) columns[i] = _mm_load_ps(matrix[i]);
+    start = now_ms();
+    for (turns = 0; turns < SSE_TURNS; turns++)
+    {
+        for (i = 0; i < POINTS; i++)
+        {
+            p = _mm_load_ps(points[i]);
+            sum = _mm_mul_ps(columns[0], _mm_shuffle_ps(p, p, 0x00));
+            sum = _mm_add_ps(sum, _mm_mul_ps(columns[1], _mm_shuffle_ps(p, p, 0x55)));
+            sum = _mm_add_ps(sum, _mm_mul_ps(columns[2], _mm_shuffle_ps(p, p, 0xaa)));
+            sum = _mm_add_ps(sum, _mm_mul_ps(columns[3], _mm_shuffle_ps(p, p, 0xff)));
+            _mm_store_ps(points[i], sum);
+        }
+    }
+    elapsed = now_ms() - start;
+    check_points();
+    return elapsed;
+}
+
+static double x87(void)
+{
+    double start, elapsed;
+    unsigned int i, row, turns;
+
+    put_matrix_and_points();
+    start = now_ms();
+    for (turns = 0; turns < X87_TURNS; turns++)
+    {
+        for (i = 0; i < POINTS; i++)
+        {
+            float *p = points[i], result[4];
+
+            /* mingw's long double is the 80-bit type, which only the x87 has. */
+            for (row = 0; row < 4; row++)
+                result[row] = (long double)matrix[0][row] * p[0] + (long double)matrix[1][row] * p[1]
+                    + (long double)matrix[2][row] * p[2] + (long double)matrix[3][row] * p[3];
+            memcpy(p, result, sizeof(result));
+        }
+    }
+    elapsed = now_ms() - start;
+    check_points();
+    return elapsed;
 }
 
 static double threads(void)
@@ -828,6 +961,9 @@ static const struct
     WORKLOAD(syscalls),
     WORKLOAD(server),
     WORKLOAD(threads),
+    WORKLOAD(integer),
+    WORKLOAD(sse),
+    WORKLOAD(x87),
     WORKLOAD(d3d11),
 #ifdef __x86_64__
     WORKLOAD(d3d12),
