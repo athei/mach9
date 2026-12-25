@@ -22,7 +22,6 @@ dxgi/dxgi/d3d10:test_resize_target issue=97
 dxgi/dxgi/d3d12:test_resize_target issue=97
 vkd3d-proton/d3d12/test_custom_border_color_srgb  # accepted: wants a custom border color swizzled by the view, an order D3D leaves undefined; both drivers return it unswizzled
 vkd3d-proton/d3d12/test_depth_bias_formats issue=489  # a D24 clear is rounded to 24 bits and a draw's depth is not; the bias is right
-vkd3d-proton/d3d12/test_multithread_fence_wait_duplicate_handle issue=438  # msync loses the second SetEvent; stalls on the default tree too
 
 # vkd3d-proton, worse than on vkd3d-proton.
 vkd3d-proton/d3d12/test_suballocate_small_textures_size issue=374  # 1650 failures at line 2301: arrays padded to Metal's 16 KiB array alignment; the same contexts fail on the default tree

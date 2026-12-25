@@ -49,7 +49,6 @@ vkd3d-proton/d3d12/test_fence_signal_ordering_raced_signal_shared flaky  # accep
 vkd3d-proton/d3d12/test_fence_wait_robustness_shared  # accepted: KosmicKrisp cannot export semaphores, so shared fences are not supported; the test then reads a null fence
 vkd3d-proton/d3d12/test_line_tessellation_dxbc issue=434 flaky  # ok, or a stall after failed=54
 vkd3d-proton/d3d12/test_line_tessellation_dxil issue=434  # KosmicKrisp GPU hang after failed=54
-vkd3d-proton/d3d12/test_multithread_fence_wait_duplicate_handle issue=438  # msync loses the second SetEvent; stalls on the mullion tree too
 vkd3d-proton/d3d12/test_precise_mad_dxbc  # vkd3d-proton fuses precise mads (dxil-spirv, dxbc-spirv emit Fma); upstream's test exempts vkd3d-proton, which a Windows build cannot detect
 vkd3d-proton/d3d12/test_precise_mad_dxil  # vkd3d-proton fuses precise mads (dxil-spirv, dxbc-spirv emit Fma); upstream's test exempts vkd3d-proton, which a Windows build cannot detect
 vkd3d-proton/d3d12/test_quad_tessellation_dxbc issue=434  # KosmicKrisp GPU hang; the check at line 364 is #442
