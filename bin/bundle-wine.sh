@@ -5081,21 +5081,20 @@ check_wmadec_runs() {
 # (check_fex_disk_cache_shared).
 # <env-command> drops the caller's FEX_* variables, so each run gets the mode it
 # names and only that run has it. A hang is how these cases usually fail, so the
-# limits are lower than the 120 seconds of the other runs. The slowest clean
-# runs, cross_process_write_race included, took about 1.9, 4.8, 1.9, 1.3 and
-# 4.3 seconds on a busy current Mac, and small programs take up to 4 times as
-# long on a hosted runner, so the limits are 2 to 3 times that. The two
-# FEX_DISKCACHE=1 runs took up to 3.4 and 11.3 seconds on hosted runners, and
-# cross_process_write_race races up to 2 seconds longer in them when no write
-# landed in its first rounds, so their limits are about 3 times 5.4 and 13.3
-# seconds.
+# limits are lower than the 120 seconds of the other runs. The first three modes
+# run all cases, which takes up to 8 seconds on a busy current Mac and more than
+# 20 on a hosted runner for x86_64, where i686 takes up to 1.8 times as long. The
+# two FEX_DISKCACHE=1 runs took up to 3.4 and 11.3 seconds on hosted runners,
+# and cross_process_write_race races up to 2 seconds longer in them when no
+# write landed in its first rounds, so their limits are about 3 times 5.4 and
+# 13.3 seconds.
 check_fex_runs() {
     local arch
     for arch in x86_64 i686; do
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/fex-$arch.exe" "$REPO_DIR/smoke/fex.c" -lws2_32
-        run_fex "$arch" "default mode" 20 "$@"
-        run_fex "$arch" FEX_SMCCHECKS=full 40 "$@" FEX_SMCCHECKS=full
-        run_fex "$arch" "full precision x87" 20 "$@" FEX_X87REDUCEDPRECISION=0
+        run_fex "$arch" "default mode" 90 "$@"
+        run_fex "$arch" FEX_SMCCHECKS=full 90 "$@" FEX_SMCCHECKS=full
+        run_fex "$arch" "full precision x87" 90 "$@" FEX_X87REDUCEDPRECISION=0
         rm -rf "$TMP_DIR"/prefix/drive_c/users/*/AppData/Local/fex-emu/DiskCache
         run_fex "$arch" FEX_DISKCACHE=1 16 "$@" FEX_DISKCACHE=1 \
             -- cross_process_protect decommit_race rwx_write_race cross_process_write_race rx_to_rwx_race \
