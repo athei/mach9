@@ -2,7 +2,7 @@
  * vkcoherent <libvulkan.1.dylib>: check that workgroups that wait for each
  * other's stores to coherent memory finish, as those that cull for Unreal
  * Engine 5's Nanite do (#170). KosmicKrisp had four faults that kept them
- * waiting, and each has its rounds:
+ * waiting, and one that kept a shader from compiling. Each has its rounds:
  *
  * - "scans": the loop has a subgroup prefix sum. Lowered to shuffles, it let
  *   the workgroups that wait keep others, that had work, from running.
@@ -16,16 +16,20 @@
  *   release after the loop, when all threads of the SIMD-group had left it, so
  *   those that waited for the lock never did. The rounds wait with a
  *   compare-exchange, a coherent load and a load of shared memory.
+ * - "result": the invocations count up a word with a compare-exchange in a loop
+ *   and use its result after the loop (#615). Metal's compiler refused the
+ *   shader, as its MSL declared the result in the loop.
  *
  * Each round of the first two walks a tree of NODES nodes through a queue in a
  * coherent buffer (vkcoherent.comp). Every node has to be visited once, none
- * may be pending, and no workgroup may have given up. With a lock each invocation
- * has to count up its workgroup's word (vklock.comp). In the others each
- * workgroup waits for the one before it (vkcoherentimage.comp), and none may
- * have given up: on an M5 Max with macOS 27.3 such a wait took at least 62014
- * turns with the fault and at most 621 without, and the limit is 32768. The
- * shaders give up after a bounded number of turns, some 20 ms on an M5 Max, so
- * a fault fails the check and does not hang the GPU.
+ * may be pending, and no workgroup may have given up. With a lock and in
+ * "result" each invocation has to count up its workgroup's word (vklock.comp).
+ * In the others each workgroup waits for the one before it
+ * (vkcoherentimage.comp), and none may have given up: on an M5 Max with macOS
+ * 27.3 such a wait took at least 62014 turns with the fault and at most 621
+ * without, and the limit is 32768. The shaders give up after a bounded number
+ * of turns, some 20 ms on an M5 Max, so a fault fails the check and does not
+ * hang the GPU.
  *
  * Prints a line per round. Exits with 2 when a round cannot run (a failed
  * setup, submit or wait) or the watchdog fires, else with 1 when a round has
@@ -53,7 +57,7 @@
 #define WAIT_NS 3000000000ull
 #define WATCHDOG_SECONDS 8
 
-enum { LOADS, SCANS, IMAGE, TEXELS, LOCK, TICKETS, SHARED, PIPELINES };
+enum { LOADS, SCANS, IMAGE, TEXELS, LOCK, TICKETS, SHARED, RESULT, PIPELINES };
 
 /* What a pipeline is: its shader and the value of the shader's constant. */
 static const struct
@@ -70,6 +74,7 @@ static const struct
     [LOCK] = { "lock", vklock_comp, sizeof(vklock_comp), 0 },
     [TICKETS] = { "tickets", vklock_comp, sizeof(vklock_comp), 1 },
     [SHARED] = { "shared", vklock_comp, sizeof(vklock_comp), 2 },
+    [RESULT] = { "result", vklock_comp, sizeof(vklock_comp), 3 },
 };
 
 static const struct
@@ -79,7 +84,8 @@ static const struct
 } rounds[] = { { SCANS, 4096 },    { SCANS, 4096 },    { LOADS, 1440 },   { LOADS, 4096 },
                { IMAGE, CHAIN },   { IMAGE, CHAIN },   { TEXELS, CHAIN }, { TEXELS, CHAIN },
                { LOCK, CHAIN },    { LOCK, CHAIN },    { TICKETS, CHAIN },
-               { TICKETS, CHAIN }, { SHARED, CHAIN },  { SHARED, CHAIN } };
+               { TICKETS, CHAIN }, { SHARED, CHAIN },  { SHARED, CHAIN },
+               { RESULT, CHAIN },  { RESULT, CHAIN } };
 
 #define FUNCS(X)                                                                                   \
     X(vkEnumeratePhysicalDevices)                                                                  \
@@ -435,7 +441,7 @@ static int run_round(int pipeline, uint32_t count)
         !ok(vkWaitForFences(device, 1, &fence, VK_TRUE, WAIT_NS), "vkWaitForFences"))
         return 2;
 
-    if (pipeline == LOCK || pipeline == TICKETS || pipeline == SHARED)
+    if (pipeline == LOCK || pipeline == TICKETS || pipeline == SHARED || pipeline == RESULT)
     {
         /* VISITS has the locks: the turn, the word and the tickets. TAKEN is the
          * sum of what the invocations of each workgroup counted, 1 to LOCAL_SIZE. */

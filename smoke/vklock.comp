@@ -2,7 +2,8 @@
 // The locks of smoke/vkcoherent.c: each workgroup has one. Its invocations wait for it,
 // count up a word, release it and leave the loop with a break. LOCK is what they wait
 // with: a compare-exchange, a coherent load of the ticket whose turn it is, or a load of
-// it from shared memory.
+// it from shared memory. With RESULT there is no lock: they count up the word with a
+// compare-exchange, and use its result after the loop.
 // TURNS ends a wait that does not end.
 // vklock.comp.h is its SPIR-V:
 // glslangValidator -V --target-env vulkan1.3 --vn vklock_comp -o vklock.comp.h vklock.comp
@@ -11,6 +12,7 @@
 #define EXCHANGE 0u
 #define TICKETS 1u
 #define SHARED 2u
+#define RESULT 3u
 
 layout(local_size_x = 64) in;
 layout(constant_id = 0) const uint LOCK = EXCHANGE;
@@ -32,6 +34,20 @@ struct Lock
 layout(set = 0, binding = 2, std430) coherent buffer Locks { Lock locks[]; };
 shared uint shared_turn, shared_tickets;
 
+// The word of the workgroup after this invocation has counted it up.
+uint count_up(uint place, out uint turn)
+{
+    uint found;
+    for (turn = 0u;;)
+    {
+        uint wanted = locks[place].count;
+        found = atomicCompSwap(locks[place].count, wanted, wanted + 1u);
+        if (found == wanted) break;
+        if (++turn == TURNS) break;
+    }
+    return found + 1u;
+}
+
 void main()
 {
     uint place = gl_WorkGroupID.x;
@@ -48,7 +64,9 @@ void main()
     }
     if (LOCK == TICKETS) ticket = atomicAdd(locks[place].tickets, 1u);
 
-    for (turn = 0u; turn < TURNS; turn++)
+    if (LOCK == RESULT)
+        count = count_up(place, turn);
+    else for (turn = 0u; turn < TURNS; turn++)
     {
         if (LOCK == SHARED)
         {
