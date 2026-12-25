@@ -2586,33 +2586,39 @@ check_streamout_runs() {
 # a command list maps too keeps what each copy was to read (list-discard),
 # texture descriptions that Metal would abort on get an error (textures), a
 # render pass takes more scissor rectangles than Metal's driver keeps
-# (scissors), and a fence sets the event it was given, at once for a value it
-# has (fence-events); smoke/dxmt.c says how. Each case is a process of its own,
-# so a case that crashes cannot hide the result of another, and each has to get
-# DXMT's tree from compatdb.so, since Wine's own d3d11 passes them too. DXMT's
-# shader cache is off, so that a shader variant an earlier build compiled and
-# cached, such as the depth bias of a converted pixel shader, cannot stand in
-# for the one under test. Each case runs a second time with Metal's API and
-# shader validation on. The API validation aborts the program on a call Metal
-# does not allow, such as a view in another pixel format of a texture made
-# without the usage for it, which can work without it. Shader validation is on
-# as in check_streamout_runs: a load outside a buffer, such as patches whose
-# indices are read at the other width, need not change the pixels a case reads
-# back. DXMT logs each such report of the validation as a failed frame ("Frame
-# <n>: "), which fails the check, and Metal's "Metal GPU Validation Enabled"
-# and "Metal API Validation Enabled" lines have to show that both were on. On a
-# Mac without a Metal 4 GPU (METAL4=0, see metal4_probe) DXMT takes its
-# experimental path for other GPUs (dxmt_device.cpp), which the check is not
-# for, so the programs are only built there. A clean run of a case takes about
-# 0.5 seconds with validation as without, shared-flush up to twice that, so the
-# validation runs add about 6 seconds; the limits of 5 and 10 seconds leave
-# room for a loaded machine and for winedbg's backtrace of a case that crashes.
+# (scissors), a fence sets the event it was given, at once for a value it has
+# (fence-events), a draw without a pixel shader writes its depth after one
+# without a depth test (depth-toggle), an atomic past the end of a view changes
+# nothing (atomic-bounds), a buffer of which a shader uses only the counter or
+# the size works (uav-usage), textures take their initial data at any pitch
+# (data-pitch), and updates and copies of staging textures work, also between
+# compressed and uncompressed ones (staging-copies); smoke/dxmt.c says how.
+# Each case is a process of its own, so a case that crashes cannot hide the
+# result of another, and each has to get DXMT's tree from compatdb.so, since
+# Wine's own d3d11 passes them too. DXMT's shader cache is off, so that a
+# shader variant an earlier build compiled and cached, such as the depth bias
+# of a converted pixel shader, cannot stand in for the one under test. Each
+# case runs a second time with Metal's API and shader validation on. The API
+# validation aborts the program on a call Metal does not allow, such as a view
+# in another pixel format of a texture made without the usage for it, which can
+# work without it. Shader validation is on as in check_streamout_runs: a load
+# outside a buffer, such as patches whose indices are read at the other width,
+# need not change the pixels a case reads back. DXMT logs each such report of
+# the validation as a failed frame ("Frame <n>: "), which fails the check, and
+# Metal's "Metal GPU Validation Enabled" and "Metal API Validation Enabled"
+# lines have to show that both were on. On a Mac without a Metal 4 GPU
+# (METAL4=0, see metal4_probe) DXMT takes its experimental path for other GPUs
+# (dxmt_device.cpp), which the check is not for, so the programs are only built
+# there. A clean run of a case takes about 0.5 seconds with validation as
+# without, shared-flush up to twice that, so the validation runs add about 8
+# seconds; the limits of 5 and 10 seconds leave room for a loaded machine and
+# for winedbg's backtrace of a case that crashes.
 check_dxmt_runs() {
     local arch exe log name cases
     cases=(bytecode swap-state deferred depth-bias geometry-index tessellation-index
            release-after-draw pass-through swap-chain-detach factory7 cube-layers query-end
            typed-buffers depth-copy shared-flush initial-data view-hazard list-discard textures
-           scissors fence-events)
+           scissors fence-events depth-toggle atomic-bounds uav-usage data-pitch staging-copies)
     for arch in x86_64 i686 aarch64; do
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/dxmt-$arch.exe" \
             "$REPO_DIR/smoke/dxmt.c" -ld3d11 -ldxgi

@@ -146,6 +146,19 @@
  * - fence-events: SetEventOnCompletion sets the event in the call for a value
  *   the fence has, and otherwise later the event it was given, although the
  *   program closed its handle and another event took the handle's value.
+ * - depth-toggle: a draw without a pixel shader writes its depth after one
+ *   with the depth test off, and none the other way around.
+ * - atomic-bounds: an atomic past the end of a raw, structured or typed view
+ *   changes nothing in the buffer behind it, and one at the view's end works.
+ * - uav-usage: a dispatch counts in a buffer of which it uses the counter
+ *   alone, and gets the size of one of which it uses nothing else.
+ * - data-pitch: the initial data of 1D and 2D textures in default, dynamic
+ *   and staging usage is read at a pitch of 0, which repeats the first row,
+ *   of a row, of more and of 1 MiB. Nothing past its last texel is read: a
+ *   page without access is there.
+ * - staging-copies: UpdateSubresource and CopySubresourceRegion work between
+ *   BC1 and R16G16B16A16_UINT textures in default and staging usage, in all
+ *   16 pairs. A block is copied as a texel, to a place below the first row.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -3657,6 +3670,507 @@ static int check_fence_events(ID3D11Device *device, ID3D11DeviceContext *context
     return !ok;
 }
 
+/* Two atomics in a raw and a structured buffer and one in a typed one, where the constants say
+   RWByteAddressBuffer raw : register(u0);
+   RWStructuredBuffer<uint4> four : register(u1);
+   RWBuffer<uint> typed : register(u2);
+   cbuffer Where : register(b0) { uint4 at; };
+   [numthreads(1, 1, 1)] void main() {
+     uint ignored;
+     raw.InterlockedAdd(at.x, 1);
+     raw.InterlockedCompareExchange(at.x + 4, 0, 1, ignored);
+     InterlockedAdd(four[at.y].x, 1);
+     InterlockedCompareExchange(four[at.y].y, 0, 1, ignored);
+     InterlockedCompareExchange(typed[at.z], 0, 1, ignored);
+   }
+*/
+static const DWORD atomics_cs_code[] = {
+    0x43425844, 0x02bd5087, 0x0fe79a68, 0x38b1e844, 0x7154a8c9, 0x00000001, 0x00000444, 0x00000005,
+    0x00000034, 0x00000218, 0x00000228, 0x00000238, 0x000003a8, 0x46454452, 0x000001dc, 0x00000002,
+    0x000000d4, 0x00000004, 0x0000003c, 0x43530500, 0x00000100, 0x000001b4, 0x31314452, 0x0000003c,
+    0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x000000bc, 0x00000008,
+    0x00000006, 0x00000001, 0x00000000, 0x00000000, 0x00000001, 0x00000001, 0x000000c0, 0x00000006,
+    0x00000006, 0x00000001, 0x00000010, 0x00000001, 0x00000001, 0x00000001, 0x000000c5, 0x00000004,
+    0x00000004, 0x00000001, 0xffffffff, 0x00000002, 0x00000001, 0x00000001, 0x000000cb, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000001, 0x00776172, 0x72756f66,
+    0x70797400, 0x57006465, 0x65726568, 0xababab00, 0x000000cb, 0x00000001, 0x00000104, 0x00000010,
+    0x00000000, 0x00000000, 0x000000c0, 0x00000001, 0x0000015c, 0x00000010, 0x00000000, 0x00000003,
+    0x0000012c, 0x00000000, 0x00000010, 0x00000002, 0x00000138, 0x00000000, 0xffffffff, 0x00000000,
+    0xffffffff, 0x00000000, 0x75007461, 0x34746e69, 0xababab00, 0x00130001, 0x00040001, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x0000012f, 0x00000184, 0x00000000,
+    0x00000010, 0x00000002, 0x00000190, 0x00000000, 0xffffffff, 0x00000000, 0xffffffff, 0x00000000,
+    0x656c4524, 0x746e656d, 0xababab00, 0x00130001, 0x00040001, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x0000012f, 0x7263694d, 0x666f736f, 0x52282074, 0x4c482029,
+    0x53204c53, 0x65646168, 0x6f432072, 0x6c69706d, 0x31207265, 0x00312e30, 0x4e475349, 0x00000008,
+    0x00000000, 0x00000008, 0x4e47534f, 0x00000008, 0x00000000, 0x00000008, 0x58454853, 0x00000168,
+    0x00050050, 0x0000005a, 0x0100086a, 0x04000059, 0x00208e46, 0x00000000, 0x00000001, 0x0300009d,
+    0x0011e000, 0x00000000, 0x0400009e, 0x0011e000, 0x00000001, 0x00000010, 0x0400089c, 0x0011e000,
+    0x00000002, 0x00004444, 0x02000068, 0x00000001, 0x0400009b, 0x00000001, 0x00000001, 0x00000001,
+    0x080000ad, 0x0011e000, 0x00000000, 0x0020800a, 0x00000000, 0x00000000, 0x00004001, 0x00000001,
+    0x0800001e, 0x00100012, 0x00000000, 0x0020800a, 0x00000000, 0x00000000, 0x00004001, 0x00000004,
+    0x090000ac, 0x0011e000, 0x00000000, 0x0010000a, 0x00000000, 0x00004001, 0x00000000, 0x00004001,
+    0x00000001, 0x06000036, 0x00100052, 0x00000000, 0x00208556, 0x00000000, 0x00000000, 0x08000036,
+    0x001000a2, 0x00000000, 0x00004002, 0x00000000, 0x00000000, 0x00000000, 0x00000004, 0x070000ad,
+    0x0011e000, 0x00000001, 0x00100046, 0x00000000, 0x00004001, 0x00000001, 0x090000ac, 0x0011e000,
+    0x00000001, 0x00100ae6, 0x00000000, 0x00004001, 0x00000000, 0x00004001, 0x00000001, 0x0a0000ac,
+    0x0011e000, 0x00000002, 0x0020802a, 0x00000000, 0x00000000, 0x00004001, 0x00000000, 0x00004001,
+    0x00000001, 0x0100003e, 0x54415453, 0x00000094, 0x00000009, 0x00000001, 0x00000000, 0x00000000,
+    0x00000000, 0x00000001, 0x00000000, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000002,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000005,
+    0x00000000,
+};
+
+/* A buffer of which only the counter is used and one of which only the size is
+   RWStructuredBuffer<uint> counted : register(u0);
+   RWStructuredBuffer<uint> sized : register(u1);
+   RWStructuredBuffer<uint> shown : register(u2);
+   [numthreads(1, 1, 1)] void main() {
+     uint count, stride;
+     counted.IncrementCounter();
+     sized.GetDimensions(count, stride);
+     shown[0] = count;
+   }
+*/
+static const DWORD unused_cs_code[] = {
+    0x43425844, 0xfcfdb14e, 0xda86e9a9, 0x563b8fc2, 0xda6ac01b, 0x00000001, 0x00000378, 0x00000005,
+    0x00000034, 0x00000208, 0x00000218, 0x00000228, 0x000002dc, 0x46454452, 0x000001cc, 0x00000003,
+    0x000000b0, 0x00000003, 0x0000003c, 0x43530500, 0x00000100, 0x000001a4, 0x31314452, 0x0000003c,
+    0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x0000009c, 0x0000000b,
+    0x00000006, 0x00000001, 0x00000004, 0x00000000, 0x00000001, 0x00000001, 0x000000a4, 0x00000006,
+    0x00000006, 0x00000001, 0x00000004, 0x00000001, 0x00000001, 0x00000001, 0x000000aa, 0x00000006,
+    0x00000006, 0x00000001, 0x00000004, 0x00000002, 0x00000001, 0x00000001, 0x6e756f63, 0x00646574,
+    0x657a6973, 0x68730064, 0x006e776f, 0x0000009c, 0x00000001, 0x000000f8, 0x00000004, 0x00000000,
+    0x00000003, 0x000000a4, 0x00000001, 0x00000154, 0x00000004, 0x00000000, 0x00000003, 0x000000aa,
+    0x00000001, 0x0000017c, 0x00000004, 0x00000000, 0x00000003, 0x00000120, 0x00000000, 0x00000004,
+    0x00000002, 0x00000130, 0x00000000, 0xffffffff, 0x00000000, 0xffffffff, 0x00000000, 0x656c4524,
+    0x746e656d, 0x6f776400, 0xab006472, 0x00130000, 0x00010001, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000129, 0x00000120, 0x00000000, 0x00000004, 0x00000002,
+    0x00000130, 0x00000000, 0xffffffff, 0x00000000, 0xffffffff, 0x00000000, 0x00000120, 0x00000000,
+    0x00000004, 0x00000002, 0x00000130, 0x00000000, 0xffffffff, 0x00000000, 0xffffffff, 0x00000000,
+    0x7263694d, 0x666f736f, 0x52282074, 0x4c482029, 0x53204c53, 0x65646168, 0x6f432072, 0x6c69706d,
+    0x31207265, 0x00312e30, 0x4e475349, 0x00000008, 0x00000000, 0x00000008, 0x4e47534f, 0x00000008,
+    0x00000000, 0x00000008, 0x58454853, 0x000000ac, 0x00050050, 0x0000002b, 0x0100086a, 0x0480009e,
+    0x0011e000, 0x00000000, 0x00000004, 0x0400009e, 0x0011e000, 0x00000001, 0x00000004, 0x0400009e,
+    0x0011e000, 0x00000002, 0x00000004, 0x02000068, 0x00000001, 0x0400009b, 0x00000001, 0x00000001,
+    0x00000001, 0x050000b2, 0x00100012, 0x00000000, 0x0011e000, 0x00000000, 0x87000079, 0x80002302,
+    0x00199983, 0x00100012, 0x00000000, 0x0011ee46, 0x00000001, 0x090000a8, 0x0011e012, 0x00000002,
+    0x00004001, 0x00000000, 0x00004001, 0x00000000, 0x0010000a, 0x00000000, 0x0100003e, 0x54415453,
+    0x00000094, 0x00000004, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000001,
+};
+
+#define TOGGLE_SIZE 8
+
+static int check_depth_toggle(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    static const float triangles[6][3] = {{-1, -1, 0.25f}, {-1, 3, 0.25f}, {3, -1, 0.25f},
+                                          {-1, -1, 0.75f}, {-1, 3, 0.75f}, {3, -1, 0.75f}};
+    D3D11_BUFFER_DESC buffer_desc = {sizeof(triangles), D3D11_USAGE_DEFAULT, D3D11_BIND_VERTEX_BUFFER, 0, 0, 0};
+    D3D11_TEXTURE2D_DESC desc = {TOGGLE_SIZE, TOGGLE_SIZE, 1, 1, DXGI_FORMAT_D32_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT,
+                                 D3D11_BIND_DEPTH_STENCIL, 0, 0};
+    D3D11_RASTERIZER_DESC raster_desc = {.FillMode = D3D11_FILL_SOLID, .CullMode = D3D11_CULL_NONE,
+                                         .DepthClipEnable = TRUE};
+    D3D11_DEPTH_STENCIL_DESC state_desc = {.DepthFunc = D3D11_COMPARISON_ALWAYS};
+    D3D11_VIEWPORT viewport = {0, 0, TOGGLE_SIZE, TOGGLE_SIZE, 0, 1};
+    D3D11_SUBRESOURCE_DATA data = {triangles, 0, 0};
+    UINT stride = sizeof(triangles[0]), offset = 0, first, bad = 0;
+    ID3D11Texture2D *target = NULL, *staging = NULL;
+    ID3D11DepthStencilState *states[2] = {0};
+    ID3D11RasterizerState *raster = NULL;
+    ID3D11DepthStencilView *dsv = NULL;
+    ID3D11InputLayout *layout = NULL;
+    D3D11_MAPPED_SUBRESOURCE map;
+    ID3D11VertexShader *vs = NULL;
+    ID3D11Buffer *vb = NULL;
+    float got, want;
+    HRESULT hr;
+
+    if (FAILED(hr = ID3D11Device_CreateBuffer(device, &buffer_desc, &data, &vb))
+        || FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &target))
+        || FAILED(hr = ID3D11Device_CreateDepthStencilView(device, (ID3D11Resource *)target, NULL, &dsv))
+        || FAILED(hr = ID3D11Device_CreateRasterizerState(device, &raster_desc, &raster))
+        || FAILED(hr = ID3D11Device_CreateDepthStencilState(device, &state_desc, &states[0]))
+        || FAILED(hr = ID3D11Device_CreateVertexShader(device, quad_vs_code, sizeof(quad_vs_code), NULL, &vs))
+        || FAILED(hr = ID3D11Device_CreateInputLayout(device, quad_layout_desc, 1, quad_vs_code,
+                                                      sizeof(quad_vs_code), &layout)))
+    {
+        printf(PREFIX "depth-toggle: setup failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    state_desc.DepthEnable = TRUE;
+    state_desc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(hr = ID3D11Device_CreateDepthStencilState(device, &state_desc, &states[1]))
+        || FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &staging)))
+        return 3;
+
+    ID3D11DeviceContext_RSSetState(context, raster);
+    ID3D11DeviceContext_RSSetViewports(context, 1, &viewport);
+    ID3D11DeviceContext_IASetInputLayout(context, layout);
+    ID3D11DeviceContext_IASetPrimitiveTopology(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11DeviceContext_IASetVertexBuffers(context, 0, 1, &vb, &stride, &offset);
+    ID3D11DeviceContext_VSSetShader(context, vs, NULL, 0);
+    /* A draw at 0.25, then one at 0.75, with the depth test off for one of them */
+    for (first = 0; first < 2; first++)
+    {
+        ID3D11DeviceContext_ClearDepthStencilView(context, dsv, D3D11_CLEAR_DEPTH, 1, 0);
+        ID3D11DeviceContext_OMSetRenderTargets(context, 0, NULL, dsv);
+        ID3D11DeviceContext_OMSetDepthStencilState(context, states[first], 0);
+        ID3D11DeviceContext_Draw(context, 3, 0);
+        ID3D11DeviceContext_OMSetDepthStencilState(context, states[!first], 0);
+        ID3D11DeviceContext_Draw(context, 3, 3);
+        ID3D11DeviceContext_OMSetRenderTargets(context, 0, NULL, NULL);
+        ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)staging, (ID3D11Resource *)target);
+        if (FAILED(hr = ID3D11DeviceContext_Map(context, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &map)))
+            return 3;
+        got = *(const float *)map.pData;
+        want = first ? 0.25f : 0.75f;
+        ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
+        printf(PREFIX "depth-toggle: test %s, then %s: depth %g, want %g\n", first ? "on" : "off",
+               first ? "off" : "on", got, want);
+        bad += got != want;
+    }
+    printf(PREFIX "depth-toggle check %s\n", bad ? "FAILED" : "ok");
+
+    ID3D11DeviceContext_ClearState(context);
+    ID3D11InputLayout_Release(layout);
+    ID3D11VertexShader_Release(vs);
+    ID3D11DepthStencilState_Release(states[0]);
+    ID3D11DepthStencilState_Release(states[1]);
+    ID3D11RasterizerState_Release(raster);
+    ID3D11DepthStencilView_Release(dsv);
+    ID3D11Texture2D_Release(staging);
+    ID3D11Texture2D_Release(target);
+    ID3D11Buffer_Release(vb);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
+/* Reads a word of a buffer back through a staging buffer. */
+static HRESULT read_word(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11Buffer *buffer, UINT word, UINT *got)
+{
+    D3D11_BOX box = {word * 4, 0, 0, word * 4 + 4, 1, 1};
+    D3D11_MAPPED_SUBRESOURCE map;
+    ID3D11Buffer *staging;
+    HRESULT hr;
+
+    if (FAILED(hr = create_buffer(device, 4, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, &staging)))
+        return hr;
+    ID3D11DeviceContext_CopySubresourceRegion(context, (ID3D11Resource *)staging, 0, 0, 0, 0,
+                                              (ID3D11Resource *)buffer, 0, &box);
+    if (SUCCEEDED(hr = ID3D11DeviceContext_Map(context, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &map)))
+    {
+        *got = *(const UINT *)map.pData;
+        ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
+    }
+    ID3D11Buffer_Release(staging);
+    return hr;
+}
+
+/* Creates a zeroed buffer of the size and an unordered access view of its first elements: raw with a stride of 0,
+ * structured with another one and typed with a format. */
+static HRESULT create_uav(ID3D11Device *device, UINT size, UINT stride, DXGI_FORMAT format, UINT elements, UINT flags,
+                          ID3D11Buffer **buffer, ID3D11UnorderedAccessView **uav)
+{
+    D3D11_BUFFER_DESC desc = {size, D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS, 0, 0, stride};
+    D3D11_UNORDERED_ACCESS_VIEW_DESC view = {.Format = format, .ViewDimension = D3D11_UAV_DIMENSION_BUFFER,
+                                             .Buffer = {0, elements, flags}};
+    D3D11_SUBRESOURCE_DATA data = {0};
+    HRESULT hr = E_OUTOFMEMORY;
+    void *zeros;
+
+    if (stride)
+        desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+    else if (format == DXGI_FORMAT_R32_TYPELESS)
+        desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+    if ((data.pSysMem = zeros = calloc(1, size)))
+        hr = ID3D11Device_CreateBuffer(device, &desc, &data, buffer);
+    free(zeros);
+    if (SUCCEEDED(hr))
+        hr = ID3D11Device_CreateUnorderedAccessView(device, (ID3D11Resource *)*buffer, &view, uav);
+    return hr;
+}
+
+static int check_atomic_bounds(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    static const char *const kinds[3] = {"raw", "structured", "typed"};
+    /* Where the shader's atomics land: at the end of views of 16 words, and 1000 words behind their start */
+    static const struct
+    {
+        UINT constants[4], words[3];
+    } places[2] = {{{56, 3, 15}, {14, 12, 15}}, {{4000, 250, 1000}, {1000, 1000, 1000}}};
+    ID3D11UnorderedAccessView *views[3] = {0}, *none[3] = {0};
+    ID3D11Buffer *buffers[3] = {0}, *constants = NULL;
+    ID3D11ComputeShader *cs = NULL;
+    UINT place, kind, word, got, bad = 0;
+    HRESULT hr;
+
+    if (FAILED(hr = create_uav(device, 4096, 0, DXGI_FORMAT_R32_TYPELESS, 16, D3D11_BUFFER_UAV_FLAG_RAW, &buffers[0],
+                               &views[0]))
+        || FAILED(hr = create_uav(device, 4096, 16, DXGI_FORMAT_UNKNOWN, 4, 0, &buffers[1], &views[1]))
+        || FAILED(hr = create_uav(device, 4096, 0, DXGI_FORMAT_R32_UINT, 16, 0, &buffers[2], &views[2]))
+        || FAILED(hr = create_buffer(device, 16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, &constants))
+        || FAILED(hr = ID3D11Device_CreateComputeShader(device, atomics_cs_code, sizeof(atomics_cs_code), NULL, &cs)))
+    {
+        printf(PREFIX "atomic-bounds: setup failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    ID3D11DeviceContext_CSSetShader(context, cs, NULL, 0);
+    ID3D11DeviceContext_CSSetConstantBuffers(context, 0, 1, &constants);
+    for (place = 0; place < 2; place++)
+    {
+        ID3D11DeviceContext_UpdateSubresource(context, (ID3D11Resource *)constants, 0, NULL, places[place].constants, 0, 0);
+        ID3D11DeviceContext_CSSetUnorderedAccessViews(context, 0, 3, views, NULL);
+        ID3D11DeviceContext_Dispatch(context, 1, 1, 1);
+        ID3D11DeviceContext_CSSetUnorderedAccessViews(context, 0, 3, none, NULL);
+        for (kind = 0; kind < 3; kind++)
+        {
+            /* An add, and a compare-exchange in the next word; a typed buffer has the compare-exchange alone */
+            for (word = 0; word < (kind == 2 ? 1 : 2); word++)
+            {
+                if (FAILED(hr = read_word(device, context, buffers[kind], places[place].words[kind] + word, &got)))
+                    return 3;
+                if (got == !place)
+                    continue;
+                bad++;
+                printf(PREFIX "atomic-bounds: %s, word %u %s the view holds %u, want %u\n", kinds[kind],
+                       places[place].words[kind] + word, place ? "past" : "of", got, !place);
+            }
+        }
+    }
+    printf(PREFIX "atomic-bounds: %u of 10 words wrong\n", bad);
+    printf(PREFIX "atomic-bounds check %s\n", bad ? "FAILED" : "ok");
+
+    ID3D11DeviceContext_ClearState(context);
+    for (kind = 0; kind < 3; kind++)
+    {
+        ID3D11UnorderedAccessView_Release(views[kind]);
+        ID3D11Buffer_Release(buffers[kind]);
+    }
+    ID3D11Buffer_Release(constants);
+    ID3D11ComputeShader_Release(cs);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
+static int check_uav_usage(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    ID3D11UnorderedAccessView *views[3] = {0}, *none[3] = {0};
+    ID3D11Buffer *buffers[3] = {0}, *copy = NULL;
+    ID3D11ComputeShader *cs = NULL;
+    UINT initial[3] = {5, ~0u, ~0u}, count = 0, size = 0, i;
+    HRESULT hr;
+
+    if (FAILED(hr = create_uav(device, 64, 4, DXGI_FORMAT_UNKNOWN, 16, D3D11_BUFFER_UAV_FLAG_COUNTER, &buffers[0],
+                               &views[0]))
+        || FAILED(hr = create_uav(device, 64, 4, DXGI_FORMAT_UNKNOWN, 7, 0, &buffers[1], &views[1]))
+        || FAILED(hr = create_uav(device, 64, 4, DXGI_FORMAT_UNKNOWN, 16, 0, &buffers[2], &views[2]))
+        || FAILED(hr = create_buffer(device, 16, D3D11_USAGE_DEFAULT, D3D11_BIND_VERTEX_BUFFER, 0, &copy))
+        || FAILED(hr = ID3D11Device_CreateComputeShader(device, unused_cs_code, sizeof(unused_cs_code), NULL, &cs)))
+    {
+        printf(PREFIX "uav-usage: setup failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    ID3D11DeviceContext_CSSetShader(context, cs, NULL, 0);
+    ID3D11DeviceContext_CSSetUnorderedAccessViews(context, 0, 3, views, initial);
+    ID3D11DeviceContext_Dispatch(context, 1, 1, 1);
+    ID3D11DeviceContext_CSSetUnorderedAccessViews(context, 0, 3, none, NULL);
+    ID3D11DeviceContext_CopyStructureCount(context, copy, 0, views[0]);
+    if (FAILED(hr = read_word(device, context, copy, 0, &count))
+        || FAILED(hr = read_word(device, context, buffers[2], 0, &size)))
+        return 3;
+    printf(PREFIX "uav-usage: counter %u, want 6, size %u, want 7\n", count, size);
+    printf(PREFIX "uav-usage check %s\n", count == 6 && size == 7 ? "ok" : "FAILED");
+
+    ID3D11DeviceContext_ClearState(context);
+    for (i = 0; i < 3; i++)
+    {
+        ID3D11UnorderedAccessView_Release(views[i]);
+        ID3D11Buffer_Release(buffers[i]);
+    }
+    ID3D11Buffer_Release(copy);
+    ID3D11ComputeShader_Release(cs);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return count != 6 || size != 7;
+}
+
+#define PITCH_WIDTH 7
+#define PITCH_HEIGHT 5
+
+static int check_data_pitch(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    static const struct
+    {
+        const char *name;
+        D3D11_USAGE usage;
+        UINT bind, cpu;
+    } usages[] = {{"default", D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0},
+                  {"dynamic", D3D11_USAGE_DYNAMIC, D3D11_BIND_SHADER_RESOURCE, D3D11_CPU_ACCESS_WRITE},
+                  {"staging", D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ}};
+    static const UINT pitches[] = {0, PITCH_WIDTH * 4, PITCH_WIDTH * 4 + 12, 1 << 20};
+    UINT usage, i, rows, x, y, wrong, bad = 0, cases = 0;
+    D3D11_MAPPED_SUBRESOURCE map;
+    SYSTEM_INFO info;
+    HRESULT hr;
+
+    GetSystemInfo(&info);
+    for (usage = 0; usage < ARRAYSIZE(usages); usage++)
+    {
+        for (i = 0; i < 2 * ARRAYSIZE(pitches); i++)
+        {
+            UINT pitch = pitches[i / 2], length, whole;
+            ID3D11Resource *resource, *staging;
+            D3D11_SUBRESOURCE_DATA data = {0};
+            BYTE *memory, *source;
+            DWORD old;
+
+            /* The source ends where a page begins that cannot be read. */
+            rows = i % 2 ? PITCH_HEIGHT : 1;
+            length = (rows - 1) * pitch + PITCH_WIDTH * 4;
+            whole = (length + info.dwPageSize - 1) & ~(info.dwPageSize - 1);
+            if (!(memory = VirtualAlloc(NULL, whole + info.dwPageSize, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE))
+                || !VirtualProtect(memory + whole, info.dwPageSize, PAGE_NOACCESS, &old))
+                return 3;
+            source = memory + whole - length;
+            for (y = 0; y < rows; y++)
+                for (x = 0; x < PITCH_WIDTH; x++)
+                    ((UINT *)(source + y * pitch))[x] = 1 + y * PITCH_WIDTH + x;
+            data.pSysMem = source;
+            data.SysMemPitch = pitch;
+            if (rows == 1)
+            {
+                D3D11_TEXTURE1D_DESC desc = {PITCH_WIDTH, 1, 1, DXGI_FORMAT_R32_UINT, usages[usage].usage,
+                                             usages[usage].bind, usages[usage].cpu, 0};
+
+                hr = ID3D11Device_CreateTexture1D(device, &desc, &data, (ID3D11Texture1D **)&resource);
+                desc.Usage = D3D11_USAGE_STAGING;
+                desc.BindFlags = 0;
+                desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                if (SUCCEEDED(hr))
+                    hr = ID3D11Device_CreateTexture1D(device, &desc, NULL, (ID3D11Texture1D **)&staging);
+            }
+            else
+            {
+                D3D11_TEXTURE2D_DESC desc = {PITCH_WIDTH, PITCH_HEIGHT, 1, 1, DXGI_FORMAT_R32_UINT, {1, 0},
+                                             usages[usage].usage, usages[usage].bind, usages[usage].cpu, 0};
+
+                hr = ID3D11Device_CreateTexture2D(device, &desc, &data, (ID3D11Texture2D **)&resource);
+                desc.Usage = D3D11_USAGE_STAGING;
+                desc.BindFlags = 0;
+                desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+                if (SUCCEEDED(hr))
+                    hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, (ID3D11Texture2D **)&staging);
+            }
+            if (FAILED(hr))
+            {
+                printf(PREFIX "data-pitch: a texture failed, %#lx\n", (unsigned long)hr);
+                return 3;
+            }
+            VirtualFree(memory, 0, MEM_RELEASE);
+            ID3D11DeviceContext_CopyResource(context, staging, resource);
+            if (FAILED(hr = ID3D11DeviceContext_Map(context, staging, 0, D3D11_MAP_READ, 0, &map)))
+                return 3;
+            for (y = 0, wrong = 0; y < rows; y++)
+                for (x = 0; x < PITCH_WIDTH; x++)
+                    wrong += ((const UINT *)((const BYTE *)map.pData + y * map.RowPitch))[x]
+                             != 1 + (pitch ? y : rows - 1) * PITCH_WIDTH + x;
+            ID3D11DeviceContext_Unmap(context, staging, 0);
+            if (wrong)
+                printf(PREFIX "data-pitch: %s, %u rows, pitch %u: %u of %u texels wrong\n", usages[usage].name, rows,
+                       pitch, wrong, rows * PITCH_WIDTH);
+            bad += wrong != 0;
+            cases++;
+            IUnknown_Release(staging);
+            IUnknown_Release(resource);
+        }
+    }
+    printf(PREFIX "data-pitch: %u of %u textures wrong\n", bad, cases);
+    printf(PREFIX "data-pitch check %s\n", bad ? "FAILED" : "ok");
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
+/* Creates a texture for the staging copies, 8x8 texels of a compressed format or 2x2 of one with texels of 8 bytes. */
+static HRESULT create_blocks(ID3D11Device *device, BOOL compressed, BOOL staging, ID3D11Resource **texture)
+{
+    D3D11_TEXTURE2D_DESC desc = {2, 2, 1, 1, DXGI_FORMAT_R16G16B16A16_UINT, {1, 0}, D3D11_USAGE_DEFAULT,
+                                 D3D11_BIND_SHADER_RESOURCE, 0, 0};
+
+    if (compressed)
+    {
+        desc.Width = desc.Height = 8;
+        desc.Format = DXGI_FORMAT_BC1_UNORM;
+    }
+    if (staging)
+    {
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.BindFlags = 0;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE;
+    }
+    return ID3D11Device_CreateTexture2D(device, &desc, NULL, (ID3D11Texture2D **)texture);
+}
+
+static int check_staging_copies(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    static const UINT64 blocks[4] = {0x1111222233334444, 0x5555666677778888, 0x99990000aaaabbbb, 0xccccddddeeeeffff};
+    static const UINT64 zeros[4];
+    UINT copy, i, wrong, bad = 0;
+    HRESULT hr;
+
+    /* Every pair of a compressed and an uncompressed texture, default and staging. The last two bits say which of the
+     * two textures is compressed, the first two which one is a staging texture. */
+    for (copy = 0; copy < 16; copy++)
+    {
+        BOOL from_staging = copy >> 3 & 1, to_staging = copy >> 2 & 1, from_bc = copy >> 1 & 1, to_bc = copy & 1;
+        ID3D11Resource *from, *to, *back;
+        D3D11_MAPPED_SUBRESOURCE map;
+        D3D11_BOX box = {0, 0, 0, from_bc ? 8 : 2, from_bc ? 4 : 1, 1};
+
+        if (FAILED(hr = create_blocks(device, from_bc, from_staging, &from))
+            || FAILED(hr = create_blocks(device, to_bc, to_staging, &to))
+            || FAILED(hr = create_blocks(device, to_bc, TRUE, &back)))
+        {
+            printf(PREFIX "staging-copies: a texture failed, %#lx\n", (unsigned long)hr);
+            return 3;
+        }
+        ID3D11DeviceContext_UpdateSubresource(context, from, 0, NULL, blocks, 16, 0);
+        ID3D11DeviceContext_UpdateSubresource(context, to, 0, NULL, zeros, 16, 0);
+        /* The first row of blocks goes to the second one. */
+        ID3D11DeviceContext_CopySubresourceRegion(context, to, 0, 0, to_bc ? 4 : 1, 0, from, 0, &box);
+        ID3D11DeviceContext_CopyResource(context, back, to);
+        if (FAILED(hr = ID3D11DeviceContext_Map(context, back, 0, D3D11_MAP_READ, 0, &map)))
+            return 3;
+        for (i = 0, wrong = 0; i < 4; i++)
+            wrong += ((const UINT64 *)((const BYTE *)map.pData + i / 2 * map.RowPitch))[i % 2]
+                     != (i < 2 ? 0 : blocks[i - 2]);
+        ID3D11DeviceContext_Unmap(context, back, 0);
+        if (wrong)
+            printf(PREFIX "staging-copies: %s %s to %s %s: %u of 4 blocks wrong\n", from_staging ? "staging" : "default",
+                   from_bc ? "BC1" : "R16G16B16A16", to_staging ? "staging" : "default",
+                   to_bc ? "BC1" : "R16G16B16A16", wrong);
+        bad += wrong != 0;
+        IUnknown_Release(back);
+        IUnknown_Release(to);
+        IUnknown_Release(from);
+    }
+    printf(PREFIX "staging-copies: %u of 16 copies wrong\n", bad);
+    printf(PREFIX "staging-copies check %s\n", bad ? "FAILED" : "ok");
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
 static const struct
 {
     const char *name;
@@ -3683,6 +4197,11 @@ static const struct
     {"textures", check_textures},
     {"scissors", check_scissors},
     {"fence-events", check_fence_events},
+    {"depth-toggle", check_depth_toggle},
+    {"atomic-bounds", check_atomic_bounds},
+    {"uav-usage", check_uav_usage},
+    {"data-pitch", check_data_pitch},
+    {"staging-copies", check_staging_copies},
 };
 
 int main(int argc, char **argv)
@@ -3701,7 +4220,8 @@ int main(int argc, char **argv)
         printf(PREFIX "usage: dxmt.exe bytecode|swap-state|deferred|depth-bias|geometry-index|tessellation-index"
                       "|release-after-draw|pass-through|swap-chain-detach|factory7|cube-layers|query-end"
                       "|typed-buffers|depth-copy|shared-flush|initial-data|view-hazard|list-discard"
-                      "|textures|scissors|fence-events\n");
+                      "|textures|scissors|fence-events|depth-toggle|atomic-bounds|uav-usage|data-pitch"
+                      "|staging-copies\n");
         return 4;
     }
 
