@@ -410,8 +410,8 @@ fn every_test_process_has_emulate_modeset_on() {
     let without = PASS.replace("compatdb:   emulate_modeset = true, built-in\n", "");
     assert_eq!(
         check_expect(&none, &without, exe).err().unwrap_or_default(),
-        "cannot tell the emulate_modeset of d3d11_test.exe: a compatdb block of the process \
-         lacks the setting"
+        "cannot tell the emulate_modeset of d3d11_test.exe: a process of it has no compatdb \
+         line for the setting"
     );
 }
 

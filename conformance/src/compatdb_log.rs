@@ -28,7 +28,9 @@
 //!
 //! Each `write` of the library is one line, but the blocks of processes
 //! that start together can interleave, and their lines carry no process id.
-//! A setting line belongs to the latest header before it.
+//! A setting line belongs to the latest header before it, so one block can
+//! have the lines of two processes and another one too few: the lines of a
+//! setting are counted over all blocks of an executable.
 
 use std::fmt;
 
@@ -60,9 +62,6 @@ pub struct Processes<'a> {
 struct Block<'a> {
     /// The image name of the header line.
     exe: &'a str,
-    /// How many processes printed a header into it: more than one when
-    /// processes of one executable started at once ([`Processes::parse`]).
-    processes: usize,
     /// Its setting lines, without their indent.
     settings: Vec<&'a str>,
 }
@@ -72,7 +71,8 @@ struct Block<'a> {
 pub enum ImplError {
     /// No block has a header for the executable.
     NoProcess,
-    /// A block of the executable has no line for the setting.
+    /// The blocks of the executable have fewer lines for the setting than
+    /// there are blocks.
     NoLine,
     /// A line says the tree was not prepended or ntdll did not take the
     /// value; the line.
@@ -87,7 +87,7 @@ impl fmt::Display for ImplError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoProcess => f.write_str("no compatdb block for the process"),
-            Self::NoLine => f.write_str("a compatdb block of the process lacks the setting"),
+            Self::NoLine => f.write_str("a process of it has no compatdb line for the setting"),
             Self::NotApplied(line) => write!(f, "not applied: {line}"),
             Self::Unknown(line) => write!(f, "unknown value: {line}"),
             Self::Differ(lines) => write!(f, "the processes differ: {}", lines.join("; ")),
@@ -101,12 +101,6 @@ impl<'a> Processes<'a> {
     /// A line without indent that is not a header, such as
     /// `required ntdll symbols missing, doing nothing`, ends the block
     /// before it and starts none.
-    ///
-    /// Two processes of one executable that start at once, as a test that
-    /// starts copies of itself does, print their headers one after the
-    /// other and their settings mixed: a header of the executable of an
-    /// open block that has no setting yet starts no block of its own, and
-    /// the settings of both go into that one, which counts both processes.
     #[must_use]
     pub fn parse(output: &'a str) -> Self {
         let mut blocks: Vec<Block<'a>> = Vec::new();
@@ -118,20 +112,10 @@ impl<'a> Processes<'a> {
                 }
                 continue;
             }
-            let header = header_exe(line);
-            if open
-                && let (Some(exe), Some(last)) = (header, blocks.last_mut())
-                && last.exe == exe
-                && last.settings.is_empty()
-            {
-                last.processes += 1;
-                continue;
-            }
             open = false;
-            if let Some(exe) = header {
+            if let Some(exe) = header_exe(line) {
                 blocks.push(Block {
                     exe,
-                    processes: 1,
                     settings: Vec::new(),
                 });
                 open = true;
@@ -144,9 +128,9 @@ impl<'a> Processes<'a> {
     ///
     /// # Errors
     ///
-    /// Returns an [`ImplError`] when no block is for `exe`, a block lacks
+    /// Returns an [`ImplError`] when no block is for `exe`, a process lacks
     /// the line, a tree was not prepended, a value is unknown, or two
-    /// blocks disagree.
+    /// lines disagree.
     pub fn dxgi(&self, exe: &str) -> Result<Dxgi, ImplError> {
         self.agreed(exe, Key::Dxgi.as_str(), |value, line| {
             tree(value, line, |name| name.parse().ok())
@@ -240,10 +224,12 @@ impl<'a> Processes<'a> {
         })
     }
 
-    /// The value of the setting `key` in every block of `exe`, read by
+    /// The value of the setting `key` in the blocks of `exe`, read by
     /// `parse` from the text after `<key> = ` and the whole line, when all
-    /// its lines agree. A block of processes that started together holds a
-    /// line of each: one with fewer lines than processes lacks a line.
+    /// its lines agree. Processes that start together, as copies a test
+    /// starts of itself do, mix their lines, so one block can have the line
+    /// of another: a process lacks its line when all blocks together have
+    /// fewer lines than there are blocks.
     fn agreed<T: PartialEq>(
         &self,
         exe: &str,
@@ -252,12 +238,13 @@ impl<'a> Processes<'a> {
     ) -> Result<T, ImplError> {
         let prefix = format!("{key} = ");
         let mut found: Vec<(T, &str)> = Vec::new();
+        let mut processes = 0;
         for block in self
             .blocks
             .iter()
             .filter(|block| block.exe.eq_ignore_ascii_case(exe))
         {
-            let before = found.len();
+            processes += 1;
             for line in block
                 .settings
                 .iter()
@@ -265,9 +252,9 @@ impl<'a> Processes<'a> {
             {
                 found.push((parse(&line[prefix.len()..], line)?, line));
             }
-            if found.len() - before < block.processes {
-                return Err(ImplError::NoLine);
-            }
+        }
+        if found.len() < processes {
+            return Err(ImplError::NoLine);
         }
         let mut found = found.into_iter();
         let (first, first_line) = found.next().ok_or(ImplError::NoProcess)?;

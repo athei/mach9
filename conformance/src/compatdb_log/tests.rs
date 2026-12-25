@@ -45,10 +45,10 @@ fn a_parent_and_its_child_must_agree() {
     );
 }
 
-/// Two processes of one executable that start at once print both headers
-/// before their settings; the settings of both are one block's.
+/// Two processes of one executable that start at once can print both
+/// headers before their settings.
 #[test]
-fn two_headers_of_one_executable_at_once_share_their_settings() {
+fn two_headers_of_one_executable_can_precede_the_settings_of_both() {
     let text = "compatdb: a.exe [aarch64]\ncompatdb: a.exe [aarch64]\ncompatdb:   opengl = egl, \
                 built-in\ncompatdb:   opengl = egl, built-in\n";
     assert_eq!(Processes::parse(text).opengl("a.exe"), Ok(OpenGl::Egl));
@@ -59,11 +59,37 @@ fn two_headers_of_one_executable_at_once_share_their_settings() {
     );
 }
 
-/// The block of two processes that started at once holds a line of each:
-/// lines that disagree differ, and a block with one line lacks the other
-/// process's, as one of a process that printed only its header does.
+/// The second of two processes that start at once can print its header
+/// between the settings of the first: its block then has the first one's
+/// line too.
 #[test]
-fn a_block_of_two_processes_needs_a_line_of_each() {
+fn a_header_can_come_between_the_settings_of_another_process() {
+    let text = "compatdb: a.exe [aarch64]\ncompatdb:   opengl = egl, built-in\ncompatdb: a.exe \
+                [aarch64]\ncompatdb:   opengl = egl, built-in\ncompatdb:   emulate_modeset = \
+                true, built-in\ncompatdb:   emulate_modeset = true, built-in\n";
+    let processes = Processes::parse(text);
+    assert_eq!(processes.opengl("a.exe"), Ok(OpenGl::Egl));
+    assert_eq!(processes.emulate_modeset("a.exe"), Ok(Some(true)));
+    let one = text.replacen("compatdb:   emulate_modeset = true, built-in\n", "", 1);
+    assert_eq!(
+        Processes::parse(&one).emulate_modeset("a.exe"),
+        Err(ImplError::NoLine)
+    );
+    let differ = text.replacen("emulate_modeset = true", "emulate_modeset = false", 1);
+    assert_eq!(
+        Processes::parse(&differ).emulate_modeset("a.exe"),
+        Err(ImplError::Differ(vec![
+            String::from("emulate_modeset = false, built-in"),
+            String::from("emulate_modeset = true, built-in"),
+        ]))
+    );
+}
+
+/// Two processes that started at once need a line of each: lines that
+/// disagree differ, and with one line the other process lacks its own, as
+/// one that printed only its header does.
+#[test]
+fn two_processes_at_once_need_a_line_of_each() {
     let headers = "compatdb: a.exe [aarch64]\ncompatdb: a.exe [aarch64]\n";
     let differ = format!(
         "{headers}compatdb:   opengl = egl, built-in\ncompatdb:   opengl = cgl, built-in\n"
