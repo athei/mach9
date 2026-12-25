@@ -1,76 +1,33 @@
 # Conformance baseline of dxgi_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record --dxgi dxmt-mullion dxgi`: do not edit.
 # dxgi: dxmt-mullion
-# wine: wine-12.0-rc3-113-ga25001c6138
-# component: dxmt=d505458e0aafbe106a2dd7a3880b9b020844995b
-# component: fex=0d4222b68e057d3e0c94de7035224ddeb782cfa0
-# component: mesa=353b75a027ca4c5624f618e4db4c1d0f812ab265
-# component: mullion=fb5e73f06c0b1373e9d299052bc9caffd5eff988
-# component: vkd3d-proton=91190923cf40c06cf7cbecff1553f6b3da6d14b5
+# wine: wine-12.0-rc3-125-g3341135948e
+# component: dxmt=6bf452620c75a1f359a75b1911fe74f519722d9e
+# component: fex=0272cec28263666dd799d007f795f56d3855921d
+# component: mesa=2c83ec821e481af4a9b59c8ffa7e19b892838cfe
+# component: mullion=9fc2e86f0b27f3ff9b07229db1fa99d084cc553f
+# component: vkd3d-proton=1a7ecf691fd9f4976e513430fb96957af135c7fb
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 
-[i386-windows dxgi]
-d3d10:test_create_swapchain fail failed=1 sites=1 todo_succeeded=12 skipped=1
-d3d10:test_cursor_clipping ok failed=0 sites=0 todo_succeeded=0 skipped=1
-d3d10:test_default_fullscreen_target_output ok failed=0 sites=0 todo_succeeded=0 skipped=1
-d3d10:test_frame_latency_event fail failed=6 sites=2 todo_succeeded=3 skipped=1
-d3d10:test_get_containing_output ok failed=0 sites=0 todo_succeeded=0 skipped=2
-d3d10:test_mode_change ok failed=0 sites=0 todo_succeeded=0 skipped=2
-d3d10:test_output_ownership ok failed=0 sites=0 todo_succeeded=0 skipped=1
-d3d10:test_resize_fullscreen ok failed=0 sites=0 todo_succeeded=8 skipped=1
-d3d10:test_resize_target fail failed=16 sites=1 todo_succeeded=88 skipped=1
-d3d10:test_resize_target_wndproc ok failed=0 sites=0 todo_succeeded=0 skipped=1
-d3d10:test_set_fullscreen ok failed=0 sites=0 todo_succeeded=10 skipped=1
-d3d10:test_swapchain_backbuffer_index ok failed=0 sites=0 todo_succeeded=0 skipped=1
-d3d10:test_swapchain_formats ok failed=0 sites=0 todo_succeeded=0 skipped=1
-d3d10:test_swapchain_present ok failed=0 sites=0 todo_succeeded=0 skipped=1
-d3d10:test_swapchain_present_count ok failed=0 sites=0 todo_succeeded=4 skipped=1
-d3d10:test_swapchain_resize ok failed=0 sites=0 todo_succeeded=18 skipped=1
-d3d10:test_swapchain_window_messages ok failed=0 sites=0 todo_succeeded=2 skipped=1
-d3d10:test_window_association ok failed=0 sites=0 todo_succeeded=0 skipped=1
-d3d10:test_zero_size ok failed=0 sites=0 todo_succeeded=0 skipped=1
-test_adapter_desc ok failed=0 sites=0 todo_succeeded=0 skipped=1
-test_adapter_luid ok failed=0 sites=0 todo_succeeded=0 skipped=1
-test_check_interface_support ok failed=0 sites=0 todo_succeeded=0 skipped=1
-test_create_factory ok failed=0 sites=0 todo_succeeded=0 skipped=1
-test_create_surface ok failed=0 sites=0 todo_succeeded=0 skipped=1
-test_enum_warp_adapter ok failed=0 sites=0 todo_succeeded=0 skipped=1
-test_factory_check_feature_support ok failed=0 sites=0 todo_succeeded=0 skipped=1
-test_find_closest_matching_mode ok failed=0 sites=0 todo_succeeded=1 skipped=1
-test_gamma_control ok failed=0 sites=0 todo_succeeded=1 skipped=1
-test_inexact_modes ok failed=0 sites=0 todo_succeeded=9 skipped=1
-test_maximum_frame_latency ok failed=0 sites=0 todo_succeeded=0 skipped=1
-test_multi_adapter ok failed=0 sites=0 todo_succeeded=0 skipped=1
-test_object_wrapping ok failed=0 sites=0 todo_succeeded=0 skipped=1
-test_output ok failed=0 sites=0 todo_succeeded=0 skipped=1
-test_output_desc ok failed=0 sites=0 todo_succeeded=0 skipped=1
-test_parents ok failed=0 sites=0 todo_succeeded=0 skipped=1
-test_private_data ok failed=0 sites=0 todo_succeeded=0 skipped=1
-test_query_video_memory_info ok failed=0 sites=0 todo_succeeded=0 skipped=1
-test_subresource_surface ok failed=0 sites=0 todo_succeeded=0 skipped=1
-test_swapchain_parameters ok failed=0 sites=0 todo_succeeded=6 skipped=1
-test_swapchain_window_styles ok failed=0 sites=0 todo_succeeded=52 skipped=1
-test_video_memory_budget_notification ok failed=0 sites=0 todo_succeeded=0 skipped=1
-
 [x86_64-windows dxgi]
-d3d10:test_create_swapchain fail failed=1 sites=1 todo_succeeded=12 skipped=0
+d3d10:test_create_swapchain fail failed=9 sites=7 todo_succeeded=12 skipped=0
 d3d10:test_cursor_clipping ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d10:test_default_fullscreen_target_output ok failed=0 sites=0 todo_succeeded=0 skipped=0
-d3d10:test_frame_latency_event fail failed=6 sites=2 todo_succeeded=3 skipped=0
+d3d10:test_frame_latency_event fail failed=9 sites=4 todo_succeeded=0 skipped=0
 d3d10:test_get_containing_output ok failed=0 sites=0 todo_succeeded=0 skipped=1
 d3d10:test_mode_change ok failed=0 sites=0 todo_succeeded=0 skipped=1
 d3d10:test_output_ownership ok failed=0 sites=0 todo_succeeded=0 skipped=0
-d3d10:test_resize_fullscreen ok failed=0 sites=0 todo_succeeded=8 skipped=0
+d3d10:test_resize_fullscreen ok failed=0 sites=0 todo_succeeded=2 skipped=0
 d3d10:test_resize_target fail failed=16 sites=1 todo_succeeded=88 skipped=0
 d3d10:test_resize_target_wndproc ok failed=0 sites=0 todo_succeeded=0 skipped=0
-d3d10:test_set_fullscreen ok failed=0 sites=0 todo_succeeded=10 skipped=0
+d3d10:test_set_fullscreen fail failed=7 sites=4 todo_succeeded=10 skipped=0
 d3d10:test_swapchain_backbuffer_index ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d10:test_swapchain_formats ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d10:test_swapchain_present ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d10:test_swapchain_present_count ok failed=0 sites=0 todo_succeeded=4 skipped=0
-d3d10:test_swapchain_resize ok failed=0 sites=0 todo_succeeded=18 skipped=0
+d3d10:test_swapchain_resize fail failed=17 sites=13 todo_succeeded=8 skipped=0
 d3d10:test_swapchain_window_messages ok failed=0 sites=0 todo_succeeded=2 skipped=0
-d3d10:test_window_association ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d10:test_window_association fail failed=3 sites=1 todo_succeeded=0 skipped=0
 d3d10:test_zero_size ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12:test_colour_space_support ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12:test_create_swapchain fail failed=1 sites=1 todo_succeeded=5 skipped=0
@@ -90,18 +47,18 @@ d3d12:test_swapchain_present ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12:test_swapchain_present_count ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12:test_swapchain_resize ok failed=0 sites=0 todo_succeeded=4 skipped=0
 d3d12:test_swapchain_window_messages ok failed=0 sites=0 todo_succeeded=2 skipped=0
-d3d12:test_window_association ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12:test_window_association fail failed=3 sites=1 todo_succeeded=0 skipped=0
 d3d12:test_zero_size ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_adapter_desc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_adapter_luid ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_check_interface_support ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_create_factory ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_create_factory fail failed=3 sites=3 todo_succeeded=0 skipped=0
 test_create_surface ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_enum_warp_adapter ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_factory_check_feature_support ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_factory_check_feature_support fail failed=3 sites=3 todo_succeeded=0 skipped=0
 test_find_closest_matching_mode ok failed=0 sites=0 todo_succeeded=1 skipped=0
-test_gamma_control ok failed=0 sites=0 todo_succeeded=1 skipped=0
-test_inexact_modes ok failed=0 sites=0 todo_succeeded=9 skipped=0
+test_gamma_control ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_inexact_modes fail failed=9 sites=3 todo_succeeded=9 skipped=0
 test_maximum_frame_latency ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_multi_adapter ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_object_wrapping ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -111,6 +68,6 @@ test_parents ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_private_data ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_query_video_memory_info ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_subresource_surface ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_swapchain_parameters ok failed=0 sites=0 todo_succeeded=6 skipped=0
-test_swapchain_window_styles ok failed=0 sites=0 todo_succeeded=52 skipped=0
+test_swapchain_parameters fail failed=34 sites=6 todo_succeeded=6 skipped=0
+test_swapchain_window_styles ok failed=0 sites=0 todo_succeeded=38 skipped=0
 test_video_memory_budget_notification ok failed=0 sites=0 todo_succeeded=0 skipped=0
