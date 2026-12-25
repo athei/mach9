@@ -159,6 +159,8 @@
  * - staging-copies: UpdateSubresource and CopySubresourceRegion work between
  *   BC1 and R16G16B16A16_UINT textures in default and staging usage, in all
  *   16 pairs. A block is copied as a texel, to a place below the first row.
+ * - display-modes: the output has the same modes for R16G16B16A16_FLOAT as
+ *   for R10G10B10A2_UNORM, in its list and as the closest one to each.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -4171,6 +4173,83 @@ static int check_staging_copies(ID3D11Device *device, ID3D11DeviceContext *conte
     return bad != 0;
 }
 
+/* The output's modes for a format, or NULL. */
+static DXGI_MODE_DESC *list_modes(IDXGIOutput *output, DXGI_FORMAT format, UINT *count)
+{
+    DXGI_MODE_DESC *modes;
+
+    if (FAILED(IDXGIOutput_GetDisplayModeList(output, format, 0, count, NULL))
+        || !(modes = calloc(*count + 1, sizeof(*modes))))
+        return NULL;
+    if (FAILED(IDXGIOutput_GetDisplayModeList(output, format, 0, count, modes)))
+    {
+        free(modes);
+        return NULL;
+    }
+    return modes;
+}
+
+/* Whether the mode is the other one in R16G16B16A16_FLOAT. */
+static BOOL is_float_mode(const DXGI_MODE_DESC *mode, const DXGI_MODE_DESC *other)
+{
+    return mode->Format == DXGI_FORMAT_R16G16B16A16_FLOAT && mode->Width == other->Width
+           && mode->Height == other->Height && mode->RefreshRate.Numerator == other->RefreshRate.Numerator
+           && mode->RefreshRate.Denominator == other->RefreshRate.Denominator
+           && mode->ScanlineOrdering == other->ScanlineOrdering && mode->Scaling == other->Scaling;
+}
+
+static int check_display_modes(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    DXGI_MODE_DESC *want, *got, closest, wanted, closest_want;
+    UINT want_count, got_count, i, wrong = 0, unmatched = 0;
+    IDXGIAdapter *adapter;
+    IDXGIOutput *output;
+    IDXGIDevice *dxgi;
+    HRESULT hr;
+    int ok;
+
+    if (FAILED(hr = ID3D11Device_QueryInterface(device, &IID_IDXGIDevice, (void **)&dxgi))
+        || FAILED(hr = IDXGIDevice_GetAdapter(dxgi, &adapter))
+        || FAILED(hr = IDXGIAdapter_EnumOutputs(adapter, 0, &output)))
+    {
+        printf(PREFIX "display-modes: no output, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    if (!(want = list_modes(output, DXGI_FORMAT_R10G10B10A2_UNORM, &want_count))
+        || !(got = list_modes(output, DXGI_FORMAT_R16G16B16A16_FLOAT, &got_count)))
+    {
+        printf(PREFIX "display-modes: GetDisplayModeList failed\n");
+        return 3;
+    }
+    for (i = 0; i < want_count && i < got_count; i++)
+        wrong += !is_float_mode(&got[i], &want[i]);
+    for (i = 0; i < want_count; i++)
+    {
+        wanted = want[i];
+        if (FAILED(hr = IDXGIOutput_FindClosestMatchingMode(output, &wanted, &closest_want, NULL)))
+        {
+            printf(PREFIX "display-modes: FindClosestMatchingMode failed, %#lx\n", (unsigned long)hr);
+            return 3;
+        }
+        wanted.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        unmatched += FAILED(IDXGIOutput_FindClosestMatchingMode(output, &wanted, &closest, NULL))
+                     || !is_float_mode(&closest, &closest_want);
+    }
+    ok = want_count && got_count == want_count && !wrong && !unmatched;
+    printf(PREFIX "display-modes: %u for R10G10B10A2_UNORM, %u for R16G16B16A16_FLOAT, %u of them other modes, "
+           "%u without a closest one\n", want_count, got_count, wrong, unmatched);
+    printf(PREFIX "display-modes check %s\n", ok ? "ok" : "FAILED");
+
+    free(got);
+    free(want);
+    IDXGIOutput_Release(output);
+    IDXGIAdapter_Release(adapter);
+    IDXGIDevice_Release(dxgi);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return ok ? 0 : 1;
+}
+
 static const struct
 {
     const char *name;
@@ -4202,6 +4281,7 @@ static const struct
     {"uav-usage", check_uav_usage},
     {"data-pitch", check_data_pitch},
     {"staging-copies", check_staging_copies},
+    {"display-modes", check_display_modes},
 };
 
 int main(int argc, char **argv)
@@ -4221,7 +4301,7 @@ int main(int argc, char **argv)
                       "|release-after-draw|pass-through|swap-chain-detach|factory7|cube-layers|query-end"
                       "|typed-buffers|depth-copy|shared-flush|initial-data|view-hazard|list-discard"
                       "|textures|scissors|fence-events|depth-toggle|atomic-bounds|uav-usage|data-pitch"
-                      "|staging-copies\n");
+                      "|staging-copies|display-modes\n");
         return 4;
     }
 

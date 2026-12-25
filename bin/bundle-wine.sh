@@ -2591,8 +2591,9 @@ check_streamout_runs() {
 # without a depth test (depth-toggle), an atomic past the end of a view changes
 # nothing (atomic-bounds), a buffer of which a shader uses only the counter or
 # the size works (uav-usage), textures take their initial data at any pitch
-# (data-pitch), and updates and copies of staging textures work, also between
-# compressed and uncompressed ones (staging-copies); smoke/dxmt.c says how.
+# (data-pitch), updates and copies of staging textures work, also between
+# compressed and uncompressed ones (staging-copies), and the output has its
+# modes for 16-bit float buffers too (display-modes); smoke/dxmt.c says how.
 # Each case is a process of its own, so a case that crashes cannot hide the
 # result of another, and each has to get DXMT's tree from compatdb.so, since
 # Wine's own d3d11 passes them too. DXMT's shader cache is off, so that a
@@ -2618,7 +2619,8 @@ check_dxmt_runs() {
     cases=(bytecode swap-state deferred depth-bias geometry-index tessellation-index
            release-after-draw pass-through swap-chain-detach factory7 cube-layers query-end
            typed-buffers depth-copy shared-flush initial-data view-hazard list-discard textures
-           scissors fence-events depth-toggle atomic-bounds uav-usage data-pitch staging-copies)
+           scissors fence-events depth-toggle atomic-bounds uav-usage data-pitch staging-copies
+           display-modes)
     for arch in x86_64 i686 aarch64; do
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/dxmt-$arch.exe" \
             "$REPO_DIR/smoke/dxmt.c" -ld3d11 -ldxgi
