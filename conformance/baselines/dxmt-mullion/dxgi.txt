@@ -1,11 +1,11 @@
 # Conformance baseline of dxgi_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record --dxgi dxmt-mullion dxgi`: do not edit.
 # dxgi: dxmt-mullion
-# wine: wine-12.0-rc3-177-gb849ae3b222
-# component: dxmt=c98b08cb5d405aaf2ed049728e2f665728bc1ae3
+# wine: wine-12.0-rc3-178-g69c51556cae
+# component: dxmt=e610558e5549787fdbc189fec938be682d00c3ff
 # component: fex=bad26c8bf3fa950cb862ea8fb9e35324182b0222
-# component: mesa=cd66aa6bb7a9cfbf00c83a5a950324c47d648d59
-# component: mullion=319351326bb1c22680084eff0dad849e5eb745d5
+# component: mesa=c01321e6378c89f3c6d2caf9aabc3055ecd63295
+# component: mullion=eccab8172cbe360b5bf4383113420318cb5aa2ca
 # component: vkd3d-proton=20ad9f8a32126abf8f68349aa8b1da09f1f0aa9f
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 
@@ -13,7 +13,7 @@
 d3d10:test_create_swapchain fail failed=9 sites=7 todo_succeeded=12 skipped=0
 d3d10:test_cursor_clipping ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d10:test_default_fullscreen_target_output ok failed=0 sites=0 todo_succeeded=0 skipped=0
-d3d10:test_frame_latency_event fail failed=9 sites=4 todo_succeeded=0 skipped=0
+d3d10:test_frame_latency_event fail failed=6 sites=2 todo_succeeded=3 skipped=0
 d3d10:test_get_containing_output ok failed=0 sites=0 todo_succeeded=0 skipped=1
 d3d10:test_mode_change ok failed=0 sites=0 todo_succeeded=0 skipped=1
 d3d10:test_output_ownership ok failed=0 sites=0 todo_succeeded=0 skipped=0
