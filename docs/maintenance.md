@@ -985,7 +985,9 @@ FEX to a newer tag:
     call at start keeps the pages it write-protected writable when the
     guest makes them read-only. Queries from another process still
     report FEX's protection, so FEX keeps a page writable when another
-    process gives it back read-only after changing its protection;
+    process gives it back read-only after changing its protection. On
+    ARM64EC the export also reports FEX's own memory as reserved, since
+    FEX decommits parts of it at any time;
   - FEX's `__wine_notify_memory_write` export, which they call around
     `NtWriteVirtualMemory` into the current process, so that the write
     of the wineserver gets through a page FEX write-protected;

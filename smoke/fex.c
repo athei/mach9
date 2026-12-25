@@ -31,20 +31,23 @@
  * the callee-saved registers alone, x87 integer stores of NaN and out of range
  * values, for i686 an errno write by 64-bit code before a syscall and a fault,
  * loads of SS, on x86_64 also through IRETQ, with the selectors of Windows' GDT,
- * also on new threads, and the processor count GetSystemInfo reports, which must
- * match its active processor mask. FEX has hung on or got most of these wrong;
- * the others guard behaviour that already worked.
+ * also on new threads, the processor count GetSystemInfo reports, which must
+ * match its active processor mask, and a scan of the process's own memory, in a
+ * child, which must not find FEX's, on x86_64 also not while FEX allocates code
+ * buffers.
+ * FEX has hung on or got most of these wrong; the others guard behaviour that
+ * already worked.
  *
  * The cases run in order in one process, or just those named on the command
  * line; trapped_write_other, cross_process_smc, cross_process_smc_wait,
  * cross_process_smc_threads, cross_process_rx, cross_process_restore,
  * cross_process_restore_twice, cross_process_protect, cross_process_write_race,
- * alias_view_child, alias_view_child_writer and alias_view_child_ended also run
- * the program as a child. Each prints its name first. A failed case prints why
- * and ends the process with 1; the usual failure is a hang, and the last line
- * then names the case. There is no watchdog thread, since a stalled JIT stops
- * that as well, so the caller's time limit ends a hang. The exit code is 0 only
- * when every case passed.
+ * alias_view_child, alias_view_child_writer, alias_view_child_ended, scan_memory
+ * and code_buffer_scan also run the program as a child. Each prints its name
+ * first. A failed case prints why and ends the process with 1; the usual failure
+ * is a hang, and the last line then names the case. There is no watchdog thread,
+ * since a stalled JIT stops that as well, so the caller's time limit ends a hang.
+ * The exit code is 0 only when every case passed.
  *
  * Do not use TerminateThread on a thread that has just started, which can leave
  * the guest's loader lock held. */
@@ -4866,6 +4869,235 @@ static void ss_selectors(void)
     }
 }
 
+#define SCAN_THREADS 4
+#define SCAN_CODE (16 * PAGE)
+
+/* What the scan reads from: the handler steps over a fault there */
+extern const BYTE scan_insn[] __asm__("scan_insn");
+static volatile LONG scan_faults, scan_stop;
+static volatile ULONG_PTR scan_addr;
+
+static LONG CALLBACK scan_handler(EXCEPTION_POINTERS *e)
+{
+    if (e->ExceptionRecord->ExceptionCode != AV || CTX_PC(e->ContextRecord) != (ULONG_PTR)scan_insn)
+        return EXCEPTION_CONTINUE_SEARCH;
+    scan_addr = e->ExceptionRecord->ExceptionInformation[1];
+    InterlockedIncrement(&scan_faults);
+    CTX_PC(e->ContextRecord) += 2;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static void __attribute__((noinline)) scan_read(const volatile BYTE *p)
+{
+    BYTE value;
+
+    /* mov al, [ecx or rcx] */
+    __asm__ volatile(".globl scan_insn\nscan_insn:\n\t.byte 0x8a, 0x01" : "=a"(value) : "c"(p) : "memory");
+}
+
+/* Runs new code all the time in a page run of its own, so that FEX's heap grows
+ * and shrinks. It allocates nothing. */
+static DWORD WINAPI scan_compiler(void *arg)
+{
+    BYTE *code = arg;
+    int value = 0;
+
+    while (!scan_stop)
+    {
+        BYTE *p = code;
+        int i, adds = 100 + value * 977 % 9000;
+
+        *p++ = 0xb8; /* mov eax, value */
+        memcpy(p, &value, 4);
+        p += 4;
+        for (i = 0; i < adds; i++)
+        {
+            *p++ = 0x83; /* add eax, 1 */
+            *p++ = 0xc0;
+            *p++ = 0x01;
+            if (i % 64 == 63) /* jmp to the next instruction, which ends the block */
+            {
+                *p++ = 0xeb;
+                *p++ = 0x00;
+            }
+        }
+        *p = 0xc3;
+        FlushInstructionCache(GetCurrentProcess(), code, SCAN_CODE);
+        if (((int (*)(void))(void *)code)() != value + adds) return 1;
+        value++;
+    }
+    return 0;
+}
+
+/* The child of scan_memory, a new process, so that its only RWX pages are the
+ * ones allocated here */
+static int scan_child(void)
+{
+    BYTE *code[SCAN_THREADS];
+    HANDLE threads[SCAN_THREADS];
+    ULONGLONG end;
+    DWORD exit_code;
+    int i;
+
+    current = "scan_child";
+    AddVectoredExceptionHandler(1, scan_handler);
+    for (i = 0; i < SCAN_THREADS; i++)
+    {
+        code[i] = new_pages(SCAN_CODE, PAGE_EXECUTE_READWRITE);
+        if (!(threads[i] = CreateThread(NULL, 0, scan_compiler, code[i], 0, NULL))) FAIL("CreateThread: %lu", GetLastError());
+    }
+    for (end = GetTickCount64() + 1000; GetTickCount64() < end;)
+    {
+        MEMORY_BASIC_INFORMATION info;
+        BYTE *addr = NULL, *next, *p;
+
+        for (; VirtualQuery(addr, &info, sizeof(info)); addr = next)
+        {
+            next = (BYTE *)info.BaseAddress + info.RegionSize;
+            if (info.BaseAddress != addr || next <= addr) FAIL("query of %p gave %p to %p", addr, info.BaseAddress, next);
+            if (info.State != MEM_COMMIT || info.Type != MEM_PRIVATE) continue;
+            if (info.Protect == PAGE_EXECUTE_READWRITE && info.RegionSize > PAGE)
+            {
+                for (i = 0; i < SCAN_THREADS && info.AllocationBase != code[i]; i++) {}
+                if (i == SCAN_THREADS) FAIL("RWX memory at %p to %p that nobody allocated", addr, next);
+            }
+            if (info.Protect != PAGE_READWRITE && info.Protect != PAGE_EXECUTE_READWRITE) continue;
+            for (p = addr; p < next; p += PAGE) scan_read(p);
+            if (scan_faults) FAIL("read fault at %p in %p to %p", (void *)scan_addr, addr, next);
+        }
+    }
+    scan_stop = 1;
+    if (WaitForMultipleObjects(SCAN_THREADS, threads, TRUE, 10000)) FAIL("the threads did not end");
+    for (i = 0; i < SCAN_THREADS; i++)
+        if (!GetExitCodeThread(threads[i], &exit_code) || exit_code) FAIL("new code gave a wrong result");
+    return 0;
+}
+
+/* A program that reads all of its committed, private, writable memory, as a DLL
+ * of a game does, while its threads only run new code. FEX's own memory must
+ * not be in what it finds: FEX takes it back at any time, and the read faults. */
+static void scan_memory(void)
+{
+    run_child("scan_child", NULL);
+}
+
+#ifdef __x86_64__
+#define BUFFER_MIN (16u << 20)
+#define BUFFERS_WANTED 3
+
+/* Fills FEX's code buffers: rep movsb is 2 bytes here and long in host code. FEX
+ * doubles the size of a full buffer up to 128 MB, and replaces a full one of
+ * that size by a new one. Each page is a function, and a flush lets FEX compile
+ * them all again: a write would trap. */
+static DWORD WINAPI buffer_compiler(void *arg)
+{
+    BYTE *code = arg;
+    int i, func;
+
+    for (func = 0; func < SCAN_CODE / PAGE; func++)
+    {
+        BYTE *p = code + func * PAGE;
+
+        *p++ = 0xb8; /* mov eax, func */
+        memcpy(p, &func, 4);
+        p += 4;
+        *p++ = 0x31; /* xor ecx, ecx: the copies copy nothing */
+        *p++ = 0xc9;
+        for (i = 0; i < 1024; i++)
+        {
+            *p++ = 0xf3; /* rep movsb */
+            *p++ = 0xa4;
+            if (i % 32 == 31) /* jmp to the next instruction, which ends the block */
+            {
+                *p++ = 0xeb;
+                *p++ = 0x00;
+            }
+        }
+        *p = 0xc3;
+    }
+    while (!scan_stop)
+    {
+        FlushInstructionCache(GetCurrentProcess(), code, SCAN_CODE);
+        for (func = 0; func < SCAN_CODE / PAGE; func++)
+            if (((int (*)(void))(void *)(code + func * PAGE))() != func) return 1;
+    }
+    return 0;
+}
+
+/* The child of code_buffer_scan. One thread queries, as more of them would keep
+ * FEX from the lock its allocations need too. */
+static int buffer_child(void)
+{
+    struct { void *base; SIZE_T size; } seen[64];
+    HANDLE threads[SCAN_THREADS];
+    MEMORY_BASIC_INFORMATION info;
+    BYTE *addr, *from = NULL, *to = (BYTE *)~(ULONG_PTR)0;
+    ULONGLONG start, now;
+    DWORD exit_code;
+    SIZE_T size;
+    int i, buffers = 0, steps = 0;
+
+    current = "buffer_child";
+    for (i = 0; i < SCAN_THREADS; i++)
+        if (!(threads[i] = CreateThread(NULL, 0, buffer_compiler, new_pages(SCAN_CODE, PAGE_EXECUTE_READWRITE), 0, NULL)))
+            FAIL("CreateThread: %lu", GetLastError());
+    /* Every second pass goes in steps, as a query can also start in the middle of
+     * a buffer: it does when that replaced smaller ones since the last query */
+    for (start = now = GetTickCount64(); now - start < 2000 || (buffers < BUFFERS_WANTED && now - start < 8000);
+         now = GetTickCount64(), steps = from && !steps)
+    {
+        for (addr = from; addr < to && VirtualQuery(addr, &info, sizeof(info));
+             addr = steps ? addr + 2 * BUFFER_MIN : (BYTE *)info.BaseAddress + info.RegionSize)
+        {
+            if (info.Type != MEM_PRIVATE || info.AllocationProtect != PAGE_EXECUTE_READWRITE || info.RegionSize < BUFFER_MIN) continue;
+            if (info.State == MEM_COMMIT)
+                FAIL("a code buffer of FEX, %p + %#lx, allocated at %p", info.BaseAddress, (unsigned long)info.RegionSize,
+                     info.AllocationBase);
+            size = (BYTE *)info.BaseAddress + info.RegionSize - (BYTE *)info.AllocationBase;
+            for (i = 0; i < buffers && (seen[i].base != info.AllocationBase || seen[i].size != size); i++) {}
+            if (i < buffers || buffers == ARRAYSIZE(seen)) continue;
+            /* The first buffer is from the start of the process. FEX puts the
+             * later ones around the second, and only a scan of few regions gets
+             * to one before FEX has recorded it. */
+            if (!from && info.RegionSize > BUFFER_MIN)
+            {
+                from = (BYTE *)info.AllocationBase - 32 * BUFFER_MIN;
+                to = (BYTE *)info.AllocationBase + 16 * BUFFER_MIN;
+            }
+            seen[buffers].base = info.AllocationBase;
+            seen[buffers++].size = size;
+        }
+    }
+    scan_stop = 1;
+    if (WaitForMultipleObjects(SCAN_THREADS, threads, TRUE, 10000)) FAIL("the threads did not end");
+    for (i = 0; i < SCAN_THREADS; i++)
+        if (!GetExitCodeThread(threads[i], &exit_code) || exit_code) FAIL("new code gave a wrong result");
+    if (buffers < BUFFERS_WANTED) FAIL("only %d code buffers of FEX seen, too few to test anything", buffers);
+    printf("wine-build smoke test: %s %d code buffers of FEX seen as reserved\n", ARCH, buffers);
+
+    /* Memory of the program with the size of a code buffer is the program's */
+    for (size = BUFFER_MIN; size <= 8 * BUFFER_MIN; size *= 2)
+    {
+        void *own = VirtualAlloc(NULL, size, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+
+        if (!own) FAIL("VirtualAlloc of %#lx: %lu", (unsigned long)size, GetLastError());
+        if (!VirtualQuery(own, &info, sizeof(info)) || info.State != MEM_COMMIT || info.Protect != PAGE_EXECUTE_READWRITE ||
+            info.AllocationBase != own || info.RegionSize != size)
+            FAIL("own memory %p + %#lx has state %#lx, protection %#lx, size %#lx", own, (unsigned long)size, info.State,
+                 info.Protect, (unsigned long)info.RegionSize);
+        VirtualFree(own, 0, MEM_RELEASE);
+    }
+    return 0;
+}
+
+/* A query that comes right after FEX allocated a code buffer must not report the
+ * buffer as committed either. Queries of an i686 program do not reach them. */
+static void code_buffer_scan(void)
+{
+    run_child("buffer_child", NULL);
+}
+#endif
+
 #define CASE(name) { #name, name }
 static const struct
 {
@@ -4969,6 +5201,10 @@ static const struct
 #endif
     CASE(ss_selectors),
     CASE(processor_count),
+    CASE(scan_memory),
+#ifdef __x86_64__
+    CASE(code_buffer_scan),
+#endif
     /* Last: after a flush on a view FEX checks no view's code in the process */
     CASE(alias_view_flush),
     CASE(alias_view_flush_scope),
@@ -4995,6 +5231,10 @@ int main(int argc, char **argv)
         return other_child(argc, argv);
     setvbuf(stdout, NULL, _IONBF, 0);
     srand(GetTickCount());
+    if (argc > 1 && !strcmp(argv[1], "scan_child")) return scan_child();
+#ifdef __x86_64__
+    if (argc > 1 && !strcmp(argv[1], "buffer_child")) return buffer_child();
+#endif
     if (argc == 6 && !strcmp(argv[1], "child")) return child_protect(argv);
     if (argc == 6 && !strcmp(argv[1], "write_child")) return write_child(argv);
     AddVectoredExceptionHandler(1, handler);

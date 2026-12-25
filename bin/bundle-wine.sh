@@ -5083,12 +5083,14 @@ check_wmadec_runs() {
 # <env-command> drops the caller's FEX_* variables, so each run gets the mode it
 # names and only that run has it. A hang is how these cases usually fail, so the
 # limits are lower than the 120 seconds of the other runs. The first three modes
-# run all cases, which takes up to 8 seconds on a busy current Mac and more than
-# 20 on a hosted runner for x86_64, where i686 takes up to 1.8 times as long. The
-# two FEX_DISKCACHE=1 runs took up to 3.4 and 11.3 seconds on hosted runners,
-# and cross_process_write_race races up to 2 seconds longer in them when no
-# write landed in its first rounds, so their limits are about 3 times 5.4 and
-# 13.3 seconds.
+# run all cases, which takes up to 11 seconds on a busy current Mac. 3 seconds of
+# that are the fixed times of scan_memory and code_buffer_scan. The rest took more
+# than 20 seconds on a hosted runner for x86_64, where i686 takes up to 1.8 times
+# as long, and code_buffer_scan, on x86_64 only, goes on for up to 6 seconds more
+# until it has seen enough buffers. The two FEX_DISKCACHE=1 runs took up to 3.4
+# and 11.3 seconds on hosted runners, and cross_process_write_race races up to 2
+# seconds longer in them when no write landed in its first rounds, so their limits
+# are about 3 times 5.4 and 13.3 seconds.
 check_fex_runs() {
     local arch
     for arch in x86_64 i686; do
