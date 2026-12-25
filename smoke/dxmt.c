@@ -199,6 +199,8 @@
  *   wins.
  * - packed-inputs: EvaluateAttributeSnapped, EvaluateAttributeCentroid and
  *   EvaluateAttributeAtSample of each of two inputs in one register.
+ * - masked-centroid: a centroid is at the sample that the sample mask has, in
+ *   a pixel covered in part or whole, as an input and evaluated.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -5408,6 +5410,46 @@ static const DWORD packed_ps_code[] = {
     0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
 };
 
+/* A centroid input and an evaluated centroid
+   struct V { centroid float4 uv : UV; float4 pos : SV_Position; float4 a : A; };
+   RWStructuredBuffer<float4> shown : register(u1);
+   float4 main(V v) : SV_Target {
+     shown[uint(v.pos.y) * 4 + uint(v.pos.x)] = float4(v.uv.xy, EvaluateAttributeCentroid(v.a).xy);
+     return 1;
+   }
+*/
+static const DWORD masked_ps_code[] = {
+    0x43425844, 0xe1b39038, 0x6dc3fc48, 0x8fefab81, 0x4c5af7cd, 0x00000001, 0x00000394, 0x00000005,
+    0x00000034, 0x0000013c, 0x000001a8, 0x000001dc, 0x000002f8, 0x46454452, 0x00000100, 0x00000001,
+    0x00000064, 0x00000001, 0x0000003c, 0xffff0500, 0x00000100, 0x000000d8, 0x31314452, 0x0000003c,
+    0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x0000005c, 0x00000006,
+    0x00000006, 0x00000001, 0x00000010, 0x00000001, 0x00000001, 0x00000001, 0x776f6873, 0xabab006e,
+    0x0000005c, 0x00000001, 0x0000007c, 0x00000010, 0x00000000, 0x00000003, 0x000000a4, 0x00000000,
+    0x00000010, 0x00000002, 0x000000b4, 0x00000000, 0xffffffff, 0x00000000, 0xffffffff, 0x00000000,
+    0x656c4524, 0x746e656d, 0x6f6c6600, 0x00347461, 0x00030001, 0x00040001, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x000000ad, 0x7263694d, 0x666f736f, 0x52282074,
+    0x4c482029, 0x53204c53, 0x65646168, 0x6f432072, 0x6c69706d, 0x31207265, 0x00312e30, 0x4e475349,
+    0x00000064, 0x00000003, 0x00000008, 0x00000050, 0x00000000, 0x00000000, 0x00000003, 0x00000000,
+    0x0000030f, 0x00000053, 0x00000000, 0x00000001, 0x00000003, 0x00000001, 0x0000030f, 0x0000005f,
+    0x00000000, 0x00000000, 0x00000003, 0x00000002, 0x0000030f, 0x53005655, 0x6f505f56, 0x69746973,
+    0x41006e6f, 0xababab00, 0x4e47534f, 0x0000002c, 0x00000001, 0x00000008, 0x00000020, 0x00000000,
+    0x00000000, 0x00000003, 0x00000000, 0x0000000f, 0x545f5653, 0x65677261, 0xabab0074, 0x58454853,
+    0x00000114, 0x00000050, 0x00000045, 0x0100086a, 0x0400009e, 0x0011e000, 0x00000001, 0x00000010,
+    0x03001862, 0x00101032, 0x00000000, 0x04002064, 0x00101032, 0x00000001, 0x00000001, 0x03001062,
+    0x00101032, 0x00000002, 0x03000065, 0x001020f2, 0x00000000, 0x02000068, 0x00000002, 0x0500001c,
+    0x00100032, 0x00000000, 0x00101516, 0x00000001, 0x07000029, 0x00100012, 0x00000000, 0x0010000a,
+    0x00000000, 0x00004001, 0x00000002, 0x0700001e, 0x00100012, 0x00000000, 0x0010001a, 0x00000000,
+    0x0010000a, 0x00000000, 0x050000cd, 0x00100032, 0x00000001, 0x00101046, 0x00000002, 0x05000036,
+    0x001000c2, 0x00000001, 0x00101406, 0x00000000, 0x090000a8, 0x0011e0f2, 0x00000001, 0x0010000a,
+    0x00000000, 0x00004001, 0x00000000, 0x001004e6, 0x00000001, 0x08000036, 0x001020f2, 0x00000000,
+    0x00004002, 0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000, 0x0100003e, 0x54415453, 0x00000094,
+    0x00000008, 0x00000002, 0x00000000, 0x00000004, 0x00000000, 0x00000002, 0x00000000, 0x00000001,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000002, 0x00000000, 0x00000001, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001,
+};
+
 /* The wrong pixels of the two targets of draw_corners, each of which has to have the target's values. Prints the first
    one and releases the copies. */
 static UINT check_targets(ID3D11DeviceContext *context, const char *name, UINT width, UINT height,
@@ -5536,6 +5578,79 @@ static int check_packed_inputs(ID3D11Device *device, ID3D11DeviceContext *contex
     return bad != 0;
 }
 
+#define MASKED_SIZE 4
+
+static int check_masked_centroid(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    D3D11_TEXTURE2D_DESC desc = {MASKED_SIZE, MASKED_SIZE, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {4, 0},
+                                 D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
+    /* The triangle covers the right half of the first column, so samples 1 and 3 of its pixels, and the mask has
+       only 3. It covers the other columns whole, and WARP applies the mask to them as well. */
+    D3D11_VIEWPORT viewport = {0.5f, 0, MASKED_SIZE, MASKED_SIZE, 0, 1};
+    ID3D11Buffer *buffer = NULL, *staging = NULL;
+    ID3D11UnorderedAccessView *uav = NULL;
+    ID3D11RenderTargetView *rtv = NULL;
+    ID3D11Texture2D *target = NULL;
+    ID3D11VertexShader *vs = NULL;
+    ID3D11PixelShader *ps = NULL;
+    D3D11_MAPPED_SUBRESOURCE map;
+    UINT row, column, i, bad = 0;
+    HRESULT hr;
+
+    if (FAILED(hr = ID3D11Device_CreateVertexShader(device, corners_vs_code, sizeof(corners_vs_code), NULL, &vs))
+        || FAILED(hr = ID3D11Device_CreatePixelShader(device, masked_ps_code, sizeof(masked_ps_code), NULL, &ps))
+        || FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &target))
+        || FAILED(hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)target, NULL, &rtv))
+        || FAILED(hr = create_uav(device, MASKED_SIZE * MASKED_SIZE * 16, 16, DXGI_FORMAT_UNKNOWN,
+                                  MASKED_SIZE * MASKED_SIZE, 0, &buffer, &uav)))
+    {
+        printf(PREFIX "masked-centroid: setup failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    ID3D11DeviceContext_RSSetViewports(context, 1, &viewport);
+    ID3D11DeviceContext_IASetPrimitiveTopology(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11DeviceContext_VSSetShader(context, vs, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(context, ps, NULL, 0);
+    ID3D11DeviceContext_OMSetBlendState(context, NULL, NULL, 8);
+    ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews(context, 1, &rtv, NULL, 1, 1, &uav, NULL);
+    ID3D11DeviceContext_Draw(context, 3, 0);
+    ID3D11DeviceContext_ClearState(context);
+    if (FAILED(hr = map_buffer(device, context, buffer, MASKED_SIZE * MASKED_SIZE * 16, &staging, &map)))
+        return 3;
+    for (row = 0; row < MASKED_SIZE; row++)
+    {
+        for (column = 0; column < MASKED_SIZE; column++)
+        {
+            const float *got = (const float *)map.pData + (row * MASKED_SIZE + column) * 4;
+            const float x = 160 * (2 * (column + 0.625f - 0.5f) / MASKED_SIZE - 1);
+            const float y = 15 * (1 - 2 * (row + 0.875f) / MASKED_SIZE);
+
+            for (i = 0; i < 2; i++)
+            {
+                if (is_near(got[2 * i], x) && is_near(got[2 * i + 1], y))
+                    continue;
+                if (!bad++)
+                    printf(PREFIX "masked-centroid: pixel %u, %u, the %s: %g %g, want %g %g\n", column, row,
+                           i ? "evaluated centroid" : "centroid input", got[2 * i], got[2 * i + 1], x, y);
+            }
+        }
+    }
+    ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
+    printf(PREFIX "masked-centroid: %u of %u centroids wrong\n", bad, 2 * MASKED_SIZE * MASKED_SIZE);
+    printf(PREFIX "masked-centroid check %s\n", bad ? "FAILED" : "ok");
+
+    ID3D11Buffer_Release(staging);
+    ID3D11UnorderedAccessView_Release(uav);
+    ID3D11Buffer_Release(buffer);
+    ID3D11RenderTargetView_Release(rtv);
+    ID3D11Texture2D_Release(target);
+    ID3D11PixelShader_Release(ps);
+    ID3D11VertexShader_Release(vs);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
 static const struct
 {
     const char *name;
@@ -5578,6 +5693,7 @@ static const struct
     {"mip-rounding", check_mip_rounding},
     {"sampler-bias", check_sampler_bias},
     {"packed-inputs", check_packed_inputs},
+    {"masked-centroid", check_masked_centroid},
 };
 
 int main(int argc, char **argv)
@@ -5599,7 +5715,7 @@ int main(int argc, char **argv)
                       "|textures|scissors|fence-events|depth-toggle|atomic-bounds|uav-usage|data-pitch"
                       "|staging-copies|srgb-copies|display-modes|failed-resize|held-buffer"
                       "|frame-latency|vertical-blank|unset-outputs|quad-derivatives|mip-rounding"
-                      "|sampler-bias|packed-inputs\n");
+                      "|sampler-bias|packed-inputs|masked-centroid\n");
         return 4;
     }
 
