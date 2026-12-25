@@ -4,11 +4,12 @@
 # profile.sh, whose hash is in the KEY of every staged dist and in the CI
 # caches, so a change to the list rebuilds and refetches nothing else.
 
-# Wine's graphics conformance tests, dinput's and user32's, by the directory
-# under dlls/ whose tests/ they are. The Wine SDK and a full bundle carry each
-# as lib/wine/tests/<pe-dir>/<name>_test.exe, so the bundle's Direct3D, OpenGL
-# and Vulkan stack, its DirectInput and its display code (user32's monitor
-# and sysparams units) can be tested in place.
+# Wine's graphics conformance tests, dinput's, user32's and ws2_32's, by the
+# directory under dlls/ whose tests/ they are. The Wine SDK and a full bundle
+# carry each as lib/wine/tests/<pe-dir>/<name>_test.exe, so the bundle's
+# Direct3D, OpenGL and Vulkan stack, its DirectInput, its display code
+# (user32's monitor and sysparams units) and its sockets can be tested in
+# place.
 # - A plain name is built for TEST_PE_DIRS (profile.sh), the x86 code games
 #   run.
 # - A name with a :<pe-dir>[,<pe-dir>...] suffix is built for those
@@ -16,9 +17,11 @@
 #   configure.ac), and so no 64-bit d3d8 test. dinput's tests also run as
 #   native ARM64 code: their test drivers are built for the test's machine
 #   and the 64-bit winedevice.exe that loads them is native ARM64, which
-#   loads no x86_64 driver. D3D12 is 64-bit only in the bundle, so d3d12's
-#   tests are built for x86_64 only.
-WINE_TESTS="ddraw d3d8:i386-windows d3d9 d3d10 d3d10_1 d3d10core d3d11 d3d12:x86_64-windows dxgi d2d1 opengl32 vulkan-1 dinput:i386-windows,x86_64-windows,aarch64-windows user32"
+#   loads no x86_64 driver. ws2_32's tests are built for all three because
+#   a socket call takes another path into ntdll's Unix code from each:
+#   native, through wow64 and through FEX. D3D12 is 64-bit only in the
+#   bundle, so d3d12's tests are built for x86_64 only.
+WINE_TESTS="ddraw d3d8:i386-windows d3d9 d3d10 d3d10_1 d3d10core d3d11 d3d12:x86_64-windows dxgi d2d1 opengl32 vulkan-1 dinput:i386-windows,x86_64-windows,aarch64-windows user32 ws2_32:i386-windows,x86_64-windows,aarch64-windows"
 # Every PE directory a test of WINE_TESTS is built for.
 WINE_TEST_PE_DIRS="$TEST_PE_DIRS aarch64-windows"
 

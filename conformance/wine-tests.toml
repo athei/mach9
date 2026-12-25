@@ -1,6 +1,6 @@
-# The Wine test executables the bundle carries (its graphics, DirectInput and
-# user32 display tests), their units and how each unit's test functions are
-# selected one at a time.
+# The Wine test executables the bundle carries (its graphics, DirectInput,
+# user32 display and ws2_32 socket tests), their units and how each unit's
+# test functions are selected one at a time.
 #
 # Each [[exe]] is <name>_test.exe, built from the SOURCES of
 # <dir>/Makefile.in (`dir` is relative to the Wine source root) for the PE
@@ -55,6 +55,8 @@
 #   that runs the queued tests, and check macros.
 # - `tests`: test functions the body calls directly that are not named
 #   test_* or *_test, or that a `return;` follows.
+# - `excluded`: keys that are never planned, run or recorded, each with the
+#   `reason`. `wine-macros --check` fails on one the body does not call.
 #
 # Every other local function the body calls as a whole statement is wrapped
 # as a test function if it is named test_* or *_test and no `return;`
@@ -319,3 +321,26 @@ whole = true
 [[exe.unit]]
 name = "sysparams"
 whole = true
+
+[[exe]]
+name = "ws2_32"
+dir = "dlls/ws2_32/tests"
+pe_dirs = ["i386-windows", "x86_64-windows", "aarch64-windows"]
+# protocol resolves names of hosts on the internet.
+unlisted = ["protocol"]
+
+[[exe.unit]]
+name = "afd"
+
+# No test may send anything to another host: those that do are excluded.
+[[exe.unit]]
+name = "sock"
+setup = ["Init", "Exit"]
+tests = ["do_test"]
+excluded = [
+    { key = "test_WSAConnectByName", reason = "it resolves and connects to winehq.org" },
+    { key = "test_WSASendMsg_control", reason = "it sends to 8.8.8.8" },
+    { key = "test_connecting_socket", reason = "it connects to 192.0.2.0, through the default route" },
+    { key = "test_broadcast", reason = "it sends broadcasts to the local network" },
+    { key = "test_multicast_interface_index", reason = "it sends multicasts to the local network" },
+]

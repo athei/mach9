@@ -304,10 +304,11 @@ What goes in, and why, is the Wine SDK step of
 ### Graphics tests
 
 The SDK and a full bundle carry Wine's graphics conformance tests,
-dinput's and user32's, as `lib/wine/tests/<pe-dir>/<name>_test.exe`, to
-test the bundle's own stack (mtld3d, DXMT, wined3d, the Vulkan loader,
-DirectInput, and win32u's and the Mac driver's display code) with nothing
-but the bundle.
+dinput's, user32's and ws2_32's, as
+`lib/wine/tests/<pe-dir>/<name>_test.exe`, to test the bundle's own stack
+(mtld3d, DXMT, wined3d, the Vulkan loader, DirectInput, win32u's and the
+Mac driver's display code, and the wineserver's sockets) with nothing but
+the bundle.
 mtld3d's conformance suite runs the `d3d9_test.exe` of both directories
 and the i386 `d3d8_test.exe`.
 
@@ -328,6 +329,9 @@ and the i386 `d3d8_test.exe`.
   ([conformance runner](#conformance-runner)), so the Mac's display mode
   stays as it is, and write the saved mode and system parameters into that
   prefix, so each runs in a prefix of its own (`fresh_prefix`).
+- `ws2_32_test.exe` is built for all three directories. Of its parts the
+  runner runs `afd` and `sock`; `protocol` resolves names of hosts on the
+  internet and is `unlisted`.
 - They are plain executables, outside the directories Wine searches for
   modules.
 - `lib/wine/tests/VERSION` holds the `wine --version` string of the Wine
@@ -391,6 +395,15 @@ cargo run -p conformance -- record d3d11     # write the baselines again
   `record`). A unit that `wine-tests.toml` marks `whole` runs as one
   process with the key `*`. A `START_TEST` part in the `unlisted` list of
   its executable is no unit and never runs.
+- A test function in the `excluded` list of its unit never runs either, and
+  `--only` refuses it with the reason the list gives. The five of
+  `ws2_32`'s `sock` send packets to other hosts: a conformance run sends
+  nothing beyond the Mac.
+- On macOS `sock/test_reuseaddr` fails where two sockets listen on one
+  address with `SO_REUSEADDR`: Windows gives a connection to the first
+  socket, macOS to the one bound last, and it leaves the connection
+  unanswered when that one does not listen. The server would have to hold
+  back the second `bind()` until the first socket closes.
 - `run --help` and `record --help` list the options.
 - Each invocation boots a fresh prefix with the launcher's emulated
   display modes and the retina and DPI values its automatic setting gives

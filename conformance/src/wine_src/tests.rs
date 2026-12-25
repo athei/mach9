@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    model::{Dispatch, Selection, Unit, Wrapping},
+    model::{Dispatch, Excluded, Selection, Unit, Wrapping},
     scratch::Scratch,
 };
 
@@ -46,6 +46,7 @@ fn with_tests(name: &str, dispatch: Vec<Dispatch>, setup: &[&str], tests: &[&str
             dispatch,
             setup: names(setup),
             tests: names(tests),
+            excluded: Vec::new(),
         }),
     }
 }
@@ -746,6 +747,32 @@ fn a_listed_test_the_body_does_not_call_is_an_error() {
             "any_name.c: test test_missing is not a local function START_TEST(any_name) calls \
              as a statement"
         ]
+    );
+}
+
+#[test]
+fn an_excluded_test_the_body_does_not_call_is_an_error() {
+    let excluding = |key: &str| {
+        let mut unit = queued();
+        let Selection::Wrapped(wrapping) = &mut unit.selection else {
+            panic!("the unit is wrapped");
+        };
+        wrapping.excluded.push(Excluded {
+            key: key.to_owned(),
+            reason: String::from("a reason"),
+        });
+        unit
+    };
+    let without = run(&queued(), QUEUED).unwrap();
+    let plan = run(&excluding("test_open_widget"), QUEUED).unwrap();
+    assert_eq!(plan.updated, without.updated);
+    let errors = errors_of(&excluding("test_missing"), QUEUED);
+    assert!(
+        has_error(
+            &errors,
+            "START_TEST(queued) has no test test_missing, which `excluded` names"
+        ),
+        "{errors:?}"
     );
 }
 

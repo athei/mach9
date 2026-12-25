@@ -132,11 +132,35 @@ fn mistakes_in_the_config_are_errors() {
         ),
         (
             "whole = true\nsetup = [\"f\"]",
-            "a whole unit takes no `dispatch`, `setup` or `tests`",
+            "a whole unit takes no `dispatch`, `setup`, `tests` or `excluded`",
         ),
         (
             "whole = true\ntests = [\"f\"]",
-            "a whole unit takes no `dispatch`, `setup` or `tests`",
+            "a whole unit takes no `dispatch`, `setup`, `tests` or `excluded`",
+        ),
+        (
+            "whole = true\nexcluded = [{ key = \"f\", reason = \"r\" }]",
+            "a whole unit takes no `dispatch`, `setup`, `tests` or `excluded`",
+        ),
+        (
+            "excluded = [\"f\"]",
+            "unit x/x: an `excluded` entry must be an inline table",
+        ),
+        (
+            "excluded = [{ key = \"f\" }]",
+            "an `excluded` entry needs a `reason` that is a non-empty string",
+        ),
+        (
+            "excluded = [{ key = \"f\", reason = \"\" }]",
+            "an `excluded` entry needs a `reason` that is a non-empty string",
+        ),
+        (
+            "excluded = [{ key = \"f\", reason = \"r\", leg = \"i386\" }]",
+            "unknown excluded key `leg`",
+        ),
+        (
+            "excluded = [{ key = \"f\", reason = \"r\" }, { key = \"f\", reason = \"s\" }]",
+            "duplicate excluded key of unit x/x f",
         ),
         ("setup = [\"f\", \"f\"]", "duplicate setup of unit x/x f"),
         (
@@ -187,7 +211,7 @@ fn pe_dirs_take_only_the_bundle_directories() {
 }
 
 /// The DXGI-family tests need DXMT, the OpenGL and wined3d ones Mesa's EGL
-/// with wined3d on OpenGL, and vulkan-1, dinput and user32 nothing.
+/// with wined3d on OpenGL, and vulkan-1, dinput, user32 and `ws2_32` nothing.
 #[test]
 fn the_builtin_config_expects_the_default_implementations() {
     let config = Config::builtin().unwrap();
@@ -200,7 +224,7 @@ fn the_builtin_config_expects_the_default_implementations() {
             MULLION => (Some(Dxgi::DxmtMullion), None, None),
             "ddraw" => (None, Some(OpenGl::Egl), Some(Wined3d::Gl)),
             "opengl32" => (None, Some(OpenGl::Egl), None),
-            "vulkan-1" | "dinput" | "user32" => (None, None, None),
+            "vulkan-1" | "dinput" | "user32" | "ws2_32" => (None, None, None),
             other => panic!("no expectation for {other}"),
         };
         assert_eq!(got, wanted, "{}", exe.name);

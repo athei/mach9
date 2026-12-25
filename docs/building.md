@@ -106,7 +106,7 @@ The paths below other than `wine.app/` are those of the links at the root.
 | `lib/wine/aarch64-unix/` | Wine's unix modules, `compatdb.so`, DXMT's `winemetal.so` and FEX's unix halves; `wine` is a symlink to the loader in `wine.app` |
 | `lib/wine/dxgi/<impl>/`, `lib/wine/d3d12/<impl>/`, `lib/wine/d3d9/<impl>/`, `lib/wine/d3d8/<impl>/` | One tree per Direct3D implementation ([Direct3D backends](compatdb.md#direct3d-backends)) |
 | `lib/wine/x86_64-windows/` | Full bundle only: the x86_64 link libraries of the [Wine SDK](internals.md#wine-sdk). Nothing reads the directory at run time |
-| `lib/wine/tests/<pe-dir>/` | Full bundle only: Wine's graphics, DirectInput and user32 conformance tests as `<name>_test.exe` ([graphics tests](internals.md#graphics-tests)) |
+| `lib/wine/tests/<pe-dir>/` | Full bundle only: Wine's graphics, DirectInput, user32 and ws2_32 conformance tests as `<name>_test.exe` ([graphics tests](internals.md#graphics-tests)) |
 | `lib/wine/tests/VERSION` | Full bundle only: the Wine version the tests were built from ([graphics tests](internals.md#graphics-tests)) |
 | `lib/wine/tests/COMPONENTS` | Full bundle only: the source commits of the components besides Wine that these scripts build and the tests run on ([graphics tests](internals.md#graphics-tests)) |
 | `lib/external/` | Bundled dylibs, the Vulkan loader, KosmicKrisp, Mesa's EGL with Zink ([OpenGL](internals.md#opengl)), and GStreamer with glib and FFmpeg, which `winegstreamer.so` links ([GStreamer](internals.md#gstreamer)) |

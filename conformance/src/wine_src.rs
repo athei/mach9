@@ -341,6 +341,14 @@ fn plan_source(exe: &str, unit: &Unit, current: String, errors: &mut Vec<String>
         Selection::Whole => (String::new(), None),
         Selection::Wrapped(wrapping) => {
             let generated = generate(&source, &test, &replaced, wrapping, file, errors)?;
+            for excluded in &wrapping.excluded {
+                if !generated.keys.contains(&excluded.key) {
+                    errors.push(format!(
+                        "{file}:{line}: START_TEST({}) has no test {}, which `excluded` names",
+                        unit.name, excluded.key
+                    ));
+                }
+            }
             (generated.block, Some(generated.keys))
         }
     };

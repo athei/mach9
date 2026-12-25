@@ -608,19 +608,20 @@ pub fn tree_legs(exe: &Exe, dxgi: Option<Dxgi>) -> Vec<PeDir> {
         .collect()
 }
 
-/// Whether the key `key` of `exe`'s `unit` runs on `leg`: on i386, not one
-/// of a dispatch helper that runs its test function on D3D12
+/// Whether the key `key` of `exe`'s `unit` runs on `leg`.
+///
+/// Not one the unit excludes ([`crate::model::Unit::excluded`]), and on i386
+/// not one of a dispatch helper that runs its test function on D3D12
 /// ([`crate::model::Unit::runs_on_d3d12`], [`NO_32BIT_D3D12`]).
 #[must_use]
 pub fn runs_on_leg(exe: &Exe, leg: PeDir, unit: &str, key: &Key) -> bool {
     let Key::Function(name) = key else {
         return true;
     };
-    leg != PeDir::I386
-        || !exe
-            .units
-            .iter()
-            .any(|known| known.name == unit && known.runs_on_d3d12(name))
+    !exe.units.iter().any(|known| {
+        known.name == unit
+            && (known.excluded(name).is_some() || (leg == PeDir::I386 && known.runs_on_d3d12(name)))
+    })
 }
 
 /// The keys of `listed`, the listing of `exe`'s `unit` on `leg`, that run
@@ -842,8 +843,8 @@ pub fn needs_no_controller<'c>(plans: &[Plan<'c>]) -> Option<&'c Exe> {
 /// # Errors
 ///
 /// Returns a message for an empty item, an item without `/`, a unit `exe`
-/// does not have, a key that is not one, `*` for a wrapped unit and a
-/// function key for a whole unit.
+/// does not have, a key that is not one or that the unit excludes, `*` for a
+/// wrapped unit and a function key for a whole unit.
 pub fn parse_only(text: &str, exe: &Exe) -> Result<BTreeSet<(String, Key)>, String> {
     let mut keys = BTreeSet::new();
     for item in text.split(',') {
@@ -857,6 +858,9 @@ pub fn parse_only(text: &str, exe: &Exe) -> Result<BTreeSet<(String, Key)>, Stri
             .ok_or_else(|| format!("--only {item:?}: {} has no unit {unit:?}", exe.name))?;
         let key =
             Key::parse(key).ok_or_else(|| format!("--only {item:?}: {key:?} is not a key"))?;
+        if let Some(reason) = found.excluded(key.as_str()) {
+            return Err(format!("--only {item:?}: {unit} excludes it: {reason}"));
+        }
         match (&found.selection, &key) {
             (Selection::Whole, Key::Whole) | (Selection::Wrapped(_), Key::Function(_)) => {}
             (Selection::Whole, Key::Function(_)) => {
@@ -1873,7 +1877,7 @@ impl Runner<'_> {
 
     /// The keys of `unit` the plan runs, in the order its listing prints
     /// them: all of them, or the `--only` ones, which the listing must
-    /// print. Neither has those that run on D3D12 on i386 ([`leg_keys`]).
+    /// print. Neither has those that do not run on the leg ([`leg_keys`]).
     fn listed_keys(
         &mut self,
         plan: &Plan<'_>,

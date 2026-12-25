@@ -184,11 +184,11 @@ fn only_a_selection_with_dinput_checks_for_controllers() {
 }
 
 #[test]
-fn only_dinput_has_an_aarch64_leg() {
+fn only_dinput_and_ws2_32_have_an_aarch64_leg() {
     let config = config();
     let plans = plan(&config, &suites(&["all"]), Some(PeDir::Aarch64), None).unwrap();
     let names: Vec<&str> = plans.iter().map(|plan| plan.exe.name.as_str()).collect();
-    assert_eq!(names, ["dinput"]);
+    assert_eq!(names, ["dinput", "ws2_32"]);
     assert!(matches!(plans[0].scope, Scope::Leg(PeDir::Aarch64)));
     let dinput = plan(&config, &suites(&["dinput"]), None, None).unwrap();
     assert_eq!(dinput[0].legs, [PeDir::I386, PeDir::X86_64, PeDir::Aarch64]);
@@ -1435,6 +1435,33 @@ fn no_d3d12_suite_has_an_i386_leg_on_any_tree() {
     }
     let dxgi = plan(&config, &suites(&["dxgi"]), None, None).unwrap();
     assert_eq!(dxgi[0].legs, [PeDir::I386, PeDir::X86_64]);
+}
+
+#[test]
+fn an_excluded_key_runs_on_no_leg_and_cannot_be_named() {
+    let config = config();
+    let ws2_32 = config.exes.iter().find(|exe| exe.name == "ws2_32").unwrap();
+    let listed = || {
+        ["test_select", "test_WSAConnectByName", "test_connect"]
+            .map(String::from)
+            .to_vec()
+    };
+    for leg in [PeDir::I386, PeDir::X86_64, PeDir::Aarch64] {
+        assert_eq!(
+            leg_keys(ws2_32, leg, "sock", listed()),
+            ["test_select", "test_connect"]
+        );
+        assert_eq!(leg_keys(ws2_32, leg, "afd", listed()), listed());
+    }
+    let only = |text| plan(&config, &suites(&["ws2_32"]), None, Some(text));
+    assert!(only("sock/test_connect").is_ok());
+    let error = only("sock/test_connect,sock/test_WSAConnectByName")
+        .err()
+        .unwrap_or_default();
+    assert!(
+        error.contains("sock excludes it: it resolves and connects to winehq.org"),
+        "{error}"
+    );
 }
 
 #[test]

@@ -82,6 +82,7 @@ fn mullion() -> Exe {
             dispatch: Vec::new(),
             setup: Vec::new(),
             tests: Vec::new(),
+            excluded: Vec::new(),
         }),
     };
     Exe {
@@ -135,6 +136,7 @@ fn vkd3d_proton() -> Exe {
                 dispatch: Vec::new(),
                 setup: Vec::new(),
                 tests: Vec::new(),
+                excluded: Vec::new(),
             }),
         }],
         unlisted: Vec::new(),
@@ -253,6 +255,15 @@ pub struct Wrapping {
     /// Test functions the body calls directly whose names neither start
     /// with `test_` nor end with `_test`, or that a `return;` follows.
     pub tests: Vec<String>,
+    /// Keys that never run.
+    pub excluded: Vec<Excluded>,
+}
+
+/// A key the runner never plans, runs or records, on any leg.
+pub struct Excluded {
+    pub key: String,
+    /// Why not, for the error an `--only` with the key gets.
+    pub reason: String,
 }
 
 /// A dispatch helper: a local function one of whose arguments is the test
@@ -289,6 +300,19 @@ impl Unit {
 }
 
 impl Unit {
+    /// Why `key` never runs, if it is one of [`Wrapping::excluded`].
+    #[must_use]
+    pub fn excluded(&self, key: &str) -> Option<&str> {
+        match &self.selection {
+            Selection::Whole => None,
+            Selection::Wrapped(wrapping) => wrapping
+                .excluded
+                .iter()
+                .find(|excluded| excluded.key == key)
+                .map(|excluded| excluded.reason.as_str()),
+        }
+    }
+
     /// Whether any key of the unit runs on D3D12 ([`Self::runs_on_d3d12`]).
     #[must_use]
     pub fn has_d3d12(&self) -> bool {
@@ -322,9 +346,10 @@ impl Config {
     /// or missing key, a value of the wrong type, an `expect` value compatdb
     /// does not know, a name that is not a C
     /// identifier, an unknown PE directory, a duplicate executable, unit,
-    /// helper or name, a key position outside the helper's arguments, a name
-    /// in two of `dispatch`, `setup` and `tests`, a whole unit with any of
-    /// them, or an `unlisted` name that is also a unit.
+    /// helper, name or excluded key, a key position outside the helper's
+    /// arguments, a name in two of `dispatch`, `setup` and `tests`, an
+    /// `excluded` entry without a reason, a whole unit with any of the four,
+    /// or an `unlisted` name that is also a unit.
     pub fn parse(text: &str) -> Result<Self, String> {
         let doc: DocumentMut = text.parse().map_err(|e| format!("wine-tests.toml: {e}"))?;
         check_keys(doc.as_table(), "the top level", &["exe"])?;
@@ -512,6 +537,7 @@ fn parse_unit(table: &Table, exe: &str, dir: &str) -> Result<Unit, String> {
             "dispatch",
             "setup",
             "tests",
+            "excluded",
         ],
     )?;
     let file = match table.get("file") {
@@ -520,12 +546,12 @@ fn parse_unit(table: &Table, exe: &str, dir: &str) -> Result<Unit, String> {
     };
     let whole = flag(table, "whole", &context)?;
     let selection = if whole {
-        if ["dispatch", "setup", "tests"]
+        if ["dispatch", "setup", "tests", "excluded"]
             .iter()
             .any(|key| table.contains_key(key))
         {
             return Err(format!(
-                "{context}: a whole unit takes no `dispatch`, `setup` or `tests`"
+                "{context}: a whole unit takes no `dispatch`, `setup`, `tests` or `excluded`"
             ));
         }
         Selection::Whole
@@ -594,10 +620,50 @@ fn parse_wrapping(table: &Table, context: &str) -> Result<Wrapping, String> {
             "{context}: {both} is in `tests` and also setup or a dispatch helper"
         ));
     }
+    let excluded = match table.get("excluded") {
+        Some(item) => item
+            .as_array()
+            .ok_or_else(|| format!("{context}: `excluded` must be an array of inline tables"))?
+            .iter()
+            .map(|value| parse_excluded(value, context))
+            .collect::<Result<Vec<_>, _>>()?,
+        None => Vec::new(),
+    };
+    unique(
+        excluded.iter().map(|excluded| excluded.key.as_str()),
+        &format!("excluded key of {context}"),
+    )?;
     Ok(Wrapping {
         dispatch,
         setup,
         tests,
+        excluded,
+    })
+}
+
+fn parse_excluded(value: &Value, context: &str) -> Result<Excluded, String> {
+    let table = value
+        .as_inline_table()
+        .ok_or_else(|| format!("{context}: an `excluded` entry must be an inline table"))?;
+    if let Some((key, _)) = table
+        .iter()
+        .find(|(key, _)| !["key", "reason"].contains(key))
+    {
+        return Err(format!("{context}: unknown excluded key `{key}`"));
+    }
+    let text = |key: &str| {
+        table
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                format!("{context}: an `excluded` entry needs a `{key}` that is a non-empty string")
+            })
+    };
+    Ok(Excluded {
+        key: text("key")?,
+        reason: text("reason")?,
     })
 }
 
