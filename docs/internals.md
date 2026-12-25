@@ -1778,6 +1778,22 @@ such as those built with the WiX Toolset: `CorBindToRuntimeEx` and
   installed into `share/licenses/`, and the source notice names the
   release's source tarball ([licences](#licences)).
 
+## Windows version
+
+Wine reports Windows 11, build 22000, unless a prefix or a program is set to
+another version. Upstream reports Windows 10, which on ARM64 never ran x64
+programs, so a program can refuse that combination.
+
+- The registry of a new prefix, `RtlGetVersion` and the file version of
+  `kernel32.dll` agree. `ProductName` is "Windows 10 Pro", as on Windows 11.
+- A version set in winecfg, for the prefix or for one program, decides what
+  `RtlGetVersion` returns. The file version of `kernel32.dll`, which Java and
+  Python read, does not follow it.
+- wine.inf does not overwrite the version values of an existing prefix. When
+  wineboot updates one, it moves the values from the old default, build 19045,
+  if they are all the ones wine.inf wrote. A version set in winecfg has another
+  `ProductName` and stays.
+
 ## Licences
 
 The bundle and Mach9.app carry the licence texts of what they ship, taken
