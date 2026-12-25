@@ -67,29 +67,31 @@ impl Workload {
 
 /// The workloads in the order they run, with their limits.
 ///
-/// A limit is above the highest ratio that `--repeat` prints for an engine
-/// against a copy of itself, which is what the noise of a run alone gives.
+/// A limit is 1.05 plus twice the noise, rounded up to the next 0.05. The noise
+/// is the widest difference from 1, in either direction, of the ratios that
+/// `--repeat` prints for an engine against a copy of itself. For `loader` and
+/// `coldstart` it also covers single rounds beside other work.
 pub const WORKLOADS: [Workload; 20] = [
-    workload("loader", PeDir::X86_64, 1.5),
-    workload("loader", PeDir::I386, 1.5),
-    workload("coldstart", PeDir::X86_64, 1.25),
-    workload("coldstart", PeDir::I386, 1.25),
-    workload("exceptions", PeDir::X86_64, 1.25),
-    workload("exceptions", PeDir::I386, 1.25),
-    workload("syscalls", PeDir::X86_64, 1.25),
-    workload("syscalls", PeDir::I386, 1.25),
-    workload("server", PeDir::X86_64, 1.25),
-    workload("threads", PeDir::X86_64, 1.25),
-    workload("threads", PeDir::I386, 1.25),
-    workload("integer", PeDir::X86_64, 1.25),
-    workload("integer", PeDir::I386, 1.25),
-    workload("sse", PeDir::X86_64, 1.25),
-    workload("sse", PeDir::I386, 1.25),
-    workload("x87", PeDir::X86_64, 1.25),
-    workload("x87", PeDir::I386, 1.25),
-    workload("d3d11", PeDir::X86_64, 1.25),
-    workload("d3d11", PeDir::I386, 1.25),
-    workload("d3d12", PeDir::X86_64, 1.25),
+    workload("loader", PeDir::X86_64, 1.25),
+    workload("loader", PeDir::I386, 1.25),
+    workload("coldstart", PeDir::X86_64, 1.2),
+    workload("coldstart", PeDir::I386, 1.2),
+    workload("exceptions", PeDir::X86_64, 1.1),
+    workload("exceptions", PeDir::I386, 1.1),
+    workload("syscalls", PeDir::X86_64, 1.1),
+    workload("syscalls", PeDir::I386, 1.1),
+    workload("server", PeDir::X86_64, 1.1),
+    workload("threads", PeDir::X86_64, 1.15),
+    workload("threads", PeDir::I386, 1.15),
+    workload("integer", PeDir::X86_64, 1.1),
+    workload("integer", PeDir::I386, 1.1),
+    workload("sse", PeDir::X86_64, 1.1),
+    workload("sse", PeDir::I386, 1.1),
+    workload("x87", PeDir::X86_64, 1.15),
+    workload("x87", PeDir::I386, 1.1),
+    workload("d3d11", PeDir::X86_64, 1.1),
+    workload("d3d11", PeDir::I386, 1.1),
+    workload("d3d12", PeDir::X86_64, 1.1),
 ];
 
 const fn workload(name: &'static str, leg: PeDir, limit: f64) -> Workload {

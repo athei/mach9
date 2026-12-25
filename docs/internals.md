@@ -1279,9 +1279,21 @@ bench/engine.sh --base <dir> --bundle <dir>           # any two full bundles
 - Nothing else should run meanwhile, and no other process of either bundle
   may: the comparison refuses to start beside its wineserver.
 
-The limits are in `WORKLOADS` of `perf.rs`, each above the highest ratio
-that an engine reaches against a copy of itself. To measure those again,
-after a change to a workload or on another Mac:
+The limits are in `WORKLOADS` of `perf.rs`. They come from the ratios of an
+engine against a copy of itself:
+
+- The noise of a workload is the widest difference of these ratios from 1, in
+  either direction, since it is chance which of the two copies is slower.
+- The limit is 1.05 plus twice the noise, rounded up to the next 0.05. Six
+  comparisons on an idle Mac do not show how much more the ratios vary at
+  other times, and a limit that fails without a cause is of no use.
+- `loader` and `coldstart` count more noise than the six comparisons show, 1.08
+  and 1.07, from single rounds beside other work. The 1.08 comes from two
+  different engines. The six comparisons alone give 1.10 for both.
+- The other limits hold for an idle Mac only.
+- A slowdown within the limit passes. The table still shows its ratio.
+
+To measure the ratios again, after a change to a workload or on another Mac:
 
 ```bash
 rm -rf ../build/perf/copy
