@@ -21,11 +21,18 @@
  *             they find that through a second, read-only binding of the image:
  *             the loops have to end (#624)
  *   view at 1 sample  the same on a target with one sample
+ *   atomic64          each run adds 1 to one 64-bit word and tries to add 1 to
+ *             another with a compare and exchange: the adds have to return
+ *             0 to the number of runs - 1, once each, and the second word has to
+ *             count the exchanges that found what they compared (#622)
+ *   atomic64 per pixel  the same without the sample
  *
- * In the first four no pixel may have more than one run (#576). In all of them
- * at least MIN_RUNS runs have to come, so an empty draw fails. The loops give up
- * after a bounded number of turns, so a fault fails the check and does not hang
- * the GPU.
+ * In the first four and the last no pixel may have more than one run (#576). In
+ * all of them at least MIN_RUNS runs have to come, so an empty draw fails. The
+ * loops give up after a bounded number of turns, so a fault fails the check and
+ * does not hang the GPU. The atomic64 cases have no loop, but KosmicKrisp does
+ * their atomics under a lock: one that is never released ends at the wait for
+ * the draw.
  *
  * Prints a line per case. Exits with 2 when a case cannot run (a missing
  * feature, a failed setup, submit or wait) or the watchdog fires, else with 1
@@ -43,6 +50,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "vksamplewrites-atomic64-samples.frag.h"
+#include "vksamplewrites-atomic64.frag.h"
 #include "vksamplewrites-samples.frag.h"
 #include "vksamplewrites.frag.h"
 #include "vksamplewrites.vert.h"
@@ -52,10 +61,11 @@
 #define WAIT_NS 3000000000ull
 #define WATCHDOG_SECONDS 5
 
-enum { STORE, COHERENT, DISCARD, DEMOTED, EXCHANGE, VIEW, VIEW_ONE, CASES };
+enum { STORE, COHERENT, DISCARD, DEMOTED, EXCHANGE, VIEW, VIEW_ONE, ATOMIC64, ATOMIC64_PIXEL, CASES };
 
 static const char *const names[CASES] = { "store", "coherent", "discard", "demoted",
-                                          "exchange", "view", "view at 1 sample" };
+                                          "exchange", "view", "view at 1 sample",
+                                          "atomic64", "atomic64 per pixel" };
 
 #define FUNCS(X)                                                                                   \
     X(vkEnumeratePhysicalDevices)                                                                  \
@@ -106,6 +116,8 @@ FUNCS(DECLARE)
 struct state
 {
     uint32_t old, gave_up, runs[SIDE * SIDE];
+    uint64_t added, swapped;
+    uint32_t swaps, found[SIDE * SIDE * 4];
 };
 
 struct image
@@ -150,16 +162,25 @@ static bool create_device(void)
     VkPhysicalDeviceVulkan13Features has13 = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES
     };
+    VkPhysicalDeviceVulkan12Features has12 = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &has13
+    };
     VkPhysicalDeviceFeatures2 has = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
-                                      .pNext = &has13 };
+                                      .pNext = &has12 };
     VkPhysicalDeviceVulkan13Features use13 = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES,
         .shaderDemoteToHelperInvocation = VK_TRUE,
         .dynamicRendering = VK_TRUE
     };
+    VkPhysicalDeviceVulkan12Features use12 = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+        .pNext = &use13,
+        .shaderBufferInt64Atomics = VK_TRUE
+    };
     VkPhysicalDeviceFeatures2 use = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
-                                      .pNext = &use13,
+                                      .pNext = &use12,
                                       .features = { .sampleRateShading = VK_TRUE,
+                                                    .shaderInt64 = VK_TRUE,
                                                     .fragmentStoresAndAtomics = VK_TRUE } };
     VkDeviceQueueCreateInfo queue_info = { .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
                                            .queueCount = 1,
@@ -183,6 +204,7 @@ static bool create_device(void)
     printf("vksamplewrites: device %s, driverVersion %#x\n", props.deviceName, props.driverVersion);
     vkGetPhysicalDeviceFeatures2(physical, &has);
     if (!has.features.sampleRateShading || !has.features.fragmentStoresAndAtomics ||
+        !has.features.shaderInt64 || !has12.shaderBufferInt64Atomics ||
         !has13.shaderDemoteToHelperInvocation || !has13.dynamicRendering)
     {
         printf("vksamplewrites: a feature the draws need is missing\n");
@@ -394,18 +416,25 @@ static bool create_pipelines(void)
                                           .pMultisampleState = &multisample,
                                           .pColorBlendState = &blend,
                                           .layout = pipeline_layout };
-    VkShaderModule pixels, samples;
+    VkShaderModule pixels, samples, atomic64, atomic64_samples;
 
     if (!create_module(vksamplewrites_vert, sizeof(vksamplewrites_vert), &stages[0].module) ||
         !create_module(vksamplewrites_frag, sizeof(vksamplewrites_frag), &pixels) ||
-        !create_module(vksamplewrites_samples_frag, sizeof(vksamplewrites_samples_frag), &samples))
+        !create_module(vksamplewrites_samples_frag, sizeof(vksamplewrites_samples_frag), &samples) ||
+        !create_module(vksamplewrites_atomic64_frag, sizeof(vksamplewrites_atomic64_frag),
+                       &atomic64) ||
+        !create_module(vksamplewrites_atomic64_samples_frag,
+                       sizeof(vksamplewrites_atomic64_samples_frag), &atomic64_samples))
         return false;
     for (kind = 0; kind < CASES; kind++)
     {
         shape = kind == VIEW_ONE ? VIEW : kind;
         multisample.rasterizationSamples = kind == VIEW_ONE ? VK_SAMPLE_COUNT_1_BIT
                                                             : VK_SAMPLE_COUNT_4_BIT;
-        stages[1].module = kind < EXCHANGE ? pixels : samples;
+        stages[1].module = kind == ATOMIC64         ? atomic64_samples
+                           : kind == ATOMIC64_PIXEL ? atomic64
+                           : kind < EXCHANGE        ? pixels
+                                                    : samples;
         stages[1].pSpecializationInfo = &constants;
         if (!ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, &pipelines[kind]),
                 "vkCreateGraphicsPipelines"))
@@ -494,6 +523,17 @@ static bool draw(int kind)
            ok(vkWaitForFences(device, 1, &fence, VK_TRUE, WAIT_NS), "vkWaitForFences");
 }
 
+/* Whether the runs counted up both 64-bit words one after another. */
+static bool counted(uint32_t runs)
+{
+    uint32_t i, wrong = 0;
+
+    for (i = 0; i < SIDE * SIDE * 4; i++) wrong += state->found[i] != (i < runs);
+    printf("vksamplewrites:   added %llu, %u values not returned once, swapped %llu with %u exchanges\n",
+           (unsigned long long)state->added, wrong, (unsigned long long)state->swapped, state->swaps);
+    return state->added == runs && !wrong && state->swaps && state->swapped == state->swaps;
+}
+
 static int run_case(int kind)
 {
     uint32_t i, runs = 0, twice = 0, discarded = 0;
@@ -504,10 +544,11 @@ static int run_case(int kind)
     for (i = 0; i < SIDE * SIDE; i++)
     {
         runs += state->runs[i];
-        twice += kind < EXCHANGE && state->runs[i] > 1;
+        twice += (kind < EXCHANGE || kind == ATOMIC64_PIXEL) && state->runs[i] > 1;
         discarded += (kind == DISCARD || kind == DEMOTED) && i % SIDE % 3 == 0 && state->runs[i];
     }
     good = runs >= MIN_RUNS && !twice && !discarded && !state->old && !state->gave_up;
+    if (kind == ATOMIC64 || kind == ATOMIC64_PIXEL) good = counted(runs) && good;
     printf("vksamplewrites: %s: %s, %u runs, %u pixels with more than one, %u discarded pixels with "
            "one, %u old values, %u loops gave up\n",
            names[kind], good ? "ok" : "wrong", runs, twice, discarded, state->old, state->gave_up);

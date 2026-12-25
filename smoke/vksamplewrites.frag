@@ -2,10 +2,16 @@
 #extension GL_EXT_demote_to_helper_invocation : require
 #extension GL_EXT_spirv_intrinsics : require
 // The fragment shaders of smoke/vksamplewrites.c, which says what each case
-// checks. With SAMPLES the shader uses the sample and runs once for each.
-// vksamplewrites.frag.h and vksamplewrites-samples.frag.h are the SPIR-V:
+// checks. With SAMPLES the shader uses the sample and runs once for each. With
+// ATOMIC64 it does 64-bit atomics on two words. The headers are the SPIR-V:
 // glslangValidator -V --target-env vulkan1.3 --vn vksamplewrites_frag -o vksamplewrites.frag.h vksamplewrites.frag
 // glslangValidator -V --target-env vulkan1.3 -DSAMPLES --vn vksamplewrites_samples_frag -o vksamplewrites-samples.frag.h vksamplewrites.frag
+// glslangValidator -V --target-env vulkan1.3 -DATOMIC64 --vn vksamplewrites_atomic64_frag -o vksamplewrites-atomic64.frag.h vksamplewrites.frag
+// glslangValidator -V --target-env vulkan1.3 -DATOMIC64 -DSAMPLES --vn vksamplewrites_atomic64_samples_frag -o vksamplewrites-atomic64-samples.frag.h vksamplewrites.frag
+#ifdef ATOMIC64
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_EXT_shader_atomic_int64 : require
+#endif
 #define SIDE 64
 #define TURNS 4096
 #define OWN_TURNS 256
@@ -21,6 +27,11 @@ layout(binding = 2) buffer State
     uint old;
     uint gave_up;
     uint runs[SIDE * SIDE];
+#ifdef ATOMIC64
+    uint64_t added, swapped;
+    uint swaps;
+    uint found[SIDE * SIDE * 4];
+#endif
 };
 layout(location = 0) out uint color;
 
@@ -28,7 +39,14 @@ void main()
 {
     ivec2 at = ivec2(gl_FragCoord.xy);
     color = 1;
+#ifdef ATOMIC64
+    atomicAdd(found[min(uint(atomicAdd(added, 1ul)), SIDE * SIDE * 4 - 1)], 1);
+    uint64_t held = swapped;
+    if (atomicCompSwap(swapped, held, held + 1ul) == held) atomicAdd(swaps, 1);
 #ifdef SAMPLES
+    color += gl_SampleID;
+#endif
+#elif defined(SAMPLES)
     bool waits = at.x / 8 == 2 && at.y / 8 == 2;
     if (KIND == VIEW && waits)
     {

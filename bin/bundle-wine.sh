@@ -4092,10 +4092,11 @@ check_vktexelorder_host() {
 # (#523), an atomic counts a pixel once (#576), a discarded pixel writes nothing
 # (#592), and a loop that adds with a compare and exchange ends (#570), also in a
 # discarded pixel (#592). So does one that waits for its own atomic through a
-# read-only view (#624). The loops give up after a bounded number of turns, so a
-# fault fails the check and does not hang the GPU. The program's 5-second
-# watchdog ends a hang before the limit. Skipped like check_vkalias_host on a Mac
-# without a Metal 4 GPU.
+# read-only view (#624). 64-bit atomics on one word count each run once (#622).
+# The loops give up after a bounded number of turns, so a fault fails the check
+# and does not hang the GPU; only the driver's lock of the 64-bit atomics can.
+# The program's 5-second watchdog ends a hang before the limit. Skipped like
+# check_vkalias_host on a Mac without a Metal 4 GPU.
 check_vksamplewrites_host() {
     local log="$TMP_DIR/vksamplewrites.log"
     local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
