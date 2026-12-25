@@ -29,13 +29,17 @@
  * those of the last 16 terminated threads, so a case that checks that a
  * stack stays terminates more threads than that before it looks:
  *
- *   memory         terminates threads that sleep, wait on an event or
- *                  compute. Few of their stacks may be left, and in the
- *                  aarch64 and i686 programs the private memory may hardly
- *                  grow. In the x86_64 one it grows, by the heap FEX keeps
- *                  for each thread.
+ *   memory         terminates threads that sleep, sleep alertably, wait on
+ *                  an event or compute, with the exit codes 0, 1 and
+ *                  0xc0000005. The wineserver gives its exit code to a thread
+ *                  that waits in it, which natively only the alertable sleep
+ *                  does, but under FEX every thread, suspended by then. Few of
+ *                  the stacks may be left, and in the aarch64 and i686
+ *                  programs the private memory may hardly grow. In the x86_64
+ *                  one it grows, by the heap FEX keeps for each thread.
  *   many           terminates more threads than the address space of an i686
- *                  program has room for stacks; only in that program
+ *                  program has room for stacks, with exit code 1; only in
+ *                  that program
  *   queued         terminates threads that wait for a critical section or an
  *                  SRW lock. Wine queues the waiters in a list of entries on
  *                  their stacks, so the stack must stay, and releasing the
@@ -52,6 +56,9 @@
  *   callback       terminates threads that compute in a window procedure,
  *                  which such a call of win32u runs, before the procedure
  *                  makes any system call
+ *   crash          ends threads by a second stack overflow, which ntdll's
+ *                  unix side treats as a crash of its own. The stack must
+ *                  stay. Only in the aarch64 program.
  *   random         keeps threads that compute, sleep, query memory, close
  *                  handles or pulse an event, checking a pattern on their
  *                  stacks, and terminates and replaces them at random
@@ -122,10 +129,11 @@
  * of the 300 rounds are uncached; without the spare entries nearly all of
  * them are.
  *
- * All cases but create, and many outside the i686 program, run in order, or
- * just those named on the command line. Each prints its name first. A lock
- * left held shows as a hang, which the caller's time limit ends; the last
- * line then names the case. There is no watchdog thread, as in fex.c.
+ * All cases but create, many outside the i686 program and crash outside the
+ * aarch64 one run in order, or just those named on the command line. Each
+ * prints its name first. A lock left held shows as a hang, which the caller's
+ * time limit ends; the last line then names the case. There is no watchdog
+ * thread, as in fex.c.
  *
  * Without the unlock of fd_cache_mutex the native program hangs in close,
  * with msync on and with WINEMSYNC=0, and without the spare entries also in
@@ -370,6 +378,13 @@ static DWORD WINAPI sleep_thread(void *arg)
     return 0;
 }
 
+static DWORD WINAPI alertable_sleep_thread(void *arg)
+{
+    set_started();
+    for (;;) SleepEx(INFINITE, TRUE);
+    return 0;
+}
+
 static DWORD WINAPI event_thread(void *arg)
 {
     set_started();
@@ -411,11 +426,16 @@ static HANDLE start_thread(LPTHREAD_START_ROUTINE proc, void *arg)
     return thread;
 }
 
-static void terminate_thread(HANDLE thread)
+static void terminate_thread_with(HANDLE thread, DWORD code)
 {
-    TerminateThread(thread, 0);
+    TerminateThread(thread, code);
     WaitForSingleObject(thread, INFINITE);
     CloseHandle(thread);
+}
+
+static void terminate_thread(HANDLE thread)
+{
+    terminate_thread_with(thread, 0);
 }
 
 /* a thread that runs to its end; ntdll frees terminated threads meanwhile */
@@ -470,8 +490,10 @@ static ULONG_PTR private_memory(void)
 
 static int run_memory(void)
 {
-    static const LPTHREAD_START_ROUTINE procs[] = { sleep_thread, event_thread, count_thread };
+    static const LPTHREAD_START_ROUTINE procs[] = { sleep_thread, alertable_sleep_thread, event_thread, count_thread };
+    static const DWORD codes[] = { 0, 1, 0xc0000005 };
     static void *bases[MEMORY_THREADS];
+    int left_by_code[3] = { 0 };
     ULONG_PTR before = 0;
     LONG_PTR growth;
     HANDLE thread;
@@ -480,23 +502,28 @@ static int run_memory(void)
     for (i = -MEMORY_WARMUP; i < MEMORY_THREADS; i++)
     {
         if (!i) before = private_memory();
-        if (!(thread = start_thread(procs[(i + MEMORY_WARMUP) % 3], NULL))) return 0;
+        if (!(thread = start_thread(procs[(i + MEMORY_WARMUP) % 4], NULL))) return 0;
         if (i >= 0) bases[i] = stack_base;
-        terminate_thread(thread);
+        /* each kind of thread with each exit code */
+        terminate_thread_with(thread, codes[(i + MEMORY_WARMUP) / 4 % 3]);
     }
     Sleep(50);
     if (!run_thread()) return 0;
     growth = private_memory() - before;
     for (i = 0; i < MEMORY_THREADS; i++)
     {
-        for (j = 0; j < i; j++) if (bases[j] == bases[i]) break;
-        if (j == i && is_allocated(bases[i])) left++;
+        /* the last thread that had the stack */
+        for (j = i + 1; j < MEMORY_THREADS; j++) if (bases[j] == bases[i]) break;
+        if (j < MEMORY_THREADS || !is_allocated(bases[i])) continue;
+        left++;
+        left_by_code[(i + MEMORY_WARMUP) / 4 % 3]++;
     }
     printf("wine-build smoke test: %s memory: %d stacks left and %ld KB more private memory after %d threads\n",
            ARCH, left, (long)(growth / 1024), MEMORY_THREADS);
     if (left > MEMORY_STACKS)
     {
-        printf("wine-build smoke test: %s memory failed: terminated threads left their stacks\n", ARCH);
+        printf("wine-build smoke test: %s memory failed: terminated threads left their stacks, %d with exit code 0,"
+               " %d with 1, %d with 0xc0000005\n", ARCH, left_by_code[0], left_by_code[1], left_by_code[2]);
         return 0;
     }
 #ifndef __x86_64__
@@ -521,7 +548,7 @@ static int run_many(void)
             printf("wine-build smoke test: %s many failed: no thread after %d terminated ones\n", ARCH, i);
             return 0;
         }
-        terminate_thread(thread);
+        terminate_thread_with(thread, 1);
     }
     return 1;
 }
@@ -744,6 +771,52 @@ static int run_callback(void)
     return 1;
 }
 
+/* takes the first stack overflow, so that the thread runs on into the second */
+static LONG CALLBACK overflow_handler(EXCEPTION_POINTERS *ptrs)
+{
+    if (ptrs->ExceptionRecord->ExceptionCode != EXCEPTION_STACK_OVERFLOW) return EXCEPTION_CONTINUE_SEARCH;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static __attribute__((noinline)) int overflow(unsigned int depth, volatile char *caller)
+{
+    volatile char buffer[1024];
+
+    buffer[0] = *caller;
+    if (!depth) return 0;
+    return overflow(depth - 1, buffer) + buffer[0];
+}
+
+static DWORD WINAPI crash_thread(void *arg)
+{
+    volatile char buffer[1] = { 0 };
+
+    set_started();
+    return overflow(~0u, buffer);
+}
+
+static int run_crash(void)
+{
+    void *handler = AddVectoredExceptionHandler(1, overflow_handler), *base;
+    HANDLE thread;
+    int i;
+
+    for (i = 0; i < KEPT_ROUNDS; i++)
+    {
+        if (!(thread = start_thread(crash_thread, NULL))) return 0;
+        base = stack_base;
+        WaitForSingleObject(thread, INFINITE);
+        CloseHandle(thread);
+        if (!stack_kept(base))
+        {
+            printf("wine-build smoke test: %s crash failed: the stack was freed\n", ARCH);
+            return 0;
+        }
+    }
+    RemoveVectoredExceptionHandler(handler);
+    return 1;
+}
+
 static volatile LONG corrupted;
 
 static DWORD WINAPI random_thread(void *arg)
@@ -805,7 +878,7 @@ static int run_random(void)
     {
         if (i >= RANDOM_MIN_ROUNDS && GetTickCount64() - start >= RANDOM_TIME) break;
         n = next_random() % RANDOM_THREADS;
-        if (threads[n]) terminate_thread(threads[n]);
+        if (threads[n]) terminate_thread_with(threads[n], next_random() % 2);
         at_start = !(next_random() % 4);
         started = 0;
         status = create_thread_ex(&threads[n], THREAD_ALL_ACCESS, NULL, GetCurrentProcess(), random_thread,
@@ -919,6 +992,11 @@ static int run_other_process(void)
 #else
 #define MANY_BY_DEFAULT 0
 #endif
+#ifdef __aarch64__
+#define CRASH_BY_DEFAULT 1
+#else
+#define CRASH_BY_DEFAULT 0
+#endif
 
 /* the cases about the memory of terminated threads */
 static const struct
@@ -938,6 +1016,7 @@ static const struct
     { "other-process", run_other_process, 1 },
     { "message", run_message, 1 },
     { "callback", run_callback, 1 },
+    { "crash", run_crash, CRASH_BY_DEFAULT },
 };
 
 static const struct
