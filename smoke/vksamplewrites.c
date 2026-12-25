@@ -17,8 +17,12 @@
  *   exchange  uses the sample, and 8x8 pixels add to one texel with a load and a
  *             compare and exchange, until both found the same: the loops have
  *             to end (#570)
+ *   view      8x8 pixels, also once a sample, add to their texel and wait until
+ *             they find that through a second, read-only binding of the image:
+ *             the loops have to end (#624)
+ *   view at 1 sample  the same on a target with one sample
  *
- * In all but the last no pixel may have more than one run (#576). In all of them
+ * In the first four no pixel may have more than one run (#576). In all of them
  * at least MIN_RUNS runs have to come, so an empty draw fails. The loops give up
  * after a bounded number of turns, so a fault fails the check and does not hang
  * the GPU.
@@ -48,10 +52,10 @@
 #define WAIT_NS 3000000000ull
 #define WATCHDOG_SECONDS 5
 
-enum { STORE, COHERENT, DISCARD, DEMOTED, EXCHANGE, CASES };
+enum { STORE, COHERENT, DISCARD, DEMOTED, EXCHANGE, VIEW, VIEW_ONE, CASES };
 
 static const char *const names[CASES] = { "store", "coherent", "discard", "demoted",
-                                          "exchange" };
+                                          "exchange", "view", "view at 1 sample" };
 
 #define FUNCS(X)                                                                                   \
     X(vkEnumeratePhysicalDevices)                                                                  \
@@ -115,7 +119,7 @@ static VkPhysicalDevice physical;
 static VkDevice device;
 static VkQueue queue;
 static uint32_t queue_family;
-static struct image target, texels;
+static struct image target, target_one, texels;
 static VkBuffer buffer;
 static struct state *state;
 static VkPipelineLayout pipeline_layout;
@@ -263,27 +267,28 @@ static bool create_image(struct image *image, VkSampleCountFlagBits samples, VkI
            ok(vkCreateImageView(device, &view_info, NULL, &image->view), "vkCreateImageView");
 }
 
-/* The set with the image at its two bindings and the buffer. */
+/* The set with the image at its three bindings and the buffer. */
 static bool create_set(void)
 {
     const VkDescriptorType types[] = { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                                        VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-                                       VK_DESCRIPTOR_TYPE_STORAGE_BUFFER };
+                                       VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+                                       VK_DESCRIPTOR_TYPE_STORAGE_IMAGE };
     const VkDescriptorImageInfo image_info = { .imageView = texels.view,
                                                .imageLayout = VK_IMAGE_LAYOUT_GENERAL };
     const VkDescriptorBufferInfo buffer_info = { buffer, 0, VK_WHOLE_SIZE };
-    VkDescriptorSetLayoutBinding bindings[3];
-    VkWriteDescriptorSet writes[3];
+    VkDescriptorSetLayoutBinding bindings[4];
+    VkWriteDescriptorSet writes[4];
     VkDescriptorSetLayoutCreateInfo set_info = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-        .bindingCount = 3,
+        .bindingCount = 4,
         .pBindings = bindings
     };
     VkDescriptorSetLayout set_layout;
     VkPipelineLayoutCreateInfo layout_info = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
                                                .setLayoutCount = 1,
                                                .pSetLayouts = &set_layout };
-    VkDescriptorPoolSize pool_sizes[] = { { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2 },
+    VkDescriptorPoolSize pool_sizes[] = { { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 3 },
                                           { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1 } };
     VkDescriptorPoolCreateInfo pool_info = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
                                              .maxSets = 1,
@@ -295,7 +300,7 @@ static bool create_set(void)
     VkDescriptorPool pool;
     uint32_t i;
 
-    for (i = 0; i < 3; i++)
+    for (i = 0; i < 4; i++)
         bindings[i] = (VkDescriptorSetLayoutBinding){ i, types[i], 1, VK_SHADER_STAGE_FRAGMENT_BIT,
                                                       NULL };
     if (!ok(vkCreateDescriptorSetLayout(device, &set_info, NULL, &set_layout),
@@ -307,7 +312,7 @@ static bool create_set(void)
     set_alloc.descriptorPool = pool;
     if (!ok(vkAllocateDescriptorSets(device, &set_alloc, &set), "vkAllocateDescriptorSets"))
         return false;
-    for (i = 0; i < 3; i++)
+    for (i = 0; i < 4; i++)
         writes[i] = (VkWriteDescriptorSet){ .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
                                             .dstSet = set,
                                             .dstBinding = i,
@@ -315,7 +320,7 @@ static bool create_set(void)
                                             .descriptorType = types[i],
                                             .pImageInfo = &image_info,
                                             .pBufferInfo = &buffer_info };
-    vkUpdateDescriptorSets(device, 3, writes, 0, NULL);
+    vkUpdateDescriptorSets(device, 4, writes, 0, NULL);
     return true;
 }
 
@@ -334,11 +339,11 @@ static bool create_pipelines(void)
     const VkViewport viewport = { 0.0f, 0.0f, SIDE, SIDE, 0.0f, 1.0f };
     const VkRect2D scissor = { { 0, 0 }, { SIDE, SIDE } };
     const VkSpecializationMapEntry constant = { .constantID = 0, .size = sizeof(uint32_t) };
-    uint32_t kind;
+    uint32_t kind, shape;
     const VkSpecializationInfo constants = { .mapEntryCount = 1,
                                              .pMapEntries = &constant,
-                                             .dataSize = sizeof(kind),
-                                             .pData = &kind };
+                                             .dataSize = sizeof(shape),
+                                             .pData = &shape };
     VkPipelineShaderStageCreateInfo stages[2] = {
         { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
           .stage = VK_SHADER_STAGE_VERTEX_BIT,
@@ -397,8 +402,11 @@ static bool create_pipelines(void)
         return false;
     for (kind = 0; kind < CASES; kind++)
     {
-        stages[1].module = kind == EXCHANGE ? samples : pixels;
-        stages[1].pSpecializationInfo = kind == EXCHANGE ? NULL : &constants;
+        shape = kind == VIEW_ONE ? VIEW : kind;
+        multisample.rasterizationSamples = kind == VIEW_ONE ? VK_SAMPLE_COUNT_1_BIT
+                                                            : VK_SAMPLE_COUNT_4_BIT;
+        stages[1].module = kind < EXCHANGE ? pixels : samples;
+        stages[1].pSpecializationInfo = &constants;
         if (!ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, &pipelines[kind]),
                 "vkCreateGraphicsPipelines"))
             return false;
@@ -444,13 +452,14 @@ static void barrier(VkImage image, VkImageLayout from, VkPipelineStageFlags befo
 
 static bool draw(int kind)
 {
+    const struct image *color_target = kind == VIEW_ONE ? &target_one : &target;
     const VkImageSubresourceRange range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
     /* Not 0, which an atomic that did not run might return. */
     const VkClearColorValue clear = { .uint32 = { 5 } };
     VkCommandBufferBeginInfo begin = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
     VkRenderingAttachmentInfo color = { .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-                                        .imageView = target.view,
+                                        .imageView = color_target->view,
                                         .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
                                         .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
                                         .storeOp = VK_ATTACHMENT_STORE_OP_STORE };
@@ -468,7 +477,7 @@ static bool draw(int kind)
         return false;
     barrier(texels.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
             VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-    barrier(target.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
+    barrier(color_target->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
             VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
     vkCmdClearColorImage(cmd, texels.image, VK_IMAGE_LAYOUT_GENERAL, &clear, 1, &range);
     barrier(texels.image, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -495,7 +504,7 @@ static int run_case(int kind)
     for (i = 0; i < SIDE * SIDE; i++)
     {
         runs += state->runs[i];
-        twice += kind != EXCHANGE && state->runs[i] > 1;
+        twice += kind < EXCHANGE && state->runs[i] > 1;
         discarded += (kind == DISCARD || kind == DEMOTED) && i % SIDE % 3 == 0 && state->runs[i];
     }
     good = runs >= MIN_RUNS && !twice && !discarded && !state->old && !state->gave_up;
@@ -551,6 +560,7 @@ int main(int argc, char **argv)
 #undef LOAD
     if (!create_device() || !create_state() ||
         !create_image(&target, VK_SAMPLE_COUNT_4_BIT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ||
+        !create_image(&target_one, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ||
         !create_image(&texels, VK_SAMPLE_COUNT_1_BIT,
                       VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
         !create_set() || !create_pipelines() || !create_commands())

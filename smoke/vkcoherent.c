@@ -1,7 +1,7 @@
 /*
  * vkcoherent <libvulkan.1.dylib>: check that workgroups that wait for each
  * other's stores to coherent memory finish, as those that cull for Unreal
- * Engine 5's Nanite do (#170). KosmicKrisp had four faults that kept them
+ * Engine 5's Nanite do (#170). KosmicKrisp had five faults that kept them
  * waiting, and one that kept a shader from compiling. Each has its rounds:
  *
  * - "scans": the loop has a subgroup prefix sum. Lowered to shuffles, it let
@@ -11,6 +11,9 @@
  * - "image", "texels": the loop loads from a coherent image or texel buffer
  *   (#523). Metal's loads then saw another workgroup's store after tens of
  *   thousands of turns, or not at all.
+ * - "image view", "texels view", "words view": the loop loads from the image, the
+ *   texel buffer or a storage buffer through a second, read-only variable, also
+ *   with the Vulkan memory model (#624). The load was done once, before the loop.
  * - "lock", "tickets", "shared": the invocations of a workgroup wait for a lock,
  *   and each releases it and leaves the loop with a break (#524). Metal ran the
  *   release after the loop, when all threads of the SIMD-group had left it, so
@@ -48,6 +51,7 @@
 #include <unistd.h>
 
 #include "vkcoherent.comp.h"
+#include "vkcoherentimage-model.comp.h"
 #include "vkcoherentimage.comp.h"
 #include "vklock.comp.h"
 
@@ -57,7 +61,24 @@
 #define WAIT_NS 3000000000ull
 #define WATCHDOG_SECONDS 8
 
-enum { LOADS, SCANS, IMAGE, TEXELS, LOCK, TICKETS, SHARED, RESULT, PIPELINES };
+enum
+{
+    LOADS,
+    SCANS,
+    IMAGE,
+    TEXELS,
+    IMAGE_VIEW,
+    TEXELS_VIEW,
+    WORDS_VIEW,
+    IMAGE_VIEW_MODEL,
+    TEXELS_VIEW_MODEL,
+    WORDS_VIEW_MODEL,
+    LOCK,
+    TICKETS,
+    SHARED,
+    RESULT,
+    PIPELINES
+};
 
 /* What a pipeline is: its shader and the value of the shader's constant. */
 static const struct
@@ -71,6 +92,15 @@ static const struct
     [SCANS] = { "scans", vkcoherent_comp, sizeof(vkcoherent_comp), 1 },
     [IMAGE] = { "image", vkcoherentimage_comp, sizeof(vkcoherentimage_comp), 0 },
     [TEXELS] = { "texels", vkcoherentimage_comp, sizeof(vkcoherentimage_comp), 1 },
+    [IMAGE_VIEW] = { "image view", vkcoherentimage_comp, sizeof(vkcoherentimage_comp), 2 },
+    [TEXELS_VIEW] = { "texels view", vkcoherentimage_comp, sizeof(vkcoherentimage_comp), 3 },
+    [WORDS_VIEW] = { "words view", vkcoherentimage_comp, sizeof(vkcoherentimage_comp), 4 },
+    [IMAGE_VIEW_MODEL] = { "image view, memory model", vkcoherentimage_model_comp,
+                           sizeof(vkcoherentimage_model_comp), 2 },
+    [TEXELS_VIEW_MODEL] = { "texels view, memory model", vkcoherentimage_model_comp,
+                            sizeof(vkcoherentimage_model_comp), 3 },
+    [WORDS_VIEW_MODEL] = { "words view, memory model", vkcoherentimage_model_comp,
+                           sizeof(vkcoherentimage_model_comp), 4 },
     [LOCK] = { "lock", vklock_comp, sizeof(vklock_comp), 0 },
     [TICKETS] = { "tickets", vklock_comp, sizeof(vklock_comp), 1 },
     [SHARED] = { "shared", vklock_comp, sizeof(vklock_comp), 2 },
@@ -83,6 +113,12 @@ static const struct
     uint32_t groups;
 } rounds[] = { { SCANS, 4096 },    { SCANS, 4096 },    { LOADS, 1440 },   { LOADS, 4096 },
                { IMAGE, CHAIN },   { IMAGE, CHAIN },   { TEXELS, CHAIN }, { TEXELS, CHAIN },
+               { IMAGE_VIEW, CHAIN },
+               { TEXELS_VIEW, CHAIN },
+               { WORDS_VIEW, CHAIN },
+               { IMAGE_VIEW_MODEL, CHAIN },
+               { TEXELS_VIEW_MODEL, CHAIN },
+               { WORDS_VIEW_MODEL, CHAIN },
                { LOCK, CHAIN },    { LOCK, CHAIN },    { TICKETS, CHAIN },
                { TICKETS, CHAIN }, { SHARED, CHAIN },  { SHARED, CHAIN },
                { RESULT, CHAIN },  { RESULT, CHAIN } };
@@ -136,8 +172,8 @@ struct state
     uint32_t taken, filled, pending, turns, gave_up;
 };
 
-/* The bindings, buffers but for the image between them. */
-enum { STATE, QUEUE, VISITS, CHAIN_IMAGE, CHAIN_BUFFER, BINDINGS };
+/* The bindings, buffers but for the image between them. The last is VISITS again. */
+enum { STATE, QUEUE, VISITS, CHAIN_IMAGE, CHAIN_BUFFER, VISITS_VIEW, BINDINGS };
 
 static VkInstance instance;
 static VkPhysicalDevice physical;
@@ -174,7 +210,12 @@ static bool create_device(void)
     VkDeviceQueueCreateInfo queue_info = { .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
                                            .queueCount = 1,
                                            .pQueuePriorities = &priority };
+    VkPhysicalDeviceVulkan12Features use12 = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+        .vulkanMemoryModel = VK_TRUE
+    };
     VkDeviceCreateInfo info = { .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+                                .pNext = &use12,
                                 .queueCreateInfoCount = 1,
                                 .pQueueCreateInfos = &queue_info };
     VkPhysicalDeviceProperties props;
@@ -278,7 +319,7 @@ static bool create_pipelines(void)
     static const VkDescriptorType types[BINDINGS] = {
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
         VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
-        VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER
+        VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
     };
     VkDescriptorSetLayoutBinding bindings[BINDINGS];
     VkDescriptorBufferInfo buffers[BINDINGS] = { 0 };
@@ -297,7 +338,7 @@ static bool create_pipelines(void)
     VkPipelineLayoutCreateInfo layout_info = { .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
                                                .setLayoutCount = 1,
                                                .pSetLayouts = &set_layout };
-    VkDescriptorPoolSize pool_sizes[] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 },
+    VkDescriptorPoolSize pool_sizes[] = { { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 },
                                           { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1 },
                                           { VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, 1 } };
     VkDescriptorPoolCreateInfo pool_info = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
@@ -338,7 +379,9 @@ static bool create_pipelines(void)
         bindings[i] = (VkDescriptorSetLayoutBinding){ i, types[i], 1, VK_SHADER_STAGE_COMPUTE_BIT,
                                                       NULL };
         buffers[i].range = VK_WHOLE_SIZE;
-        if (i != CHAIN_IMAGE && !create_buffer(sizes[i], usage, &buffers[i].buffer, &maps[i]))
+        if (i == VISITS_VIEW)
+            buffers[i] = buffers[VISITS];
+        else if (i != CHAIN_IMAGE && !create_buffer(sizes[i], usage, &buffers[i].buffer, &maps[i]))
             return false;
     }
     view_info.buffer = buffers[CHAIN_BUFFER].buffer;

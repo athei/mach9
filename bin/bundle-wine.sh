@@ -4009,8 +4009,10 @@ check_vkatomic64umax_host() {
 # prefix sum kept workgroups from running, and Metal's coherent loads missed
 # stores. Exit too unless workgroups that wait in a loop without a barrier for
 # a store to a coherent image or texel buffer see it soon, which Metal's loads
-# from textures did not (#523), and unless a workgroup's invocations all get a
-# lock that each releases before a break, which Metal did after the loop (#524).
+# from textures did not (#523), also through a second, read-only variable, whose
+# load the driver did once before the loop (#624), and unless a workgroup's
+# invocations all get a lock that each releases before a break, which Metal did
+# after the loop (#524).
 # A loop whose compare-exchange has its result used after the loop has to
 # compile, which Metal refused (#615), and count right. The shaders give up after
 # a bounded number of turns, so a fault fails the check and does not hang the GPU.
@@ -4089,7 +4091,8 @@ check_vktexelorder_host() {
 # an image finds the shader's own store (#570), also from a coherent image
 # (#523), an atomic counts a pixel once (#576), a discarded pixel writes nothing
 # (#592), and a loop that adds with a compare and exchange ends (#570), also in a
-# discarded pixel (#592). The loops give up after a bounded number of turns, so a
+# discarded pixel (#592). So does one that waits for its own atomic through a
+# read-only view (#624). The loops give up after a bounded number of turns, so a
 # fault fails the check and does not hang the GPU. The program's 5-second
 # watchdog ends a hang before the limit. Skipped like check_vkalias_host on a Mac
 # without a Metal 4 GPU.

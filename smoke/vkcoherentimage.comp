@@ -1,16 +1,25 @@
 #version 450
+#extension GL_EXT_spirv_intrinsics : require
+#ifdef MODEL
+#pragma use_vulkan_memory_model
+#endif
 // The chain of smoke/vkcoherent.c: each workgroup waits for the store of the
-// one before it to a coherent image, or with TEXEL_BUFFER to a coherent texel
-// buffer, and then does its own. The loop has nothing but the load, as an HLSL
-// shader has that polls a globallycoherent RWTexture2D or RWBuffer without
-// DeviceMemoryBarrier(). TURNS ends a wait that does not end.
-// vkcoherentimage.comp.h is its SPIR-V:
+// one before it to a coherent image, texel buffer or storage buffer, and then
+// does its own. The loop has nothing but the load, as an HLSL shader has that
+// polls a globallycoherent RWTexture2D or RWBuffer without
+// DeviceMemoryBarrier(). With a VIEW the load is through a second variable that
+// the shader only reads. TURNS ends a wait that does not end.
+// vkcoherentimage.comp.h and, with the Vulkan memory model,
+// vkcoherentimage-model.comp.h are the SPIR-V:
 // glslangValidator -V --target-env vulkan1.3 --vn vkcoherentimage_comp -o vkcoherentimage.comp.h vkcoherentimage.comp
+// glslangValidator -V --target-env vulkan1.3 -DMODEL --vn vkcoherentimage_model_comp -o vkcoherentimage-model.comp.h vkcoherentimage.comp
 
 #define TURNS 32768u
+#define ALIASED spirv_decorate(20)
 
 layout(local_size_x = 64) in;
-layout(constant_id = 0) const bool TEXEL_BUFFER = false;
+layout(constant_id = 0) const uint KIND = 0;
+const uint IMAGE = 0, TEXELS = 1, IMAGE_VIEW = 2, TEXELS_VIEW = 3, WORDS_VIEW = 4;
 
 layout(set = 0, binding = 0, std430) buffer State
 {
@@ -20,12 +29,20 @@ layout(set = 0, binding = 0, std430) buffer State
     uint turns;   // the most turns of an invocation
     uint gave_up; // invocations that TURNS ended
 };
-layout(set = 0, binding = 3, r32ui) coherent uniform uimage2D chain_image;
-layout(set = 0, binding = 4, r32ui) coherent uniform uimageBuffer chain_buffer;
+ALIASED layout(set = 0, binding = 2) coherent buffer Words { uint chain_words[]; };
+ALIASED layout(set = 0, binding = 5) coherent readonly buffer WordsView { uint words_view[]; };
+ALIASED layout(set = 0, binding = 3, r32ui) coherent uniform uimage2D chain_image;
+ALIASED layout(set = 0, binding = 3, r32ui) coherent readonly uniform uimage2D image_view;
+ALIASED layout(set = 0, binding = 4, r32ui) coherent uniform uimageBuffer chain_buffer;
+ALIASED layout(set = 0, binding = 4, r32ui) coherent readonly uniform uimageBuffer buffer_view;
 
 uint load(int place)
 {
-    return TEXEL_BUFFER ? imageLoad(chain_buffer, place).x : imageLoad(chain_image, ivec2(place, 0)).x;
+    if (KIND == IMAGE) return imageLoad(chain_image, ivec2(place, 0)).x;
+    if (KIND == TEXELS) return imageLoad(chain_buffer, place).x;
+    if (KIND == IMAGE_VIEW) return imageLoad(image_view, ivec2(place, 0)).x;
+    if (KIND == TEXELS_VIEW) return imageLoad(buffer_view, place).x;
+    return words_view[place];
 }
 
 void main()
@@ -34,11 +51,13 @@ void main()
     uint turn = 0u;
 
     if (place > 0)
-        while (turn < TURNS && load(place - 1) == 0u) turn++;
-    if (TEXEL_BUFFER)
+        while (load(place - 1) == 0u && ++turn < TURNS) {}
+    if (KIND == IMAGE || KIND == IMAGE_VIEW)
+        imageStore(chain_image, ivec2(place, 0), uvec4(1u));
+    else if (KIND == TEXELS || KIND == TEXELS_VIEW)
         imageStore(chain_buffer, place, uvec4(1u));
     else
-        imageStore(chain_image, ivec2(place, 0), uvec4(1u));
+        chain_words[place] = 1u;
     atomicMax(turns, turn);
     if (turn == TURNS) atomicAdd(gave_up, 1u);
 }
