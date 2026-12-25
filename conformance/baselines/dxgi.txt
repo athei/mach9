@@ -24,7 +24,7 @@ d3d10:test_swapchain_backbuffer_index ok failed=0 sites=0 todo_succeeded=0 skipp
 d3d10:test_swapchain_formats ok failed=0 sites=0 todo_succeeded=0 skipped=1
 d3d10:test_swapchain_present ok failed=0 sites=0 todo_succeeded=0 skipped=1
 d3d10:test_swapchain_present_count ok failed=0 sites=0 todo_succeeded=4 skipped=1
-d3d10:test_swapchain_resize fail failed=14 sites=10 todo_succeeded=15 skipped=1
+d3d10:test_swapchain_resize fail failed=4 sites=4 todo_succeeded=15 skipped=1
 d3d10:test_swapchain_window_messages ok failed=0 sites=0 todo_succeeded=2 skipped=1
 d3d10:test_window_association fail failed=3 sites=1 todo_succeeded=0 skipped=1
 d3d10:test_zero_size ok failed=0 sites=0 todo_succeeded=0 skipped=1
@@ -67,7 +67,7 @@ d3d10:test_swapchain_backbuffer_index ok failed=0 sites=0 todo_succeeded=0 skipp
 d3d10:test_swapchain_formats ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d10:test_swapchain_present ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d10:test_swapchain_present_count ok failed=0 sites=0 todo_succeeded=4 skipped=0
-d3d10:test_swapchain_resize fail failed=14 sites=10 todo_succeeded=15 skipped=0
+d3d10:test_swapchain_resize fail failed=4 sites=4 todo_succeeded=15 skipped=0
 d3d10:test_swapchain_window_messages ok failed=0 sites=0 todo_succeeded=2 skipped=0
 d3d10:test_window_association fail failed=3 sites=1 todo_succeeded=0 skipped=0
 d3d10:test_zero_size ok failed=0 sites=0 todo_succeeded=0 skipped=0
