@@ -2,10 +2,10 @@
 # Written by `cargo run -p conformance -- record --dxgi dxmt-mullion vkd3d-proton`: do not edit.
 # dxgi: dxmt-mullion
 # wine: wine-12.0-rc3-177-gb849ae3b222
-# component: dxmt=6bf452620c75a1f359a75b1911fe74f519722d9e
+# component: dxmt=c98b08cb5d405aaf2ed049728e2f665728bc1ae3
 # component: fex=bad26c8bf3fa950cb862ea8fb9e35324182b0222
-# component: mesa=cd66aa6bb7a9cfbf00c83a5a950324c47d648d59
-# component: mullion=9fc2e86f0b27f3ff9b07229db1fa99d084cc553f
+# component: mesa=71aa2d66fd5d724b6b13b3337f593b72a1bd046a
+# component: mullion=eccab8172cbe360b5bf4383113420318cb5aa2ca
 # component: vkd3d-proton=20ad9f8a32126abf8f68349aa8b1da09f1f0aa9f
 # component: vkd3d-proton-tests=20ad9f8a32126abf8f68349aa8b1da09f1f0aa9f
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
@@ -217,8 +217,8 @@ test_fence_pending_signal_cpu_rewind_plain ok failed=0 sites=0 todo_succeeded=0 
 test_fence_pending_signal_cpu_rewind_shared ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_fence_signal_availability_plain ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_fence_signal_availability_shared ok failed=0 sites=0 todo_succeeded=2 skipped=0
-test_fence_signal_ordering_raced_signal ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_fence_signal_ordering_raced_signal_shared ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_fence_signal_ordering_raced_signal ok failed=0 sites=0 todo_succeeded=0 skipped=1
+test_fence_signal_ordering_raced_signal_shared ok failed=0 sites=0 todo_succeeded=0 skipped=2
 test_fence_values ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_fence_wait_multiple ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_fence_wait_multiple_shared ok failed=0 sites=0 todo_succeeded=4 skipped=0

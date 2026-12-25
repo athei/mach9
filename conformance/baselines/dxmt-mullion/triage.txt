@@ -21,6 +21,8 @@ dxgi/dxgi/d3d12:test_create_swapchain issue=113  # AppKit moves the restored win
 dxgi/dxgi/d3d10:test_resize_target issue=97
 dxgi/dxgi/d3d12:test_resize_target issue=97
 vkd3d-proton/d3d12/test_custom_border_color_srgb  # accepted: wants a custom border color swizzled by the view, an order D3D leaves undefined; both drivers return it unswizzled
+vkd3d-proton/d3d12/test_fence_signal_ordering_raced_signal flaky  # accepted: skips a varying number of iterations, which the test calls possible in a valid implementation
+vkd3d-proton/d3d12/test_fence_signal_ordering_raced_signal_shared flaky  # accepted: skips a varying number of iterations, which the test calls possible in a valid implementation
 vkd3d-proton/d3d12/test_depth_bias_formats issue=489  # a D24 clear is rounded to 24 bits and a draw's depth is not; the bias is right
 
 # vkd3d-proton, worse than on vkd3d-proton.
@@ -31,19 +33,19 @@ vkd3d-proton/d3d12/test_update_tile_mappings issue=388  # Metal 3D sparse tiles 
 # The mullion suite, under Metal's API validation.
 mullion/native/d3d12_archive_memory_dxil issue=453 flaky  # the memory it measures changes by tens of MB between runs
 mullion/native_metal3/d3d12_archive_memory_dxil issue=453 flaky  # the memory it measures changes by tens of MB between runs
-mullion/native/d3d12_attachments_dxbc issue=414 slow  # passes, in 67 to 189 s: Metal compiles its pipeline variants one after another
-mullion/native/d3d12_attachments_dxil issue=414 slow  # passes, in 67 to 189 s: Metal compiles its pipeline variants one after another
-mullion/native_metal3/d3d12_attachments_dxbc issue=414 slow  # passes, in 67 to 189 s: Metal compiles its pipeline variants one after another
-mullion/native_metal3/d3d12_attachments_dxil issue=414 slow  # passes, in 67 to 189 s: Metal compiles its pipeline variants one after another
+mullion/native/d3d12_attachments_dxbc slow  # passes, in 67 to 189 s: Metal compiles its pipeline variants one after another
+mullion/native/d3d12_attachments_dxil slow  # passes, in 67 to 189 s: Metal compiles its pipeline variants one after another
+mullion/native_metal3/d3d12_attachments_dxbc slow  # passes, in 67 to 189 s: Metal compiles its pipeline variants one after another
+mullion/native_metal3/d3d12_attachments_dxil slow  # passes, in 67 to 189 s: Metal compiles its pipeline variants one after another
 # once mullion aarch64 mullion/native/d3d12_persistent_dxil: failed=1 "the dispatch took 2.208 s, more than 1 s" in its first dispatch of a full record; its second run passed with 0.014 s VERSION=wine-12.0-rc3-113-ga25001c6138 mesa=353b75a027ca4c5624f618e4db4c1d0f812ab265 vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b dxmt=d505458e0aafbe106a2dd7a3880b9b020844995b vkd3d-proton=91190923cf40c06cf7cbecff1553f6b3da6d14b5 mullion=fb5e73f06c0b1373e9d299052bc9caffd5eff988 fex=0d4222b68e057d3e0c94de7035224ddeb782cfa0
-mullion/native/d3d12_blending_dxbc issue=414 flaky  # 384 wrong results, or a failed submit after the compiler service crash
-mullion/native_metal3/d3d12_blending_dxbc issue=414 flaky  # 384 wrong results, or a failed submit after the compiler service crash
+mullion/native/d3d12_blending_dxbc  # accepted: Metal's float blender loses NaN and signed zero
+mullion/native_metal3/d3d12_blending_dxbc  # accepted: Metal's float blender loses NaN and signed zero
 mullion/native/d3d12_raster_samples_dxbc  # accepted: 768 wrong in the far-corner triangles of Apple's rasterizer
 mullion/native/d3d12_raster_samples_dxil  # accepted: 768 wrong in the far-corner triangles of Apple's rasterizer
 mullion/native_metal3/d3d12_raster_samples_dxbc  # accepted: 768 wrong in the far-corner triangles of Apple's rasterizer
 mullion/native_metal3/d3d12_raster_samples_dxil  # accepted: 768 wrong in the far-corner triangles of Apple's rasterizer
 mullion/native/d3d12_blending_dxil  # accepted: Metal's float blender loses NaN and signed zero
-mullion/native_metal3/d3d12_blending_dxil issue=414 flaky  # 384 wrong results, or a failed submit after the compiler service crash
+mullion/native_metal3/d3d12_blending_dxil  # accepted: Metal's float blender loses NaN and signed zero
 mullion/native/d3d12_format_blend_dxbc  # accepted: Metal's float blender loses NaN and signed zero
 mullion/native/d3d12_format_blend_dxil  # accepted: Metal's float blender loses NaN and signed zero
 mullion/native_metal3/d3d12_format_blend_dxbc  # accepted: Metal's float blender loses NaN and signed zero
@@ -74,7 +76,6 @@ mullion/native/dxgi_replace issue=583  # DXMT gives a window a second D3D11 flip
 mullion/native_metal3/dxgi_replace issue=583  # DXMT gives a window a second D3D11 flip swap chain; its D3D12 rounds pass
 mullion/native/d3d12_shared_names  # accepted: DXMT's D3D11 has no NV12, so the test stops before it counts the names
 mullion/native_metal3/d3d12_shared_names  # accepted: DXMT's D3D11 has no NV12, so the test stops before it counts the names
-mullion/native/config_integer  # accepted: passes with exit status 0 but prints no result line, which the harness wants
 mullion/native/d3d12_d3d11on12  # accepted: D3D11On12 needs Mullion's own D3D11
 mullion/native/d3d12_shared_fence_dxbc issue=274  # DXMT's D3D11 cannot open a shared fence
 mullion/native/d3d12_shared_fence_dxil issue=274  # DXMT's D3D11 cannot open a shared fence

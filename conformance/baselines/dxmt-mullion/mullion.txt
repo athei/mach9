@@ -4,15 +4,15 @@
 # wine: wine-12.0-rc3-177-gb849ae3b222
 # component: dxmt=c98b08cb5d405aaf2ed049728e2f665728bc1ae3
 # component: fex=bad26c8bf3fa950cb862ea8fb9e35324182b0222
-# component: mesa=cd66aa6bb7a9cfbf00c83a5a950324c47d648d59
-# component: mullion=319351326bb1c22680084eff0dad849e5eb745d5
-# component: mullion-tests=319351326bb1c22680084eff0dad849e5eb745d5
+# component: mesa=71aa2d66fd5d724b6b13b3337f593b72a1bd046a
+# component: mullion=eccab8172cbe360b5bf4383113420318cb5aa2ca
+# component: mullion-tests=eccab8172cbe360b5bf4383113420318cb5aa2ca
 # component: vkd3d-proton=20ad9f8a32126abf8f68349aa8b1da09f1f0aa9f
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 
 [aarch64-windows native]
 com_pointer ok failed=0 sites=0 todo_succeeded=0 skipped=0
-config_integer crash failed=0 sites=0 todo_succeeded=0 skipped=0
+config_integer ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_adapters_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_adapters_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_alias_chain_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
