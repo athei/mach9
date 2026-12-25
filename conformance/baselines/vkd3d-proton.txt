@@ -1,12 +1,12 @@
 # Conformance baseline of vkd3d-proton_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record vkd3d-proton`: do not edit.
-# wine: wine-12.0-rc3-125-g3341135948e
+# wine: wine-12.0-rc3-166-gbca274e49de
 # component: dxmt=02641d88831fc19066e2303e84d09eb054af0fda
-# component: fex=0272cec28263666dd799d007f795f56d3855921d
-# component: mesa=2c83ec821e481af4a9b59c8ffa7e19b892838cfe
+# component: fex=0cdc1211d040489d9b9129adb4ca583f29a43c63
+# component: mesa=cd66aa6bb7a9cfbf00c83a5a950324c47d648d59
 # component: mullion=03eaaf4e972893d8448869589fe72769c1dae8d1
-# component: vkd3d-proton=1a7ecf691fd9f4976e513430fb96957af135c7fb
-# component: vkd3d-proton-tests=1a7ecf691fd9f4976e513430fb96957af135c7fb
+# component: vkd3d-proton=20ad9f8a32126abf8f68349aa8b1da09f1f0aa9f
+# component: vkd3d-proton-tests=20ad9f8a32126abf8f68349aa8b1da09f1f0aa9f
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 
 [x86_64-windows d3d12]
@@ -216,8 +216,8 @@ test_fence_pending_signal_cpu_rewind_plain ok failed=0 sites=0 todo_succeeded=0 
 test_fence_pending_signal_cpu_rewind_shared ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_fence_signal_availability_plain ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_fence_signal_availability_shared ok failed=0 sites=0 todo_succeeded=2 skipped=0
-test_fence_signal_ordering_raced_signal ok failed=0 sites=0 todo_succeeded=0 skipped=15
-test_fence_signal_ordering_raced_signal_shared ok failed=0 sites=0 todo_succeeded=0 skipped=16
+test_fence_signal_ordering_raced_signal ok failed=0 sites=0 todo_succeeded=0 skipped=13
+test_fence_signal_ordering_raced_signal_shared ok failed=0 sites=0 todo_succeeded=0 skipped=10
 test_fence_values ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_fence_wait_multiple ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_fence_wait_multiple_shared ok failed=0 sites=0 todo_succeeded=4 skipped=0
@@ -384,7 +384,7 @@ test_reserved_resource_mapping ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_reset_command_allocator ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_resinfo ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_resolve_batch ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_resolve_image_exhaustive_descriptors fail failed=1024 sites=1 todo_succeeded=0 skipped=0
+test_resolve_image_exhaustive_descriptors ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_resolve_non_issued_query_data ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_resolve_query_data_in_active_query ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_resolve_query_data_in_different_command_list ok failed=0 sites=0 todo_succeeded=0 skipped=0
