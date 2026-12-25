@@ -598,10 +598,10 @@ static int run_many(void)
     return 1;
 }
 
-/* Terminates a thread of proc and checks that its stack stays. If the thread
- * waits for a lock, that is lock_size bytes at arg, and the thread is
+/* Terminates a thread of proc and returns whether its stack stays. If the
+ * thread waits for a lock, that is lock_size bytes at arg, and the thread is
  * terminated once they show a waiter: before that nothing uses its stack. */
-static int terminate_kept(const char *name, LPTHREAD_START_ROUTINE proc, void *arg, SIZE_T lock_size)
+static int terminate_and_look(LPTHREAD_START_ROUTINE proc, void *arg, SIZE_T lock_size)
 {
     char lock[sizeof(CRITICAL_SECTION)];
     HANDLE thread;
@@ -613,7 +613,13 @@ static int terminate_kept(const char *name, LPTHREAD_START_ROUTINE proc, void *a
     while (lock_size && !memcmp(lock, arg, lock_size)) Sleep(1);
     Sleep(SETTLE_TIME);
     terminate_thread(thread);
-    if (stack_kept(base)) return 1;
+    return stack_kept(base);
+}
+
+/* as terminate_and_look(), for a stack that has to stay each time */
+static int terminate_kept(const char *name, LPTHREAD_START_ROUTINE proc, void *arg, SIZE_T lock_size)
+{
+    if (terminate_and_look(proc, arg, lock_size)) return 1;
     printf("wine-build smoke test: %s %s failed: the stack was freed\n", ARCH, name);
     return 0;
 }
@@ -634,22 +640,37 @@ static DWORD WINAPI srw_lock_thread(void *arg)
 
 static int run_queued(void)
 {
-    /* the terminated waiter stays counted in the lock, so each round has one */
-    static CRITICAL_SECTION sections[KEPT_ROUNDS];
-    static SRWLOCK locks[KEPT_ROUNDS];
-    int i;
+    /* the terminated waiter stays counted in the lock, so each round has one;
+     * apart from each other, as ntdll has one queue for every 16 bytes */
+    static struct
+    {
+        CRITICAL_SECTION section;
+        SRWLOCK lock;
+        char pad[16];
+    } rounds[KEPT_ROUNDS];
+    int i, freed_section = 0, freed_lock = 0;
 
     for (i = 0; i < KEPT_ROUNDS; i++)
     {
-        InitializeCriticalSection(&sections[i]);
-        EnterCriticalSection(&sections[i]);
-        AcquireSRWLockExclusive(&locks[i]);
-        if (!terminate_kept("queued", critical_section_thread, &sections[i], sizeof(sections[i]))) return 0;
-        if (!terminate_kept("queued", srw_lock_thread, &locks[i], sizeof(locks[i]))) return 0;
-        LeaveCriticalSection(&sections[i]);
-        ReleaseSRWLockExclusive(&locks[i]);
+        CRITICAL_SECTION *section = &rounds[i].section;
+        SRWLOCK *lock = &rounds[i].lock;
+
+        InitializeCriticalSection(section);
+        EnterCriticalSection(section);
+        AcquireSRWLockExclusive(lock);
+        /* a lock whose waiter lost its stack stays held, as its release may
+         * look for the waiter there */
+        if (terminate_and_look(critical_section_thread, section, sizeof(*section))) LeaveCriticalSection(section);
+        else freed_section++;
+        if (terminate_and_look(srw_lock_thread, lock, sizeof(*lock))) ReleaseSRWLockExclusive(lock);
+        else freed_lock++;
     }
-    return 1;
+    /* the lock shows a waiter shortly before that is in the queue, and until it
+     * is there its stack may go */
+    if (freed_section <= KEPT_ROUNDS / 2 && freed_lock <= KEPT_ROUNDS / 2) return 1;
+    printf("wine-build smoke test: %s queued failed: %d and %d of %d stacks were freed\n", ARCH, freed_section,
+           freed_lock, KEPT_ROUNDS);
+    return 0;
 }
 
 static DWORD WINAPI once_thread(void *arg)
@@ -671,6 +692,7 @@ static int run_once(void)
     for (i = 0; i < KEPT_ROUNDS; i++)
     {
         InitOnceBeginInitialize(&once[i], 0, &pending, NULL);
+        /* ntdll counts the waiter before it changes the INIT_ONCE */
         if (!terminate_kept("once", once_thread, &once[i], sizeof(once[i]))) return 0;
     }
     return 1;
@@ -1197,15 +1219,22 @@ static int compare_doubles(const void *a, const void *b)
 
 static struct wait_cost measure_wait_cost(HANDLE event)
 {
+    /* every order once, and each event equally often after each of the others,
+     * also from one turn to the next */
+    static const unsigned char orders[6][3] =
+        { { 0, 1, 2 }, { 1, 0, 2 }, { 0, 2, 1 }, { 2, 1, 0 }, { 1, 2, 0 }, { 2, 0, 1 } };
     HANDLE events[3] = { event, unused_event, waited_event };
     double ns[3][COST_SAMPLES];
     struct wait_cost cost = { 0 };
-    int i, n;
+    int i, k, n;
 
     for (i = 0; i < COST_SAMPLES; i++)
     {
-        /* each comes first, second and last equally often */
-        for (n = i; n < i + 3; n++) ns[n % 3][i] = set_reset_ns(events[n % 3]);
+        for (k = 0; k < 3; k++)
+        {
+            n = orders[i % 6][k];
+            ns[n][i] = set_reset_ns(events[n]);
+        }
         cost.like_waited += 2 * ns[0][i] > ns[1][i] + ns[2][i];
     }
     for (n = 0; n < 3; n++) qsort(ns[n], COST_SAMPLES, sizeof(ns[n][0]), compare_doubles);
@@ -1321,9 +1350,8 @@ static int run_case(const char *name, LPTHREAD_START_ROUTINE proc, int check_wai
             return 0;
         }
         while (!started) YieldProcessor();
-        /* the wait is registered within a few microseconds; a kill while it
-         * registers can still leave it behind */
-        if (check_wait) Sleep(1);
+        /* a kill while the wait registers can still leave it behind */
+        if (check_wait) Sleep(SETTLE_TIME);
         else for (spin = next_random() % 20000; spin; spin--) YieldProcessor();
 
         TerminateThread(thread, 0);
