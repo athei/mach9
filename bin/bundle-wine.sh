@@ -1414,6 +1414,7 @@ smoke_test() {
     check_vkcoherent_host
     check_vktexelorder_host
     check_vksamplewrites_host
+    check_vkearlywrites_host
     check_vktimestamp_host
     check_vksplit_host
     check_vkstatsfs_host
@@ -4123,6 +4124,45 @@ check_vksamplewrites_host() {
         echo "Error: smoke/vksamplewrites.c could not run a case on the bundle's KosmicKrisp, a missing feature, a failed submit or wait or its watchdog included (status $RUN_STATUS)"
     else
         echo "    KosmicKrisp: $(grep -c '^vksamplewrites: .*: ok,' "$log") cases of fragment shaders that write memory at 4 samples are right"
+        return 0
+    fi
+    cat "$log"
+    exit 1
+}
+
+# check_vkearlywrites_host: build smoke/vkearlywrites.c for the host and run it
+# on the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless a fragment shader with early_fragment_tests keeps
+# its writes to images and texel buffers at 1, 2, 4 and 8 samples, with and
+# without a depth test, those outside of its views change nothing, and an
+# occlusion query counts the samples it discards (#635). Writes to an
+# R32G32_UINT and an R8G8B8A8_UNORM image with a depth test or a discard are
+# still lost at more than one sample, and not checked. A GPU hang ends at the
+# program's 3-second wait for a fence, any other at its 5-second watchdog.
+# Skipped like check_vkalias_host on a Mac without a Metal 4 GPU.
+check_vkearlywrites_host() {
+    local log="$TMP_DIR/vkearlywrites.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host check of writes with early fragment tests: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vkearlywrites.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkearlywrites" "$REPO_DIR/smoke/vkearlywrites.c"
+    echo "  Running the host check of writes with early fragment tests on lib/external/libvulkan.1.dylib..."
+    run_limited 10 "$log" "${HOST_ENV[@]}" \
+        "$TMP_DIR/vkearlywrites" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vkearlywrites.c did not exit within 10 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: a fragment shader with early fragment tests loses writes, or a query samples, on the bundle's KosmicKrisp"
+    elif [ "$RUN_STATUS" -ne 0 ]; then
+        echo "Error: smoke/vkearlywrites.c could not run a case on the bundle's KosmicKrisp, a missing feature, a failed submit or wait or its watchdog included (status $RUN_STATUS)"
+    else
+        echo "    KosmicKrisp: $(grep -c '^vkearlywrites: .*: ok,' "$log") draws with early fragment tests keep their writes at 1 to 8 samples"
         return 0
     fi
     cat "$log"
