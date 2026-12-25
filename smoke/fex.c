@@ -15,7 +15,9 @@
  * sockets that write their buffer on a compiled page, stores into a page that
  * another thread takes execute from, locked operations over a cache line
  * boundary, x87 code that a fault or a write to its own page interrupts, the x87
- * registers in the contexts of handlers and of GetThreadContext,
+ * registers in the contexts of handlers and of GetThreadContext, the MMX and YMM
+ * registers of a block that a fault of the program's or one of FEX's own
+ * interrupts,
  * stores into the code's own page after instructions that must run once, a page
  * its code keeps storing to and whose code then changes, also one below code
  * that compiles before it, code in a view of a section that the program, or a
@@ -3226,6 +3228,330 @@ static void x87_inline_smc(void)
     }
 }
 
+/* The vector cases load all YMM and MMX registers with old values and, in the
+ * next block, with new ones. An instruction of that block then faults, so the
+ * upper halves of the YMM registers and the MMX registers have not reached
+ * FEX's context yet. The registers are stored after it. name##_at stores them
+ * instead of that instruction, which is what its handler must see. The code
+ * only takes its addresses from registers, so that it also runs from a copy. */
+typedef struct
+{
+    BYTE ymm[16][32];
+    ULONGLONG mm[8];
+} vector_regs;
+
+#ifdef __x86_64__
+#define VECTOR_REG(r) "%r" r
+#define VECTOR_YMMS 16
+#define VECTOR_LIST "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15"
+#define VECTOR_CLOBBER                                                                                        \
+    "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", \
+        "xmm13", "xmm14", "xmm15"
+#else
+#define VECTOR_REG(r) "%e" r
+#define VECTOR_YMMS 8
+#define VECTOR_LIST "0,1,2,3,4,5,6,7"
+#define VECTOR_CLOBBER "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7"
+#endif
+
+#define VECTOR_LOAD_YMM(from) ".irp n," VECTOR_LIST "\n\tvmovups 32*\\n(" VECTOR_REG(from) "), %ymm\\n\n\t.endr\n\t"
+#define VECTOR_LOAD(from)                                                                        \
+    VECTOR_LOAD_YMM(from) ".irp n,0,1,2,3,4,5,6,7\n\tmovq 512+8*\\n(" VECTOR_REG(from) "), %mm\\n\n\t.endr\n\t"
+#define VECTOR_STORE(to)                                                                         \
+    ".irp n," VECTOR_LIST "\n\tvmovups %ymm\\n, 32*\\n(" VECTOR_REG(to) ")\n\t.endr\n\t"          \
+    ".irp n,0,1,2,3,4,5,6,7\n\tmovq %mm\\n, 512+8*\\n(" VECTOR_REG(to) ")\n\t.endr\n\t"
+#define VECTOR_FUNCTION(name, first, second)                                                     \
+    asm(".text\n" #name ":\n\t" first "call 9f\n\tjmp 8f\n9:\n\tret\n8:\n\t"                      \
+        second "\n\t" VECTOR_STORE("dx") "emms\n\tvzeroupper\n\tret\n" #name "_end:\n");         \
+    extern const BYTE name[] asm(#name), name##_end[] asm(#name "_end")
+/* insn faults, before and after are the instructions around it */
+#define VECTOR_CODE(name, before, insn, after)                                                   \
+    VECTOR_FUNCTION(name, VECTOR_LOAD("ax"), VECTOR_LOAD("si") before insn "\n\t" after);         \
+    VECTOR_FUNCTION(name##_at, VECTOR_LOAD("ax"), VECTOR_LOAD("si") before)
+
+VECTOR_CODE(vector_store, "", "vmovups %ymm0, (" VECTOR_REG("di") ")", "");
+VECTOR_CODE(vector_add, "", "lock addl $1, (" VECTOR_REG("di") ")", "");
+VECTOR_CODE(vector_load, "", "vmovups (" VECTOR_REG("di") "), %ymm0", "");
+VECTOR_CODE(vector_and, "", "vandps (" VECTOR_REG("di") "), %ymm1, %ymm1", "");
+VECTOR_CODE(vector_mask_load, "vcmpps $15, %ymm2, %ymm2, %ymm2\n\t",
+            "vmaskmovps (" VECTOR_REG("di") "), %ymm2, %ymm3", "");
+VECTOR_CODE(vector_mask_store, "vcmpps $15, %ymm2, %ymm2, %ymm2\n\t",
+            "vmaskmovps %ymm3, %ymm2, (" VECTOR_REG("di") ")", "");
+/* Zero and computed registers, and ones the instructions after the first store overwrite */
+VECTOR_CODE(vector_compute,
+            "vxorps %ymm1, %ymm1, %ymm1\n\tvandps %ymm3, %ymm2, %ymm2\n\tpaddb %mm1, %mm0\n\tpxor %mm3, %mm3\n\t",
+            "vmovups %ymm0, (" VECTOR_REG("di") ")",
+            "vorps %ymm5, %ymm4, %ymm4\n\tvmovaps %ymm4, %ymm2\n\tpaddb %mm5, %mm4\n\tmovq %mm4, %mm0\n\t"
+            "vmovups %ymm2, 32(" VECTOR_REG("di") ")\n\tvxorps %ymm4, %ymm4, %ymm4\n\tpxor %mm4, %mm4\n\t"
+            "movq %mm0, 24(" VECTOR_REG("di") ")");
+/* A store, and then MMX registers that lose their values. Nothing reads those of MM1 to MM7 after the store. */
+VECTOR_CODE(vector_mmx_store, "", "movq %mm0, (" VECTOR_REG("di") ")",
+            ".irp n,0,1,2,3,4,5,6,7\n\tpxor %mm\\n, %mm\\n\n\t.endr");
+/* A store of a value that an earlier block left on the x87 stack, which FEX loads and converts for it, and then
+ * registers that lose their values */
+#define VECTOR_X87_FIRST VECTOR_LOAD_YMM("ax") "emms\n\tfldl 512(" VECTOR_REG("si") ")\n\t"
+VECTOR_FUNCTION(vector_x87_store, VECTOR_X87_FIRST,
+                VECTOR_LOAD_YMM("si") "fstpl (" VECTOR_REG("di") ")\n\t"
+                ".irp n,0,1,2,3,4,5,6,7\n\tvxorps %ymm\\n, %ymm\\n, %ymm\\n\n\t.endr");
+VECTOR_FUNCTION(vector_x87_store_at, VECTOR_X87_FIRST, VECTOR_LOAD_YMM("si"));
+/* 128 bytes per round */
+asm(".text\nvector_copy:\n\t"
+    ".irp n,0,1,2,3\n\tvmovups 32*\\n(" VECTOR_REG("si") "), %ymm\\n\n\t.endr\n\t"
+    ".irp n,0,1,2,3\n\tvmovups %ymm\\n, 32*\\n(" VECTOR_REG("di") ")\n\t.endr\n\t"
+    "add $128, " VECTOR_REG("si") "\n\tadd $128, " VECTOR_REG("di") "\n\tsub $128, " VECTOR_REG("cx") "\n\t"
+    "jnz vector_copy\n\tvzeroupper\n\tret\n");
+extern const BYTE vector_copy[] asm("vector_copy");
+
+enum vector_action
+{
+    VECTOR_KEEP,       /* the handler changes nothing in the context */
+    VECTOR_CHANGE,     /* it changes YMM3 and MM2 */
+    VECTOR_NO_XSTATE,  /* it takes the YMM registers out of the context */
+};
+
+static vector_regs vector_old, vector_new, vector_seen; /* what the last context of vector_handler had */
+static volatile ULONG_PTR vector_bad;
+static volatile SIZE_T vector_size; /* from vector_bad on */
+static volatile LONG vector_faults;
+static enum vector_action vector_action;
+
+static BOOL has_avx(void)
+{
+    unsigned int a = 1, b, c = 0, d;
+
+    asm volatile("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+    return (c & 0x18000000) == 0x18000000;
+}
+
+/* In front of handler. Makes the page writable and runs the instruction again. */
+static LONG CALLBACK vector_handler(EXCEPTION_POINTERS *e)
+{
+    EXCEPTION_RECORD *r = e->ExceptionRecord;
+    CONTEXT *context = e->ContextRecord;
+    BYTE *high = LocateXStateFeature(context, XSTATE_AVX, NULL);
+#ifdef __x86_64__
+    BYTE *low = (BYTE *)context->FltSave.XmmRegisters, *mm = (BYTE *)context->FltSave.FloatRegisters;
+#else
+    BYTE *low = context->ExtendedRegisters + 160, *mm = context->ExtendedRegisters + 32;
+#endif
+    int i;
+
+    if (r->ExceptionCode != AV || r->NumberParameters < 2 || !vector_bad
+        || r->ExceptionInformation[1] - vector_bad >= vector_size)
+        return EXCEPTION_CONTINUE_SEARCH;
+    if (!high) FAIL("the context has no YMM registers");
+    InterlockedIncrement(&vector_faults);
+    protect((void *)(r->ExceptionInformation[1] & ~(ULONG_PTR)(PAGE - 1)), PAGE, PAGE_READWRITE);
+    for (i = 0; i < VECTOR_YMMS; i++)
+    {
+        memcpy(vector_seen.ymm[i], low + 16 * i, 16);
+        memcpy(vector_seen.ymm[i] + 16, high + 16 * i, 16);
+    }
+    for (i = 0; i < 8; i++) memcpy(&vector_seen.mm[i], mm + 16 * i, 8);
+    if (vector_action == VECTOR_CHANGE)
+    {
+        SetXStateFeaturesMask(context, XSTATE_MASK_AVX);
+        memset(high + 16 * 3, 0xa3, 16);
+        memset(mm + 16 * 2, 0xa2, 8);
+#ifndef __x86_64__
+        memset(context->FloatSave.RegisterArea + 10 * 2, 0xa2, 8);
+#endif
+    }
+    /* The bit of CONTEXT_XSTATE, which is not defined for i686 */
+    if (vector_action == VECTOR_NO_XSTATE) context->ContextFlags &= ~0x40;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static void vector_call(const BYTE *code, BYTE *target, vector_regs *got)
+{
+    ULONG_PTR cx = 0;
+
+    memset(got, 0, sizeof(*got));
+    vector_faults = 0;
+    asm volatile("call *%[fn]" : "+c"(cx) : [fn] "b"(code), "a"(&vector_old), "S"(&vector_new), "D"(target), "d"(got)
+                 : "memory", "cc", VECTOR_CLOBBER);
+}
+
+/* where: after the code or in its handler, mmx: whether to compare the MMX registers */
+static void vector_check(const char *what, const char *where, const vector_regs *got, const vector_regs *want, BOOL mmx,
+                         int want_faults)
+{
+    int i, high = 0, low = 0, mm = 0;
+
+    for (i = 0; i < VECTOR_YMMS; i++)
+    {
+        low |= !!memcmp(got->ymm[i], want->ymm[i], 16) << i;
+        high |= !!memcmp(got->ymm[i] + 16, want->ymm[i] + 16, 16) << i;
+    }
+    for (i = 0; mmx && i < 8; i++) mm |= (got->mm[i] != want->mm[i]) << i;
+    if (vector_faults != want_faults) FAIL("%s: %ld faults, wanted %d", what, vector_faults, want_faults);
+    if (low || high || mm)
+        FAIL("%s: wrong registers %s, as masks: XMM %#x, upper halves of YMM %#x, MMX %#x", what, where, low, high, mm);
+}
+
+static BOOL vector_init(void)
+{
+    int i, j;
+
+    if (!has_avx())
+    {
+        printf("wine-build smoke test: %s %s skipped, no AVX\n", ARCH, current);
+        return FALSE;
+    }
+    for (i = 0; i < 16; i++)
+        for (j = 0; j < 32; j++)
+        {
+            vector_old.ymm[i][j] = 0x80 | (i * 7 + j);
+            vector_new.ymm[i][j] = (i * 11 + j) & 0x7f;
+        }
+    for (i = 0; i < 8; i++)
+    {
+        vector_old.mm[i] = 0x8182838485868700ull + i;
+        vector_new.mm[i] = 0x0102030405060700ull + i;
+    }
+    return TRUE;
+}
+
+/* Copies memory whose pages the handler makes accessible one by one */
+static void vector_copy_fault(void)
+{
+    enum { SIZE = 16 * PAGE };
+    BYTE *from = new_pages(SIZE, PAGE_READWRITE), *to = new_pages(SIZE, PAGE_NOACCESS), *di = to, *si = from;
+    SIZE_T i, cx = SIZE;
+    int wrong = 0;
+
+    for (i = 0; i < SIZE; i++) from[i] = i * 31 + (i >> 8);
+    vector_bad = (ULONG_PTR)to;
+    vector_size = SIZE;
+    vector_action = VECTOR_KEEP;
+    vector_faults = 0;
+    asm volatile("call *%[fn]" : "+S"(si), "+D"(di), "+c"(cx) : [fn] "a"(vector_copy) : "memory", "cc", VECTOR_CLOBBER);
+    if (vector_faults != SIZE / PAGE) FAIL("copy: %ld faults, wanted %d", vector_faults, SIZE / PAGE);
+    for (i = 0; i < SIZE; i++) wrong += from[i] != to[i];
+    if (wrong) FAIL("copy: %d of %d bytes are wrong", wrong, SIZE);
+}
+
+/* Each code runs without a fault first, for the registers and the memory that the run with one must leave. */
+static void vector_fault(void)
+{
+    static const struct
+    {
+        const char *name;
+        const BYTE *code, *at;
+        int offset; /* of its operand from the page that faults */
+        enum vector_action action;
+        BOOL x87; /* the context has the x87 stack in its MMX registers */
+        /* The XMM registers, as a mask, that the instruction loads from the page before. FEX loads both halves of a YMM
+         * register one after the other, so the handler can already see the new lower half (#642). */
+        int loaded;
+    } vector_cases[] =
+    {
+        {"the handler changes no register", vector_store, vector_store_at, 0, VECTOR_KEEP},
+        {"the handler changes YMM3 and MM2", vector_store, vector_store_at, 0, VECTOR_CHANGE},
+        {"the handler returns no YMM registers", vector_store, vector_store_at, 0, VECTOR_NO_XSTATE},
+        {"registers computed before and after the fault", vector_compute, vector_compute_at, 0, VECTOR_KEEP},
+        {"MMX store, then overwritten registers", vector_mmx_store, vector_mmx_store_at, 0, VECTOR_KEEP},
+        {"x87 store, then overwritten registers", vector_x87_store, vector_x87_store_at, 0, VECTOR_KEEP, TRUE},
+        {"store across the page's start", vector_store, vector_store_at, -16, VECTOR_KEEP},
+        {"load across the page's start", vector_load, vector_load_at, -16, VECTOR_KEEP, FALSE, 1},
+        {"operation with an operand across the page's start", vector_and, vector_and_at, -16, VECTOR_KEEP},
+        {"masked load across the page's start", vector_mask_load, vector_mask_load_at, -16, VECTOR_KEEP, FALSE, 1 << 3},
+        {"masked store across the page's start", vector_mask_store, vector_mask_store_at, -16, VECTOR_KEEP},
+    };
+    BYTE *page = new_pages(2 * PAGE, PAGE_READWRITE) + PAGE, memory[128];
+    vector_regs got, want, want_seen;
+    void *veh;
+    size_t i;
+    int reg;
+
+    if (!vector_init()) return;
+    veh = AddVectoredExceptionHandler(1, vector_handler);
+    for (i = 0; i < sizeof(vector_cases) / sizeof(vector_cases[0]); i++)
+    {
+        const char *name = vector_cases[i].name;
+        BYTE *target = page + vector_cases[i].offset;
+        BOOL mmx = !vector_cases[i].x87;
+
+        vector_bad = (ULONG_PTR)page;
+        vector_size = PAGE;
+        vector_call(vector_cases[i].at, target, &want_seen);
+        memset(page - 64, 0x55, sizeof(memory));
+        vector_call(vector_cases[i].code, target, &want);
+        vector_check(name, "without a fault", &want, &want, mmx, 0);
+        memcpy(memory, page - 64, sizeof(memory));
+        if (vector_cases[i].action == VECTOR_CHANGE)
+        {
+            memset(want.ymm[3] + 16, 0xa3, 16);
+            memset(&want.mm[2], 0xa2, 8);
+        }
+
+        memset(page - 64, 0x55, sizeof(memory));
+        protect(page, PAGE, PAGE_NOACCESS);
+        vector_action = vector_cases[i].action;
+        vector_call(vector_cases[i].code, target, &got);
+        for (reg = 0; reg < VECTOR_YMMS; reg++)
+            if (vector_cases[i].loaded & (1 << reg)) memcpy(vector_seen.ymm[reg], want_seen.ymm[reg], 16);
+        vector_check(name, "in the handler", &vector_seen, &want_seen, mmx, 1);
+        vector_check(name, "after the code", &got, &want, mmx, 1);
+        if (memcmp(page - 64, memory, sizeof(memory))) FAIL("%s: wrong bytes in memory", name);
+    }
+    vector_copy_fault();
+    vector_bad = 0;
+    RemoveVectoredExceptionHandler(veh);
+}
+
+/* An integer a 64-bit float cannot hold, pushed in the block that faults and popped in the next one. The second time
+ * the block first stores a value of the block before it, after which FEX keeps the x87 stack in another way. */
+static void x87_fild_fault(void)
+{
+    static const LONGLONG integer = (1ll << 53) + 1;
+    static const double before = 1.5;
+    LONG *page = (LONG *)new_pages(PAGE, PAGE_NOACCESS);
+    LONGLONG got[2] = {0};
+    double stored = 0;
+    void *veh = AddVectoredExceptionHandler(1, vector_handler);
+    int i;
+
+    vector_bad = (ULONG_PTR)page;
+    vector_size = PAGE;
+    vector_action = VECTOR_KEEP;
+    vector_faults = 0;
+    asm volatile("fildll %[in]\n\tmovl $1, (%[page])\n\tjmp 1f\n1:\n\tfistpll %[out]"
+                 : [out] "=m"(got[0]) : [in] "m"(integer), [page] "r"(page) : "memory", "st");
+    protect(page, PAGE, PAGE_NOACCESS);
+    asm volatile("fldl %[before]\n\tjmp 1f\n1:\n\tfstpl %[stored]\n\tfildll %[in]\n\tmovl $1, (%[page])\n\tjmp 2f\n2:\n\t"
+                 "fistpll %[out]"
+                 : [out] "=m"(got[1]), [stored] "=m"(stored)
+                 : [before] "m"(before), [in] "m"(integer), [page] "r"(page) : "memory", "st");
+    vector_bad = 0;
+    RemoveVectoredExceptionHandler(veh);
+    if (vector_faults != 2) FAIL("%ld faults, wanted 2", vector_faults);
+    if (stored != before) FAIL("FSTP stored %f, not %f", stored, before);
+    for (i = 0; i < 2; i++)
+        if (got[i] != integer) FAIL("FISTP %d stored %I64d, not %I64d", i, got[i], integer);
+}
+
+/* The same registers around stores that fault in FEX without the program seeing it */
+static void vector_own_faults(void)
+{
+    BYTE *page = new_pages(2 * PAGE, PAGE_EXECUTE_READWRITE);
+    vector_regs got;
+    int i;
+
+    if (!vector_init()) return;
+    vector_call(vector_store, trapped_page() + PAGE / 2, &got);
+    vector_check("store into a page with compiled code", "after the code", &got, &vector_new, TRUE, 0);
+    vector_call(vector_add, new_pages(PAGE, PAGE_READWRITE) + 62, &got);
+    vector_check("locked add over two cache lines", "after the code", &got, &vector_new, TRUE, 0);
+    memcpy(page, vector_store, vector_store_end - vector_store);
+    set_code(page, 2 * PAGE);
+    for (i = 0; i < 3; i++)
+    {
+        vector_call(page, page + PAGE - 64, &got);
+        vector_check("store into the page of the code", "after the code", &got, &vector_new, TRUE, 0);
+    }
+}
+
 /* A push into the code's own page after a load and a store that pops it: the
  * x87 state at the push is the one the block started with, which FEX must keep
  * when it runs the block again from the push. */
@@ -5171,6 +5497,9 @@ static const struct
     CASE(x87_context_write),
     CASE(x87_context_thread),
     CASE(x87_context_keep),
+    CASE(x87_fild_fault),
+    CASE(vector_fault),
+    CASE(vector_own_faults),
     CASE(inline_smc_rerun),
     CASE(validated_page),
     CASE(validated_page_below),
