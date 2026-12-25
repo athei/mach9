@@ -5481,14 +5481,14 @@ run_attach() {
 # meanwhile, and checks that terminated threads leave no memory behind that
 # nothing uses (see the program's header comment); the program prints each
 # case's name before it runs it. A hang or a printed failure ends the run; a
-# lock left held shows as a hang, so the limit is lower than the 120 seconds
-# of the other runs. On a current Mac that was busy with builds a clean run
-# took at most 11.2 seconds, and small programs take up to 4 times as long on
-# a hosted runner. On an idle Mac the aarch64 program can take longer, as the
+# lock left held shows as a hang. On a current Mac that was busy with builds a
+# clean run took at most 11.2 seconds. A hosted runner took 30 seconds for the
+# aarch64 program, 5 times as long as a current Mac, and the i686 one takes
+# longer. On an idle Mac the aarch64 program can take longer too, as the
 # threads of its random case keep a lock of ntdll busy that its main thread
 # needs: with all 2000 rounds it took 6 to 60 seconds in 10 runs. The case
-# therefore stops after 20 seconds, once it ran 500 rounds, about 15 seconds
-# at the slowest pace. The other cases take about 3 seconds together.
+# therefore stops after 20 seconds. The other cases take about 4 seconds
+# together.
 check_terminate_runs() {
     local arch exe log want last
     for arch in $SMOKE_PE_ARCHS; do
@@ -5497,9 +5497,9 @@ check_terminate_runs() {
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/terminate.c"
         time_mark "smoke: terminate.exe $arch"
         echo "  Running terminate.exe for $arch..."
-        run_limited 60 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
+        run_limited 180 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
         last=$(grep "wine-build smoke test: $arch case " "$log" | tail -n 1 | tr -d '\r' | sed 's/.* case //')
-        smoke_check "terminate.exe for $arch, in case '$last'," 60 "$log"
+        smoke_check "terminate.exe for $arch, in case '$last'," 180 "$log"
         want="wine-build smoke test: $arch TerminateThread cases passed"
         if ! grep -q "$want" "$log"; then
             echo "Error: terminate.exe for $arch did not print '$want'"

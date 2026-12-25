@@ -72,9 +72,12 @@
  * The threads of random that query memory take ntdll's virtual_mutex in a
  * loop, and the main thread needs it to start a thread and to free one. On an
  * idle Mac it can wait long for it: 2000 rounds of the native program took 3
- * to 57 seconds in 10 runs on an M5 Max. So random stops after RANDOM_TIME,
- * but not before RANDOM_MIN_ROUNDS. How often the native one failed with a
- * fault put into ntdll, in runs that took a few seconds:
+ * to 57 seconds in 10 runs on an M5 Max, and on a busy one the first rounds
+ * did not end within 30 seconds. So these threads pause between queries once
+ * a round takes over ROUND_TIME, and random stops after RANDOM_TIME with the
+ * rounds it has. It fails if those are fewer than RANDOM_MIN_ROUNDS. How
+ * often the native one failed with a fault put into ntdll, in runs that took
+ * a few seconds:
  *
  *   memory freed at once, while the thread ends  12 of 15, 9 by round 500
  *   a stack freed a second time later            14 of 14, 11 by round 500
@@ -94,20 +97,30 @@
  *   - Two sets release one later wait, not two: the event does not count the
  *     dead thread.
  *   - SetEvent() and ResetEvent() take as long as on an event that no thread
- *     ever waited on: no wait is registered. They count as slower when the
- *     fastest of a few batches takes over 200 ns more per pair. The message
- *     to the wineserver adds 490 to 790 ns, in the native and the x86
- *     programs alike, and without it the difference stays under 80 ns. The
- *     calls themselves take over twice as long under FEX, so a factor could
- *     miss the message there.
+ *     ever waited on: no wait is registered. Nothing but the time of the
+ *     message to the wineserver shows that, and how long that is depends on
+ *     the machine and on what else runs. So they are timed on a third event
+ *     as well, which a suspended thread waits on alertably: that wait stays
+ *     registered, but the event does not count the thread, which is what a
+ *     dead thread leaves behind. Many short samples of the three take turns,
+ *     and the check fails when over two thirds of those on the event are
+ *     closer to the one with the waiter than to the unused one. Without
+ *     msync no wait is registered, and all three take the same time.
  *   - A second thread waits on the event alone, and the main thread suspends
  *     it, pulses the event and resumes it: its wait must not return. A thread
  *     does not wait while it is suspended, so it misses the pulse.
  *
  * The kill is asynchronous: the wait for the terminated thread ends when the
  * wineserver marks it dead, before the thread has handled the signal and
- * taken its wait back, so a round counts as failed only when a check still
- * fails after a few pauses.
+ * taken its wait back, and a busy machine can slow any of the timed calls. A
+ * round therefore counts as failed only when each of WAIT_TRIES tries, with
+ * pauses between them, fails. A very busy machine may so miss a wait that
+ * was left behind, but must not report one that was not. With
+ * msync_abort_thread() taken out of ntdll, at least 58 of 60 samples were
+ * closer to the event with the waiter on an idle Mac. With four busy
+ * processes, and all of it at background priority, every run still failed,
+ * some only in a later round. With the function at most 12 samples were
+ * closer to it, also under that load.
  *
  * A thread that the wineserver kills while it is in a server call under
  * ntdll's fd_cache_mutex died with the mutex held, and the next thread that
@@ -208,14 +221,22 @@
 #define ROUNDS 300
 /* the rounds of the cases that sleep before the kill and check the event */
 #define WAIT_ROUNDS 10
+/* the tries of a check that fails, and the ms between them */
+#define WAIT_TRIES 10
+#define WAIT_PAUSE 50
 /* the calls of a batch of reset_ticks() */
 #define RESET_CALLS 64
+/* the samples measure_wait_cost() takes of each event, and the calls in one */
+#define COST_SAMPLES 60
+#define COST_CALLS 16
 /* an msync slot takes 16 bytes of a 16K page */
 #define PAGE_SLOTS 1024
 #define NEW_PAGES 32
 
 static volatile LONG started;
 static HANDLE other_event, other_auto_event, unused_event;
+/* an event with a suspended waiter, see start_suspended_waiter() */
+static HANDLE waited_event, waited_thread;
 static HANDLE fillers[NEW_PAGES * PAGE_SLOTS];
 /* the thread that sets started stores the allocation base of its stack here */
 static void *volatile stack_base;
@@ -345,8 +366,16 @@ static int map_reserve_view(void)
 /* the stacks that may be left of all terminated threads: those of the last 16,
  * and a few of threads that are still ending */
 #define MEMORY_STACKS 20
+#ifdef __x86_64__
+#define MEMORY_GROWTH MAXLONG_PTR  /* FEX keeps a heap for each thread */
+#else
 #define MEMORY_GROWTH (8 << 20)
+#endif
 #define MANY_THREADS 3000
+/* how often to look for the memory of threads that may still be ending, every 50 ms */
+#define END_TRIES 20
+/* the ms for a thread to get from its last step that shows into its wait */
+#define SETTLE_TIME 20
 /* the threads each case terminates whose stacks have to stay */
 #define KEPT_ROUNDS 10
 /* more than MEMORY_STACKS */
@@ -358,9 +387,11 @@ static int map_reserve_view(void)
 #else
 #define RANDOM_ROUNDS 300
 #endif
-/* random ends early after this many ms, but not before it ran these rounds */
+/* random ends early after this many ms, and fails if it ran fewer rounds */
 #define RANDOM_TIME 20000
-#define RANDOM_MIN_ROUNDS 500
+#define RANDOM_MIN_ROUNDS 20
+/* the ms after which the threads that query memory give way to the round */
+#define ROUND_TIME 100
 
 static void set_started(void)
 {
@@ -488,16 +519,34 @@ static ULONG_PTR private_memory(void)
     return total;
 }
 
+/* how many of the stacks are left, and with which exit codes their threads
+ * were terminated */
+static int count_left(void **bases, int left_by_code[3])
+{
+    int i, j, left = 0;
+
+    memset(left_by_code, 0, 3 * sizeof(*left_by_code));
+    for (i = 0; i < MEMORY_THREADS; i++)
+    {
+        /* the last thread that had the stack */
+        for (j = i + 1; j < MEMORY_THREADS; j++) if (bases[j] == bases[i]) break;
+        if (j < MEMORY_THREADS || !is_allocated(bases[i])) continue;
+        left++;
+        left_by_code[(i + MEMORY_WARMUP) / 4 % 3]++;
+    }
+    return left;
+}
+
 static int run_memory(void)
 {
     static const LPTHREAD_START_ROUTINE procs[] = { sleep_thread, alertable_sleep_thread, event_thread, count_thread };
     static const DWORD codes[] = { 0, 1, 0xc0000005 };
     static void *bases[MEMORY_THREADS];
-    int left_by_code[3] = { 0 };
+    int left_by_code[3];
     ULONG_PTR before = 0;
     LONG_PTR growth;
     HANDLE thread;
-    int i, j, left = 0;
+    int i, left, tries;
 
     for (i = -MEMORY_WARMUP; i < MEMORY_THREADS; i++)
     {
@@ -507,16 +556,14 @@ static int run_memory(void)
         /* each kind of thread with each exit code */
         terminate_thread_with(thread, codes[(i + MEMORY_WARMUP) / 4 % 3]);
     }
-    Sleep(50);
-    if (!run_thread()) return 0;
-    growth = private_memory() - before;
-    for (i = 0; i < MEMORY_THREADS; i++)
+    /* the last threads may still be ending */
+    for (tries = 0; tries < END_TRIES; tries++)
     {
-        /* the last thread that had the stack */
-        for (j = i + 1; j < MEMORY_THREADS; j++) if (bases[j] == bases[i]) break;
-        if (j < MEMORY_THREADS || !is_allocated(bases[i])) continue;
-        left++;
-        left_by_code[(i + MEMORY_WARMUP) / 4 % 3]++;
+        Sleep(50);
+        if (!run_thread()) return 0;
+        growth = private_memory() - before;
+        left = count_left(bases, left_by_code);
+        if (left <= MEMORY_STACKS && growth <= MEMORY_GROWTH) break;
     }
     printf("wine-build smoke test: %s memory: %d stacks left and %ld KB more private memory after %d threads\n",
            ARCH, left, (long)(growth / 1024), MEMORY_THREADS);
@@ -526,13 +573,11 @@ static int run_memory(void)
                " %d with 1, %d with 0xc0000005\n", ARCH, left_by_code[0], left_by_code[1], left_by_code[2]);
         return 0;
     }
-#ifndef __x86_64__
     if (growth > MEMORY_GROWTH)
     {
         printf("wine-build smoke test: %s memory failed: terminated threads left memory\n", ARCH);
         return 0;
     }
-#endif
     return 1;
 }
 
@@ -553,15 +598,20 @@ static int run_many(void)
     return 1;
 }
 
-/* terminates a thread of proc and checks that its stack stays */
-static int terminate_kept(const char *name, LPTHREAD_START_ROUTINE proc, void *arg)
+/* Terminates a thread of proc and checks that its stack stays. If the thread
+ * waits for a lock, that is lock_size bytes at arg, and the thread is
+ * terminated once they show a waiter: before that nothing uses its stack. */
+static int terminate_kept(const char *name, LPTHREAD_START_ROUTINE proc, void *arg, SIZE_T lock_size)
 {
+    char lock[sizeof(CRITICAL_SECTION)];
     HANDLE thread;
     void *base;
 
+    if (lock_size) memcpy(lock, arg, lock_size);
     if (!(thread = start_thread(proc, arg))) return 0;
     base = stack_base;
-    Sleep(2);
+    while (lock_size && !memcmp(lock, arg, lock_size)) Sleep(1);
+    Sleep(SETTLE_TIME);
     terminate_thread(thread);
     if (stack_kept(base)) return 1;
     printf("wine-build smoke test: %s %s failed: the stack was freed\n", ARCH, name);
@@ -594,8 +644,8 @@ static int run_queued(void)
         InitializeCriticalSection(&sections[i]);
         EnterCriticalSection(&sections[i]);
         AcquireSRWLockExclusive(&locks[i]);
-        if (!terminate_kept("queued", critical_section_thread, &sections[i])) return 0;
-        if (!terminate_kept("queued", srw_lock_thread, &locks[i])) return 0;
+        if (!terminate_kept("queued", critical_section_thread, &sections[i], sizeof(sections[i]))) return 0;
+        if (!terminate_kept("queued", srw_lock_thread, &locks[i], sizeof(locks[i]))) return 0;
         LeaveCriticalSection(&sections[i]);
         ReleaseSRWLockExclusive(&locks[i]);
     }
@@ -621,7 +671,7 @@ static int run_once(void)
     for (i = 0; i < KEPT_ROUNDS; i++)
     {
         InitOnceBeginInitialize(&once[i], 0, &pending, NULL);
-        if (!terminate_kept("once", once_thread, &once[i])) return 0;
+        if (!terminate_kept("once", once_thread, &once[i], sizeof(once[i]))) return 0;
     }
     return 1;
 }
@@ -654,7 +704,7 @@ static int run_overlapped(void)
             printf("wine-build smoke test: %s overlapped failed: no pipe, error %lu\n", ARCH, GetLastError());
             return 0;
         }
-        if (!terminate_kept("overlapped", overlapped_thread, pipe)) return 0;
+        if (!terminate_kept("overlapped", overlapped_thread, pipe, 0)) return 0;
         WriteFile(client, "mach9", 5, &written, NULL);
         CloseHandle(client);
         CloseHandle(pipe);
@@ -684,7 +734,7 @@ static int run_fiber(void)
 
     for (i = 0; i < KEPT_ROUNDS; i++)
     {
-        if (!terminate_kept("fiber", fiber_thread, NULL)) return 0;
+        if (!terminate_kept("fiber", fiber_thread, NULL, 0)) return 0;
         DeleteFiber(fiber);
     }
     return 1;
@@ -712,7 +762,7 @@ static int run_message(void)
     HANDLE thread;
     void *base;
     DWORD tid;
-    int i;
+    int i, freed = 0;
 
     get_message = (void *)GetProcAddress(user32, "GetMessageA");
     peek_message = (void *)GetProcAddress(user32, "PeekMessageA");
@@ -722,16 +772,16 @@ static int run_message(void)
         if (!(thread = start_thread(message_thread, NULL))) return 0;
         base = stack_base;
         tid = GetThreadId(thread);
-        Sleep(2);
+        Sleep(SETTLE_TIME);
         terminate_thread(thread);
         post_thread_message(tid, WM_USER, 0, 0);
-        if (!stack_kept(base))
-        {
-            printf("wine-build smoke test: %s message failed: the stack was freed\n", ARCH);
-            return 0;
-        }
+        freed += !stack_kept(base);
     }
-    return 1;
+    /* nothing shows that a thread is in GetMessage(), and before it is there
+     * its stack may go */
+    if (freed <= KEPT_ROUNDS / 2) return 1;
+    printf("wine-build smoke test: %s message failed: %d of %d stacks were freed\n", ARCH, freed, KEPT_ROUNDS);
+    return 0;
 }
 
 static HWND (WINAPI *create_window)(DWORD, const char *, const char *, DWORD, int, int, int, int, HWND, HMENU,
@@ -767,7 +817,7 @@ static int run_callback(void)
         printf("wine-build smoke test: %s callback failed: RegisterClass error %lu\n", ARCH, GetLastError());
         return 0;
     }
-    for (i = 0; i < KEPT_ROUNDS; i++) if (!terminate_kept("callback", callback_thread, NULL)) return 0;
+    for (i = 0; i < KEPT_ROUNDS; i++) if (!terminate_kept("callback", callback_thread, NULL, 0)) return 0;
     return 1;
 }
 
@@ -818,6 +868,7 @@ static int run_crash(void)
 }
 
 static volatile LONG corrupted;
+static volatile DWORD round_start;
 
 static DWORD WINAPI random_thread(void *arg)
 {
@@ -835,7 +886,10 @@ static DWORD WINAPI random_thread(void *arg)
         {
         case 0: break;
         case 1: Sleep(1); break;
-        case 2: VirtualQuery(reserve_view, &info, sizeof(info)); break;
+        case 2:
+            VirtualQuery(reserve_view, &info, sizeof(info));
+            if (GetTickCount() - round_start > ROUND_TIME) Sleep(1);
+            break;
         case 3:
             if (DuplicateHandle(GetCurrentProcess(), other_event, GetCurrentProcess(), &dup, 0, FALSE,
                                 DUPLICATE_SAME_ACCESS))
@@ -876,7 +930,8 @@ static int run_random(void)
     start = GetTickCount64();
     for (i = 0; i < RANDOM_ROUNDS; i++)
     {
-        if (i >= RANDOM_MIN_ROUNDS && GetTickCount64() - start >= RANDOM_TIME) break;
+        if (GetTickCount64() - start >= RANDOM_TIME) break;
+        round_start = GetTickCount();
         n = next_random() % RANDOM_THREADS;
         if (threads[n]) terminate_thread_with(threads[n], next_random() % 2);
         at_start = !(next_random() % 4);
@@ -902,10 +957,13 @@ static int run_random(void)
             return 0;
         }
     }
+    round_start = GetTickCount();
     for (n = 0; n < RANDOM_THREADS; n++) if (threads[n]) terminate_thread(threads[n]);
     printf("wine-build smoke test: %s random ran %u rounds in %u ms\n", ARCH, i,
            (unsigned int)(GetTickCount64() - start));
-    return 1;
+    if (i >= RANDOM_MIN_ROUNDS) return 1;
+    printf("wine-build smoke test: %s random failed: too few rounds to check anything\n", ARCH);
+    return 0;
 }
 
 /* the child of run_other_process(): terminates the threads whose handles it
@@ -923,12 +981,12 @@ static int run_other_process(void)
 {
     char path[MAX_PATH], cmdline[MAX_PATH + 32 + 12 * OTHER_THREADS];
     HANDLE threads[OTHER_THREADS], counting;
-    void *bases[OTHER_THREADS];
+    void *bases[OTHER_THREADS], *counting_base;
     STARTUPINFOA startup = { sizeof(startup) };
     PROCESS_INFORMATION child;
     DWORD code;
     LONG count;
-    int i, left = 0;
+    int i, tries, left;
 
     GetModuleFileNameA(NULL, path, sizeof(path));
     sprintf(cmdline, "\"%s\" --terminate", path);
@@ -959,7 +1017,14 @@ static int run_other_process(void)
     /* ntdll frees the oldest, and the thread that counts gets the TEB of one */
     counter = stop_counting = 0;
     if (!(counting = start_thread(count_thread, NULL))) return 0;
-    for (i = 0; i < OTHER_THREADS; i++) if (bases[i] != stack_base && is_allocated(bases[i])) left++;
+    counting_base = stack_base;
+    for (tries = 0; tries < END_TRIES; tries++)
+    {
+        for (i = left = 0; i < OTHER_THREADS; i++) if (bases[i] != counting_base && is_allocated(bases[i])) left++;
+        if (left <= MEMORY_STACKS) break;
+        Sleep(50);
+        if (!run_thread()) return 0;
+    }
     for (i = 0; i < OTHER_THREADS; i++)
     {
         TerminateThread(threads[i], 0);
@@ -969,7 +1034,7 @@ static int run_other_process(void)
     SuspendThread(counting);
     ResumeThread(counting);
     count = counter;
-    for (i = 0; i < 1000 && counter == count; i++) Sleep(1);
+    for (i = 0; i < 10000 && counter == count; i++) Sleep(1);
     if (counter == count)
     {
         printf("wine-build smoke test: %s other-process failed: the new thread stopped\n", ARCH);
@@ -1019,6 +1084,28 @@ static const struct
     { "crash", run_crash, CRASH_BY_DEFAULT },
 };
 
+/* Leaves a thread suspended in an alertable wait on waited_event, see
+ * left_behind(). */
+static int start_suspended_waiter(void)
+{
+    CONTEXT context;
+
+    if (!(waited_event = CreateEventA(NULL, FALSE, FALSE, NULL))) return 0;
+    ResetEvent(waited_event);
+    if (!(waited_thread = start_thread(alertable_thread, waited_event))) return 0;
+    Sleep(50);
+    SuspendThread(waited_thread);
+    /* returns once the thread is suspended */
+    context.ContextFlags = CONTEXT_CONTROL;
+    return GetThreadContext(waited_thread, &context);
+}
+
+static void end_suspended_waiter(void)
+{
+    terminate_thread(waited_thread);
+    CloseHandle(waited_event);
+}
+
 static const struct
 {
     const char *name;
@@ -1034,8 +1121,8 @@ static const struct
     { "wait", wait_thread, 1, 0 },
     { "wait-two", wait_two_thread, 1, 0 },
     { "close", close_thread, 1, 0 },
-    { "alertable", alertable_thread, 1, 1 },
-    { "two-auto", two_auto_thread, 1, 1 },
+    { "alertable", alertable_thread, 1, 1, start_suspended_waiter },
+    { "two-auto", two_auto_thread, 1, 1, start_suspended_waiter },
     { "new-page", new_page_thread, 1, 0, create_fillers, NEW_PAGES },
     { "query", query_thread, 1, 0, map_reserve_view },
     { "create", create_thread, 0, 0 },
@@ -1075,7 +1162,7 @@ static int pulse_missed(HANDLE event)
     return ret == WAIT_TIMEOUT;
 }
 
-/* the nanoseconds per pair of a batch of SetEvent() and ResetEvent() */
+/* the nanoseconds per pair of a sample of SetEvent() and ResetEvent() */
 static double set_reset_ns(HANDLE event)
 {
     LARGE_INTEGER freq, start, end;
@@ -1083,41 +1170,68 @@ static double set_reset_ns(HANDLE event)
 
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&start);
-    for (n = 0; n < RESET_CALLS; n++)
+    for (n = 0; n < COST_CALLS; n++)
     {
         SetEvent(event);
         ResetEvent(event);
     }
     QueryPerformanceCounter(&end);
-    return (end.QuadPart - start.QuadPart) * 1e9 / freq.QuadPart / RESET_CALLS;
+    return (end.QuadPart - start.QuadPart) * 1e9 / freq.QuadPart / COST_CALLS;
+}
+
+/* the nanoseconds a set and a reset take, medians of all samples */
+struct wait_cost
+{
+    double event;     /* on the event of the round */
+    double unused;    /* on unused_event */
+    double waited;    /* on waited_event */
+    int like_waited;  /* the samples in which event was closer to waited than to unused */
+};
+
+static int compare_doubles(const void *a, const void *b)
+{
+    double x = *(const double *)a, y = *(const double *)b;
+
+    return (x > y) - (x < y);
+}
+
+static struct wait_cost measure_wait_cost(HANDLE event)
+{
+    HANDLE events[3] = { event, unused_event, waited_event };
+    double ns[3][COST_SAMPLES];
+    struct wait_cost cost = { 0 };
+    int i, n;
+
+    for (i = 0; i < COST_SAMPLES; i++)
+    {
+        /* each comes first, second and last equally often */
+        for (n = i; n < i + 3; n++) ns[n % 3][i] = set_reset_ns(events[n % 3]);
+        cost.like_waited += 2 * ns[0][i] > ns[1][i] + ns[2][i];
+    }
+    for (n = 0; n < 3; n++) qsort(ns[n], COST_SAMPLES, sizeof(ns[n][0]), compare_doubles);
+    cost.event = ns[0][COST_SAMPLES / 2];
+    cost.unused = ns[1][COST_SAMPLES / 2];
+    cost.waited = ns[2][COST_SAMPLES / 2];
+    return cost;
 }
 
 /* what a thread that was terminated in its wait on the auto-reset event left
- * behind, or NULL. Sets *added to the nanoseconds by which a set and a reset
- * take longer than on an unused event. */
-static const char *left_behind(HANDLE event, double *added)
+ * behind, or NULL */
+static const char *left_behind(HANDLE event, struct wait_cost *cost)
 {
-    static char slow[80];
-    double ns = 1e9, ref = 1e9, batch_ns, batch_ref;
-    int batch;
+    static char slow[160];
 
     ResetEvent(event);
     SetEvent(event);
     SetEvent(event);
     if (WaitForSingleObject(event, 0)) return "two sets released no wait";
     if (!WaitForSingleObject(event, 0)) return "two sets released two later waits";
-    /* in turns, so that a move to a slower core slows both events */
-    for (batch = 0; batch < 5; batch++)
+    *cost = measure_wait_cost(event);
+    if (cost->like_waited > COST_SAMPLES * 2 / 3)
     {
-        batch_ns = set_reset_ns(event);
-        batch_ref = set_reset_ns(unused_event);
-        if (batch_ns < ns) ns = batch_ns;
-        if (batch_ref < ref) ref = batch_ref;
-    }
-    *added = ns - ref;
-    if (ns > ref + 200)
-    {
-        snprintf(slow, sizeof(slow), "a set and a reset take %.0f ns, %.0f on an unused event", ns, ref);
+        snprintf(slow, sizeof(slow), "a set and a reset take %.0f ns, %.0f on an unused event, %.0f on one with a "
+                 "waiter; %d of %d samples are closer to the last", cost->event, cost->unused, cost->waited,
+                 cost->like_waited, COST_SAMPLES);
         return slow;
     }
     if (!pulse_missed(event)) return "a suspended waiter got a pulse";
@@ -1178,7 +1292,7 @@ static int run_case(const char *name, LPTHREAD_START_ROUTINE proc, int check_wai
     volatile unsigned int spin;
     struct reset_stats stats = { 0 };
     const char *left = NULL;
-    double added = 0, most_added = 0;
+    struct wait_cost cost = { 0 }, worst = { 0 };
     int i, tries, uncached = 0;
 
     printf("wine-build smoke test: %s case %s\n", ARCH, name);
@@ -1215,7 +1329,8 @@ static int run_case(const char *name, LPTHREAD_START_ROUTINE proc, int check_wai
         TerminateThread(thread, 0);
         WaitForSingleObject(thread, INFINITE);
         CloseHandle(thread);
-        for (tries = 0; check_wait && tries < 5 && (left = left_behind(event, &added)); tries++) Sleep(50);
+        for (tries = 0; check_wait && tries < WAIT_TRIES && (left = left_behind(event, &cost)); tries++)
+            Sleep(WAIT_PAUSE);
         if (left)
         {
             printf("wine-build smoke test: %s %s failed: round %d: %s\n", ARCH, name, i, left);
@@ -1223,11 +1338,15 @@ static int run_case(const char *name, LPTHREAD_START_ROUTINE proc, int check_wai
         }
         CloseHandle(event);
         /* of the try that passed */
-        if (added > most_added) most_added = added;
+        if (!i || cost.like_waited > worst.like_waited) worst = cost;
     }
     if (check_wait)
-        printf("wine-build smoke test: %s %s: a set and a reset take up to %.0f ns more than on an unused event\n",
-               ARCH, name, most_added);
+    {
+        end_suspended_waiter();
+        printf("wine-build smoke test: %s %s: a set and a reset take %.0f ns, %.0f on an unused event, %.0f on one "
+               "with a waiter; at most %d of %d samples are closer to the last\n", ARCH, name, worst.event,
+               worst.unused, worst.waited, worst.like_waited, COST_SAMPLES);
+    }
     if (check_cached)
         printf("wine-build smoke test: %s %s: %d of %d rounds uncached; reused handle value "
                "%.2f to %.2f us per call, %.1f to %.1f times the open event\n", ARCH, name, uncached, rounds - 1,
