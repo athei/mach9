@@ -207,6 +207,9 @@
  * - resource-clamp: SetResourceMinLOD, which counts from the first mip of
  *   the texture, applies to Sample, SampleLevel, Gather and Load through
  *   views of all mips, of the later ones and of the first ones.
+ * - early-stores: a pixel shader with [earlydepthstencil] stores to an
+ *   R32_UINT texture and typed buffer in each pixel at 1, 2, 4 and 8
+ *   samples, and with a depth buffer only where its test passes.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -5515,6 +5518,47 @@ static const DWORD clamp_ps_code[] = {
     0x00000000, 0x00000000, 0x00000000,
 };
 
+/* Stores each pixel's number to a texture and to a typed buffer
+   struct V { float4 uv : UV; float4 pos : SV_Position; };
+   RWTexture2D<uint> image : register(u1);
+   RWBuffer<uint> words : register(u2);
+   [earlydepthstencil]
+   float4 main(V v) : SV_Target {
+     const uint2 at = v.pos.xy;
+     image[at] = at.y * 16 + at.x + 1;
+     words[at.y * 16 + at.x] = at.y * 16 + at.x + 1;
+     return 1;
+   }
+*/
+static const DWORD early_ps_code[] = {
+    0x43425844, 0x47ec0e47, 0x49459bed, 0xf8ac753c, 0x73931766, 0x00000001, 0x00000328, 0x00000005,
+    0x00000034, 0x000000ec, 0x0000013c, 0x00000170, 0x0000028c, 0x46454452, 0x000000b0, 0x00000000,
+    0x00000000, 0x00000002, 0x0000003c, 0xffff0500, 0x00000100, 0x00000088, 0x31314452, 0x0000003c,
+    0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x0000007c, 0x00000004,
+    0x00000004, 0x00000004, 0xffffffff, 0x00000001, 0x00000001, 0x00000001, 0x00000082, 0x00000004,
+    0x00000004, 0x00000001, 0xffffffff, 0x00000002, 0x00000001, 0x00000001, 0x67616d69, 0x6f770065,
+    0x00736472, 0x7263694d, 0x666f736f, 0x52282074, 0x4c482029, 0x53204c53, 0x65646168, 0x6f432072,
+    0x6c69706d, 0x31207265, 0x00312e30, 0x4e475349, 0x00000048, 0x00000002, 0x00000008, 0x00000038,
+    0x00000000, 0x00000000, 0x00000003, 0x00000000, 0x0000000f, 0x0000003b, 0x00000000, 0x00000001,
+    0x00000003, 0x00000001, 0x0000030f, 0x53005655, 0x6f505f56, 0x69746973, 0xab006e6f, 0x4e47534f,
+    0x0000002c, 0x00000001, 0x00000008, 0x00000020, 0x00000000, 0x00000000, 0x00000003, 0x00000000,
+    0x0000000f, 0x545f5653, 0x65677261, 0xabab0074, 0x58454853, 0x00000114, 0x00000050, 0x00000045,
+    0x0100286a, 0x0400189c, 0x0011e000, 0x00000001, 0x00004444, 0x0400089c, 0x0011e000, 0x00000002,
+    0x00004444, 0x04002064, 0x00101032, 0x00000001, 0x00000001, 0x03000065, 0x001020f2, 0x00000000,
+    0x02000068, 0x00000002, 0x0500001c, 0x001000f2, 0x00000000, 0x00101546, 0x00000001, 0x07000029,
+    0x00100012, 0x00000001, 0x0010003a, 0x00000000, 0x00004001, 0x00000004, 0x0700001e, 0x00100012,
+    0x00000001, 0x0010000a, 0x00000000, 0x0010000a, 0x00000001, 0x0700001e, 0x00100022, 0x00000001,
+    0x0010000a, 0x00000001, 0x00004001, 0x00000001, 0x070000a4, 0x0011e0f2, 0x00000002, 0x00100006,
+    0x00000001, 0x00100556, 0x00000001, 0x070000a4, 0x0011e0f2, 0x00000001, 0x00100e46, 0x00000000,
+    0x00100556, 0x00000001, 0x08000036, 0x001020f2, 0x00000000, 0x00004002, 0x3f800000, 0x3f800000,
+    0x3f800000, 0x3f800000, 0x0100003e, 0x54415453, 0x00000094, 0x00000008, 0x00000002, 0x00000000,
+    0x00000002, 0x00000000, 0x00000003, 0x00000000, 0x00000001, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000001, 0x00000000, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000002,
+};
+
 /* The wrong pixels of the two targets of draw_corners, each of which has to have the target's values. Prints the first
    one and releases the copies. */
 static UINT check_targets(ID3D11DeviceContext *context, const char *name, UINT width, UINT height,
@@ -5970,6 +6014,119 @@ static int check_resource_clamp(ID3D11Device *device, ID3D11DeviceContext *conte
     return bad != 0;
 }
 
+#define EARLY_SIZE 16
+
+static int check_early_stores(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    /* The left half of the depth buffer is in front of the draw, so with a depth test no store happens there. Without a
+       depth buffer DXMT drops the forced early tests, with one it stores with atomics */
+    static const D3D11_VIEWPORT left = {0, 0, EARLY_SIZE / 2, EARLY_SIZE, 0.25f, 0.25f},
+                                whole = {0, 0, EARLY_SIZE, EARLY_SIZE, 0.5f, 0.5f};
+    static const UINT zeros[EARLY_SIZE * EARLY_SIZE];
+    UINT samples, tested, x, y, i, k, bad = 0, checked = 0;
+    ID3D11UnorderedAccessView *uavs[2];
+    ID3D11Buffer *words, *word_copy;
+    ID3D11VertexShader *vs = NULL;
+    ID3D11PixelShader *ps = NULL;
+    HRESULT hr;
+
+    if (SUCCEEDED(hr = ID3D11Device_CreateVertexShader(device, corners_vs_code, sizeof(corners_vs_code), NULL, &vs)))
+        hr = ID3D11Device_CreatePixelShader(device, early_ps_code, sizeof(early_ps_code), NULL, &ps);
+    for (i = 0; SUCCEEDED(hr) && i < 8; i++)
+    {
+        D3D11_TEXTURE2D_DESC desc = {EARLY_SIZE, EARLY_SIZE, 1, 1, DXGI_FORMAT_R32_UINT, {1, 0}, D3D11_USAGE_DEFAULT,
+                                     D3D11_BIND_UNORDERED_ACCESS, 0, 0};
+        const D3D11_SUBRESOURCE_DATA data = {zeros, EARLY_SIZE * sizeof(UINT), 0};
+        ID3D11Texture2D *image, *image_copy, *target, *depth;
+        D3D11_MAPPED_SUBRESOURCE maps[2];
+        ID3D11RenderTargetView *rtv;
+        ID3D11DepthStencilView *dsv;
+
+        samples = 1 << (i / 2);
+        tested = i % 2;
+        if (FAILED(hr = create_uav(device, sizeof(zeros), 0, DXGI_FORMAT_R32_UINT, ARRAYSIZE(zeros), 0, &words, &uavs[1]))
+            || FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, &data, &image))
+            || FAILED(hr = ID3D11Device_CreateUnorderedAccessView(device, (ID3D11Resource *)image, NULL, &uavs[0])))
+            break;
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.BindFlags = 0;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &image_copy)))
+            break;
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.CPUAccessFlags = 0;
+        desc.SampleDesc.Count = samples;
+        desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+        if (FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &target))
+            || FAILED(hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)target, NULL, &rtv)))
+            break;
+        desc.Format = DXGI_FORMAT_D32_FLOAT;
+        desc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        if (FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &depth))
+            || FAILED(hr = ID3D11Device_CreateDepthStencilView(device, (ID3D11Resource *)depth, NULL, &dsv)))
+            break;
+        ID3D11DeviceContext_ClearDepthStencilView(context, dsv, D3D11_CLEAR_DEPTH, 1, 0);
+        ID3D11DeviceContext_IASetPrimitiveTopology(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ID3D11DeviceContext_VSSetShader(context, vs, NULL, 0);
+        ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews(context, 1, &rtv, tested ? dsv : NULL, 1, 2, uavs,
+                                                                      NULL);
+        if (tested)
+        {
+            ID3D11DeviceContext_RSSetViewports(context, 1, &left);
+            ID3D11DeviceContext_Draw(context, 3, 0);
+        }
+        ID3D11DeviceContext_PSSetShader(context, ps, NULL, 0);
+        ID3D11DeviceContext_RSSetViewports(context, 1, &whole);
+        ID3D11DeviceContext_Draw(context, 3, 0);
+        ID3D11DeviceContext_ClearState(context);
+        ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)image_copy, (ID3D11Resource *)image);
+        if (FAILED(hr = ID3D11DeviceContext_Map(context, (ID3D11Resource *)image_copy, 0, D3D11_MAP_READ, 0, &maps[0]))
+            || FAILED(hr = map_buffer(device, context, words, sizeof(zeros), &word_copy, &maps[1])))
+            break;
+        maps[1].RowPitch = EARLY_SIZE * sizeof(UINT);
+        for (k = 0; k < 2; k++)
+        {
+            for (y = 0; y < EARLY_SIZE; y++)
+            {
+                for (x = 0; x < EARLY_SIZE; x++, checked++)
+                {
+                    const UINT got = ((const UINT *)((const char *)maps[k].pData + y * maps[k].RowPitch))[x];
+                    const UINT want = tested && x < EARLY_SIZE / 2 ? 0 : y * EARLY_SIZE + x + 1;
+
+                    if (got != want && !bad++)
+                        printf(PREFIX "early-stores: %u samples, %s, %s, pixel %u, %u: %u, want %u\n", samples,
+                               tested ? "depth test" : "no depth buffer", k ? "typed buffer" : "texture", x, y, got, want);
+                }
+            }
+        }
+        ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)image_copy, 0);
+        ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)word_copy, 0);
+        ID3D11DepthStencilView_Release(dsv);
+        ID3D11RenderTargetView_Release(rtv);
+        ID3D11UnorderedAccessView_Release(uavs[0]);
+        ID3D11UnorderedAccessView_Release(uavs[1]);
+        ID3D11Texture2D_Release(depth);
+        ID3D11Texture2D_Release(target);
+        ID3D11Texture2D_Release(image_copy);
+        ID3D11Texture2D_Release(image);
+        ID3D11Buffer_Release(word_copy);
+        ID3D11Buffer_Release(words);
+    }
+    if (FAILED(hr))
+    {
+        printf(PREFIX "early-stores: a call failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    printf(PREFIX "early-stores: %u of %u values wrong\n", bad, checked);
+    printf(PREFIX "early-stores check %s\n", bad ? "FAILED" : "ok");
+    ID3D11PixelShader_Release(ps);
+    ID3D11VertexShader_Release(vs);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
 static const struct
 {
     const char *name;
@@ -6015,6 +6172,7 @@ static const struct
     {"masked-centroid", check_masked_centroid},
     {"unbound-uavs", check_unbound_uavs},
     {"resource-clamp", check_resource_clamp},
+    {"early-stores", check_early_stores},
 };
 
 int main(int argc, char **argv)
@@ -6037,7 +6195,7 @@ int main(int argc, char **argv)
                       "|staging-copies|srgb-copies|display-modes|failed-resize|held-buffer"
                       "|frame-latency|vertical-blank|unset-outputs|quad-derivatives|mip-rounding"
                       "|sampler-bias|packed-inputs|masked-centroid|unbound-uavs"
-                      "|resource-clamp\n");
+                      "|resource-clamp|early-stores\n");
         return 4;
     }
 
