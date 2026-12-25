@@ -204,6 +204,9 @@
  * - unbound-uavs: a draw or dispatch without a view at the slot its shader
  *   writes to changes neither the buffer of the draw before it nor another
  *   one.
+ * - resource-clamp: SetResourceMinLOD, which counts from the first mip of
+ *   the texture, applies to Sample, SampleLevel, Gather and Load through
+ *   views of all mips, of the later ones and of the first ones.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -5453,6 +5456,65 @@ static const DWORD masked_ps_code[] = {
     0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001,
 };
 
+/* One footprint of four texels in each direction, and explicit mips, of three views of a texture
+   struct V { float4 uv : UV; float4 pos : SV_Position; };
+   Texture2D<float> image : register(t0);
+   Texture2D<float> later : register(t1);
+   Texture2D<float> early : register(t2);
+   SamplerState trilinear : register(s0);
+   void main(V v, out float4 first : SV_Target0, out float4 second : SV_Target1) {
+     const float2 at = v.uv.xy / float2(40, 60);
+     first = float4(image.Sample(trilinear, at), image.SampleLevel(trilinear, at, 0), image.Load(int3(0, 0, 1)),
+                    image.Gather(trilinear, at).x);
+     second = float4(later.SampleLevel(trilinear, at, 0), later.Load(int3(0, 0, 0)), early.SampleLevel(trilinear, at, 0),
+                     image.Load(int3(0, 0, 3)));
+   }
+*/
+static const DWORD clamp_ps_code[] = {
+    0x43425844, 0x4a8a377c, 0x3ab8b726, 0x7cd52e2a, 0x9f2bc57b, 0x00000001, 0x0000052c, 0x00000005,
+    0x00000034, 0x0000013c, 0x0000018c, 0x000001d8, 0x00000490, 0x46454452, 0x00000100, 0x00000000,
+    0x00000000, 0x00000004, 0x0000003c, 0xffff0500, 0x00000100, 0x000000d8, 0x31314452, 0x0000003c,
+    0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x000000bc, 0x00000003,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000001, 0x000000c6, 0x00000002,
+    0x00000005, 0x00000004, 0xffffffff, 0x00000000, 0x00000001, 0x00000001, 0x000000cc, 0x00000002,
+    0x00000005, 0x00000004, 0xffffffff, 0x00000001, 0x00000001, 0x00000001, 0x000000d2, 0x00000002,
+    0x00000005, 0x00000004, 0xffffffff, 0x00000002, 0x00000001, 0x00000001, 0x6c697274, 0x61656e69,
+    0x6d690072, 0x00656761, 0x6574616c, 0x61650072, 0x00796c72, 0x7263694d, 0x666f736f, 0x52282074,
+    0x4c482029, 0x53204c53, 0x65646168, 0x6f432072, 0x6c69706d, 0x31207265, 0x00312e30, 0x4e475349,
+    0x00000048, 0x00000002, 0x00000008, 0x00000038, 0x00000000, 0x00000000, 0x00000003, 0x00000000,
+    0x0000030f, 0x0000003b, 0x00000000, 0x00000001, 0x00000003, 0x00000001, 0x0000000f, 0x53005655,
+    0x6f505f56, 0x69746973, 0xab006e6f, 0x4e47534f, 0x00000044, 0x00000002, 0x00000008, 0x00000038,
+    0x00000000, 0x00000000, 0x00000003, 0x00000000, 0x0000000f, 0x00000038, 0x00000001, 0x00000000,
+    0x00000003, 0x00000001, 0x0000000f, 0x545f5653, 0x65677261, 0xabab0074, 0x58454853, 0x000002b0,
+    0x00000050, 0x000000ac, 0x0100086a, 0x0300005a, 0x00106000, 0x00000000, 0x04001858, 0x00107000,
+    0x00000000, 0x00005555, 0x04001858, 0x00107000, 0x00000001, 0x00005555, 0x04001858, 0x00107000,
+    0x00000002, 0x00005555, 0x03001062, 0x00101032, 0x00000000, 0x03000065, 0x001020f2, 0x00000000,
+    0x03000065, 0x001020f2, 0x00000001, 0x02000068, 0x00000001, 0x8c00002d, 0x800000c2, 0x00155543,
+    0x00100012, 0x00000000, 0x00004002, 0x00000000, 0x00000000, 0x00000001, 0x00000001, 0x00107e46,
+    0x00000000, 0x05000036, 0x00102042, 0x00000000, 0x0010000a, 0x00000000, 0x0a000038, 0x00100032,
+    0x00000000, 0x00101046, 0x00000000, 0x00004002, 0x3ccccccd, 0x3c888889, 0x00000000, 0x00000000,
+    0x8b000045, 0x800000c2, 0x00155543, 0x00100042, 0x00000000, 0x00100046, 0x00000000, 0x00107c96,
+    0x00000000, 0x00106000, 0x00000000, 0x05000036, 0x00102012, 0x00000000, 0x0010002a, 0x00000000,
+    0x8d000048, 0x800000c2, 0x00155543, 0x00100042, 0x00000000, 0x00100046, 0x00000000, 0x00107c96,
+    0x00000000, 0x00106000, 0x00000000, 0x00004001, 0x00000000, 0x05000036, 0x00102022, 0x00000000,
+    0x0010002a, 0x00000000, 0x8b00006d, 0x800000c2, 0x00155543, 0x00100042, 0x00000000, 0x00100046,
+    0x00000000, 0x00107c96, 0x00000000, 0x0010600a, 0x00000000, 0x05000036, 0x00102082, 0x00000000,
+    0x0010002a, 0x00000000, 0x8d000048, 0x800000c2, 0x00155543, 0x00100042, 0x00000000, 0x00100046,
+    0x00000000, 0x00107c96, 0x00000001, 0x00106000, 0x00000000, 0x00004001, 0x00000000, 0x8d000048,
+    0x800000c2, 0x00155543, 0x00100012, 0x00000000, 0x00100046, 0x00000000, 0x00107e46, 0x00000002,
+    0x00106000, 0x00000000, 0x00004001, 0x00000000, 0x05000036, 0x00102052, 0x00000001, 0x001008a6,
+    0x00000000, 0x8c00002d, 0x800000c2, 0x00155543, 0x00100012, 0x00000000, 0x00004002, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00107e46, 0x00000001, 0x05000036, 0x00102022, 0x00000001,
+    0x0010000a, 0x00000000, 0x8c00002d, 0x800000c2, 0x00155543, 0x00100012, 0x00000000, 0x00004002,
+    0x00000000, 0x00000000, 0x00000003, 0x00000003, 0x00107e46, 0x00000000, 0x05000036, 0x00102082,
+    0x00000001, 0x0010000a, 0x00000000, 0x0100003e, 0x54415453, 0x00000094, 0x00000011, 0x00000001,
+    0x00000000, 0x00000003, 0x00000001, 0x00000000, 0x00000000, 0x00000001, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000006, 0x00000000, 0x00000000,
+    0x00000000, 0x00000007, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000,
+};
+
 /* The wrong pixels of the two targets of draw_corners, each of which has to have the target's values. Prints the first
    one and releases the copies. */
 static UINT check_targets(ID3D11DeviceContext *context, const char *name, UINT width, UINT height,
@@ -5835,6 +5897,79 @@ static int check_unbound_uavs(ID3D11Device *device, ID3D11DeviceContext *context
     return bad != 0;
 }
 
+static int check_resource_clamp(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    /* Each mip holds its number plus one. A sample reads no mip before the clamp, a load and a gather, which name their
+       mip, read 0 from one before the mip that holds the clamp, and a view all of whose mips are before it reads 0.
+       DXMT reads those through a null texture. Metal gives 0 for it and its validation reports it, so the bundle step
+       does not run this case with the validation */
+    static const struct
+    {
+        float clamp, want[2][4];
+    } rows[] = {
+        {0, {{3, 1, 2, 1}, {2, 2, 1, 4}}},
+        {2.5f, {{3.5f, 3.5f, 0, 0}, {3.5f, 0, 0, 4}}},
+        {0.5f, {{3, 1.5f, 2, 1}, {2, 2, 1.5f, 4}}},
+        {0, {{3, 1, 2, 1}, {2, 2, 1, 4}}},
+    };
+    static const UINT mips[3][2] = {{0, ROUND_MIPS}, {1, ROUND_MIPS - 1}, {0, 2}};
+    D3D11_TEXTURE2D_DESC desc = {ROUND_SIZE, ROUND_SIZE, ROUND_MIPS, 1, DXGI_FORMAT_R32_FLOAT, {1, 0},
+                                 D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0,
+                                 D3D11_RESOURCE_MISC_RESOURCE_CLAMP};
+    D3D11_SAMPLER_DESC sampler_desc = {.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+                                       .AddressU = D3D11_TEXTURE_ADDRESS_WRAP, .AddressV = D3D11_TEXTURE_ADDRESS_WRAP,
+                                       .AddressW = D3D11_TEXTURE_ADDRESS_WRAP, .MaxAnisotropy = 1,
+                                       .ComparisonFunc = D3D11_COMPARISON_NEVER, .MaxLOD = D3D11_FLOAT32_MAX};
+    D3D11_SHADER_RESOURCE_VIEW_DESC view = {.Format = DXGI_FORMAT_R32_FLOAT,
+                                            .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D};
+    static float texels[ROUND_MIPS][ROUND_SIZE * ROUND_SIZE];
+    D3D11_SUBRESOURCE_DATA data[ROUND_MIPS];
+    ID3D11ShaderResourceView *srvs[3] = {0};
+    ID3D11SamplerState *sampler = NULL;
+    D3D11_MAPPED_SUBRESOURCE maps[2];
+    ID3D11Texture2D *copies[2], *image = NULL;
+    UINT i, k, bad = 0;
+    HRESULT hr;
+
+    for (i = 0; i < ROUND_MIPS; i++)
+    {
+        for (k = 0; k < ROUND_SIZE * ROUND_SIZE; k++)
+            texels[i][k] = i + 1;
+        data[i] = (D3D11_SUBRESOURCE_DATA){texels[i], ROUND_SIZE * sizeof(float), 0};
+    }
+    if (SUCCEEDED(hr = ID3D11Device_CreateTexture2D(device, &desc, data, &image)))
+        hr = ID3D11Device_CreateSamplerState(device, &sampler_desc, &sampler);
+    for (i = 0; SUCCEEDED(hr) && i < ARRAYSIZE(srvs); i++)
+    {
+        view.Texture2D.MostDetailedMip = mips[i][0];
+        view.Texture2D.MipLevels = mips[i][1];
+        hr = ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)image, &view, &srvs[i]);
+    }
+    for (i = 0; SUCCEEDED(hr) && i < ARRAYSIZE(rows); i++)
+    {
+        ID3D11DeviceContext_PSSetShaderResources(context, 0, ARRAYSIZE(srvs), srvs);
+        ID3D11DeviceContext_PSSetSamplers(context, 0, 1, &sampler);
+        ID3D11DeviceContext_SetResourceMinLOD(context, (ID3D11Resource *)image, rows[i].clamp);
+        hr = draw_corners(device, context, clamp_ps_code, sizeof(clamp_ps_code), BIAS_WIDTH, 2, NULL, copies, maps);
+        if (SUCCEEDED(hr))
+            bad += check_targets(context, "resource-clamp", BIAS_WIDTH, 2, rows[i].want, copies, maps);
+    }
+    if (FAILED(hr))
+    {
+        printf(PREFIX "resource-clamp: a call failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    printf(PREFIX "resource-clamp: %u of %u pixels wrong\n", bad, (UINT)ARRAYSIZE(rows) * 2 * BIAS_WIDTH * 2);
+    printf(PREFIX "resource-clamp check %s\n", bad ? "FAILED" : "ok");
+    for (i = 0; i < ARRAYSIZE(srvs); i++)
+        ID3D11ShaderResourceView_Release(srvs[i]);
+    ID3D11SamplerState_Release(sampler);
+    ID3D11Texture2D_Release(image);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
 static const struct
 {
     const char *name;
@@ -5879,6 +6014,7 @@ static const struct
     {"packed-inputs", check_packed_inputs},
     {"masked-centroid", check_masked_centroid},
     {"unbound-uavs", check_unbound_uavs},
+    {"resource-clamp", check_resource_clamp},
 };
 
 int main(int argc, char **argv)
@@ -5900,7 +6036,8 @@ int main(int argc, char **argv)
                       "|textures|scissors|fence-events|depth-toggle|atomic-bounds|uav-usage|data-pitch"
                       "|staging-copies|srgb-copies|display-modes|failed-resize|held-buffer"
                       "|frame-latency|vertical-blank|unset-outputs|quad-derivatives|mip-rounding"
-                      "|sampler-bias|packed-inputs|masked-centroid|unbound-uavs\n");
+                      "|sampler-bias|packed-inputs|masked-centroid|unbound-uavs"
+                      "|resource-clamp\n");
         return 4;
     }
 
