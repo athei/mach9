@@ -22,6 +22,11 @@
 #   default tree with itself are directories of d3d.sh with <rounds> rounds each.
 #   The default tree is dxmt-vkd3d, which older bundles call dxmt. For D3D12 the
 #   table has the names of OLD_NAMES, so that the lines of all bundles connect.
+# d3d.pl record-alone <table> <program> <api> <rounds> <out> <result>: add the
+#   other tree of the comparison in <out> alone, for a program that does not get
+#   through on the default tree. Only the runs b1 to b<rounds> have to be there.
+#   The default tree's line gets 0 rounds and <result>, such as "no result, GPU
+#   hang", in place of its average. Neither line has a ratio or a noise.
 # d3d.pl history <table> <program>: print the lines of the programs whose name
 #   begins with <program>, each with its change against the line before it on
 #   the same Mac, and the components whose commits changed. Lines of two Macs
@@ -343,15 +348,16 @@ sub about {
     printf "machine=%s, %d GPU cores, %d GB\nmacos=%s %s\nwine=%s\n", $chip, $gpu, $memory / 2**30, $macos, $build, $wine;
 }
 
-# A comparison of d3d.sh for record: its trees, what was compared, and per tree
-# its rounds, which have to be all it has.
+# A comparison of d3d.sh for record: its trees, what was compared, and the rounds
+# of each of the sides, which have to be all they have.
 sub comparison {
-    my ($dir, $rounds) = @_;
-    my $most = max(0, map { m{/[ab](\d+)\.json$} ? $1 : () } glob "\Q$dir\E/*.json");
+    my ($dir, $rounds, @sides) = @_;
+    my $side = join '', @sides;
+    my $most = max(0, map { m{/[$side](\d+)\.json$} ? $1 : () } glob "\Q$dir\E/*.json");
     die "d3d.pl: $dir has $most rounds, not $rounds\n" if $most > $rounds;
     my ($trees, $setup) = split /\n/, slurp("$dir/setup"), 2;
     my %runs;
-    for my $side ('a', 'b') {
+    for my $side (@sides) {
         for my $round (1 .. $rounds) {
             my $run = "$dir/$side$round";
             die "d3d.pl: $dir has fewer than $rounds rounds\n" if !-e "$run.json";
@@ -391,11 +397,66 @@ sub rows {
     return map { my %row; @row{ (COLUMNS) } = split /\t/; \%row } @rows;
 }
 
-sub record {
-    my ($table, $program, $api, $rounds, $out, @noise) = @_;
+# What both lines of a comparison have: the program, the bundle, the Mac, and the
+# day and the size of the runs of the side b.
+sub conditions {
+    my ($program, $api, $rounds, $out, $compared) = @_;
+    my %line = $compared->{setup} =~ /^(machine|macos|wine|@{[join '|', PINS]})=(.+)$/mg;
+    for (PINS) {
+        die "d3d.pl: the bundle does not name the full commit of $_\n" if ($line{$_} // '') !~ /^[0-9a-f]{40}$/;
+    }
+    die "d3d.pl: the bundle's Wine, $line{wine}, names no commit\n" if $line{wine} !~ /-g[0-9a-f]{7,40}$/;
+    my @day = localtime((stat "$out/b$rounds.json")[9]);
+    @line{qw(day program api size rounds)} =
+        (sprintf('%04d-%02d-%02d', $day[5] + 1900, $day[4] + 1, $day[3]), $program, $api, $compared->{b}[0]{size}, $rounds);
+    return %line;
+}
+
+# The columns with the medians of a side's own runs, and the tree's name.
+sub medians {
+    my ($api, $tree, @runs) = @_;
+    my $median = sub { my ($key) = @_; (spread(map { $_->{$key} } @runs))[0] };
+    my $hidden = grep { $_->{hidden} > MAX_HIDDEN } @runs;
+    return (
+        tree => table_name($api, $tree),
+        average => sprintf('%.1f', $median->('average')),
+        slowest => number('%.1f', $hidden ? undef : $median->('slowest')),
+        gpu_ms => sprintf('%.2f', $median->('gpu_ms')),
+        gpu_busy => sprintf('%.2f', $median->('gpu_busy')),
+    );
+}
+
+# The name a tree has in the table.
+sub table_name {
+    my ($api, $tree) = @_;
+    return $api eq 'D3D12' ? OLD_NAMES->{$tree} // $tree : $tree;
+}
+
+# Add the lines of the default tree and of the compared one to a table.
+sub add {
+    my ($table, $default, $line) = @_;
+    my @old = -s $table ? rows($table) : ();
+    my @key = (qw(program api size tree machine macos wine), PINS);
+    my ($same) = grep { my $row = $_; !grep { $row->{$_} ne $line->{$_} } @key } @old;
+    die "d3d.pl: $table has $line->{program} on $line->{tree} from the same Mac, macOS and commits, of $same->{day} with $same->{rounds} rounds;"
+        . " remove both lines of that comparison by hand first\n" if $same;
+    open(my $file, '>>', $table) or die "d3d.pl: $table: $!\n";
+    print $file join("\t", COLUMNS) . "\n" if !-s $table;
+    print $file join("\t", @$_{ (COLUMNS) }) . "\n" for $default, $line;
+    close($file) or die "d3d.pl: $table: $!\n";
+    print "d3d: 2 lines added to $table\n";
+}
+
+sub check_record {
+    my ($program, $api, $rounds) = @_;
     die "d3d.pl: a program's name and API have no tab, slash or line break\n" if grep { m{[\t\n/\\]} } $program, $api;
     die "d3d.pl: $rounds rounds are too few to record, it takes @{[MIN_ROUNDS]}\n" if $rounds < MIN_ROUNDS;
-    my ($compared, @selves) = map { comparison($_, $rounds) } $out, @noise;
+}
+
+sub record {
+    my ($table, $program, $api, $rounds, $out, @noise) = @_;
+    check_record($program, $api, $rounds);
+    my ($compared, @selves) = map { comparison($_, $rounds, 'a', 'b') } $out, @noise;
     my ($default, $tree) = $compared->{trees} =~ /^(dxmt|dxmt-vkd3d),(.+)$/ or die "d3d.pl: $out does not compare a tree to the default one\n";
     for (0 .. $#noise) {
         die "d3d.pl: $noise[$_] does not compare $default to itself\n" if $selves[$_]{trees} ne "$default,$default";
@@ -406,45 +467,33 @@ sub record {
     my %sizes = map { $_->{size} => 1 } map { @{ $_->{a} }, @{ $_->{b} } } $compared, @selves;
     die "d3d.pl: the runs have different sizes: @{[sort keys %sizes]}\n" if keys %sizes > 1;
 
-    my %line = $compared->{setup} =~ /^(machine|macos|wine|@{[join '|', PINS]})=(.+)$/mg;
-    for (PINS) {
-        die "d3d.pl: the bundle does not name the full commit of $_\n" if ($line{$_} // '') !~ /^[0-9a-f]{40}$/;
-    }
-    die "d3d.pl: the bundle's Wine, $line{wine}, names no commit\n" if $line{wine} !~ /-g[0-9a-f]{7,40}$/;
-    my @day = localtime((stat "$out/b$rounds.json")[9]);
-    @line{qw(day program api size rounds)} =
-        (sprintf('%04d-%02d-%02d', $day[5] + 1900, $day[4] + 1, $day[3]), $program, $api, keys %sizes, $rounds);
+    my %line = conditions($program, $api, $rounds, $out, $compared);
     @line{qw(noise_average noise_slowest)} = map { number('%.3f', noise($_, @selves)) } qw(average slowest);
+    my @ratios = map { number('%.3f', ratio($compared, $_)) } qw(average slowest);
+    add($table,
+        { %line, medians($api, $default, @{ $compared->{a} }), ratio_average => '1.000', ratio_slowest => '1.000' },
+        { %line, medians($api, $tree, @{ $compared->{b} }), ratio_average => $ratios[0], ratio_slowest => $ratios[1] });
+}
 
-    my @lines;
-    for my $side ([$default, 'a'], [$tree, 'b']) {
-        my @runs = @{ $compared->{ $side->[1] } };
-        my $median = sub { my ($key) = @_; (spread(map { $_->{$key} } @runs))[0] };
-        my $hidden = grep { $_->{hidden} > MAX_HIDDEN } @runs;
-        my @ratios = $side->[1] eq 'a' ? (1, 1) : map { ratio($compared, $_) } qw(average slowest);
-        @line{qw(tree average slowest gpu_ms gpu_busy ratio_average ratio_slowest)} = (
-            $api eq 'D3D12' ? OLD_NAMES->{ $side->[0] } // $side->[0] : $side->[0], sprintf('%.1f', $median->('average')), number('%.1f', $hidden ? undef : $median->('slowest')),
-            sprintf('%.2f', $median->('gpu_ms')), sprintf('%.2f', $median->('gpu_busy')), map { number('%.3f', $_) } @ratios,
-        );
-        push @lines, join("\t", @line{ (COLUMNS) }) . "\n";
-    }
-    my @old = -s $table ? rows($table) : ();
-    # %line is the compared tree's.
-    my @key = (qw(program api size tree machine macos wine), PINS);
-    my ($same) = grep { my $row = $_; !grep { $row->{$_} ne $line{$_} } @key } @old;
-    die "d3d.pl: $table has $program on $tree from the same Mac, macOS and commits, of $same->{day} with $same->{rounds} rounds;"
-        . " remove both lines of that comparison by hand first\n" if $same;
-    open(my $file, '>>', $table) or die "d3d.pl: $table: $!\n";
-    print $file join("\t", COLUMNS) . "\n" if !-s $table;
-    print $file @lines;
-    close($file) or die "d3d.pl: $table: $!\n";
-    print "d3d: 2 lines added to $table\n";
+sub record_alone {
+    my ($table, $program, $api, $rounds, $out, $result) = @_;
+    check_record($program, $api, $rounds);
+    die "d3d.pl: the default tree's result has letters, and no tab or line break\n" if $result !~ /[a-z]/i || $result =~ /[\t\n]/;
+    my $compared = comparison($out, $rounds, 'b');
+    my ($default, $tree) = $compared->{trees} =~ /^(dxmt|dxmt-vkd3d),(?!\1$)(.+)$/ or die "d3d.pl: $out does not compare a tree to the default one\n";
+    my %sizes = map { $_->{size} => 1 } @{ $compared->{b} };
+    die "d3d.pl: the runs have different sizes: @{[sort keys %sizes]}\n" if keys %sizes > 1;
+    my %line = conditions($program, $api, $rounds, $out, $compared);
+    my @invalid = map { $_ => 'invalid' } qw(slowest gpu_ms gpu_busy ratio_average ratio_slowest noise_average noise_slowest);
+    add($table,
+        { %line, @invalid, tree => table_name($api, $default), rounds => 0, average => $result },
+        { %line, @invalid, medians($api, $tree, @{ $compared->{b} }) });
 }
 
 # The number of a line, with its change in percent against the line before it.
 sub change {
     my ($line, $before, $key) = @_;
-    return $line->{$key} if !$before || grep { $_ eq 'invalid' } $line->{$key}, $before->{$key};
+    return $line->{$key} if !$before || grep { !/^[\d.]+$/ } $line->{$key}, $before->{$key};
     return sprintf '%s (%+.1f %%)', $line->{$key}, 100 * ($line->{$key} / $before->{$key} - 1);
 }
 
@@ -507,9 +556,12 @@ if ($mode eq 'load' && @ARGV == 2) {
     about(@ARGV);
 } elsif ($mode eq 'record' && @ARGV >= 6) {
     record(@ARGV);
+} elsif ($mode eq 'record-alone' && @ARGV == 6) {
+    record_alone(@ARGV);
 } elsif ($mode eq 'history' && @ARGV == 2) {
     history(@ARGV);
 } else {
     die "Usage: d3d.pl load <file> <prefix> | frames <trace directory> <seconds> <run>.json [<skip> [<part>]] | run <name> <file.json> | table <a> <b> <rounds> <out>"
-        . " | about <VERSION> | record <table> <program> <api> <rounds> <out> <noise>... | history <table> <program>\n";
+        . " | about <VERSION> | record <table> <program> <api> <rounds> <out> <noise>..."
+        . " | record-alone <table> <program> <api> <rounds> <out> <result> | history <table> <program>\n";
 }

@@ -1283,6 +1283,14 @@ macOS: to record a longer or a repeated one, first remove the two old lines.
 The table of an old bundle against a new one is not recorded: put it into the
 pull request.
 
+When a program fails twice on `dxmt-vkd3d`, `dxmt-mullion` is recorded alone:
+
+- `bench/d3d.pl record-alone <table> <name> <api> <rounds> <out> "no result, GPU hang"`
+  needs the comparison's directory with all runs of `dxmt-mullion`, at least 5.
+  The text says how `dxmt-vkd3d` failed.
+- The line of `dxmt-vkd3d` has 0 rounds and that text in place of its average.
+  Neither line has a ratio or a noise.
+
 This prints a program's lines with the change from each to the next:
 
     bench/d3d.pl history bench/results.tsv Godot
