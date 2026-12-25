@@ -2604,14 +2604,16 @@ check_streamout_runs() {
 # latency it cannot have (frame-latency), WaitForVBlank waits for refreshes
 # (vertical-blank), an output a pixel shader does not write is 0
 # (unset-outputs), derivatives of inputs are right in a quad some pixels of
-# which have returned (quad-derivatives), and a LOD halfway between two mips
-# reads the upper one (mip-rounding); smoke/dxmt.c says how.
+# which have returned (quad-derivatives), a LOD halfway between two mips reads
+# the upper one (mip-rounding), the bias of a sampler applies to gradients and
+# LOD queries (sampler-bias), and inputs that share a register are evaluated
+# apart (packed-inputs); smoke/dxmt.c says how.
 # Each case is a process of its own, so a case that crashes cannot hide the
 # result of another, and each has to get DXMT's tree from compatdb.so, since
 # Wine's own d3d11 passes them too. DXMT's shader cache is off, so that a
 # shader variant an earlier build compiled and cached, such as the depth bias
 # of a converted pixel shader, cannot stand in for the one under test. Each
-# case runs a second time with Metal's API and shader validation on. The API
+# but packed-inputs runs again with Metal's API and shader validation. The API
 # validation aborts the program on a call Metal does not allow, such as a view
 # in another pixel format of a texture made without the usage for it, which can
 # work without it. Shader validation is on as in check_streamout_runs: a load
@@ -2631,8 +2633,8 @@ check_dxmt_runs() {
            release-after-draw pass-through swap-chain-detach factory7 cube-layers query-end
            typed-buffers depth-copy shared-flush initial-data view-hazard list-discard textures
            scissors fence-events depth-toggle atomic-bounds uav-usage data-pitch staging-copies
-           srgb-copies display-modes failed-resize held-buffer frame-latency vertical-blank unset-outputs
-           quad-derivatives mip-rounding)
+           srgb-copies display-modes failed-resize held-buffer frame-latency vertical-blank
+           unset-outputs quad-derivatives mip-rounding sampler-bias packed-inputs)
     for arch in x86_64 i686 aarch64; do
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/dxmt-$arch.exe" \
             "$REPO_DIR/smoke/dxmt.c" -ld3d11 -ldxgi
@@ -2655,6 +2657,9 @@ check_dxmt_runs() {
             smoke_check "dxmt.exe $name for $arch" 5 "$log"
             check_dxmt_log "$arch" "$name" "$log"
             grep "wine-build smoke test: $arch " "$log" | sed 's/^/    /'
+            # Its vertex outputs have two components each, and the validation
+            # reports the two that they leave undefined
+            [ "$name" != packed-inputs ] || continue
             log="$TMP_DIR/dxmt-$arch-$name-validation.log"
             echo "  Running dxmt.exe $name for $arch with Metal's validation..."
             run_limited 10 "$log" "$@" "${DXGI_RULE[@]}" MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 DXMT_SHADER_CACHE=0 \

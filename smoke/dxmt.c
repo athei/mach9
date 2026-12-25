@@ -193,6 +193,12 @@
  * - mip-rounding: a nearest mip filter reads the upper of two mips at a LOD
  *   halfway between them, also where the bias or a clamp of the sampler puts
  *   it there, and the nearest one at other LODs.
+ * - sampler-bias: SampleGrad reads and CalculateLevelOfDetail returns a LOD
+ *   with the bias and the clamps of the sampler, as Sample does, and
+ *   CalculateLevelOfDetailUnclamped one with the bias. A MinLOD above MaxLOD
+ *   wins.
+ * - packed-inputs: EvaluateAttributeSnapped, EvaluateAttributeCentroid and
+ *   EvaluateAttributeAtSample of each of two inputs in one register.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -4492,38 +4498,42 @@ static int check_display_modes(ID3D11Device *device, ID3D11DeviceContext *contex
 }
 
 /* A triangle over the whole target, clockwise
-   struct V { float4 uv : UV; float4 pos : SV_Position; };
+   struct V { float4 uv : UV; float4 pos : SV_Position; float4 a : A; };
    V main(uint id : SV_VertexID) {
      V v;
      v.pos = float4(id == 2 ? 3 : -1, id == 1 ? 3 : -1, 0, 1);
      v.uv = v.pos * float4(160, 15, 1, 1);
+     v.a = v.uv;
      return v;
    }
 */
 static const DWORD corners_vs_code[] = {
-    0x43425844, 0xc4faf1a0, 0x78342732, 0x12db3f86, 0x875f013c, 0x00000001, 0x000002e0, 0x00000005,
-    0x00000034, 0x000000a0, 0x000000d4, 0x00000124, 0x00000244, 0x46454452, 0x00000064, 0x00000000,
+    0x43425844, 0xdd6d047f, 0xc53b6949, 0x5c2922e7, 0x84e03003, 0x00000001, 0x00000330, 0x00000005,
+    0x00000034, 0x000000a0, 0x000000d4, 0x00000140, 0x00000294, 0x46454452, 0x00000064, 0x00000000,
     0x00000000, 0x00000000, 0x0000003c, 0xfffe0500, 0x00000100, 0x0000003c, 0x31314452, 0x0000003c,
     0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x7263694d, 0x666f736f,
     0x52282074, 0x4c482029, 0x53204c53, 0x65646168, 0x6f432072, 0x6c69706d, 0x31207265, 0x00312e30,
     0x4e475349, 0x0000002c, 0x00000001, 0x00000008, 0x00000020, 0x00000000, 0x00000006, 0x00000001,
-    0x00000000, 0x00000101, 0x565f5653, 0x65747265, 0x00444978, 0x4e47534f, 0x00000048, 0x00000002,
-    0x00000008, 0x00000038, 0x00000000, 0x00000000, 0x00000003, 0x00000000, 0x0000000f, 0x0000003b,
-    0x00000000, 0x00000001, 0x00000003, 0x00000001, 0x0000000f, 0x53005655, 0x6f505f56, 0x69746973,
-    0xab006e6f, 0x58454853, 0x00000118, 0x00010050, 0x00000046, 0x0100086a, 0x04000060, 0x00101012,
-    0x00000000, 0x00000006, 0x03000065, 0x001020f2, 0x00000000, 0x04000067, 0x001020f2, 0x00000001,
-    0x00000001, 0x02000068, 0x00000001, 0x0a000020, 0x00100032, 0x00000000, 0x00101006, 0x00000000,
-    0x00004002, 0x00000002, 0x00000001, 0x00000000, 0x00000000, 0x0f000037, 0x00100032, 0x00000000,
-    0x00100046, 0x00000000, 0x00004002, 0x00000003, 0x00000003, 0x00000000, 0x00000000, 0x00004002,
-    0xffffffff, 0xffffffff, 0x00000000, 0x00000000, 0x0500002b, 0x00100032, 0x00000000, 0x00100046,
-    0x00000000, 0x08000036, 0x001000c2, 0x00000000, 0x00004002, 0x00000000, 0x00000000, 0x00000000,
-    0x3f800000, 0x0a000038, 0x001020f2, 0x00000000, 0x00100e46, 0x00000000, 0x00004002, 0x43200000,
-    0x41700000, 0x3f800000, 0x3f800000, 0x05000036, 0x001020f2, 0x00000001, 0x00100e46, 0x00000000,
-    0x0100003e, 0x54415453, 0x00000094, 0x00000007, 0x00000001, 0x00000000, 0x00000003, 0x00000001,
-    0x00000001, 0x00000000, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
-    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000002, 0x00000001,
-    0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000101, 0x565f5653, 0x65747265, 0x00444978, 0x4e47534f, 0x00000064, 0x00000003,
+    0x00000008, 0x00000050, 0x00000000, 0x00000000, 0x00000003, 0x00000000, 0x0000000f, 0x00000053,
+    0x00000000, 0x00000001, 0x00000003, 0x00000001, 0x0000000f, 0x0000005f, 0x00000000, 0x00000000,
+    0x00000003, 0x00000002, 0x0000000f, 0x53005655, 0x6f505f56, 0x69746973, 0x41006e6f, 0xababab00,
+    0x58454853, 0x0000014c, 0x00010050, 0x00000053, 0x0100086a, 0x04000060, 0x00101012, 0x00000000,
+    0x00000006, 0x03000065, 0x001020f2, 0x00000000, 0x04000067, 0x001020f2, 0x00000001, 0x00000001,
+    0x03000065, 0x001020f2, 0x00000002, 0x02000068, 0x00000002, 0x0a000020, 0x00100032, 0x00000000,
+    0x00101006, 0x00000000, 0x00004002, 0x00000002, 0x00000001, 0x00000000, 0x00000000, 0x0f000037,
+    0x00100032, 0x00000000, 0x00100046, 0x00000000, 0x00004002, 0x00000003, 0x00000003, 0x00000000,
+    0x00000000, 0x00004002, 0xffffffff, 0xffffffff, 0x00000000, 0x00000000, 0x0500002b, 0x00100032,
+    0x00000000, 0x00100046, 0x00000000, 0x08000036, 0x001000c2, 0x00000000, 0x00004002, 0x00000000,
+    0x00000000, 0x00000000, 0x3f800000, 0x0a000038, 0x001000f2, 0x00000001, 0x00100e46, 0x00000000,
+    0x00004002, 0x43200000, 0x41700000, 0x3f800000, 0x3f800000, 0x05000036, 0x001020f2, 0x00000001,
+    0x00100e46, 0x00000000, 0x05000036, 0x001020f2, 0x00000000, 0x00100e46, 0x00000001, 0x05000036,
+    0x001020f2, 0x00000002, 0x00100e46, 0x00000001, 0x0100003e, 0x54415453, 0x00000094, 0x00000009,
+    0x00000002, 0x00000000, 0x00000004, 0x00000001, 0x00000001, 0x00000000, 0x00000001, 0x00000000,
     0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000004, 0x00000001, 0x00000001, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000,
 };
 
 /* The pixels of an odd column write the first target, those of an odd row the second one
@@ -5023,9 +5033,9 @@ static HRESULT map_buffer(ID3D11Device *device, ID3D11DeviceContext *context, ID
 
 /* Draws a triangle over two new targets with corners_vs_code, the pixel shader and, unless it is NULL, the view behind
    the first target, and maps a copy of each target. */
-static HRESULT draw_corners(ID3D11Device *device, ID3D11DeviceContext *context, const DWORD *code, SIZE_T size,
-                            UINT width, UINT height, ID3D11UnorderedAccessView *uav, ID3D11Texture2D **copies,
-                            D3D11_MAPPED_SUBRESOURCE *maps)
+static HRESULT draw_triangle(ID3D11Device *device, ID3D11DeviceContext *context, const DWORD *vs_code, SIZE_T vs_size,
+                             const DWORD *code, SIZE_T size, UINT width, UINT height, ID3D11UnorderedAccessView *uav,
+                             ID3D11Texture2D **copies, D3D11_MAPPED_SUBRESOURCE *maps)
 {
     D3D11_TEXTURE2D_DESC desc = {width, height, 1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT,
                                  D3D11_BIND_RENDER_TARGET, 0, 0};
@@ -5038,7 +5048,7 @@ static HRESULT draw_corners(ID3D11Device *device, ID3D11DeviceContext *context, 
     HRESULT hr;
     UINT i;
 
-    if (FAILED(hr = ID3D11Device_CreateVertexShader(device, corners_vs_code, sizeof(corners_vs_code), NULL, &vs))
+    if (FAILED(hr = ID3D11Device_CreateVertexShader(device, vs_code, vs_size, NULL, &vs))
         || FAILED(hr = ID3D11Device_CreatePixelShader(device, code, size, NULL, &ps)))
         return hr;
     for (i = 0; i < 2; i++)
@@ -5074,6 +5084,14 @@ static HRESULT draw_corners(ID3D11Device *device, ID3D11DeviceContext *context, 
     ID3D11PixelShader_Release(ps);
     ID3D11VertexShader_Release(vs);
     return S_OK;
+}
+
+static HRESULT draw_corners(ID3D11Device *device, ID3D11DeviceContext *context, const DWORD *code, SIZE_T size,
+                            UINT width, UINT height, ID3D11UnorderedAccessView *uav, ID3D11Texture2D **copies,
+                            D3D11_MAPPED_SUBRESOURCE *maps)
+{
+    return draw_triangle(device, context, corners_vs_code, sizeof(corners_vs_code), code, size, width, height, uav, copies,
+                         maps);
 }
 
 #define UNSET_SIZE 4
@@ -5256,6 +5274,268 @@ static int check_mip_rounding(ID3D11Device *device, ID3D11DeviceContext *context
     return bad != 0;
 }
 
+/* One footprint of four texels in each direction, through two samplers
+   struct V { float4 uv : UV; float4 pos : SV_Position; };
+   Texture2D<float> image : register(t0);
+   SamplerState samplers[2] : register(s0);
+   float4 read(SamplerState s, float2 at) {
+     return float4(image.SampleGrad(s, at, float2(0.25, 0), float2(0, 0.25)), image.Sample(s, at),
+                   image.CalculateLevelOfDetail(s, at), image.CalculateLevelOfDetailUnclamped(s, at));
+   }
+   void main(V v, out float4 first : SV_Target0, out float4 second : SV_Target1) {
+     const float2 at = v.uv.xy / float2(40, 60);
+     first = read(samplers[0], at);
+     second = read(samplers[1], at);
+   }
+*/
+static const DWORD bias_ps_code[] = {
+    0x43425844, 0x5ca95401, 0x0f19c650, 0x4ae4f0f9, 0x76129329, 0x00000001, 0x000004cc, 0x00000005,
+    0x00000034, 0x00000120, 0x00000170, 0x000001bc, 0x00000430, 0x46454452, 0x000000e4, 0x00000000,
+    0x00000000, 0x00000003, 0x0000003c, 0xffff0500, 0x00000100, 0x000000ba, 0x31314452, 0x0000003c,
+    0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x0000009c, 0x00000003,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000001, 0x000000a8, 0x00000003,
+    0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000001, 0x00000001, 0x000000b4, 0x00000002,
+    0x00000005, 0x00000004, 0xffffffff, 0x00000000, 0x00000001, 0x00000001, 0x706d6173, 0x7372656c,
+    0x005d305b, 0x706d6173, 0x7372656c, 0x005d315b, 0x67616d69, 0x694d0065, 0x736f7263, 0x2074666f,
+    0x20295228, 0x4c534c48, 0x61685320, 0x20726564, 0x706d6f43, 0x72656c69, 0x2e303120, 0xabab0031,
+    0x4e475349, 0x00000048, 0x00000002, 0x00000008, 0x00000038, 0x00000000, 0x00000000, 0x00000003,
+    0x00000000, 0x0000030f, 0x0000003b, 0x00000000, 0x00000001, 0x00000003, 0x00000001, 0x0000000f,
+    0x53005655, 0x6f505f56, 0x69746973, 0xab006e6f, 0x4e47534f, 0x00000044, 0x00000002, 0x00000008,
+    0x00000038, 0x00000000, 0x00000000, 0x00000003, 0x00000000, 0x0000000f, 0x00000038, 0x00000001,
+    0x00000000, 0x00000003, 0x00000001, 0x0000000f, 0x545f5653, 0x65677261, 0xabab0074, 0x58454853,
+    0x0000026c, 0x00000050, 0x0000009b, 0x0100086a, 0x0300005a, 0x00106000, 0x00000000, 0x0300005a,
+    0x00106000, 0x00000001, 0x04001858, 0x00107000, 0x00000000, 0x00005555, 0x03001062, 0x00101032,
+    0x00000000, 0x03000065, 0x001020f2, 0x00000000, 0x03000065, 0x001020f2, 0x00000001, 0x02000068,
+    0x00000001, 0x0a000038, 0x00100032, 0x00000000, 0x00101046, 0x00000000, 0x00004002, 0x3ccccccd,
+    0x3c888889, 0x00000000, 0x00000000, 0x95000049, 0x800000c2, 0x00155543, 0x00100042, 0x00000000,
+    0x00100046, 0x00000000, 0x00107c96, 0x00000000, 0x00106000, 0x00000000, 0x00004002, 0x3e800000,
+    0x00000000, 0x00000000, 0x00000000, 0x00004002, 0x00000000, 0x3e800000, 0x00000000, 0x00000000,
+    0x05000036, 0x00102012, 0x00000000, 0x0010002a, 0x00000000, 0x8b000045, 0x800000c2, 0x00155543,
+    0x00100042, 0x00000000, 0x00100046, 0x00000000, 0x00107c96, 0x00000000, 0x00106000, 0x00000000,
+    0x05000036, 0x00102022, 0x00000000, 0x0010002a, 0x00000000, 0x0900006c, 0x00102042, 0x00000000,
+    0x00100046, 0x00000000, 0x0010700a, 0x00000000, 0x00106000, 0x00000000, 0x0900006c, 0x00102082,
+    0x00000000, 0x00100046, 0x00000000, 0x0010701a, 0x00000000, 0x00106000, 0x00000000, 0x95000049,
+    0x800000c2, 0x00155543, 0x00100042, 0x00000000, 0x00100046, 0x00000000, 0x00107c96, 0x00000000,
+    0x00106000, 0x00000001, 0x00004002, 0x3e800000, 0x00000000, 0x00000000, 0x00000000, 0x00004002,
+    0x00000000, 0x3e800000, 0x00000000, 0x00000000, 0x05000036, 0x00102012, 0x00000001, 0x0010002a,
+    0x00000000, 0x8b000045, 0x800000c2, 0x00155543, 0x00100042, 0x00000000, 0x00100046, 0x00000000,
+    0x00107c96, 0x00000000, 0x00106000, 0x00000001, 0x05000036, 0x00102022, 0x00000001, 0x0010002a,
+    0x00000000, 0x0900006c, 0x00102042, 0x00000001, 0x00100046, 0x00000000, 0x0010700a, 0x00000000,
+    0x00106000, 0x00000001, 0x0900006c, 0x00102082, 0x00000001, 0x00100046, 0x00000000, 0x0010701a,
+    0x00000000, 0x00106000, 0x00000001, 0x0100003e, 0x54415453, 0x00000094, 0x0000000e, 0x00000001,
+    0x00000000, 0x00000003, 0x00000001, 0x00000000, 0x00000000, 0x00000001, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000002, 0x00000000, 0x00000000, 0x00000000,
+    0x00000002, 0x00000004, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000004, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000,
+};
+
+/* The triangle with two outputs that fxc puts into one register
+   struct V { float4 uv : UV; float4 pos : SV_Position; float2 a : A; float2 b : B; };
+   V main(uint id : SV_VertexID) {
+     V v;
+     v.pos = float4(id == 2 ? 3 : -1, id == 1 ? 3 : -1, 0, 1);
+     v.uv = v.pos * float4(160, 15, 1, 1);
+     v.a = v.pos.xy * float2(160, 15);
+     v.b = v.pos.xy * float2(-320, 30);
+     return v;
+   }
+*/
+static const DWORD packed_vs_code[] = {
+    0x43425844, 0x96867926, 0xe8746285, 0x273d287c, 0xff064b78, 0x00000001, 0x00000354, 0x00000005,
+    0x00000034, 0x000000a0, 0x000000d4, 0x00000158, 0x000002b8, 0x46454452, 0x00000064, 0x00000000,
+    0x00000000, 0x00000000, 0x0000003c, 0xfffe0500, 0x00000100, 0x0000003c, 0x31314452, 0x0000003c,
+    0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x7263694d, 0x666f736f,
+    0x52282074, 0x4c482029, 0x53204c53, 0x65646168, 0x6f432072, 0x6c69706d, 0x31207265, 0x00312e30,
+    0x4e475349, 0x0000002c, 0x00000001, 0x00000008, 0x00000020, 0x00000000, 0x00000006, 0x00000001,
+    0x00000000, 0x00000101, 0x565f5653, 0x65747265, 0x00444978, 0x4e47534f, 0x0000007c, 0x00000004,
+    0x00000008, 0x00000068, 0x00000000, 0x00000000, 0x00000003, 0x00000000, 0x0000000f, 0x0000006b,
+    0x00000000, 0x00000001, 0x00000003, 0x00000001, 0x0000000f, 0x00000077, 0x00000000, 0x00000000,
+    0x00000003, 0x00000002, 0x00000c03, 0x00000079, 0x00000000, 0x00000000, 0x00000003, 0x00000002,
+    0x0000030c, 0x53005655, 0x6f505f56, 0x69746973, 0x41006e6f, 0xab004200, 0x58454853, 0x00000158,
+    0x00010050, 0x00000056, 0x0100086a, 0x04000060, 0x00101012, 0x00000000, 0x00000006, 0x03000065,
+    0x001020f2, 0x00000000, 0x04000067, 0x001020f2, 0x00000001, 0x00000001, 0x03000065, 0x00102032,
+    0x00000002, 0x03000065, 0x001020c2, 0x00000002, 0x02000068, 0x00000001, 0x0a000020, 0x00100032,
+    0x00000000, 0x00101006, 0x00000000, 0x00004002, 0x00000002, 0x00000001, 0x00000000, 0x00000000,
+    0x0f000037, 0x00100032, 0x00000000, 0x00100046, 0x00000000, 0x00004002, 0x00000003, 0x00000003,
+    0x00000000, 0x00000000, 0x00004002, 0xffffffff, 0xffffffff, 0x00000000, 0x00000000, 0x0500002b,
+    0x00100032, 0x00000000, 0x00100046, 0x00000000, 0x08000036, 0x001000c2, 0x00000000, 0x00004002,
+    0x00000000, 0x00000000, 0x00000000, 0x3f800000, 0x0a000038, 0x001020f2, 0x00000000, 0x00100e46,
+    0x00000000, 0x00004002, 0x43200000, 0x41700000, 0x3f800000, 0x3f800000, 0x05000036, 0x001020f2,
+    0x00000001, 0x00100e46, 0x00000000, 0x0a000038, 0x001020f2, 0x00000002, 0x00100446, 0x00000000,
+    0x00004002, 0x43200000, 0x41700000, 0xc3a00000, 0x41f00000, 0x0100003e, 0x54415453, 0x00000094,
+    0x00000008, 0x00000001, 0x00000000, 0x00000005, 0x00000002, 0x00000001, 0x00000000, 0x00000001,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000002, 0x00000001, 0x00000001, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+};
+
+/* Two inputs of one register
+   struct V { float4 uv : UV; float4 pos : SV_Position; float2 a : A; float2 b : B; };
+   void main(V v, out float4 first : SV_Target0, out float4 second : SV_Target1) {
+     first = float4(EvaluateAttributeSnapped(v.a, int2(4, -4)) - v.a, EvaluateAttributeSnapped(v.b, int2(4, -4)) - v.b);
+     second = float4(EvaluateAttributeCentroid(v.a) - v.a, EvaluateAttributeAtSample(v.b, 0) - v.b);
+   }
+*/
+static const DWORD packed_ps_code[] = {
+    0x43425844, 0xe1b52ef3, 0x03e24d34, 0x1138071c, 0xa804f532, 0x00000001, 0x0000035c, 0x00000005,
+    0x00000034, 0x000000a0, 0x00000124, 0x00000170, 0x000002c0, 0x46454452, 0x00000064, 0x00000000,
+    0x00000000, 0x00000000, 0x0000003c, 0xffff0500, 0x00000100, 0x0000003c, 0x31314452, 0x0000003c,
+    0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x7263694d, 0x666f736f,
+    0x52282074, 0x4c482029, 0x53204c53, 0x65646168, 0x6f432072, 0x6c69706d, 0x31207265, 0x00312e30,
+    0x4e475349, 0x0000007c, 0x00000004, 0x00000008, 0x00000068, 0x00000000, 0x00000000, 0x00000003,
+    0x00000000, 0x0000000f, 0x0000006b, 0x00000000, 0x00000001, 0x00000003, 0x00000001, 0x0000000f,
+    0x00000077, 0x00000000, 0x00000000, 0x00000003, 0x00000002, 0x00000303, 0x00000079, 0x00000000,
+    0x00000000, 0x00000003, 0x00000002, 0x00000c0c, 0x53005655, 0x6f505f56, 0x69746973, 0x41006e6f,
+    0xab004200, 0x4e47534f, 0x00000044, 0x00000002, 0x00000008, 0x00000038, 0x00000000, 0x00000000,
+    0x00000003, 0x00000000, 0x0000000f, 0x00000038, 0x00000001, 0x00000000, 0x00000003, 0x00000001,
+    0x0000000f, 0x545f5653, 0x65677261, 0xabab0074, 0x58454853, 0x00000148, 0x00000050, 0x00000052,
+    0x0100086a, 0x03001062, 0x00101032, 0x00000002, 0x03001062, 0x001010c2, 0x00000002, 0x03000065,
+    0x001020f2, 0x00000000, 0x03000065, 0x001020f2, 0x00000001, 0x02000068, 0x00000001, 0x0a0000cb,
+    0x00100032, 0x00000000, 0x00101046, 0x00000002, 0x00004002, 0x00000004, 0xfffffffc, 0x00000000,
+    0x00000000, 0x08000000, 0x00102032, 0x00000000, 0x00100046, 0x00000000, 0x80101046, 0x00000041,
+    0x00000002, 0x0a0000cb, 0x00100032, 0x00000000, 0x00101ae6, 0x00000002, 0x00004002, 0x00000004,
+    0xfffffffc, 0x00000000, 0x00000000, 0x08000000, 0x001020c2, 0x00000000, 0x00100406, 0x00000000,
+    0x80101ea6, 0x00000041, 0x00000002, 0x050000cd, 0x00100032, 0x00000000, 0x00101046, 0x00000002,
+    0x08000000, 0x00102032, 0x00000001, 0x00100046, 0x00000000, 0x80101046, 0x00000041, 0x00000002,
+    0x070000cc, 0x00100032, 0x00000000, 0x00101ae6, 0x00000002, 0x00004001, 0x00000000, 0x08000000,
+    0x001020c2, 0x00000001, 0x00100406, 0x00000000, 0x80101ea6, 0x00000041, 0x00000002, 0x0100003e,
+    0x54415453, 0x00000094, 0x00000009, 0x00000001, 0x00000000, 0x00000004, 0x00000004, 0x00000000,
+    0x00000000, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+};
+
+/* The wrong pixels of the two targets of draw_corners, each of which has to have the target's values. Prints the first
+   one and releases the copies. */
+static UINT check_targets(ID3D11DeviceContext *context, const char *name, UINT width, UINT height,
+                          const float want[2][4], ID3D11Texture2D **copies, const D3D11_MAPPED_SUBRESOURCE *maps)
+{
+    UINT i, c, x, y, bad = 0;
+
+    for (i = 0; i < 2; i++)
+    {
+        for (y = 0; y < height; y++)
+        {
+            for (x = 0; x < width; x++)
+            {
+                const float *got = (const float *)((const char *)maps[i].pData + y * maps[i].RowPitch) + 4 * x;
+
+                for (c = 0; c < 4 && is_near(got[c], want[i][c]); c++)
+                    ;
+                if (c < 4 && !bad++)
+                    printf(PREFIX "%s: target %u, pixel %u, %u: %g %g %g %g, want %g %g %g %g\n", name, i, x, y, got[0],
+                           got[1], got[2], got[3], want[i][0], want[i][1], want[i][2], want[i][3]);
+            }
+        }
+        ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)copies[i], 0);
+        ID3D11Texture2D_Release(copies[i]);
+    }
+    return bad;
+}
+
+#define BIAS_WIDTH 32
+#define BIAS_ROWS 4
+
+static int check_sampler_bias(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    /* SampleGrad, Sample, CalculateLevelOfDetail and CalculateLevelOfDetailUnclamped at a LOD of 2 */
+    static const struct
+    {
+        D3D11_FILTER filter;
+        float bias, min_lod, max_lod, want[4];
+    } rows[BIAS_ROWS] = {
+        {D3D11_FILTER_MIN_MAG_MIP_LINEAR, 1, 0, 2.5f, {2.5f, 2.5f, 2.5f, 3}},
+        {D3D11_FILTER_MIN_MAG_MIP_LINEAR, -3, 0.5f, D3D11_FLOAT32_MAX, {0.5f, 0.5f, 0.5f, -1}},
+        /* A MinLOD above MaxLOD wins */
+        {D3D11_FILTER_MIN_MAG_MIP_LINEAR, 0, 3, 1, {3, 3, 3, 2}},
+        /* The specification leaves the LOD query open for a point mip filter, WARP rounds it as a sample */
+        {D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT, 0, 2.5f, 0.5f, {3, 3, 3, 2}},
+    };
+    D3D11_TEXTURE2D_DESC desc = {ROUND_SIZE, ROUND_SIZE, ROUND_MIPS, 1, DXGI_FORMAT_R32_FLOAT, {1, 0},
+                                 D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0};
+    D3D11_SAMPLER_DESC sampler = {.AddressU = D3D11_TEXTURE_ADDRESS_WRAP, .AddressV = D3D11_TEXTURE_ADDRESS_WRAP,
+                                  .AddressW = D3D11_TEXTURE_ADDRESS_WRAP, .MaxAnisotropy = 1,
+                                  .ComparisonFunc = D3D11_COMPARISON_NEVER};
+    static float texels[ROUND_MIPS][ROUND_SIZE * ROUND_SIZE];
+    D3D11_SUBRESOURCE_DATA data[ROUND_MIPS];
+    ID3D11ShaderResourceView *srv = NULL;
+    ID3D11SamplerState *samplers[2];
+    D3D11_MAPPED_SUBRESOURCE maps[2];
+    ID3D11Texture2D *copies[2], *image = NULL;
+    UINT i, k, bad = 0;
+    float want[2][4];
+    HRESULT hr;
+
+    for (i = 0; i < ROUND_MIPS; i++)
+    {
+        for (k = 0; k < ROUND_SIZE * ROUND_SIZE; k++)
+            texels[i][k] = i;
+        data[i] = (D3D11_SUBRESOURCE_DATA){texels[i], ROUND_SIZE * sizeof(float), 0};
+    }
+    if (SUCCEEDED(hr = ID3D11Device_CreateTexture2D(device, &desc, data, &image)))
+        hr = ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)image, NULL, &srv);
+    for (i = 0; SUCCEEDED(hr) && i < BIAS_ROWS; i += 2)
+    {
+        for (k = 0; SUCCEEDED(hr) && k < 2; k++)
+        {
+            sampler.Filter = rows[i + k].filter;
+            sampler.MipLODBias = rows[i + k].bias;
+            sampler.MinLOD = rows[i + k].min_lod;
+            sampler.MaxLOD = rows[i + k].max_lod;
+            memcpy(want[k], rows[i + k].want, sizeof(want[k]));
+            hr = ID3D11Device_CreateSamplerState(device, &sampler, &samplers[k]);
+        }
+        if (FAILED(hr))
+            break;
+        ID3D11DeviceContext_PSSetShaderResources(context, 0, 1, &srv);
+        ID3D11DeviceContext_PSSetSamplers(context, 0, 2, samplers);
+        hr = draw_corners(device, context, bias_ps_code, sizeof(bias_ps_code), BIAS_WIDTH, 2, NULL, copies, maps);
+        if (SUCCEEDED(hr))
+            bad += check_targets(context, i ? "sampler-bias, MinLOD above MaxLOD" : "sampler-bias", BIAS_WIDTH, 2, want,
+                                 copies, maps);
+        ID3D11SamplerState_Release(samplers[0]);
+        ID3D11SamplerState_Release(samplers[1]);
+    }
+    if (FAILED(hr))
+    {
+        printf(PREFIX "sampler-bias: a call failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    printf(PREFIX "sampler-bias: %u of %u pixels wrong\n", bad, BIAS_ROWS * BIAS_WIDTH * 2);
+    printf(PREFIX "sampler-bias check %s\n", bad ? "FAILED" : "ok");
+    ID3D11ShaderResourceView_Release(srv);
+    ID3D11Texture2D_Release(image);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
+static int check_packed_inputs(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    /* The steps of A and B a quarter pixel to the right and up, and those to the only sample, the center */
+    static const float want[2][4] = {{2.5f, 3.75f, -5, 7.5f}};
+    D3D11_MAPPED_SUBRESOURCE maps[2];
+    ID3D11Texture2D *copies[2];
+    HRESULT hr;
+    UINT bad;
+
+    if (FAILED(hr = draw_triangle(device, context, packed_vs_code, sizeof(packed_vs_code), packed_ps_code,
+                                  sizeof(packed_ps_code), 32, 2, NULL, copies, maps)))
+    {
+        printf(PREFIX "packed-inputs: a call failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    bad = check_targets(context, "packed-inputs", 32, 2, want, copies, maps);
+    printf(PREFIX "packed-inputs: %u of %u pixels wrong\n", bad, 2 * 32 * 2);
+    printf(PREFIX "packed-inputs check %s\n", bad ? "FAILED" : "ok");
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
 static const struct
 {
     const char *name;
@@ -5296,6 +5576,8 @@ static const struct
     {"unset-outputs", check_unset_outputs},
     {"quad-derivatives", check_quad_derivatives},
     {"mip-rounding", check_mip_rounding},
+    {"sampler-bias", check_sampler_bias},
+    {"packed-inputs", check_packed_inputs},
 };
 
 int main(int argc, char **argv)
@@ -5316,7 +5598,8 @@ int main(int argc, char **argv)
                       "|typed-buffers|depth-copy|shared-flush|initial-data|view-hazard|list-discard"
                       "|textures|scissors|fence-events|depth-toggle|atomic-bounds|uav-usage|data-pitch"
                       "|staging-copies|srgb-copies|display-modes|failed-resize|held-buffer"
-                      "|frame-latency|vertical-blank|unset-outputs|quad-derivatives|mip-rounding\n");
+                      "|frame-latency|vertical-blank|unset-outputs|quad-derivatives|mip-rounding"
+                      "|sampler-bias|packed-inputs\n");
         return 4;
     }
 
