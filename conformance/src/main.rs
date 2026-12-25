@@ -10,7 +10,7 @@ use std::{
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use compatdb_core::{Dxgi, FieldError};
 use conformance::{
-    activation::Host,
+    activation::{self, Claim, Host},
     baseline,
     deqp::{self, groups::Groups},
     exec::Limits,
@@ -500,18 +500,20 @@ fn run(config: &Config, mode: Mode, args: RunArgs) -> ExitCode {
     // the activation, so a run that cannot start takes none, and none from
     // a run already in progress.
     let started = runner::prepare(config, &options).and_then(|prepared| {
+        let claim = Claim::open(&activation::claim_files())?;
         let host = Host::start(
             &prepared.bundle.dir,
             &prepared.state.prefix(),
+            &claim,
             &interrupt::REQUESTED,
         )?;
-        Ok((prepared, host))
+        Ok((prepared, claim, host))
     });
-    let (prepared, host) = match started {
+    let (prepared, claim, host) = match started {
         Ok(started) => started,
         Err(failure) => return finish(Err(failure)),
     };
-    finish(host.serve(move || prepared.run(&options, caller_env, &interrupt::REQUESTED)))
+    finish(host.serve(move || prepared.run(&options, caller_env, claim, &interrupt::REQUESTED)))
 }
 
 /// `wine-macros`.

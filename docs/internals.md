@@ -402,16 +402,38 @@ cargo run -p conformance -- record d3d11     # write the baselines again
   that `wine-tests.toml` marks `fresh_prefix`, whose tests change what
   later tests read (`user32`): each of its test processes, and the next
   test process of another executable, runs in a prefix made fresh for it.
-- Each test process has to become the active application: one that stays
+- Each test process should become the active application: one that stays
   in the background gets no activation or focus events, which the ddraw
-  `test_coop_level_mode_set` tests depend on. macOS does not activate a
+  `test_coop_level_mode_set` tests are about. macOS does not activate a
   process while another application is active, so `run` and `record` make
   the runner a regular application that takes the activation when it
   starts, hands it to each Wine process of its prefix that asks for it,
   and takes it back from any other application in between
   ([`activation.rs`](../conformance/src/activation.rs)). The line before
-  the result counts both. Leave the keyboard and mouse alone until
-  the run ends.
+  the result counts both, and a warning follows when the runner took it
+  back far more often than it handed it out: another application kept
+  taking it. Leave the keyboard and mouse alone until the run ends.
+- Several runs can work side by side, each with a bundle and a state
+  directory of its own. One of them at a time has the claim on the
+  activation, two lock files `/tmp/mach9-conformance-<uid>.*` that the
+  kernel unlocks when a runner dies:
+  - The other runs start their test processes without the activation, say
+    so once and count them in the line before the result.
+  - A key that `wine-tests.toml` names in `needs_activation` waits until
+    its run has the claim. The run that has it lets go before its next
+    test process, for the Mullion suite its next batch, so a test process
+    of the run with the claim does not lose the activation to another run.
+    A line names such a key when the runner did not hand it the
+    activation; one that lost it midway to another application is not
+    named.
+  - The second run of a key waits for the claim too. A key whose result
+    changed only because it ran in the background is then unstable, for
+    `record` as well.
+  - A test process of a run without the claim can become active for a
+    moment, when macOS picks it after another process exits.
+  - Only ddraw's `test_coop_level_mode_set` tests are named: the faults of
+    mach9 #119 showed only while the process was active. A key whose result
+    turns out to depend on the activation belongs there too.
 - `run` and `record` refuse to start on a locked screen, where no process
   becomes active (`IOConsoleLocked` of `ioreg -n Root -d1`). They check
   the selection, the bundle, the baselines, the triage file, the state

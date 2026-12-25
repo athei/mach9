@@ -989,6 +989,7 @@ impl<'a> Runner<'a> {
             dir: &logs,
             longest: &longest,
         };
+        self.claim.before_test(pass == Pass::Confirm, self.stop)?;
         let finished = exec::run_tree(&spec, &limits, None, Some(&written), self.stop).map_err(
             |e| match e {
                 exec::Error::Interrupted => Failure::Interrupted,

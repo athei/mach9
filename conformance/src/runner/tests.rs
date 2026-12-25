@@ -105,6 +105,45 @@ fn only_user32_and_mullion_change_the_prefix() {
     assert_eq!(fresh, ["user32", MULLION]);
 }
 
+/// Every key `wine-tests.toml` marks `needs_activation` has a baseline line
+/// on each leg, so a name no test function has is found here.
+#[test]
+fn the_marked_keys_need_the_activation_and_their_listing_does_not() {
+    let config = config();
+    let mut marked = 0;
+    for exe in &config.exes {
+        let path = baseline_path(&baseline::dir(), &exe.name);
+        for unit in &exe.units {
+            for name in &unit.needs_activation {
+                marked += 1;
+                let (selection, key) = if name == "*" {
+                    (Select::Whole, Key::Whole)
+                } else {
+                    (Select::Key(name), function(name))
+                };
+                assert!(needs_activation(exe, &unit.name, selection));
+                assert!(!needs_activation(exe, &unit.name, Select::List));
+                let recorded = Baseline::load(&path, &exe.name).unwrap().unwrap();
+                for &leg in &exe.pe_dirs {
+                    let id = TestId {
+                        leg,
+                        unit: unit.name.clone(),
+                        key: key.clone(),
+                    };
+                    assert!(recorded.entries.contains_key(&id), "{} {id}", exe.name);
+                }
+            }
+        }
+    }
+    assert!(marked > 0);
+    let d3d11 = config.exes.iter().find(|exe| exe.name == "d3d11").unwrap();
+    assert!(!needs_activation(
+        d3d11,
+        "d3d11",
+        Select::Key("test_create_device")
+    ));
+}
+
 /// The executable whose controller check a selection runs before it starts.
 fn controller_check(config: &Config, names: &[&str], only: Option<&str>) -> Option<String> {
     let plans = plan(config, &suites(names), None, only).unwrap();

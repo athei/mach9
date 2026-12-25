@@ -77,6 +77,7 @@ fn mullion() -> Exe {
     let unit = |name: &str| Unit {
         name: name.to_owned(),
         file: String::from("tests/meson.build"),
+        needs_activation: Vec::new(),
         selection: Selection::Wrapped(Wrapping {
             dispatch: Vec::new(),
             setup: Vec::new(),
@@ -129,6 +130,7 @@ fn vkd3d_proton() -> Exe {
         units: vec![Unit {
             name: String::from("d3d12"),
             file: String::from("tests/d3d12.c"),
+            needs_activation: Vec::new(),
             selection: Selection::Wrapped(Wrapping {
                 dispatch: Vec::new(),
                 setup: Vec::new(),
@@ -224,6 +226,10 @@ pub struct Unit {
     /// The source file, relative to the Wine source root. Defaults to
     /// `<dir>/<name>.c`.
     pub file: String,
+    /// Its keys that test what they are for only while their process is the
+    /// active application, `*` for a whole unit: they wait for the
+    /// activation while another run has it ([`crate::activation::Claim`]).
+    pub needs_activation: Vec<String>,
     pub selection: Selection,
 }
 
@@ -414,14 +420,8 @@ fn parse_exe(table: &Table) -> Result<Exe, String> {
     {
         return Err(format!("{context}: {both} is both a unit and unlisted"));
     }
-    let flag = |key: &str| {
-        table.get(key).map_or(Ok(false), |item| {
-            item.as_bool()
-                .ok_or_else(|| format!("{context}: `{key}` must be true or false"))
-        })
-    };
-    let fresh_prefix = flag("fresh_prefix")?;
-    let no_game_controller = flag("no_game_controller")?;
+    let fresh_prefix = flag(table, "fresh_prefix", &context)?;
+    let no_game_controller = flag(table, "no_game_controller", &context)?;
     Ok(Exe {
         name,
         dir,
@@ -432,6 +432,14 @@ fn parse_exe(table: &Table) -> Result<Exe, String> {
         fresh_prefix,
         no_game_controller,
         program: Program::Wine,
+    })
+}
+
+/// The boolean `key` of `table`, false without it.
+fn flag(table: &Table, key: &str, context: &str) -> Result<bool, String> {
+    table.get(key).map_or(Ok(false), |item| {
+        item.as_bool()
+            .ok_or_else(|| format!("{context}: `{key}` must be true or false"))
     })
 }
 
@@ -496,18 +504,21 @@ fn parse_unit(table: &Table, exe: &str, dir: &str) -> Result<Unit, String> {
     check_keys(
         table,
         &context,
-        &["name", "file", "whole", "dispatch", "setup", "tests"],
+        &[
+            "name",
+            "file",
+            "needs_activation",
+            "whole",
+            "dispatch",
+            "setup",
+            "tests",
+        ],
     )?;
     let file = match table.get("file") {
         Some(_) => string(table, "file", &context)?,
         None => format!("{dir}/{name}.c"),
     };
-    let whole = match table.get("whole") {
-        Some(item) => item
-            .as_bool()
-            .ok_or_else(|| format!("{context}: `whole` must be true or false"))?,
-        None => false,
-    };
+    let whole = flag(table, "whole", &context)?;
     let selection = if whole {
         if ["dispatch", "setup", "tests"]
             .iter()
@@ -521,9 +532,20 @@ fn parse_unit(table: &Table, exe: &str, dir: &str) -> Result<Unit, String> {
     } else {
         Selection::Wrapped(parse_wrapping(table, &context)?)
     };
+    let needs_activation = match table.get("needs_activation") {
+        Some(item) => names(item, "needs_activation", &context, |key| {
+            whole == (key == "*") && !key.is_empty()
+        })?,
+        None => Vec::new(),
+    };
+    unique(
+        needs_activation.iter().map(String::as_str),
+        &format!("needs_activation of {context}"),
+    )?;
     Ok(Unit {
         name,
         file,
+        needs_activation,
         selection,
     })
 }

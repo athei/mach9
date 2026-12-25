@@ -5,7 +5,7 @@
 //! becomes the active application, one started while another application
 //! is active does not. A test process that stays inactive gets no
 //! activation or focus events, which the ddraw `test_coop_level_mode_set`
-//! tests depend on (mach9 #101).
+//! tests are about (mach9 #101).
 //!
 //! So `run` and `record` make the runner a regular application ([`Host`])
 //! that takes the activation when it starts and hands it to every Wine
@@ -16,7 +16,16 @@
 //! Wine process of the same prefix does (`-otherWineAppWillActivate:`).
 //! When neither the runner nor a process of the bundle is active, the
 //! runner takes the activation back, from whichever application has it
-//! ([`next_step`]).
+//! ([`next_step`]), at most once per [`PAUSE`] ([`Pace`]).
+//!
+//! Only one runner at a time does any of this: the one with the [`Claim`].
+//! Another run beside it starts its tests without the activation. A key
+//! that `wine-tests.toml` names in `needs_activation`, and every second run
+//! of a key, waits for the claim, and the runner that has it lets go before
+//! its next test process. So a test process of the run with the claim never
+//! loses the activation to another runner. One of a run without it may
+//! become active when macOS picks it after another process exits, and then
+//! loses the activation to the runner with the claim.
 //!
 //! The run itself goes to a thread of its own, since `AppKit` and the
 //! notifications need the main thread ([`Host::serve`]).
@@ -34,12 +43,18 @@
 
 use std::{
     cell::Cell,
+    fs::{File, OpenOptions, TryLockError},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
 
+use nix::{libc, unistd::Uid};
 use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
     rc::{Retained, autoreleasepool},
@@ -64,11 +79,22 @@ const IOREG_TOOL: &str = "/usr/sbin/ioreg";
 /// How long one turn of the runner's event loop waits for an event.
 const TURN: Duration = Duration::from_millis(200);
 
-/// How long the runner may take to become active when it starts.
+/// The least time between two attempts to take the activation, and between
+/// two hand-overs of a pending request ([`Pace`]).
+///
+/// `Host::pump` returns at the first event, and each change of the active
+/// application is one, so the turns alone are no pause.
+pub const PAUSE: Duration = Duration::from_millis(200);
+
+/// How often a runner that waits for the [`Claim`] looks again.
+const POLL: Duration = Duration::from_millis(100);
+
+/// How long the runner may take to become active when it starts, and before
+/// a test process that needs the activation.
 const START_LIMIT: Duration = Duration::from_secs(3);
 
-/// After how many turns of failing to take the activation back the runner
-/// says so.
+/// After how many attempts in a row to take the activation back the runner
+/// says that it cannot.
 const TAKE_WARNING: u32 = 10;
 
 /// Refuse a locked screen.
@@ -105,6 +131,290 @@ pub fn console_locked(dump: &str) -> Option<bool> {
     )
 }
 
+/// The lock files of the [`Claim`], without their extensions: one pair per
+/// user, since each user's session has an active application of its own.
+/// Not in `$TMPDIR`, which two runs may have set differently.
+#[must_use]
+pub fn claim_files() -> PathBuf {
+    PathBuf::from(format!("/tmp/mach9-conformance-{}", Uid::current()))
+}
+
+/// What the thread of the tests and the main thread tell each other.
+#[derive(Default)]
+struct Shared {
+    /// Whether this runner has the claim, so that the main thread takes the
+    /// activation and hands it on.
+    held: AtomicBool,
+    /// Whether the last turn with the claim found the runner or a process of
+    /// the bundle active, so that a request is answered at once.
+    ready: AtomicBool,
+    /// The test processes that started without the claim.
+    without: AtomicUsize,
+    /// The hand-overs so far.
+    handed: AtomicUsize,
+}
+
+/// The right to take the activation and hand it to test processes, which
+/// one runner of this user has at a time.
+///
+/// It is two lock files, which the kernel unlocks when a runner dies:
+///
+/// - `held` is locked by the runner that has the claim.
+/// - `wanted` is locked by a runner whose test process needs the
+///   activation, from before it waits for `held` until its next test
+///   process needs it no more. The runner with `held` looks at it before
+///   each test process and lets go of `held`.
+pub struct Claim {
+    held: File,
+    wanted: File,
+    /// Whether this runner has `wanted` locked.
+    wants: bool,
+    /// Whether the run said that a test process started without the claim.
+    told: bool,
+    /// How long the run has waited for the activation.
+    waited: Duration,
+    shared: Arc<Shared>,
+}
+
+impl Claim {
+    /// Open the lock files `files` ([`claim_files`]) and take the claim if
+    /// no other runner has or wants it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Failure::Setup`] when a file cannot be made or locked.
+    pub fn open(files: &Path) -> Result<Self, Failure> {
+        // The names are predictable and `/tmp` is everyone's: no link is
+        // followed, and a FIFO is an error instead of a wait. Truncating
+        // renews the modification time, by which macOS deletes files there
+        // that are three days old.
+        let open = |extension: &str| {
+            let path = files.with_extension(extension);
+            OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(&path)
+                .map_err(|e| Failure::Setup(format!("{}: {e}", path.display())))
+        };
+        let claim = Self {
+            held: open("held")?,
+            wanted: open("wanted")?,
+            wants: false,
+            told: false,
+            waited: Duration::ZERO,
+            shared: Arc::default(),
+        };
+        claim.take_if_free()?;
+        Ok(claim)
+    }
+
+    /// Whether this runner has the claim.
+    #[must_use]
+    pub fn is_held(&self) -> bool {
+        self.shared.held.load(Ordering::SeqCst)
+    }
+
+    /// How long [`Self::before_test`] has waited in all, which is no time
+    /// of a test.
+    #[must_use]
+    pub const fn waited(&self) -> Duration {
+        self.waited
+    }
+
+    /// How often the runner has handed the activation to a Wine process.
+    #[must_use]
+    pub fn handed(&self) -> usize {
+        self.shared.handed.load(Ordering::SeqCst)
+    }
+
+    /// Settle the claim before a test process starts. One that `needs` the
+    /// activation waits until the runner has the claim and is active.
+    /// Before any other the runner lets go of the claim if another runner
+    /// wants it, and takes it if it is free.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Failure::Interrupted`] once `stop` is set during a wait
+    /// and [`Failure::Setup`] when a file cannot be locked.
+    pub fn before_test(&mut self, needs: bool, stop: &AtomicBool) -> Result<(), Failure> {
+        if needs {
+            let start = Instant::now();
+            let result = self.wait(stop);
+            self.waited += start.elapsed();
+            return result;
+        }
+        if self.wants {
+            unlock(&self.wanted)?;
+            self.wants = false;
+        }
+        if !self.take_if_free()? {
+            self.shared.without.fetch_add(1, Ordering::SeqCst);
+            if !self.told {
+                self.told = true;
+                println!(
+                    "conformance: another conformance run has the activation; test processes \
+                     that do not need it start without it"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Have the claim exactly if no other runner wants it and `held` is
+    /// this runner's or free; whether it has it.
+    fn take_if_free(&self) -> Result<bool, Failure> {
+        // A shared lock, so that two runners that look at the same time do
+        // not take each other for one that wants it.
+        if !locked(self.wanted.try_lock_shared())? {
+            self.release()?;
+            return Ok(false);
+        }
+        unlock(&self.wanted)?;
+        if !self.is_held() && locked(self.held.try_lock())? {
+            self.shared.held.store(true, Ordering::SeqCst);
+        }
+        Ok(self.is_held())
+    }
+
+    /// Let go of the claim. The main thread stops taking the activation
+    /// before another runner can have the claim.
+    fn release(&self) -> Result<(), Failure> {
+        if self.shared.held.swap(false, Ordering::SeqCst) {
+            unlock(&self.held)?;
+        }
+        Ok(())
+    }
+
+    /// Wait for the claim, then until a turn of the main thread from now on
+    /// finds the runner active.
+    fn wait(&mut self, stop: &AtomicBool) -> Result<(), Failure> {
+        if !self.wants && !locked(self.wanted.try_lock())? {
+            // The runner that wants the claim waits for `held`: keeping it
+            // here would have the two wait for each other.
+            self.release()?;
+            wait_for(&self.wanted, stop)?;
+        }
+        self.wants = true;
+        self.shared.ready.store(false, Ordering::SeqCst);
+        if !self.is_held() {
+            if !locked(self.held.try_lock())? {
+                wait_for(&self.held, stop)?;
+            }
+            self.shared.held.store(true, Ordering::SeqCst);
+        }
+        let deadline = Instant::now() + START_LIMIT;
+        while !self.shared.ready.load(Ordering::SeqCst) {
+            if stop.load(Ordering::SeqCst) {
+                return Err(Failure::Interrupted);
+            }
+            if Instant::now() >= deadline {
+                println!(
+                    "conformance: the runner has not become active; the next test process needs \
+                     the activation and may not get it"
+                );
+                break;
+            }
+            thread::sleep(POLL / 10);
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Claim {
+    /// Unlock before the files close, as [`crate::layout::State`] does.
+    fn drop(&mut self) {
+        let _ = self.release();
+        let _ = self.wanted.unlock();
+    }
+}
+
+/// Whether an attempt to lock a file of the claim got the lock.
+fn locked(attempt: Result<(), TryLockError>) -> Result<bool, Failure> {
+    match attempt {
+        Ok(()) => Ok(true),
+        Err(TryLockError::WouldBlock) => Ok(false),
+        Err(TryLockError::Error(e)) => Err(Failure::Setup(format!(
+            "cannot lock the claim on the activation: {e}"
+        ))),
+    }
+}
+
+/// Unlock a file of the claim.
+fn unlock(file: &File) -> Result<(), Failure> {
+    file.unlock()
+        .map_err(|e| Failure::Setup(format!("cannot unlock the claim on the activation: {e}")))
+}
+
+/// Say that the run waits, and lock `file` once the other runner unlocks it.
+fn wait_for(file: &File, stop: &AtomicBool) -> Result<(), Failure> {
+    println!(
+        "conformance: the next test process needs the activation, which another conformance run \
+         has; waiting until that run's test process ends"
+    );
+    while !locked(file.try_lock())? {
+        if stop.load(Ordering::SeqCst) {
+            return Err(Failure::Interrupted);
+        }
+        thread::sleep(POLL);
+    }
+    Ok(())
+}
+
+/// The last steps that changed the active application, which come at most
+/// once per [`PAUSE`] each, however many events the turns see.
+///
+/// The hand-over that `Observer` does at once needs no limit: the runner
+/// is not active after it and becomes active again only through a take.
+#[derive(Default)]
+pub struct Pace {
+    take: Option<Instant>,
+    hand_over: Option<Instant>,
+}
+
+impl Pace {
+    /// Whether `step` may come at `now`; one that may counts as done. One
+    /// that may not is left to a later turn.
+    pub fn allows(&mut self, step: Step, now: Instant) -> bool {
+        let last = match step {
+            Step::Take => &mut self.take,
+            Step::HandOver => &mut self.hand_over,
+            Step::Wait | Step::Drop => return true,
+        };
+        if last.is_some_and(|last| now.saturating_duration_since(last) < PAUSE) {
+            return false;
+        }
+        *last = Some(now);
+        true
+    }
+}
+
+/// The lines about the activation at the end of a run.
+///
+/// The runner takes it back once after each Wine process it handed it to,
+/// so many more take-backs than hand-overs mean that another application
+/// kept taking it.
+#[must_use]
+pub fn summary(handed: usize, taken: usize, without: usize) -> String {
+    let mut text = format!(
+        "conformance: handed the activation to {handed} Wine processes, took it back {taken} times"
+    );
+    if without > 0 {
+        text.push_str("; another conformance run had it for ");
+        text.push_str(&without.to_string());
+        text.push_str(" test processes of this run");
+    }
+    if taken > 2 * handed + 10 {
+        text.push_str(
+            "\nconformance: warning: another application kept taking the activation; a test that \
+             needs it may have lost it",
+        );
+    }
+    text
+}
+
 /// Who the frontmost application is, as the runner sees it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Front {
@@ -113,7 +423,7 @@ pub enum Front {
     /// A process of the bundle: a Wine process, which answers the requests
     /// of the others itself.
     Bundle,
-    /// Any other application.
+    /// Any other application, also another runner and its test processes.
     Other,
     /// No application is frontmost.
     None,
@@ -128,19 +438,26 @@ pub enum Step {
     /// Hand the activation to the process whose request came while the
     /// runner was not active.
     HandOver,
-    /// Forget that request: the Wine process that is active answers it.
+    /// Forget that request: the Wine process that is active answers it, or
+    /// the runner has no claim.
     Drop,
 }
 
-/// The step of a turn: whether the runner is `active`, who is frontmost,
-/// and whether a request came while the runner was not active.
+/// The step of a turn.
+///
+/// It depends on whether the runner has the [`Claim`] (`held`) and is
+/// `active`, who is frontmost, and whether a request came while the runner
+/// was not active. Without the claim it leaves the activation alone.
 ///
 /// The runner is frontmost but not yet active between a take-back and the
 /// activation that follows it; a request from then is kept for the turn
 /// that finds the runner active. Only an active Wine process of the bundle
 /// answers it in the runner's place.
 #[must_use]
-pub const fn next_step(active: bool, front: Front, pending: bool) -> Step {
+pub const fn next_step(held: bool, active: bool, front: Front, pending: bool) -> Step {
+    if !held {
+        return if pending { Step::Drop } else { Step::Wait };
+    }
     match (pending, active, front) {
         (true, true, _) => Step::HandOver,
         (true, false, Front::Bundle) => Step::Drop,
@@ -209,10 +526,9 @@ struct ObserverIvars {
     own_pid: i32,
     /// The run's stop flag.
     stop: &'static AtomicBool,
-    /// The hand-overs so far.
-    handed: Cell<usize>,
     /// The last request that came while the runner was not active.
     pending: Cell<Option<i32>>,
+    shared: Arc<Shared>,
 }
 
 define_class!(
@@ -248,10 +564,13 @@ define_class!(
                 return;
             };
             let ivars = self.ivars();
-            if !answers(pid, &prefix, ivars.own_pid, &ivars.prefix) {
+            if !ivars.shared.held.load(Ordering::SeqCst)
+                || !answers(pid, &prefix, ivars.own_pid, &ivars.prefix)
+            {
                 return;
             }
             if NSApplication::sharedApplication(self.mtm()).isActive() {
+                ivars.pending.set(None);
                 self.hand_over(pid);
             } else {
                 ivars.pending.set(Some(pid));
@@ -279,8 +598,7 @@ impl Observer {
             &NSRunningApplication::currentApplication(),
             NSApplicationActivationOptions::empty(),
         );
-        let handed = &self.ivars().handed;
-        handed.set(handed.get() + 1);
+        self.ivars().shared.handed.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -293,22 +611,29 @@ pub struct Host {
     own_pid: i32,
     /// The times the runner took the activation back after it started.
     taken: usize,
-    /// The turns in a row that tried to take the activation.
+    /// The attempts in a row to take the activation.
     taking: u32,
+    pace: Pace,
+    shared: Arc<Shared>,
 }
 
 impl Host {
     /// Check that the screen is unlocked, make the runner a regular
     /// application, listen to the requests of the Wine processes of
-    /// `prefix` and take the activation. `bundle` is the bundle whose
-    /// processes answer such requests themselves. A quit request or a stop
-    /// key sets `stop`.
+    /// `prefix` and, if the runner has the `claim`, take the activation.
+    /// `bundle` is the bundle whose processes answer such requests
+    /// themselves. A quit request or a stop key sets `stop`.
     ///
     /// # Errors
     ///
     /// Returns [`Failure::Setup`] off the main thread, on a locked screen,
-    /// and when the runner does not become active.
-    pub fn start(bundle: &Path, prefix: &Path, stop: &'static AtomicBool) -> Result<Self, Failure> {
+    /// and when the runner has the claim and does not become active.
+    pub fn start(
+        bundle: &Path,
+        prefix: &Path,
+        claim: &Claim,
+        stop: &'static AtomicBool,
+    ) -> Result<Self, Failure> {
         let mtm = MainThreadMarker::new().ok_or_else(|| {
             Failure::Setup(String::from("the runner has to run on the main thread"))
         })?;
@@ -322,8 +647,8 @@ impl Host {
                 prefix: prefix.to_string_lossy().into_owned(),
                 own_pid,
                 stop,
-                handed: Cell::new(0),
                 pending: Cell::new(None),
+                shared: Arc::clone(&claim.shared),
             },
         );
         // The delegate is a weak reference; `Host` keeps the observer and
@@ -350,9 +675,11 @@ impl Host {
             own_pid,
             taken: 0,
             taking: 0,
+            pace: Pace::default(),
+            shared: Arc::clone(&claim.shared),
         };
         let deadline = Instant::now() + START_LIMIT;
-        while !host.app.isActive() {
+        while claim.is_held() && !host.app.isActive() {
             if Instant::now() >= deadline {
                 return Err(Failure::Setup(format!(
                     "the runner cannot become the active application, {} stays active; the \
@@ -360,13 +687,15 @@ impl Host {
                     host.frontmost_name()
                 )));
             }
-            host.take();
+            if host.pace.allows(Step::Take, Instant::now()) {
+                host.take();
+            }
             host.pump(TURN);
         }
-        host.taking = 0;
         println!(
             "conformance: the runner (pid {own_pid}) hands the activation to the test \
-             processes; to stop the run, choose Quit in its Dock menu or send it SIGINT"
+             processes while no other run has it; to stop the run, choose Quit in its Dock menu \
+             or send it SIGINT"
         );
         Ok(host)
     }
@@ -384,21 +713,33 @@ impl Host {
                 .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
         });
         println!(
-            "conformance: handed the activation to {} Wine processes, took it back {} times",
-            self.observer.ivars().handed.get(),
-            self.taken
+            "{}",
+            summary(
+                self.shared.handed.load(Ordering::SeqCst),
+                self.taken,
+                self.shared.without.load(Ordering::SeqCst)
+            )
         );
         result
     }
 
-    /// One turn: the events of up to [`TURN`], then [`next_step`].
+    /// One turn: the events of up to [`TURN`], then [`next_step`], unless
+    /// it comes too soon after the last one of its kind ([`Pace`]).
     fn turn(&mut self) {
         self.pump(TURN);
         let ivars = self.observer.ivars();
+        let held = self.shared.held.load(Ordering::SeqCst);
+        let active = self.app.isActive();
         let (front, _) = self.frontmost();
-        let step = next_step(self.app.isActive(), front, ivars.pending.get().is_some());
+        self.shared
+            .ready
+            .store(held && (active || front == Front::Bundle), Ordering::SeqCst);
+        let step = next_step(held, active, front, ivars.pending.get().is_some());
         if step != Step::Take {
             self.taking = 0;
+        }
+        if !self.pace.allows(step, Instant::now()) {
+            return;
         }
         match step {
             Step::Wait => {}
@@ -432,7 +773,7 @@ impl Host {
     /// `LaunchServices` started; `-activate` took it from neither. With no
     /// frontmost application `-activate` is the only call left, and no
     /// probe showed it working: the runner then says after
-    /// [`TAKE_WARNING`] turns, or at start, that it cannot take the
+    /// [`TAKE_WARNING`] attempts, or at start, that it cannot take the
     /// activation.
     fn take(&self) {
         match NSWorkspace::sharedWorkspace().frontmostApplication() {

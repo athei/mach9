@@ -37,6 +37,13 @@
 # runs a key of its own for WT_LIST, WT_ONLY and WT_SKIP. Its key is the
 # function's name.
 #
+# `needs_activation` names the unit's keys, `*` for a whole unit, that test
+# what they are for only while their process is the active application of
+# macOS. While another conformance run has the activation, these wait for it,
+# and every other key starts without it (conformance/src/activation.rs).
+# test_coop_level_mode_set of ddraw passes in the background too, but the
+# faults of mach9 #119 showed only in an active process.
+#
 # - `dispatch`: helpers that take the test function as an argument. `args` is
 #   the number of arguments (default 1), `key` the 1-based position of the
 #   test function (default 1), and `prefix` goes before the function's name
@@ -65,21 +72,25 @@ whole = true
 
 [[exe.unit]]
 name = "ddraw1"
+needs_activation = ["test_coop_level_mode_set"]
 dispatch = [{ name = "run_for_each_device_type" }]
 setup = ["create_ddraw", "ddraw_get_identifier", "start_foreground_window_thread"]
 
 [[exe.unit]]
 name = "ddraw2"
+needs_activation = ["test_coop_level_mode_set"]
 dispatch = [{ name = "run_for_each_device_type" }]
 setup = ["create_ddraw", "ddraw_get_identifier", "start_foreground_window_thread"]
 
 [[exe.unit]]
 name = "ddraw4"
+needs_activation = ["test_coop_level_mode_set"]
 dispatch = [{ name = "run_for_each_device_type" }]
 setup = ["create_ddraw", "ddraw_get_identifier", "start_foreground_window_thread"]
 
 [[exe.unit]]
 name = "ddraw7"
+needs_activation = ["test_coop_level_mode_set"]
 dispatch = [{ name = "run_for_each_device_type" }]
 setup = ["create_ddraw", "ddraw_get_identifier", "start_foreground_window_thread"]
 

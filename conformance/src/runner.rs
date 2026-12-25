@@ -55,6 +55,7 @@ use compatdb_core::{Dxgi, Wined3d};
 
 use self::mullion::ShaderValidation;
 use crate::{
+    activation::Claim,
     baseline::{self, Baseline, DEFAULT_DXGI, TRIAGE_FILE},
     compatdb_log::Processes,
     controllers,
@@ -1143,12 +1144,13 @@ impl Prepared<'_> {
         &self,
         options: &Options,
         caller_env: Vec<(OsString, OsString)>,
+        claim: Claim,
         stop: &AtomicBool,
     ) -> Result<Conclusion, Failure> {
         if let Some(note) = self.seal.note(&self.bundle.app) {
             println!("{note}");
         }
-        let ended = self.run_tests(options, caller_env, stop);
+        let ended = self.run_tests(options, caller_env, claim, stop);
         let changed = seal::compare(&self.bundle.app, &self.seal, &seal::read(&self.bundle.app));
         let ended = sealed(ended, changed, stop.load(Ordering::SeqCst))?;
         self.conclude(ended)
@@ -1164,6 +1166,7 @@ impl Prepared<'_> {
         &self,
         options: &Options,
         caller_env: Vec<(OsString, OsString)>,
+        claim: Claim,
         stop: &AtomicBool,
     ) -> Result<Ended, Failure> {
         let state = &self.state;
@@ -1217,6 +1220,7 @@ impl Prepared<'_> {
             limits: options.limits,
             session,
             prefix: PrefixUse::Unused,
+            claim,
             stop,
             timings: Vec::new(),
             resumed: 0,
@@ -1290,6 +1294,29 @@ impl Prepared<'_> {
             (_, conclusion) => Ok(conclusion),
         }
     }
+}
+
+/// Why a test process runs, for its log and its claim on the activation.
+#[derive(Clone, Copy)]
+struct Occasion<'a> {
+    /// The words for its log.
+    what: &'a str,
+    /// Whether it waits for the activation ([`Claim::before_test`]).
+    needs_activation: bool,
+}
+
+/// Whether the test process of `unit` of `exe` for `selection` has to be
+/// the active application ([`crate::model::Unit::needs_activation`]).
+#[must_use]
+pub fn needs_activation(exe: &Exe, unit: &str, selection: Select<'_>) -> bool {
+    let key = match selection {
+        Select::List => return false,
+        Select::Whole => "*",
+        Select::Key(name) => name,
+    };
+    exe.units
+        .iter()
+        .any(|of| of.name == unit && of.needs_activation.iter().any(|needs| needs == key))
 }
 
 /// The executable a test process of the suite `exe` on `leg` runs.
@@ -1557,6 +1584,8 @@ struct Runner<'a> {
     /// Which test processes ran in the session's prefix since it was made
     /// fresh.
     prefix: PrefixUse,
+    /// The claim on the activation, settled before each test process.
+    claim: Claim,
     stop: &'a AtomicBool,
     /// Each test run in this invocation: its time, label and status.
     timings: Vec<(Duration, String, Status)>,
@@ -1879,7 +1908,11 @@ impl Runner<'_> {
             .join(leg.as_str())
             .join(exe)
             .join(format!("{unit}.list.log"));
-        let finished = self.spawn(plan, leg, unit, Select::List, &log, "listing")?;
+        let occasion = Occasion {
+            what: "listing",
+            needs_activation: false,
+        };
+        let finished = self.spawn(plan, leg, unit, Select::List, &log, occasion)?;
         let label = format!("{exe} {} {unit}", leg.as_str());
         let see = format!("its output is in {}", log.display());
         if finished.ending == Ending::Stalled {
@@ -1918,6 +1951,10 @@ impl Runner<'_> {
 
     /// Run one test, again after a session restart when a key was not
     /// reached, and print its progress line.
+    ///
+    /// Its second run waits for the activation, whatever the key: a result
+    /// that differs from the baseline because the first ran in the
+    /// background then shows as unstable and becomes no baseline unseen.
     fn run_test(
         &mut self,
         plan: &Plan<'_>,
@@ -1941,11 +1978,25 @@ impl Runner<'_> {
             Pass::First => "first",
             Pass::Confirm => "second",
         };
+        let label = format!("{exe} {} {unit}/{key}", leg.as_str());
+        let marked = needs_activation(plan.exe, unit, selection);
         let start = Instant::now();
+        let waited = self.claim.waited();
         let mut attempt = 1;
         let outcome = loop {
             let what = format!("{pass_name} run, attempt {attempt}");
-            let finished = self.spawn(plan, leg, unit, selection, &log, &what)?;
+            let occasion = Occasion {
+                what: &what,
+                needs_activation: marked || pass == Pass::Confirm,
+            };
+            let handed = self.claim.handed();
+            let finished = self.spawn(plan, leg, unit, selection, &log, occasion)?;
+            if marked && self.claim.handed() == handed {
+                println!(
+                    "conformance: {label} needs the activation, but the runner did not hand it \
+                     over; it may have run in the background"
+                );
+            }
             let text = String::from_utf8_lossy(&finished.output);
             if *key == Key::Whole && finished.ending != Ending::Stalled {
                 check_expect(&plan.expect, &text, &format!("{exe}_test.exe")).map_err(|e| {
@@ -1982,8 +2033,9 @@ impl Runner<'_> {
             }
             break run.outcome;
         };
-        let elapsed = start.elapsed();
-        let label = format!("{exe} {} {unit}/{key}", leg.as_str());
+        let elapsed = start
+            .elapsed()
+            .saturating_sub(self.claim.waited().saturating_sub(waited));
         let note = if pass == Pass::Confirm {
             " (second run)"
         } else {
@@ -1996,8 +2048,9 @@ impl Runner<'_> {
 
     /// Run the test process of `unit` on `leg` for `selection`
     /// ([`invocation`]), in a fresh prefix first when
-    /// [`PrefixUse::needs_fresh`] says so, append its output and ending to
-    /// `log`, and restart the session after a stall.
+    /// [`PrefixUse::needs_fresh`] says so and with the activation when
+    /// `occasion` needs it, append its output and ending to `log`, and
+    /// restart the session after a stall.
     fn spawn(
         &mut self,
         plan: &Plan<'_>,
@@ -2005,8 +2058,12 @@ impl Runner<'_> {
         unit: &str,
         selection: Select<'_>,
         log: &Path,
-        what: &str,
+        occasion: Occasion<'_>,
     ) -> Result<Finished, Failure> {
+        let Occasion {
+            what,
+            needs_activation,
+        } = occasion;
         if self.stop.load(Ordering::SeqCst) {
             return Err(Failure::Interrupted);
         }
@@ -2043,6 +2100,7 @@ impl Runner<'_> {
                 .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned()),
             wineserver: Some(self.session.server()),
         };
+        self.claim.before_test(needs_activation, self.stop)?;
         let finished = exec::run_tree(&spec, &self.limits, Some(&sampler), None, self.stop)
             .map_err(|e| match e {
                 exec::Error::Interrupted => Failure::Interrupted,

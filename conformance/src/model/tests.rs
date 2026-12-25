@@ -334,6 +334,35 @@ fn no_game_controller_is_a_boolean_and_off_by_default() {
 }
 
 #[test]
+fn needs_activation_names_functions_or_the_whole_unit() {
+    let with = |rest: &str| Config::parse(&one_unit(rest));
+    let needs = |rest: &str| {
+        with(rest).unwrap().exes[0].units[0]
+            .needs_activation
+            .clone()
+    };
+    assert_eq!(needs(""), Vec::<String>::new());
+    assert_eq!(
+        needs("needs_activation = [\"test_a\", \"d3d10:test_b\"]"),
+        ["test_a", "d3d10:test_b"]
+    );
+    assert_eq!(needs("whole = true\nneeds_activation = [\"*\"]"), ["*"]);
+    for wrong in [
+        "needs_activation = [\"*\"]",
+        "needs_activation = [\"\"]",
+        "needs_activation = true",
+        "whole = true\nneeds_activation = [\"test_a\"]",
+    ] {
+        let error = with(wrong).err().unwrap_or_default();
+        assert!(error.contains("`needs_activation`"), "{wrong}: {error}");
+    }
+    let error = with("needs_activation = [\"test_a\", \"test_a\"]")
+        .err()
+        .unwrap_or_default();
+    assert!(error.contains("duplicate needs_activation"), "{error}");
+}
+
+#[test]
 fn duplicate_units_and_exes_are_errors() {
     let unit = one_unit("");
     let twice = format!("{unit}\n[[exe.unit]]\nname = \"x\"\n");

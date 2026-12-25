@@ -41,6 +41,7 @@ fn with_tests(name: &str, dispatch: Vec<Dispatch>, setup: &[&str], tests: &[&str
     Unit {
         name: name.to_owned(),
         file: format!("{name}.c"),
+        needs_activation: Vec::new(),
         selection: Selection::Wrapped(Wrapping {
             dispatch,
             setup: names(setup),
@@ -53,6 +54,7 @@ fn whole(name: &str) -> Unit {
     Unit {
         name: name.to_owned(),
         file: format!("{name}.c"),
+        needs_activation: Vec::new(),
         selection: Selection::Whole,
     }
 }
