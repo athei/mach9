@@ -139,7 +139,10 @@
  *   answer. Metal has no texture for the first and aborts the process when
  *   DXMT passes one on. A multisampled texture with MipLevels 0 has one mip,
  *   and a dynamic R8G8_B8G8_UNORM one works, though Metal has no linear
- *   texture of that format.
+ *   texture of that format. Nor has it one of 96 bit texels: the R32G32B32
+ *   formats report support for buffers and vertices alone, and textures of
+ *   them, which Direct3D leaves optional, are refused, but for staging ones
+ *   and the typeless format, which gets no views.
  * - scissors: 4200 draws of one render pass, each after 16 new scissor
  *   rectangles, all reach the target. Metal's driver keeps 65535 rectangles
  *   for a render pass and aborts the process past them.
@@ -159,12 +162,21 @@
  * - staging-copies: UpdateSubresource and CopySubresourceRegion work between
  *   BC1 and R16G16B16A16_UINT textures in default and staging usage, in all
  *   16 pairs. A block is copied as a texel, to a place below the first row.
+ * - srgb-copies: textures are copied to and from the sRGB twin of their
+ *   format, whole and in part, also cube and 3D ones with mips, and keep
+ *   their bytes. Without validation they did before too: Metal's API
+ *   validation ends the process if both ends of a copy do not have the same
+ *   pixel format.
  * - display-modes: the output has the same modes for R16G16B16A16_FLOAT as
  *   for R10G10B10A2_UNORM, in its list and as the closest one to each.
  * - failed-resize: a swap chain wider than a texture is not created. A
  *   ResizeBuffers to a size or format a swap chain cannot have fails and
  *   leaves the description and the buffer, which can still be presented.
  *   An allowed one after it works. All for a blt and a flip effect.
+ * - held-buffer: ResizeBuffers gets DXGI_ERROR_INVALID_CALL and changes
+ *   nothing while the program holds a back buffer, or a view of one, and
+ *   works once they are released, also with a view still bound and right
+ *   behind clears and presents that DXMT's queue has yet to run.
  * - frame-latency: only a swap chain with the waitable object flag has a
  *   maximum frame latency, of 1 to 16, and only one with a flip effect can
  *   have the flag. Everything else gets DXGI_ERROR_INVALID_CALL.
@@ -3487,13 +3499,25 @@ static int check_textures(ID3D11Device *device, ID3D11DeviceContext *context)
          D3D11_BIND_SHADER_RESOURCE, 0},
         {"dynamic R8G8_B8G8", 2, 64, 64, 1, 1, 1, DXGI_FORMAT_R8G8_B8G8_UNORM, D3D11_USAGE_DYNAMIC,
          D3D11_BIND_SHADER_RESOURCE, 1},
+        {"R32G32B32_FLOAT", 2, 64, 64, 1, 1, 1, DXGI_FORMAT_R32G32B32_FLOAT, D3D11_USAGE_DEFAULT,
+         D3D11_BIND_SHADER_RESOURCE, 0},
+        {"1D R32G32B32_UINT", 1, 64, 1, 1, 1, 1, DXGI_FORMAT_R32G32B32_UINT, D3D11_USAGE_DEFAULT,
+         D3D11_BIND_SHADER_RESOURCE, 0},
+        {"dynamic R32G32B32_SINT", 2, 64, 64, 1, 1, 1, DXGI_FORMAT_R32G32B32_SINT, D3D11_USAGE_DYNAMIC,
+         D3D11_BIND_SHADER_RESOURCE, 0},
+        {"staging R32G32B32_FLOAT", 2, 64, 64, 1, 1, 1, DXGI_FORMAT_R32G32B32_FLOAT, D3D11_USAGE_STAGING, 0, 1},
+        {"R32G32B32_TYPELESS", 2, 64, 64, 1, 1, 1, DXGI_FORMAT_R32G32B32_TYPELESS, D3D11_USAGE_DEFAULT,
+         D3D11_BIND_SHADER_RESOURCE, 1},
     };
     int ok = 1;
     UINT i;
 
     for (i = 0; i < ARRAYSIZE(textures); i++)
     {
-        UINT cpu = textures[i].usage == D3D11_USAGE_DYNAMIC ? D3D11_CPU_ACCESS_WRITE : 0, mips = 0;
+        UINT cpu = textures[i].usage == D3D11_USAGE_DYNAMIC   ? D3D11_CPU_ACCESS_WRITE
+                   : textures[i].usage == D3D11_USAGE_STAGING ? D3D11_CPU_ACCESS_READ
+                                                              : 0;
+        UINT mips = 0;
         HRESULT hr;
 
         if (textures[i].dimension == 1)
@@ -3528,6 +3552,45 @@ static int check_textures(ID3D11Device *device, ID3D11DeviceContext *context)
         printf(PREFIX "textures: %s: %#lx, %u mips, expected %u %s\n", textures[i].what, (unsigned long)hr, mips,
                textures[i].got_mips, mips == textures[i].got_mips ? "ok" : "FAILED");
         ok &= mips == textures[i].got_mips && SUCCEEDED(hr) == !!mips;
+    }
+    /* A view of the typeless one would read one of its three components. */
+    {
+        D3D11_TEXTURE2D_DESC desc = {64, 64, 1, 1, DXGI_FORMAT_R32G32B32_TYPELESS, {1, 0}, D3D11_USAGE_DEFAULT,
+                                     D3D11_BIND_SHADER_RESOURCE, 0, 0};
+        D3D11_SHADER_RESOURCE_VIEW_DESC view = {.Format = DXGI_FORMAT_R32G32B32_FLOAT,
+                                                .ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D,
+                                                .Texture2D = {0, 1}};
+        ID3D11ShaderResourceView *srv = NULL;
+        ID3D11Texture2D *texture = NULL;
+        HRESULT hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &texture);
+
+        if (texture)
+        {
+            hr = ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)texture, &view, &srv);
+            ID3D11Texture2D_Release(texture);
+        }
+        printf(PREFIX "textures: a view of R32G32B32_TYPELESS: %#lx %s\n", (unsigned long)hr,
+               hr == E_INVALIDARG ? "ok" : "FAILED");
+        ok &= hr == E_INVALIDARG;
+        if (srv)
+            ID3D11ShaderResourceView_Release(srv);
+    }
+    /* Metal has no texture of 96 bit texels, but buffers and vertices of these formats work. */
+    for (i = DXGI_FORMAT_R32G32B32_TYPELESS; i <= DXGI_FORMAT_R32G32B32_SINT; i++)
+    {
+        const UINT of_textures = D3D11_FORMAT_SUPPORT_TEXTURE1D | D3D11_FORMAT_SUPPORT_TEXTURE2D
+                                 | D3D11_FORMAT_SUPPORT_TEXTURE3D | D3D11_FORMAT_SUPPORT_TEXTURECUBE
+                                 | D3D11_FORMAT_SUPPORT_MIP | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE
+                                 | D3D11_FORMAT_SUPPORT_RENDER_TARGET | D3D11_FORMAT_SUPPORT_MULTISAMPLE_RENDERTARGET;
+        const UINT of_buffers = i == DXGI_FORMAT_R32G32B32_TYPELESS
+                                    ? 0 : D3D11_FORMAT_SUPPORT_BUFFER | D3D11_FORMAT_SUPPORT_IA_VERTEX_BUFFER;
+        UINT support = 0;
+        BOOL right;
+
+        ID3D11Device_CheckFormatSupport(device, i, &support);
+        right = !(support & of_textures) && (support & of_buffers) == of_buffers;
+        printf(PREFIX "textures: the support of format %u is %#x %s\n", i, support, right ? "ok" : "FAILED");
+        ok &= right;
     }
     printf(PREFIX "textures check %s\n", ok ? "ok" : "FAILED");
     ID3D11DeviceContext_Release(context);
@@ -4193,6 +4256,164 @@ static int check_staging_copies(ID3D11Device *device, ID3D11DeviceContext *conte
     return bad != 0;
 }
 
+/* Texels of the copies between twins, two blocks of the compressed format */
+#define TWIN_SIZE 8
+
+static HRESULT create_twin(ID3D11Device *device, DXGI_FORMAT format, const D3D11_SUBRESOURCE_DATA *data, BOOL staging,
+                           ID3D11Resource **texture)
+{
+    D3D11_TEXTURE2D_DESC desc = {TWIN_SIZE, TWIN_SIZE, 1, 1, format, {1, 0}, D3D11_USAGE_DEFAULT,
+                                 D3D11_BIND_SHADER_RESOURCE, 0, 0};
+
+    if (staging)
+    {
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.BindFlags = 0;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    }
+    return ID3D11Device_CreateTexture2D(device, &desc, data, (ID3D11Texture2D **)texture);
+}
+
+/* Copies all of a cube texture or of a 3D texture, 8x8 with two mips, to its sRGB twin or back. Returns the number of
+ * wrong bytes, or -1 if a texture failed. */
+static int copy_twin_shape(ID3D11Device *device, ID3D11DeviceContext *context, BOOL volume, BOOL to_srgb)
+{
+    static BYTE texels[TWIN_SIZE * TWIN_SIZE * 4 * 4 + 12 * 8];
+    ID3D11Resource *textures[3] = {NULL, NULL, NULL}; /* from, to and a staging one */
+    UINT count = volume ? 2 : 12, i, sub, x, y, z;
+    D3D11_SUBRESOURCE_DATA data[12];
+    HRESULT hr = S_OK;
+    int wrong = 0;
+
+    /* The slices of a 3D texture have 256 bytes each and have to differ. */
+    for (i = 0; i < sizeof(texels); i++)
+        texels[i] = (BYTE)(i * 37 + i / 256 * 11 + 11);
+    for (i = 0; i < count; i++)
+    {
+        UINT size = TWIN_SIZE >> (i & 1);
+
+        data[i] = (D3D11_SUBRESOURCE_DATA){texels + i * 8, size * 4, size * size * 4};
+    }
+    for (i = 0; i < 3 && SUCCEEDED(hr); i++)
+    {
+        DXGI_FORMAT format = to_srgb == !!i ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
+        D3D11_USAGE usage = i == 2 ? D3D11_USAGE_STAGING : D3D11_USAGE_DEFAULT;
+        UINT bind = i == 2 ? 0 : D3D11_BIND_SHADER_RESOURCE, cpu = i == 2 ? D3D11_CPU_ACCESS_READ : 0;
+        D3D11_TEXTURE3D_DESC desc_3d = {TWIN_SIZE, TWIN_SIZE, 4, 2, format, usage, bind, cpu, 0};
+        D3D11_TEXTURE2D_DESC desc_cube = {TWIN_SIZE, TWIN_SIZE, 2, 6, format, {1, 0}, usage, bind, cpu,
+                                          i == 2 ? 0 : D3D11_RESOURCE_MISC_TEXTURECUBE};
+
+        if (volume)
+            hr = ID3D11Device_CreateTexture3D(device, &desc_3d, i ? NULL : data, (ID3D11Texture3D **)&textures[i]);
+        else
+            hr = ID3D11Device_CreateTexture2D(device, &desc_cube, i ? NULL : data, (ID3D11Texture2D **)&textures[i]);
+    }
+    if (SUCCEEDED(hr))
+    {
+        ID3D11DeviceContext_CopyResource(context, textures[1], textures[0]);
+        ID3D11DeviceContext_CopyResource(context, textures[2], textures[1]);
+    }
+    for (sub = 0; sub < count && SUCCEEDED(hr); sub++)
+    {
+        UINT size = TWIN_SIZE >> (sub & 1), depth = volume ? 4 >> sub : 1;
+        D3D11_MAPPED_SUBRESOURCE map;
+
+        if (FAILED(hr = ID3D11DeviceContext_Map(context, textures[2], sub, D3D11_MAP_READ, 0, &map)))
+            break;
+        for (z = 0; z < depth; z++)
+            for (y = 0; y < size; y++)
+                for (x = 0; x < size * 4; x++)
+                    wrong += ((const BYTE *)map.pData)[z * map.DepthPitch + y * map.RowPitch + x]
+                             != texels[sub * 8 + (z * size + y) * size * 4 + x];
+        ID3D11DeviceContext_Unmap(context, textures[2], sub);
+    }
+    for (i = 0; i < 3; i++)
+        if (textures[i])
+            IUnknown_Release(textures[i]);
+    return FAILED(hr) ? -1 : wrong;
+}
+
+static int check_srgb_copies(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    static const struct
+    {
+        const char *what;
+        DXGI_FORMAT format, twin;
+        UINT pitch, rows, box; /* in bytes, in rows of texels or blocks, in texels */
+    } twins[] = {
+        {"BC1", DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC1_UNORM_SRGB, 16, 2, 4},
+        {"BC7", DXGI_FORMAT_BC7_UNORM, DXGI_FORMAT_BC7_UNORM_SRGB, 32, 2, 4},
+        {"R8G8B8A8", DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 32, 8, 4},
+        {"B8G8R8A8", DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, 32, 8, 4},
+    };
+    BYTE texels[2][TWIN_SIZE * TWIN_SIZE * 4];
+    UINT i, to_srgb, part, y, x, bad = 0;
+    HRESULT hr;
+
+    for (i = 0; i < sizeof(texels[0]); i++)
+    {
+        texels[0][i] = (BYTE)(i * 37 + 11);
+        texels[1][i] = (BYTE)(i * 53 + 5);
+    }
+    /* A whole texture and one block or 4x4 texels to the lower right, in both directions */
+    for (i = 0; i < ARRAYSIZE(twins) * 4; i++)
+    {
+        UINT pitch = twins[i / 4].pitch, rows = twins[i / 4].rows, wrong = 0;
+        D3D11_SUBRESOURCE_DATA data[2] = {{texels[0], pitch, 0}, {texels[1], pitch, 0}};
+        DXGI_FORMAT format = twins[i / 4].format, twin = twins[i / 4].twin;
+        ID3D11Resource *from, *to, *back;
+        D3D11_MAPPED_SUBRESOURCE map;
+        D3D11_BOX box = {0, 0, 0, twins[i / 4].box, twins[i / 4].box, 1};
+
+        to_srgb = i & 1;
+        part = i >> 1 & 1;
+        if (FAILED(hr = create_twin(device, to_srgb ? format : twin, &data[0], FALSE, &from))
+            || FAILED(hr = create_twin(device, to_srgb ? twin : format, &data[1], FALSE, &to))
+            || FAILED(hr = create_twin(device, to_srgb ? twin : format, NULL, TRUE, &back)))
+        {
+            printf(PREFIX "srgb-copies: a texture failed, %#lx\n", (unsigned long)hr);
+            return 3;
+        }
+        if (part)
+            ID3D11DeviceContext_CopySubresourceRegion(context, to, 0, 4, 4, 0, from, 0, &box);
+        else
+            ID3D11DeviceContext_CopyResource(context, to, from);
+        ID3D11DeviceContext_CopyResource(context, back, to);
+        if (FAILED(hr = ID3D11DeviceContext_Map(context, back, 0, D3D11_MAP_READ, 0, &map)))
+            return 3;
+        for (y = 0; y < rows; y++)
+            for (x = 0; x < pitch; x++)
+            {
+                BOOL copied = !part || (y >= rows / 2 && x >= pitch / 2);
+                UINT at = part && copied ? (y - rows / 2) * pitch + x - pitch / 2 : y * pitch + x;
+
+                wrong += ((const BYTE *)map.pData)[y * map.RowPitch + x] != texels[!copied][at];
+            }
+        ID3D11DeviceContext_Unmap(context, back, 0);
+        if (wrong)
+            printf(PREFIX "srgb-copies: %s, %s of it %s its sRGB twin: %u bytes wrong\n", twins[i / 4].what,
+                   part ? "a part" : "all", to_srgb ? "to" : "from", wrong);
+        bad += wrong != 0;
+        IUnknown_Release(back);
+        IUnknown_Release(to);
+        IUnknown_Release(from);
+    }
+    for (part = 0; part < 4; part++)
+    {
+        int wrong = copy_twin_shape(device, context, part >> 1, part & 1);
+
+        if (wrong)
+            printf(PREFIX "srgb-copies: a %s texture %s its sRGB twin: %d bytes wrong\n", part >> 1 ? "3D" : "cube",
+                   part & 1 ? "to" : "from", wrong);
+        bad += wrong != 0;
+    }
+    printf(PREFIX "srgb-copies: %u of %u copies wrong\n", bad, i + part);
+    printf(PREFIX "srgb-copies check %s\n", bad ? "FAILED" : "ok");
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
 /* The output's modes for a format, or NULL. */
 static DXGI_MODE_DESC *list_modes(IDXGIOutput *output, DXGI_FORMAT format, UINT *count)
 {
@@ -4541,6 +4762,129 @@ static int check_failed_resize(ID3D11Device *device, ID3D11DeviceContext *contex
         ID3D11DeviceContext_Flush(context);
     }
     printf(PREFIX "failed-resize check %s\n", bad ? "FAILED" : "ok");
+
+    DestroyWindow(window);
+    IDXGIFactory2_Release(factory);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
+#define BUSY_RESIZES 60
+
+static int check_held_buffer(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    static const DXGI_SWAP_EFFECT effects[] = {DXGI_SWAP_EFFECT_DISCARD, DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                                               DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL};
+    static const char *const holders[] = {"the buffer", "a render target view", "a shader resource view",
+                                          "the last buffer"};
+    IDXGIFactory2 *factory = NULL;
+    UINT e, i, bad = 0;
+    HWND window = NULL;
+    HRESULT hr;
+
+    if (FAILED(hr = get_factory(device, &factory, &window)))
+    {
+        printf(PREFIX "held-buffer: setup failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    for (e = 0; e < ARRAYSIZE(effects); e++)
+    {
+        DXGI_SWAP_CHAIN_DESC1 desc = {.Width = CHAIN_SIZE, .Height = CHAIN_SIZE, .Format = DXGI_FORMAT_R8G8B8A8_UNORM,
+                                      .SampleDesc = {1, 0},
+                                      .BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT | DXGI_USAGE_SHADER_INPUT,
+                                      .BufferCount = 2, .SwapEffect = effects[e]};
+        /* Only the sequential effects give out another buffer than the first. */
+        UINT count = effects[e] == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL ? 4 : 3, stamp = e + 1;
+        ID3D11RenderTargetView *rtv = NULL;
+        ID3D11Texture2D *buffer = NULL;
+        IDXGISwapChain1 *chain = NULL;
+        BOOL works = TRUE;
+
+        if (FAILED(hr = IDXGIFactory2_CreateSwapChainForHwnd(factory, (IUnknown *)device, window, &desc, NULL, NULL,
+                                                             &chain)))
+        {
+            printf(PREFIX "held-buffer: no swap chain, %#lx\n", (unsigned long)hr);
+            return 3;
+        }
+        /* Each holder is the only one while it is there. */
+        for (i = 0; i < count && works; i++)
+        {
+            IUnknown *held = NULL;
+
+            hr = IDXGISwapChain1_GetBuffer(chain, i == 3, &IID_ID3D11Texture2D, (void **)&buffer);
+            if (SUCCEEDED(hr) && i < 3)
+                hr = ID3D11Texture2D_SetPrivateData(buffer, &tracker_key, sizeof(stamp), &stamp);
+            if (SUCCEEDED(hr) && i == 1)
+                hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)buffer, NULL,
+                                                         (ID3D11RenderTargetView **)&held);
+            else if (SUCCEEDED(hr) && i == 2)
+                hr = ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)buffer, NULL,
+                                                           (ID3D11ShaderResourceView **)&held);
+            if (FAILED(hr))
+            {
+                printf(PREFIX "held-buffer: %s failed, %#lx\n", holders[i], (unsigned long)hr);
+                return 3;
+            }
+            if (held)
+                ID3D11Texture2D_Release(buffer);
+            else
+                held = (IUnknown *)buffer;
+            /* It stays bound after its release, which must not stop the resizes further down. */
+            if (i == 1)
+                ID3D11DeviceContext_OMSetRenderTargets(context, 1, (ID3D11RenderTargetView **)&held, NULL);
+            hr = IDXGISwapChain1_ResizeBuffers(chain, 3, 2 * CHAIN_SIZE, CHAIN_SIZE, DXGI_FORMAT_UNKNOWN, 0);
+            works = chain_works(chain, CHAIN_SIZE, DXGI_FORMAT_R8G8B8A8_UNORM, 2, stamp);
+            if (hr != DXGI_ERROR_INVALID_CALL || !works)
+            {
+                printf(PREFIX "held-buffer: effect %u, a resize while %s is held: %#lx, the swap chain is %s\n",
+                       effects[e], holders[i], (unsigned long)hr, works ? "as before" : "changed");
+                bad++;
+            }
+            IUnknown_Release(held);
+        }
+        if (works)
+        {
+            hr = IDXGISwapChain1_ResizeBuffers(chain, 3, 2 * CHAIN_SIZE, CHAIN_SIZE, DXGI_FORMAT_UNKNOWN, 0);
+            works = chain_works(chain, 2 * CHAIN_SIZE, DXGI_FORMAT_R8G8B8A8_UNORM, 3, 0);
+            printf(PREFIX "held-buffer: effect %u, a resize after all are released: %#lx, the swap chain %s\n",
+                   effects[e], (unsigned long)hr, works ? "has it" : "does not have it");
+            bad += FAILED(hr) || !works;
+        }
+        /* DXMT's own references to a buffer that its queue still writes and presents do not count. */
+        for (i = 0; i < BUSY_RESIZES && works; i++)
+        {
+            const float color[4] = {i % 2, 0, 1, 1};
+
+            if (FAILED(hr = IDXGISwapChain1_GetBuffer(chain, 0, &IID_ID3D11Texture2D, (void **)&buffer)))
+                break;
+            hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)buffer, NULL, &rtv);
+            ID3D11Texture2D_Release(buffer);
+            if (FAILED(hr))
+                break;
+            ID3D11DeviceContext_OMSetRenderTargets(context, 1, &rtv, NULL);
+            ID3D11DeviceContext_ClearRenderTargetView(context, rtv, color);
+            ID3D11RenderTargetView_Release(rtv);
+            /* Behind a present, behind work that was submitted, and behind work that was not */
+            if (i % 3 == 0)
+                hr = IDXGISwapChain1_Present(chain, 0, 0);
+            else if (i % 3 == 1)
+                ID3D11DeviceContext_Flush(context);
+            if (FAILED(hr) || FAILED(hr = IDXGISwapChain1_ResizeBuffers(chain, 0, CHAIN_SIZE + i % 5, CHAIN_SIZE,
+                                                                        DXGI_FORMAT_UNKNOWN, 0)))
+                break;
+        }
+        if (works)
+        {
+            printf(PREFIX "held-buffer: effect %u, %u of %u resizes behind work on the buffer: %#lx\n", effects[e], i,
+                   BUSY_RESIZES, (unsigned long)hr);
+            bad += i != BUSY_RESIZES;
+        }
+        IDXGISwapChain1_Release(chain);
+        ID3D11DeviceContext_ClearState(context);
+        ID3D11DeviceContext_Flush(context);
+    }
+    printf(PREFIX "held-buffer check %s\n", bad ? "FAILED" : "ok");
 
     DestroyWindow(window);
     IDXGIFactory2_Release(factory);
@@ -4943,8 +5287,10 @@ static const struct
     {"uav-usage", check_uav_usage},
     {"data-pitch", check_data_pitch},
     {"staging-copies", check_staging_copies},
+    {"srgb-copies", check_srgb_copies},
     {"display-modes", check_display_modes},
     {"failed-resize", check_failed_resize},
+    {"held-buffer", check_held_buffer},
     {"frame-latency", check_frame_latency},
     {"vertical-blank", check_vertical_blank},
     {"unset-outputs", check_unset_outputs},
@@ -4969,8 +5315,8 @@ int main(int argc, char **argv)
                       "|release-after-draw|pass-through|swap-chain-detach|factory7|cube-layers|query-end"
                       "|typed-buffers|depth-copy|shared-flush|initial-data|view-hazard|list-discard"
                       "|textures|scissors|fence-events|depth-toggle|atomic-bounds|uav-usage|data-pitch"
-                      "|staging-copies|display-modes|failed-resize|frame-latency|vertical-blank"
-                      "|unset-outputs|quad-derivatives|mip-rounding\n");
+                      "|staging-copies|srgb-copies|display-modes|failed-resize|held-buffer"
+                      "|frame-latency|vertical-blank|unset-outputs|quad-derivatives|mip-rounding\n");
         return 4;
     }
 

@@ -2596,9 +2596,11 @@ check_streamout_runs() {
 # nothing (atomic-bounds), a buffer of which a shader uses only the counter or
 # the size works (uav-usage), textures take their initial data at any pitch
 # (data-pitch), updates and copies of staging textures work, also between
-# compressed and uncompressed ones (staging-copies), the output has its modes
+# compressed and uncompressed ones (staging-copies), copies to and from the
+# sRGB twin of a format keep the bytes (srgb-copies), the output has its modes
 # for 16-bit float buffers too (display-modes), a refused ResizeBuffers leaves
-# the swap chain as it was (failed-resize), a swap chain refuses a frame
+# the swap chain as it was (failed-resize), one is refused while the program
+# holds a back buffer and only then (held-buffer), a swap chain refuses a frame
 # latency it cannot have (frame-latency), WaitForVBlank waits for refreshes
 # (vertical-blank), an output a pixel shader does not write is 0
 # (unset-outputs), derivatives of inputs are right in a quad some pixels of
@@ -2629,7 +2631,7 @@ check_dxmt_runs() {
            release-after-draw pass-through swap-chain-detach factory7 cube-layers query-end
            typed-buffers depth-copy shared-flush initial-data view-hazard list-discard textures
            scissors fence-events depth-toggle atomic-bounds uav-usage data-pitch staging-copies
-           display-modes failed-resize frame-latency vertical-blank unset-outputs
+           srgb-copies display-modes failed-resize held-buffer frame-latency vertical-blank unset-outputs
            quad-derivatives mip-rounding)
     for arch in x86_64 i686 aarch64; do
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/dxmt-$arch.exe" \
