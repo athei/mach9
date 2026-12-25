@@ -201,6 +201,9 @@
  *   EvaluateAttributeAtSample of each of two inputs in one register.
  * - masked-centroid: a centroid is at the sample that the sample mask has, in
  *   a pixel covered in part or whole, as an input and evaluated.
+ * - unbound-uavs: a draw or dispatch without a view at the slot its shader
+ *   writes to changes neither the buffer of the draw before it nor another
+ *   one.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -5651,6 +5654,187 @@ static int check_masked_centroid(ID3D11Device *device, ID3D11DeviceContext *cont
     return bad != 0;
 }
 
+/* Counts the runs of each pixel of a target with four columns
+   struct V { float4 uv : UV; float4 pos : SV_Position; float4 a : A; };
+   RWStructuredBuffer<uint> counts : register(u1);
+   void main(V v) {
+     InterlockedAdd(counts[uint(v.pos.y) * 4 + uint(v.pos.x)], 1);
+   }
+*/
+static const DWORD count_ps_code[] = {
+    0x43425844, 0x0fa6d830, 0x802429a1, 0xc623d54d, 0xa2a4688b, 0x00000001, 0x00000310, 0x00000005,
+    0x00000034, 0x0000013c, 0x000001a8, 0x000001b8, 0x00000274, 0x46454452, 0x00000100, 0x00000001,
+    0x00000064, 0x00000001, 0x0000003c, 0xffff0500, 0x00000100, 0x000000d8, 0x31314452, 0x0000003c,
+    0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x0000005c, 0x00000006,
+    0x00000006, 0x00000001, 0x00000004, 0x00000001, 0x00000001, 0x00000001, 0x6e756f63, 0xab007374,
+    0x0000005c, 0x00000001, 0x0000007c, 0x00000004, 0x00000000, 0x00000003, 0x000000a4, 0x00000000,
+    0x00000004, 0x00000002, 0x000000b4, 0x00000000, 0xffffffff, 0x00000000, 0xffffffff, 0x00000000,
+    0x656c4524, 0x746e656d, 0x6f776400, 0xab006472, 0x00130000, 0x00010001, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x000000ad, 0x7263694d, 0x666f736f, 0x52282074,
+    0x4c482029, 0x53204c53, 0x65646168, 0x6f432072, 0x6c69706d, 0x31207265, 0x00312e30, 0x4e475349,
+    0x00000064, 0x00000003, 0x00000008, 0x00000050, 0x00000000, 0x00000000, 0x00000003, 0x00000000,
+    0x0000000f, 0x00000053, 0x00000000, 0x00000001, 0x00000003, 0x00000001, 0x0000030f, 0x0000005f,
+    0x00000000, 0x00000000, 0x00000003, 0x00000002, 0x0000000f, 0x53005655, 0x6f505f56, 0x69746973,
+    0x41006e6f, 0xababab00, 0x4e47534f, 0x00000008, 0x00000000, 0x00000008, 0x58454853, 0x000000b4,
+    0x00000050, 0x0000002d, 0x0100086a, 0x0400009e, 0x0011e000, 0x00000001, 0x00000004, 0x04002064,
+    0x00101032, 0x00000001, 0x00000001, 0x02000068, 0x00000001, 0x0500001c, 0x00100032, 0x00000000,
+    0x00101516, 0x00000001, 0x07000029, 0x00100012, 0x00000000, 0x0010000a, 0x00000000, 0x00004001,
+    0x00000002, 0x0700001e, 0x00100012, 0x00000000, 0x0010001a, 0x00000000, 0x0010000a, 0x00000000,
+    0x05000036, 0x00100022, 0x00000000, 0x00004001, 0x00000000, 0x070000ad, 0x0011e000, 0x00000001,
+    0x00100046, 0x00000000, 0x00004001, 0x00000001, 0x0100003e, 0x54415453, 0x00000094, 0x00000006,
+    0x00000001, 0x00000000, 0x00000001, 0x00000000, 0x00000002, 0x00000000, 0x00000001, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000001, 0x00000000, 0x00000001, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000001, 0x00000000,
+};
+
+/* Counts the runs of each thread
+   RWStructuredBuffer<uint> counts : register(u1);
+   [numthreads(16, 1, 1)] void main(uint i : SV_DispatchThreadID) {
+     InterlockedAdd(counts[i], 1);
+   }
+*/
+static const DWORD count_cs_code[] = {
+    0x43425844, 0x2fb04505, 0x4d5c4fdc, 0x52926f32, 0xd2409e04, 0x00000001, 0x00000280, 0x00000005,
+    0x00000034, 0x0000013c, 0x0000014c, 0x0000015c, 0x000001e4, 0x46454452, 0x00000100, 0x00000001,
+    0x00000064, 0x00000001, 0x0000003c, 0x43530500, 0x00000100, 0x000000d8, 0x31314452, 0x0000003c,
+    0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x0000005c, 0x00000006,
+    0x00000006, 0x00000001, 0x00000004, 0x00000001, 0x00000001, 0x00000001, 0x6e756f63, 0xab007374,
+    0x0000005c, 0x00000001, 0x0000007c, 0x00000004, 0x00000000, 0x00000003, 0x000000a4, 0x00000000,
+    0x00000004, 0x00000002, 0x000000b4, 0x00000000, 0xffffffff, 0x00000000, 0xffffffff, 0x00000000,
+    0x656c4524, 0x746e656d, 0x6f776400, 0xab006472, 0x00130000, 0x00010001, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x000000ad, 0x7263694d, 0x666f736f, 0x52282074,
+    0x4c482029, 0x53204c53, 0x65646168, 0x6f432072, 0x6c69706d, 0x31207265, 0x00312e30, 0x4e475349,
+    0x00000008, 0x00000000, 0x00000008, 0x4e47534f, 0x00000008, 0x00000000, 0x00000008, 0x58454853,
+    0x00000080, 0x00050050, 0x00000020, 0x0100086a, 0x0400009e, 0x0011e000, 0x00000001, 0x00000004,
+    0x0200005f, 0x00020012, 0x02000068, 0x00000001, 0x0400009b, 0x00000010, 0x00000001, 0x00000001,
+    0x04000036, 0x00100012, 0x00000000, 0x0002000a, 0x05000036, 0x00100022, 0x00000000, 0x00004001,
+    0x00000000, 0x070000ad, 0x0011e000, 0x00000001, 0x00100046, 0x00000000, 0x00004001, 0x00000001,
+    0x0100003e, 0x54415453, 0x00000094, 0x00000004, 0x00000001, 0x00000000, 0x00000001, 0x00000000,
+    0x00000000, 0x00000000, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000002, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000000,
+};
+
+#define COUNTS_SIZE 4
+#define COUNTS (COUNTS_SIZE * COUNTS_SIZE)
+
+static int check_unbound_uavs(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    static const char *const kinds[3] = {"draw", "draw without a target", "dispatch"};
+    D3D11_TEXTURE2D_DESC desc = {COUNTS_SIZE, COUNTS_SIZE, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+                                 D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
+    D3D11_VIEWPORT viewport = {0, 0, COUNTS_SIZE, COUNTS_SIZE, 0, 1};
+    ID3D11UnorderedAccessView *none = NULL;
+    ID3D11DeviceContext *deferred = NULL;
+    ID3D11RenderTargetView *rtv = NULL;
+    ID3D11Texture2D *target = NULL;
+    ID3D11VertexShader *vs = NULL;
+    ID3D11PixelShader *ps = NULL;
+    ID3D11ComputeShader *cs = NULL;
+    UINT round, i, j, bad = 0;
+    HRESULT hr;
+
+    if (FAILED(hr = ID3D11Device_CreateVertexShader(device, corners_vs_code, sizeof(corners_vs_code), NULL, &vs))
+        || FAILED(hr = ID3D11Device_CreatePixelShader(device, count_ps_code, sizeof(count_ps_code), NULL, &ps))
+        || FAILED(hr = ID3D11Device_CreateComputeShader(device, count_cs_code, sizeof(count_cs_code), NULL, &cs))
+        || FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &target))
+        || FAILED(hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)target, NULL, &rtv))
+        || FAILED(hr = ID3D11Device_CreateDeferredContext(device, 0, &deferred)))
+    {
+        printf(PREFIX "unbound-uavs: setup failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    for (round = 0; round < 6; round++)
+    {
+        const UINT kind = round / 2, targets = kind == 0;
+        ID3D11DeviceContext *to = round % 2 ? deferred : context;
+        /* The first view is at the shader's slot for the first draw or dispatch, the second one at another slot for the
+           second. A pass without a target needs one. */
+        ID3D11UnorderedAccessView *views[2] = {0};
+        ID3D11Buffer *buffers[2] = {0};
+
+        for (i = 0; i < 2; i++)
+        {
+            if (FAILED(hr = create_uav(device, COUNTS * 4, 4, DXGI_FORMAT_UNKNOWN, COUNTS, 0, &buffers[i], &views[i])))
+            {
+                printf(PREFIX "unbound-uavs: buffer creation failed, %#lx\n", (unsigned long)hr);
+                return 3;
+            }
+        }
+        ID3D11DeviceContext_RSSetViewports(to, 1, &viewport);
+        ID3D11DeviceContext_IASetPrimitiveTopology(to, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ID3D11DeviceContext_VSSetShader(to, vs, NULL, 0);
+        ID3D11DeviceContext_PSSetShader(to, ps, NULL, 0);
+        ID3D11DeviceContext_CSSetShader(to, cs, NULL, 0);
+        for (i = 0; i < 2; i++)
+        {
+            if (kind == 2)
+            {
+                ID3D11DeviceContext_CSSetUnorderedAccessViews(to, 1, 1, &none, NULL);
+                ID3D11DeviceContext_CSSetUnorderedAccessViews(to, 1 + i, 1, &views[i], NULL);
+                ID3D11DeviceContext_Dispatch(to, 1, 1, 1);
+            }
+            else
+            {
+                ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews(to, targets, &rtv, NULL, 1 + i, 1,
+                                                                              &views[i], NULL);
+                ID3D11DeviceContext_Draw(to, 3, 0);
+            }
+        }
+        ID3D11DeviceContext_ClearState(to);
+        if (to == deferred)
+        {
+            ID3D11CommandList *list;
+
+            if (FAILED(hr = ID3D11DeviceContext_FinishCommandList(deferred, FALSE, &list)))
+            {
+                printf(PREFIX "unbound-uavs: FinishCommandList failed, %#lx\n", (unsigned long)hr);
+                return 3;
+            }
+            ID3D11DeviceContext_ExecuteCommandList(context, list, FALSE);
+            ID3D11CommandList_Release(list);
+        }
+        for (i = 0; i < 2; i++)
+        {
+            D3D11_MAPPED_SUBRESOURCE map;
+            ID3D11Buffer *staging;
+            UINT wrong = 0;
+
+            if (FAILED(hr = map_buffer(device, context, buffers[i], COUNTS * 4, &staging, &map)))
+            {
+                printf(PREFIX "unbound-uavs: mapping failed, %#lx\n", (unsigned long)hr);
+                return 3;
+            }
+            for (j = 0; j < COUNTS; j++)
+                wrong += ((const UINT *)map.pData)[j] != !i;
+            if (wrong)
+                printf(PREFIX "unbound-uavs: %s, %s context: %u of %u counts of the %s view wrong, the first is %u\n",
+                       kinds[kind], to == deferred ? "deferred" : "immediate", wrong, COUNTS, i ? "second" : "first",
+                       ((const UINT *)map.pData)[0]);
+            bad += wrong != 0;
+            ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
+            ID3D11Buffer_Release(staging);
+            ID3D11UnorderedAccessView_Release(views[i]);
+            ID3D11Buffer_Release(buffers[i]);
+        }
+    }
+    printf(PREFIX "unbound-uavs: %u of 12 buffers wrong\n", bad);
+    printf(PREFIX "unbound-uavs check %s\n", bad ? "FAILED" : "ok");
+
+    ID3D11DeviceContext_Release(deferred);
+    ID3D11RenderTargetView_Release(rtv);
+    ID3D11Texture2D_Release(target);
+    ID3D11ComputeShader_Release(cs);
+    ID3D11PixelShader_Release(ps);
+    ID3D11VertexShader_Release(vs);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
 static const struct
 {
     const char *name;
@@ -5694,6 +5878,7 @@ static const struct
     {"sampler-bias", check_sampler_bias},
     {"packed-inputs", check_packed_inputs},
     {"masked-centroid", check_masked_centroid},
+    {"unbound-uavs", check_unbound_uavs},
 };
 
 int main(int argc, char **argv)
@@ -5715,7 +5900,7 @@ int main(int argc, char **argv)
                       "|textures|scissors|fence-events|depth-toggle|atomic-bounds|uav-usage|data-pitch"
                       "|staging-copies|srgb-copies|display-modes|failed-resize|held-buffer"
                       "|frame-latency|vertical-blank|unset-outputs|quad-derivatives|mip-rounding"
-                      "|sampler-bias|packed-inputs|masked-centroid\n");
+                      "|sampler-bias|packed-inputs|masked-centroid|unbound-uavs\n");
         return 4;
     }
 

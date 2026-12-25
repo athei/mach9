@@ -2607,8 +2607,9 @@ check_streamout_runs() {
 # which have returned (quad-derivatives), a LOD halfway between two mips reads
 # the upper one (mip-rounding), the bias of a sampler applies to gradients and
 # LOD queries (sampler-bias), inputs that share a register are evaluated apart
-# (packed-inputs), and a centroid of a pixel covered in part or whole is at a
-# sample of the sample mask (masked-centroid); smoke/dxmt.c says how.
+# (packed-inputs), a centroid of a pixel covered in part or whole is at a
+# sample of the sample mask (masked-centroid), and a write to a slot without a
+# view changes no buffer (unbound-uavs); smoke/dxmt.c says how.
 # Each case is a process of its own, so a case that crashes cannot hide the
 # result of another, and each has to get DXMT's tree from compatdb.so, since
 # Wine's own d3d11 passes them too. DXMT's shader cache is off, so that a
@@ -2635,7 +2636,8 @@ check_dxmt_runs() {
            typed-buffers depth-copy shared-flush initial-data view-hazard list-discard textures
            scissors fence-events depth-toggle atomic-bounds uav-usage data-pitch staging-copies
            srgb-copies display-modes failed-resize held-buffer frame-latency vertical-blank
-           unset-outputs quad-derivatives mip-rounding sampler-bias packed-inputs masked-centroid)
+           unset-outputs quad-derivatives mip-rounding sampler-bias packed-inputs masked-centroid
+           unbound-uavs)
     for arch in x86_64 i686 aarch64; do
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/dxmt-$arch.exe" \
             "$REPO_DIR/smoke/dxmt.c" -ld3d11 -ldxgi
