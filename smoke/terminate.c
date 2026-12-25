@@ -645,8 +645,9 @@ static int run_queued(void)
     static struct
     {
         CRITICAL_SECTION section;
+        char pad1[16];
         SRWLOCK lock;
-        char pad[16];
+        char pad2[16];
     } rounds[KEPT_ROUNDS];
     int i, freed_section = 0, freed_lock = 0;
 
