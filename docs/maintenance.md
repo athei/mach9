@@ -1256,7 +1256,10 @@ Run them on AC power and with no build beside them:
 4. Check that every line has the size of the program's window. `d3d.sh` gives
    no table when the sizes differ.
 
-Judge the average and the slowest 1 % each by its median ratio:
+Judge the average and the slowest 1 % each by its median ratio. The slowest 1 %
+has two, the main one from the presents of the frames and one from their times on
+the display. When both do not give the same result by this table, there is no
+verdict: report both ratios as "bases disagree". `--record` writes that too.
 
 | Median ratio | Result |
 |--------------|--------|
@@ -1372,7 +1375,11 @@ settings, is another program: give it a `--name` of its own.
 - Steam updates Black Myth: Wukong by itself. Compare the build in
   `steamapps/appmanifest_3132990.acf` with the table before a comparison.
 - `d3d.sh` prints the slowest 1 % as invalid when the program runs faster
-  than the display refreshes. Raise the resolution then.
+  than the display refreshes. Raise the resolution then. It does so too when
+  macOS's list of the shown frames has too many gaps: repeat that round with
+  `--drop`.
+- A run fails when macOS has no counters for more than 0.5 % of its frames. The
+  same call makes it again.
 
 What they do not cover:
 

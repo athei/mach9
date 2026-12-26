@@ -42,13 +42,39 @@
 #   one, pauses included, and not by the time they cover. The last counter of
 #   a program can be missing, although it presented frames in that time: then
 #   the time of the average ends with the first of these frames. More than
-#   MAX_UNCOUNTED seconds of them are an error.
-# - The time of the present of each shown frame. The slowest 1 % is the frame
-#   rate of the mean of the longest hundredth of the times between them. A
-#   skipped frame is missing here, and its time counts for the frame after
-#   it, so this number is too low once a program runs faster than the display
-#   refreshes. It is printed as "invalid" when more than 5 % of the frames
-#   were not shown.
+#   MAX_UNCOUNTED seconds of them are an error. So are frames without a
+#   counter before that, when they are more than MAX_BETWEEN of the counted
+#   ones: the average would be too low by about as much.
+# - A list of the shown frames, with the time of the present of each. The
+#   slowest 1 % is the frame rate of the mean of the longest hundredth of the
+#   times between them. A skipped frame is missing here, and its time counts
+#   for the frame after it, so this number is too low once a program runs
+#   faster than the display refreshes. The times between the presents do not
+#   show a frame that stays on the display too long. The list has how long each
+#   one was there, so the slowest 1 % is printed from these times too.
+#
+# The number from the times on the display is up to half lower than the one from
+# the presents, and in some runs several percent higher. The cause of the
+# difference is not known. The one from the presents is the main number. A
+# comparison of two sides counts only when the rule of docs/maintenance.md gives
+# the same result for both: otherwise record writes "bases disagree" with both
+# ratios in place of the ratio.
+#
+# The list can lack frames that the display showed. The counters then have no
+# skipped frames, and the frame before the gap in the list was on the display
+# for a part of the time to the next one only. The rest of that time belongs to
+# the frames that the list lacks. The slowest 1 % takes the worst case for it:
+# frames as long as the longest one that the counters have at that time, or a
+# single frame when a part of it has no counter.
+#
+# The slowest 1 % is printed as "invalid"
+#
+# - when more than MAX_HIDDEN of the frames were not shown. Those are the skipped
+#   ones, and the listed frames of a time without a counter, because nothing
+#   says how many were skipped there.
+# - when the frames that the list lacks can make it lower by more than MAX_APART.
+#   That is half of the 5 % from which a difference between two sides counts, so
+#   such frames alone are never such a difference.
 #
 # A pause that reaches over an end of the measured time counts with its part
 # inside, for both numbers.
@@ -95,10 +121,16 @@ use Time::HiRes;
 use Time::Local qw(timegm);
 
 use constant MAX_HIDDEN => 0.05;
+use constant MAX_APART => 0.025;
+# A shorter time between two listed frames is no gap in the list.
+use constant LEAST_GAP => 0.001;
 use constant MAX_OTHERS => 2;
 use constant MIN_ROUNDS => 5;
 use constant PART_TOLERANCE => 1;
 use constant MAX_UNCOUNTED => 2;
+use constant MAX_BETWEEN => 0.005;
+# How far a median ratio is from 1 when it counts as a difference.
+use constant DIFFERENCE => 0.05;
 # The names of older bundles for the trees with the same D3D12.
 use constant OLD_NAMES => { dxmt => 'dxmt-vkd3d', mullion => 'dxmt-mullion' };
 use constant PINS => qw(mesa dxmt vkd3d-proton mullion fex);
@@ -243,12 +275,80 @@ sub clock_shift {
     return defined $date ? $date - $counter->{'End MCT Seconds'} : undef;
 }
 
+# The share of the frames between two times that were skipped or may have been:
+# of the listed frames without a counter nothing says it.
+sub hidden {
+    my ($all, $counters, $presents) = @_;
+    my $counts = sub { my ($counter) = @_; return defined $counter->{'Skipped Frame Stats'}{'Frame Count'} };
+    my ($shown, $skipped) = map { my $kind = $_; sum0(map { $_->{$kind}{'Frame Count'} } grep { $counts->($_) } @$counters) }
+        'Presented Frame Stats', 'Skipped Frame Stats';
+    my $unknown = grep { my $t = $_; !grep { $counts->($_) && $_->{'Start MCT Seconds'} <= $t && $_->{'End MCT Seconds'} >= $t } @$all } @$presents;
+    return ($skipped + $unknown) / ($shown + $skipped + $unknown);
+}
+
+# When the program presented a frame of the list.
+sub present {
+    return $_[0]{'In-Flight Drawable Info'}{'CPU End-to-End Walltime Interval'}{'End MCT Seconds'};
+}
+
+# The times of the frames in a gap of the list, in the worst case.
+sub unlisted {
+    my ($all, $from, $to) = @_;
+    my @counters = grep { $_->{'Start MCT Seconds'} < $to && $_->{'End MCT Seconds'} > $from } @$all;
+    my $counted = sum0(map { min($_->{'End MCT Seconds'}, $to) - max($_->{'Start MCT Seconds'}, $from) } @counters);
+    my $longest = max(map { ($_->{'Frame-On-Glass Interval Stats'}{'Max (ms)'} // 0) / 1000 } @counters);
+    return $to - $from if !$longest || $to - $from - $counted > LEAST_GAP;
+    my $whole = int(($to - $from) / $longest);
+    my $rest = $to - $from - $whole * $longest;
+    return (($longest) x $whole, $rest > LEAST_GAP ? $rest : ());
+}
+
+# The times between the presents of the listed frames from <start> to <end>, their
+# times on the display, and the times of the frames that the list lacks. A frame
+# before a gap in the list is given its time without the gap.
+sub frame_times {
+    my ($all, $drawables, $start, $end) = @_;
+    my (@listed, @on_display, @lacking, $shown_until);
+    my $since = $start;
+    for my $frame (@$drawables) {
+        my $shown = $frame->{'Start MCT Seconds'};
+        my $gap = defined $shown_until ? $shown - $shown_until : 0;
+        $shown_until = $shown + $frame->{'Duration MCT Seconds'};
+        my $inside = min($shown_until, $end) - max($shown, $start);
+        push @on_display, $inside if $inside > 0;
+        my $present = min(present($frame), $end);
+        next if $present <= $start;
+        my $time = $present - $since;
+        if ($gap > LEAST_GAP) {
+            $gap = min($gap, $time);
+            push @lacking, unlisted($all, $shown - $gap, $shown);
+            $time -= $gap;
+        }
+        push @listed, $time;
+        $since = $present;
+        last if $present == $end;
+    }
+    push @listed, $end - $since if $since < $end;
+    return (\@listed, \@on_display, \@lacking);
+}
+
+# The frame rate of the longest hundredth of the times, and by which part the frames
+# that the list lacks can have made it lower.
+sub slowest {
+    my ($listed, $lacking) = @_;
+    my $count = int((@$listed + @$lacking) / 100) || 1;
+    my ($with, $without) = map {
+        my @longest = (sort { $b <=> $a } @$_)[0 .. min($count, scalar @$_) - 1];
+        @longest / sum0(@longest);
+    } [@$listed, @$lacking], $listed;
+    return ($with, 1 - $with / $without);
+}
+
 sub frames {
     my ($dir, $seconds, $out, $skip, $part) = @_;
     my ($process, @marks) = defined $part ? benchmark($out =~ s/\.json$/.log/r, $part) : ();
     my $layer = busiest_layer($dir, $process);
-    my @presents = map { $_->{'In-Flight Drawable Info'}{'CPU End-to-End Walltime Interval'}{'End MCT Seconds'} }
-        @{ $layer->{'On-Glass Drawable Timeline'} };
+    my @presents = map { present($_) } @{ $layer->{'On-Glass Drawable Timeline'} };
     my @all = @{ $layer->{'Stats Timeline'} };
     my ($begin, $finish) = @presents[0, -1];
     if (defined $part) {
@@ -277,16 +377,16 @@ sub frames {
         die sprintf("d3d.pl: %s has no counters for the last %.1f s with frames\n", $dir, $end - $next) if $end - $next > MAX_UNCOUNTED;
         $to = $next;
     }
-    my @stats = map { ($_->{'Presented Frame Stats'}, $_->{'Skipped Frame Stats'}) } @counters;
+    my $between = grep { my $t = $_; $t > $from && $t < $to && !grep { $_->{'Start MCT Seconds'} <= $t && $_->{'End MCT Seconds'} >= $t } @all } @presents;
+    my @stats = grep { defined $_->{'Frame Count'} } map { ($_->{'Presented Frame Stats'}, $_->{'Skipped Frame Stats'} // {}) } @counters;
     my $counted = sum0(map { $_->{'Frame Count'} } @stats);
     my $gpu_ms = sum0(map { $_->{'On-GPU Walltime Stats'}{'Total (ms)'} } @stats);
+    die sprintf("d3d.pl: %s has no counters for %d frames before its last counter, and %d counted ones\n", $dir, $between, $counted) if $between > MAX_BETWEEN * $counted;
     my $fps = $counted / ($to - $from);
 
-    my @shown = grep { $_ > $start && $_ < $end } @presents;
-    my @ends = ($start, @shown, $end);
-    my @times = sort { $b <=> $a } map { $ends[$_] - $ends[$_ - 1] } 1 .. $#ends;
-    my $slowest = int(@times / 100) || 1;
-    my $hidden = 1 - @shown / ($fps * $seconds);
+    my ($listed, $on_display, $lacking) = frame_times(\@all, $layer->{'On-Glass Drawable Timeline'}, $start, $end);
+    my ($slowest, $apart) = slowest($listed, $lacking);
+    my ($slowest_display, $apart_display) = slowest($on_display, $lacking);
     my $size = $layer->{'Configuration Timeline'}[-1];
     my $shift = clock_shift($counters[-1]);
     my $load = $out =~ s/\.json$/.load/r;
@@ -295,9 +395,11 @@ sub frames {
     print $file encode_json({
         size => "$size->{'Width (pixels)'}x$size->{'Height (pixels)'}",
         average => $fps,
-        slowest => $slowest / sum0(@times[0 .. $slowest - 1]),
-        hidden => $hidden > 0 ? $hidden : 0,
-        longest_ms => 1000 * $times[0],
+        slowest => $slowest,
+        slowest_display => $slowest_display,
+        apart => max($apart, $apart_display),
+        hidden => hidden(\@all, \@counters, [grep { $_ > $start && $_ < $end } @presents]),
+        longest_ms => 1000 * max(@$listed, @$lacking),
         gpu_ms => $gpu_ms / $counted,
         gpu_busy => $gpu_ms / 1000 / ($to - $from),
         others => $others,
@@ -310,15 +412,25 @@ sub frames {
 sub read_run {
     my ($file) = @_;
     open(my $in, '<', $file) or die "d3d.pl: $file: $!\n";
-    return decode_json(do { local $/; <$in> });
+    my $run = decode_json(do { local $/; <$in> });
+    die "d3d.pl: $file is from an older d3d.pl: read its trace again\n" if !defined $run->{slowest_display};
+    return $run;
+}
+
+# Why the slowest 1 % of the runs does not count, or nothing.
+sub invalid {
+    my (@runs) = @_;
+    return sprintf('more than %g %% of a run\'s frames were not shown', 100 * MAX_HIDDEN) if grep { $_->{hidden} > MAX_HIDDEN } @runs;
+    return sprintf('frames that macOS did not list can change it by more than %g %%', 100 * MAX_APART) if grep { $_->{apart} > MAX_APART } @runs;
+    return;
 }
 
 sub print_run {
     my ($name, $file) = @_;
     my $run = read_run($file);
-    printf "d3d: %-14s %9s  average %6.1f fps  slowest 1 %% %7s fps  longest %6.1f ms  not shown %4.1f %%  GPU %5.2f ms, %3.0f %%  others %s%s\n",
+    printf "d3d: %-14s %9s  average %6.1f fps  slowest 1 %% %7s fps, on the display %7s  longest %6.1f ms  not shown %4.1f %%  GPU %5.2f ms, %3.0f %%  others %s%s\n",
         $name, $run->{size}, $run->{average},
-        $run->{hidden} > MAX_HIDDEN ? 'invalid' : sprintf('%.1f', $run->{slowest}),
+        (map { invalid($run) ? 'invalid' : sprintf('%.1f', $_) } @$run{qw(slowest slowest_display)}),
         $run->{longest_ms}, 100 * $run->{hidden}, $run->{gpu_ms}, 100 * $run->{gpu_busy},
         defined $run->{others} ? sprintf('%.1f cores, %.1f of them Metal\'s compiler', @$run{qw(others compiler)}) : 'unknown',
         defined $run->{part} ? sprintf('  benchmark of %.1f s', $run->{part}) : '';
@@ -331,10 +443,10 @@ sub table {
     my %sizes = map { $_->{size} => 1 } @a, @b;
     die "d3d.pl: the runs have different sizes: @{[sort keys %sizes]}\n" if keys %sizes > 1;
     printf "\n%-12s | %-24s | %-24s | %s\n", 'median', "a: $name_a", "b: $name_b", "b/a, rounds: $rounds";
-    for my $row (['average fps', 'average'], ['slowest 1 %', 'slowest'], ['GPU ms/frame', 'gpu_ms']) {
+    for my $row (['average fps', 'average'], ['slowest 1 %', 'slowest'], ['  on display', 'slowest_display'], ['GPU ms/frame', 'gpu_ms']) {
         my ($title, $key) = @$row;
-        if ($key eq 'slowest' && grep { $_->{hidden} > MAX_HIDDEN } @a, @b) {
-            printf "%-12s | invalid: more than 5 %% of a run's frames were not shown\n", $title;
+        if ($key =~ /^slowest/ && (my $why = invalid(@a, @b))) {
+            printf "%-12s | invalid: %s\n", $title, $why;
             next;
         }
         my @cells = map { sprintf '%.1f (%.1f to %.1f)', spread(map { $_->{$key} } @$_) } \@a, \@b;
@@ -385,7 +497,7 @@ sub comparison {
 sub ratio {
     my ($comparison, $key) = @_;
     my ($a_runs, $b_runs) = @$comparison{qw(a b)};
-    return undef if $key eq 'slowest' && grep { $_->{hidden} > MAX_HIDDEN } @$a_runs, @$b_runs;
+    return undef if $key =~ /^slowest/ && invalid(@$a_runs, @$b_runs);
     return (spread(map { $b_runs->[$_]{$key} / $a_runs->[$_]{$key} } 0 .. $#$a_runs))[0];
 }
 
@@ -394,6 +506,26 @@ sub noise {
     my @ratios = map { ratio($_, $key) } @selves;
     return undef if grep { !defined } @ratios;
     return max(map { abs($_ - 1) } @ratios);
+}
+
+# What a median ratio says about the compared tree, by the rule of
+# docs/maintenance.md.
+sub verdict {
+    my ($ratio, $noise) = @_;
+    my $difference = abs($ratio - 1);
+    return $difference <= DIFFERENCE ? 'no difference' : $difference <= $noise ? 'within the noise' : $ratio < 1 ? 'slower' : 'faster';
+}
+
+# The ratio of the slowest 1 % for a table of results: that of the presents, or both
+# when the times on the display say something else.
+sub slowest_ratio {
+    my ($compared, @selves) = @_;
+    my @ratios = map { ratio($compared, $_) } qw(slowest slowest_display);
+    my @noises = map { noise($_, @selves) } qw(slowest slowest_display);
+    return number('%.3f', $ratios[0]) if grep { !defined } @ratios, @noises;
+    my @verdicts = map { verdict($ratios[$_], $noises[$_]) } 0, 1;
+    return sprintf('%.3f', $ratios[0]) if $verdicts[0] eq $verdicts[1];
+    return sprintf('bases disagree: %.3f (%s), on the display %.3f (%s)', map { ($ratios[$_], $verdicts[$_]) } 0, 1);
 }
 
 sub number {
@@ -428,11 +560,10 @@ sub conditions {
 sub medians {
     my ($api, $tree, @runs) = @_;
     my $median = sub { my ($key) = @_; (spread(map { $_->{$key} } @runs))[0] };
-    my $hidden = grep { $_->{hidden} > MAX_HIDDEN } @runs;
     return (
         tree => table_name($api, $tree),
         average => sprintf('%.1f', $median->('average')),
-        slowest => number('%.1f', $hidden ? undef : $median->('slowest')),
+        slowest => number('%.1f', invalid(@runs) ? undef : $median->('slowest')),
         gpu_ms => sprintf('%.2f', $median->('gpu_ms')),
         gpu_busy => sprintf('%.2f', $median->('gpu_busy')),
     );
@@ -481,7 +612,8 @@ sub record {
 
     my %line = conditions($program, $api, $rounds, $out, $compared);
     @line{qw(noise_average noise_slowest)} = map { number('%.3f', noise($_, @selves)) } qw(average slowest);
-    my @ratios = map { number('%.3f', ratio($compared, $_)) } qw(average slowest);
+    my @ratios = (number('%.3f', ratio($compared, 'average')), slowest_ratio($compared, @selves));
+    print "d3d: slowest 1 %: $ratios[1], no verdict\n" if $ratios[1] =~ /disagree/;
     add($table,
         { %line, medians($api, $default, @{ $compared->{a} }), ratio_average => '1.000', ratio_slowest => '1.000' },
         { %line, medians($api, $tree, @{ $compared->{b} }), ratio_average => $ratios[0], ratio_slowest => $ratios[1] });
