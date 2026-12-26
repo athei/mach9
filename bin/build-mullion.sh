@@ -31,7 +31,8 @@ set -e
 # with Mullion's build-arm64ec.txt, whose -marm64x makes the DLLs ARM64X,
 # linked against the Wine build tree. Mullion has no 32-bit build. Its own
 # dxgi.dll, d3d10core.dll and d3d11.dll are not built for the bundle, which
-# has DXMT's.
+# has DXMT's, nor its d3d9.dll (-Denable_d3d9=false): the bundle has
+# mtld3d's.
 #
 # Its mullionmetal.so does not go into the default unix dir: Wine looks up
 # the unix library of a builtin in the <unix> dir beside the <pe> dir it
@@ -231,7 +232,7 @@ for dll in $PE_DLLS; do
 done
 echo "==> Building Mullion's ARM64X PE DLLs and arm64 mullionmetal.so..."
 mullion_setup "$MULLION_BUILD_DIR/arm64x" build-arm64ec.txt -Dwine_build_path="$BUILD_DIR" \
-    -Denable_d3d12=true -Denable_nvngx=true -Denable_nvapi=true \
+    -Denable_d3d12=true -Denable_d3d9=false -Denable_nvngx=true -Denable_nvapi=true \
     -Dbuild.c_link_args="$NATIVE_RT -Wl,-rpath,$MULLION_RPATH" \
     -Dbuild.cpp_link_args="$NATIVE_RT -Wl,-rpath,$MULLION_RPATH"
 ninja -C "$MULLION_BUILD_DIR/arm64x" "${targets[@]}"

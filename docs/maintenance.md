@@ -1193,9 +1193,9 @@ an upstream commit of dttdrv/mullion plus our commits.
   `git rerere` enabled and drop the ones upstream has merged. Keep each
   general fix a commit of its own that applies to upstream main, so that
   it can go upstream later.
-- Check that `enable_d3d12`, `enable_nvngx` and `enable_nvapi` still exist
-  in its `meson.options`, and that `nvngx.dll` still has the NGX entry
-  points [`smoke/nvext.c`](../smoke/nvext.c) checks.
+- Check that `enable_d3d12`, `enable_d3d9`, `enable_nvngx` and
+  `enable_nvapi` still exist in its `meson.options`, and that `nvngx.dll`
+  still has the NGX entry points [`smoke/nvext.c`](../smoke/nvext.c) checks.
 - Check which LLVM and Clang its `meson.build` and
   `src/airconv/darwin/meson.build` take. `LLVM23_GIT_*` in
   [`redist.env`](../pins/redist.env) follows `LLVM_VERSION` in its

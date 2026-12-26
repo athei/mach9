@@ -156,8 +156,9 @@ done
 # clang differ from what it was configured with, as mullion_setup in
 # build-mullion.sh does.
 CLANG_VERSION=$("$MINGW_DIR/bin/clang" --version | head -n 1)
+# Without Mullion's Direct3D 9, which the bundle does not have, and its tests.
 set -- --buildtype release -Db_ndebug=false -Denable_tests=true \
-    -Denable_d3d12=true -Denable_nvngx=true -Denable_nvapi=true \
+    -Denable_d3d12=true -Denable_d3d9=false -Denable_nvngx=true -Denable_nvapi=true \
     -Dbuild.c_link_args="$NATIVE_RT" -Dbuild.cpp_link_args="$NATIVE_RT" \
     -Dnative_llvm_path="$MULLION_LLVM" -Dwine_install_path="$MULLION_TESTS_WINE"
 key="$COMMIT llvm=$(cat "$MULLION_LLVM/COMMIT") $* cc=$CC_FOR_BUILD clang=$CLANG_VERSION"
