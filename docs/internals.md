@@ -1760,17 +1760,23 @@ can, per game.
   M5 Max only. The first such shader of a process prints a `MESA:` warning with
   its name and the number of groups. `MESA_KK_DISABLE_WORKAROUNDS=28` turns
   this off.
-  - The parts are for direct dispatches. Indirect ones, those under a
-    predicate and those of an `ExecuteIndirect` with root arguments still
-    start whole, and so does a dispatch of more than 4096 parts.
+  - A dispatch that is indirect or under a predicate has a fixed number of
+    parts, enough for 4096 groups, since its size is known on the GPU only.
+    With more groups the parts grow, and may hang again.
+  - The dispatches of an `ExecuteIndirect` with root arguments still start
+    whole, and so does a dispatch of more than 4096 parts.
+  - A shader that reads the number of its group or how many there are is never
+    split.
   - A queue that ends when a counter says that all of its groups are idle is
     split too, and then hangs with more groups than a part has. The driver
     cannot tell it from one that counts its work, and no game is known to have
     one.
   - The same holds for a queue in which a group waits for a place that a later
     group claims.
-  - `smoke/vkcoherent.c` runs such a queue (`busy`), and a dispatch whose
-    groups all wait for the last one (`meeting`), which must stay whole.
+  - `smoke/vkcoherent.c` runs such a queue (`busy`) with a direct, an indirect
+    and a predicated dispatch, one whose groups check their numbers
+    (`numbers`), and a dispatch whose groups all wait for the last one
+    (`meeting`), which must stay whole.
   - The D3D12 form is checked by hand: run Mullion's test program for
     persistent queues, from its own build, on the default D3D12 tree, with and
     without `MESA_KK_DISABLE_WORKAROUNDS=28`.

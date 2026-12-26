@@ -12,10 +12,13 @@
  * - "busy": each node has much to compute, with values that stay in registers
  *   over the loop, and buffer accesses are robust (vkbusyqueue.comp). If all
  *   4096 workgroups start at one time, those that wait keep one that has work
- *   from running. KosmicKrisp now starts 4 a GPU core at one time.
+ *   from running. KosmicKrisp now starts 4 a GPU core at one time, also when
+ *   the dispatch is indirect or conditional rendering makes it so (#653).
  * - "meeting": not a fault. All workgroups wait until the last has started, so
  *   KosmicKrisp must not start them in parts. It has 8 a core, which can all
  *   run at one time, and is left out where the system does not tell the cores.
+ * - "numbers": not a fault. "busy" with 8 workgroups a core that read their
+ *   number and how many there are, which parts would change.
  * - "image", "texels": the loop loads from a coherent image or texel buffer
  *   (#523). Metal's loads then saw another workgroup's store after tens of
  *   thousands of turns, or not at all.
@@ -31,10 +34,13 @@
  *   and use its result after the loop (#615). Metal's compiler refused the
  *   shader, as its MSL declared the result in the loop.
  *
- * Each round of the first three walks a tree of NODES nodes, whose numbers the
- * workgroups hand each other in a coherent buffer. Every node has to be visited
- * once, none may be open, and no workgroup may have given up. With a lock and in
- * "result" each invocation has to count up its workgroup's word (vklock.comp).
+ * The GPU writes the arguments of the indirect dispatches right before them.
+ *
+ * Each round of "scans", "loads", "busy" and "numbers" walks a tree of NODES
+ * nodes, whose numbers the workgroups hand each other in a coherent buffer. Every
+ * node has to be visited once, none may be open, and no workgroup may have given
+ * up. With a lock and in "result" each invocation has to count up its workgroup's
+ * word (vklock.comp).
  * In "image" to "words view" each workgroup waits for the one before it
  * (vkcoherentimage.comp), and none may have given up: on an M5 Max with macOS
  * 27.3 such a wait took at least 62014 turns with the fault and at most 621
@@ -51,6 +57,8 @@
  * vkcoherent.comp.h, vkbusyqueue.comp.h and vkmeet.comp.h are the SPIR-V of the
  * shader each is named for:
  * glslangValidator -V --target-env vulkan1.3 --vn <name>_comp -o <name>.comp.h <name>.comp
+ * vkbusyqueue-numbers.comp.h is vkbusyqueue.comp with -DNUMBERS and the name
+ * vkbusyqueue_numbers_comp.
  */
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan.h>
@@ -58,11 +66,13 @@
 #include <dlfcn.h>
 #include <signal.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
+#include "vkbusyqueue-numbers.comp.h"
 #include "vkbusyqueue.comp.h"
 #include "vkcoherent.comp.h"
 #include "vkcoherentimage-model.comp.h"
@@ -77,6 +87,7 @@ uint32_t gpu_cores(void); /* gpucores.m */
 #define CHAIN 64 /* workgroups in a chain, or with a lock each */
 #define LOCAL_SIZE 64u /* as in vklock.comp */
 #define A_CORE 0x80000000u /* groups of a round that are for each core of the GPU */
+#define MAX_NUMBERS 2048u /* workgroups in "numbers" */
 #define WAIT_NS 3000000000ull
 #define WATCHDOG_SECONDS 8
 
@@ -85,6 +96,7 @@ enum
     LOADS,
     SCANS,
     BUSY,
+    NUMBERS,
     MEETING,
     IMAGE,
     TEXELS,
@@ -112,6 +124,7 @@ static const struct
     [LOADS] = { "loads", vkcoherent_comp, sizeof(vkcoherent_comp), 0 },
     [SCANS] = { "scans", vkcoherent_comp, sizeof(vkcoherent_comp), 1 },
     [BUSY] = { "busy", vkbusyqueue_comp, sizeof(vkbusyqueue_comp), 0 },
+    [NUMBERS] = { "numbers", vkbusyqueue_numbers_comp, sizeof(vkbusyqueue_numbers_comp), 0 },
     [MEETING] = { "meeting", vkmeet_comp, sizeof(vkmeet_comp), 0 },
     [IMAGE] = { "image", vkcoherentimage_comp, sizeof(vkcoherentimage_comp), 0 },
     [TEXELS] = { "texels", vkcoherentimage_comp, sizeof(vkcoherentimage_comp), 1 },
@@ -130,12 +143,18 @@ static const struct
     [RESULT] = { "result", vklock_comp, sizeof(vklock_comp), 3 },
 };
 
+/* How a round starts its workgroups. PREDICATED is a direct dispatch under a condition that holds. */
+enum { DIRECT, INDIRECT, PREDICATED };
+static const char *const starts[] = { "", " indirect", " predicated" };
+
 static const struct
 {
     int pipeline;
     uint32_t groups;
+    int start;
 } rounds[] = { { SCANS, 4096 },    { SCANS, 4096 },    { LOADS, 1440 },   { LOADS, 4096 },
                { MEETING, A_CORE | 8 },
+               { MEETING, A_CORE | 8, INDIRECT },
                { IMAGE, CHAIN },   { IMAGE, CHAIN },   { TEXELS, CHAIN }, { TEXELS, CHAIN },
                { IMAGE_VIEW, CHAIN },
                { TEXELS_VIEW, CHAIN },
@@ -146,7 +165,12 @@ static const struct
                { LOCK, CHAIN },    { LOCK, CHAIN },    { TICKETS, CHAIN },
                { TICKETS, CHAIN }, { SHARED, CHAIN },  { SHARED, CHAIN },
                { RESULT, CHAIN },  { RESULT, CHAIN },  { BUSY, 4096 },   { BUSY, 4096 },
-               { BUSY, 4096 } };
+               { BUSY, 4096 },
+               { BUSY, 4096, INDIRECT },
+               { BUSY, 4096, INDIRECT },
+               { BUSY, 4096, INDIRECT },
+               { BUSY, 4096, PREDICATED },
+               { NUMBERS, A_CORE | 8, INDIRECT } };
 
 #define FUNCS(X)                                                                                   \
     X(vkEnumeratePhysicalDevices)                                                                  \
@@ -185,7 +209,11 @@ static const struct
     X(vkCmdBindDescriptorSets)                                                                     \
     X(vkCmdPipelineBarrier)                                                                        \
     X(vkCmdClearColorImage)                                                                        \
-    X(vkCmdDispatch)
+    X(vkCmdUpdateBuffer)                                                                           \
+    X(vkCmdBeginConditionalRenderingEXT)                                                           \
+    X(vkCmdEndConditionalRenderingEXT)                                                             \
+    X(vkCmdDispatch)                                                                               \
+    X(vkCmdDispatchIndirect)
 
 #define DECLARE(name) static PFN_##name name;
 FUNCS(DECLARE)
@@ -204,6 +232,7 @@ enum
     TREE_TURN_LIMIT = 1,
     STEP_FACTOR = 2,
     STEP_ADDEND = 3,
+    GRID = 4,
     OPEN_NODES = 128 / 4,
     PLACES_FILLED = 256 / 4,
     PLACES_CLAIMED = 384 / 4,
@@ -211,7 +240,10 @@ enum
     TREE_GROUPS_STOPPED = 640 / 4,
     HELD_CHANGED = 768 / 4,
     HELD_SOURCE = 896 / 4,
-    COUNTERS = 1152 / 4
+    COUNTERS = 1152 / 4, /* the end of what every round has */
+    GRIDS_WRONG = 1152 / 4,
+    GROUP_STARTS = 1280 / 4,
+    STATE_WORDS = GROUP_STARTS + MAX_NUMBERS
 };
 
 /* The words of the buffer of vkmeet.comp. */
@@ -240,6 +272,14 @@ static VkDescriptorSet set;
 static VkCommandBuffer cmd;
 static VkFence fence;
 
+/* What a dispatch reads that is not direct, written by the command buffer. */
+struct arguments
+{
+    VkDispatchIndirectCommand groups;
+    uint32_t condition;
+};
+static VkBuffer arguments;
+
 static bool ok(VkResult result, const char *what)
 {
     if (result == VK_SUCCESS) return true;
@@ -256,14 +296,25 @@ static void watchdog(int sig)
     _exit(2);
 }
 
-/* The round "busy" needs robust buffer accesses. They change every shader, so it
- * has a device of its own. */
+/* The rounds "busy" and "numbers" need robust buffer accesses. They change every
+ * shader, so these two have a device of their own, with conditional rendering. */
+static bool is_robust(int pipeline)
+{
+    return pipeline == BUSY || pipeline == NUMBERS;
+}
+
 static bool create_device(bool robust)
 {
-    static const char *const extension = VK_EXT_ROBUSTNESS_2_EXTENSION_NAME;
+    static const char *const extensions[] = { VK_EXT_ROBUSTNESS_2_EXTENSION_NAME,
+                                              VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME };
     const VkPhysicalDeviceFeatures features = { .robustBufferAccess = VK_TRUE };
+    VkPhysicalDeviceConditionalRenderingFeaturesEXT conditional = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONDITIONAL_RENDERING_FEATURES_EXT,
+        .conditionalRendering = VK_TRUE
+    };
     VkPhysicalDeviceRobustness2FeaturesEXT robustness = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT,
+        .pNext = &conditional,
         .robustBufferAccess2 = VK_TRUE,
         .nullDescriptor = VK_TRUE
     };
@@ -280,8 +331,8 @@ static bool create_device(bool robust)
                                 .pNext = &use12,
                                 .queueCreateInfoCount = 1,
                                 .pQueueCreateInfos = &queue_info,
-                                .enabledExtensionCount = robust,
-                                .ppEnabledExtensionNames = &extension,
+                                .enabledExtensionCount = robust ? 2 : 0,
+                                .ppEnabledExtensionNames = extensions,
                                 .pEnabledFeatures = robust ? &features : NULL };
     VkPhysicalDeviceProperties props;
     VkQueueFamilyProperties families[16];
@@ -377,7 +428,7 @@ static bool create_image(VkImageView *view)
 
 static bool create_pipelines(bool robust)
 {
-    static const VkDeviceSize sizes[BINDINGS] = { [STATE] = COUNTERS * sizeof(uint32_t),
+    static const VkDeviceSize sizes[BINDINGS] = { [STATE] = STATE_WORDS * sizeof(uint32_t),
                                                   [QUEUE] = NODES * sizeof(uint32_t),
                                                   [VISITS] = NODES * sizeof(uint32_t),
                                                   [CHAIN_BUFFER] = CHAIN * sizeof(uint32_t) };
@@ -432,9 +483,16 @@ static bool create_pipelines(bool robust)
                                              .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
                                              .commandBufferCount = 1 };
     VkFenceCreateInfo fence_info = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+    VkBufferUsageFlags argument_usage =
+        VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     VkDescriptorPool pool;
     VkCommandPool cmd_pool;
+    void *map;
     uint32_t i;
+
+    if (robust) argument_usage |= VK_BUFFER_USAGE_CONDITIONAL_RENDERING_BIT_EXT;
+    if (!create_buffer(sizeof(struct arguments), argument_usage, &arguments, &map)) return false;
+    memset(map, 0, sizeof(struct arguments));
 
     for (i = 0; i < BINDINGS; i++)
     {
@@ -475,7 +533,7 @@ static bool create_pipelines(bool robust)
     pipeline_info.layout = pipeline_layout;
     for (i = 0; i < PIPELINES; i++)
     {
-        if ((i == BUSY) != robust) continue;
+        if (is_robust((int)i) != robust) continue;
         constants.pData = &kinds[i].constant;
         module_info.codeSize = kinds[i].size;
         module_info.pCode = kinds[i].code;
@@ -519,16 +577,16 @@ static void clear_image(void)
 
 static bool is_tree(int pipeline)
 {
-    return pipeline == LOADS || pipeline == SCANS || pipeline == BUSY;
+    return pipeline == LOADS || pipeline == SCANS || is_robust(pipeline);
 }
 
 /* Fills the buffers for a round. A place without a node is 0, the root is 1. */
-static void prepare(int pipeline, uint32_t count)
+static void prepare(int pipeline, uint32_t count, const VkDispatchIndirectCommand *grid)
 {
     uint32_t *words = maps[STATE];
     uint32_t i;
 
-    memset(maps[STATE], 0, COUNTERS * sizeof(uint32_t));
+    memset(maps[STATE], 0, STATE_WORDS * sizeof(uint32_t));
     memset(maps[QUEUE], 0, NODES * sizeof(uint32_t));
     memset(maps[VISITS], 0, NODES * sizeof(uint32_t));
     memset(maps[CHAIN_BUFFER], 0, CHAIN * sizeof(uint32_t));
@@ -541,6 +599,7 @@ static void prepare(int pipeline, uint32_t count)
         /* With these the steps for a node end at its own number again. */
         words[STEP_FACTOR] = 0x00400001;
         words[STEP_ADDEND] = 0x5ac00000;
+        memcpy(&words[GRID], grid, sizeof(*grid));
         for (i = HELD_SOURCE; i < COUNTERS; i++) words[i] = (i + 1) * 0x9e3779b9u;
     }
     else if (pipeline == MEETING)
@@ -554,37 +613,84 @@ static void prepare(int pipeline, uint32_t count)
     }
 }
 
-static int check_tree(int pipeline, uint32_t count)
+static int check_tree(int pipeline, uint32_t count, int start)
 {
     const volatile uint32_t *words = maps[STATE];
     const uint32_t *visits = maps[VISITS];
-    uint32_t i, wrong = 0;
+    uint32_t i, wrong = 0, misnumbered = words[GRIDS_WRONG];
     bool good;
 
+    if (pipeline == NUMBERS)
+        for (i = 0; i < count; i++) misnumbered += words[GROUP_STARTS + i] != 1;
     for (i = 0; i < NODES; i++) wrong += visits[i] != 1;
-    good = !wrong && !words[TREE_GROUPS_STOPPED] && !words[OPEN_NODES] && !words[HELD_CHANGED] &&
-           words[PLACES_FILLED] == NODES && words[PLACES_CLAIMED] == NODES + count * LOCAL_SIZE;
-    printf("vkcoherent: %s, %u groups: %s, %u turns, %u groups gave up, %u nodes open, "
-           "%u of %u not visited once, %u places claimed, %u kept words changed\n",
-           kinds[pipeline].name, count, good ? "ok" : "wrong", words[TREE_TURNS],
+    good = !wrong && !misnumbered && !words[TREE_GROUPS_STOPPED] && !words[OPEN_NODES] &&
+           !words[HELD_CHANGED] && words[PLACES_FILLED] == NODES &&
+           words[PLACES_CLAIMED] == NODES + count * LOCAL_SIZE;
+    printf("vkcoherent: %s%s, %u groups: %s, %u turns, %u groups gave up, %u nodes open, "
+           "%u of %u not visited once, %u places claimed, %u kept words changed, "
+           "%u group numbers or counts wrong\n",
+           kinds[pipeline].name, starts[start], count, good ? "ok" : "wrong", words[TREE_TURNS],
            words[TREE_GROUPS_STOPPED], words[OPEN_NODES], wrong, NODES,
-           words[PLACES_CLAIMED], words[HELD_CHANGED]);
+           words[PLACES_CLAIMED], words[HELD_CHANGED], misnumbered);
     return good ? 0 : 1;
 }
 
-static int check_meeting(uint32_t count)
+static int check_meeting(uint32_t count, int start)
 {
     const volatile uint32_t *words = maps[STATE];
     const bool good = !words[MEET_STOPPED] && words[GROUPS_ARRIVED] == count;
 
-    printf("vkcoherent: %s, %u groups: %s, %u turns, %u groups gave up, %u arrived\n",
-           kinds[MEETING].name, count, good ? "ok" : "wrong", words[MEET_TURNS],
+    printf("vkcoherent: %s%s, %u groups: %s, %u turns, %u groups gave up, %u arrived\n",
+           kinds[MEETING].name, starts[start], count, good ? "ok" : "wrong", words[MEET_TURNS],
            words[MEET_STOPPED], words[GROUPS_ARRIVED]);
     return good ? 0 : 1;
 }
 
-static int run_round(int pipeline, uint32_t count)
+/* Records the dispatch. The GPU writes the arguments right before it, so that the
+ * driver has to wait for them with all that reads them. */
+static void dispatch(const VkDispatchIndirectCommand *grid, int start)
 {
+    const struct arguments values = { *grid, 1 };
+    const VkMemoryBarrier barrier = { .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                                      .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                      .dstAccessMask =
+                                          VK_ACCESS_INDIRECT_COMMAND_READ_BIT |
+                                          (start == PREDICATED
+                                               ? VK_ACCESS_CONDITIONAL_RENDERING_READ_BIT_EXT
+                                               : 0) };
+    const VkConditionalRenderingBeginInfoEXT condition = {
+        .sType = VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT,
+        .buffer = arguments,
+        .offset = offsetof(struct arguments, condition)
+    };
+
+    if (start == DIRECT)
+    {
+        vkCmdDispatch(cmd, grid->x, grid->y, grid->z);
+        return;
+    }
+    vkCmdUpdateBuffer(cmd, arguments, 0, sizeof(values), &values);
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT |
+                             (start == PREDICATED ? VK_PIPELINE_STAGE_CONDITIONAL_RENDERING_BIT_EXT
+                                                  : 0),
+                         0, 1, &barrier, 0, NULL, 0, NULL);
+    if (start == INDIRECT)
+    {
+        vkCmdDispatchIndirect(cmd, arguments, offsetof(struct arguments, groups));
+        return;
+    }
+    vkCmdBeginConditionalRenderingEXT(cmd, &condition);
+    vkCmdDispatch(cmd, grid->x, grid->y, grid->z);
+    vkCmdEndConditionalRenderingEXT(cmd);
+}
+
+static int run_round(int pipeline, uint32_t count, int start)
+{
+    /* A grid of three sides where the workgroups look at their numbers. */
+    const VkDispatchIndirectCommand grid = pipeline == NUMBERS
+                                               ? (VkDispatchIndirectCommand){ 4, 2, count / 8 }
+                                               : (VkDispatchIndirectCommand){ count, 1, 1 };
     VkCommandBufferBeginInfo begin = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
     VkSubmitInfo submit = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
@@ -595,7 +701,7 @@ static int run_round(int pipeline, uint32_t count)
     uint32_t i, wrong = 0;
     bool good;
 
-    prepare(pipeline, count);
+    prepare(pipeline, count, &grid);
     if (!ok(vkResetFences(device, 1, &fence), "vkResetFences") ||
         !ok(vkBeginCommandBuffer(cmd, &begin), "vkBeginCommandBuffer"))
         return 2;
@@ -603,14 +709,14 @@ static int run_round(int pipeline, uint32_t count)
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipelines[pipeline]);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline_layout, 0, 1, &set, 0,
                             NULL);
-    vkCmdDispatch(cmd, count, 1, 1);
+    dispatch(&grid, start);
     if (!ok(vkEndCommandBuffer(cmd), "vkEndCommandBuffer") ||
         !ok(vkQueueSubmit(queue, 1, &submit, fence), "vkQueueSubmit") ||
         !ok(vkWaitForFences(device, 1, &fence, VK_TRUE, WAIT_NS), "vkWaitForFences"))
         return 2;
 
-    if (is_tree(pipeline)) return check_tree(pipeline, count);
-    if (pipeline == MEETING) return check_meeting(count);
+    if (is_tree(pipeline)) return check_tree(pipeline, count, start);
+    if (pipeline == MEETING) return check_meeting(count, start);
     if (pipeline == LOCK || pipeline == TICKETS || pipeline == SHARED || pipeline == RESULT)
     {
         /* VISITS has the locks: the turn, the word and the tickets. TAKEN is the
@@ -681,7 +787,7 @@ int main(int argc, char **argv)
         uint32_t groups = rounds[i].groups;
         int result;
 
-        if (rounds[i].pipeline == BUSY && !pipelines[BUSY])
+        if (is_robust(rounds[i].pipeline) && !pipelines[BUSY])
         {
             /* The first device is left, with its objects, to the end of the process. */
             if (!create_device(true) || !create_pipelines(true)) return 2;
@@ -693,7 +799,8 @@ int main(int argc, char **argv)
                    kinds[rounds[i].pipeline].name);
             continue;
         }
-        result = run_round(rounds[i].pipeline, groups);
+        if (rounds[i].pipeline == NUMBERS && groups > MAX_NUMBERS) groups = MAX_NUMBERS;
+        result = run_round(rounds[i].pipeline, groups, rounds[i].start);
         if (result == 2) return 2;
         status |= result;
     }

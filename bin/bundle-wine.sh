@@ -4036,18 +4036,20 @@ check_vkatomic64umax_host() {
 # Engine 5's Nanite has this shape (#170). KosmicKrisp's shuffles for the
 # prefix sum kept workgroups from running, and so did starting all of them at
 # one time when the turns compute much and registers are held over the loop,
-# and Metal's coherent loads missed stores. Workgroups that all wait for the
-# last one to start have to meet, so those must not start in parts. Exit too
-# unless workgroups that wait in a loop without a barrier for a store to a
-# coherent image or texel buffer see it soon, which Metal's loads from textures
-# did not (#523), also through a second, read-only variable, whose load the
-# driver did once before the loop (#624), and unless a workgroup's invocations
-# all get a lock that each releases before a break, which Metal did after the
-# loop (#524). A loop whose compare-exchange has its result used after the loop
-# has to compile, which Metal refused (#615), and count right. The shaders give
-# up after a bounded number of turns, so a fault fails the check and does not
-# hang the GPU. The limit is a little above the program's own watchdog. Skipped
-# like check_vkalias_host on a Mac without a Metal 4 GPU.
+# also when the dispatch is indirect or predicated (#653), and Metal's coherent
+# loads missed stores. Workgroups that all wait for the last one to start have
+# to meet, so those must not start in parts, and neither must those that read
+# their number. Exit too unless workgroups that wait in a loop without a
+# barrier for a store to a coherent image or texel buffer see it soon, which
+# Metal's loads from textures did not (#523), also through a second, read-only
+# variable, whose load the driver did once before the loop (#624), and unless a
+# workgroup's invocations all get a lock that each releases before a break,
+# which Metal did after the loop (#524). A loop whose compare-exchange has its
+# result used after the loop has to compile, which Metal refused (#615), and
+# count right. The shaders give up after a bounded number of turns, so a fault
+# fails the check and does not hang the GPU. The limit is a little above the
+# program's own watchdog. Skipped like check_vkalias_host on a Mac without a
+# Metal 4 GPU.
 check_vkcoherent_host() {
     local log="$TMP_DIR/vkcoherent.log"
     local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
