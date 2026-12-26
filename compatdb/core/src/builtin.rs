@@ -83,7 +83,6 @@ pub fn programs() -> Vec<Rule> {
         bitwarden_arm64(),
         webview2_arm64(),
         webview2_no_software_dcomp(),
-        octolauncher_in_process_gpu(),
         gta_iv(),
         nostale(),
         age_of_empires_ii_hd(),
@@ -510,35 +509,6 @@ pub fn webview2_no_software_dcomp() -> Rule {
         arguments: vec![Argument::literal(
             "--disable-features=ForceSWDCompWhenDCompFallbackRequired",
         )],
-        ..Rule::default()
-    }
-}
-
-/// The compositor in the browser process for the launcher of the `OctoWoW`
-/// server.
-///
-/// The launcher is an Electron app that turns hardware acceleration off, so
-/// Chromium composites in software: its GPU process paints each frame with
-/// GDI (`GetDC`, `BitBlt`) into the top-level window of the browser process.
-/// Wine used to lose that drawing with the Mac driver, and the window stayed
-/// grey. `--in-process-gpu` runs the compositor in the browser process, which
-/// then paints its own window. win32u now shares the surface of such a window
-/// with the process that draws; the rule stays until the launcher is checked
-/// without it.
-///
-/// Every process of the app is `OctoLauncher.exe`, so a child the browser
-/// starts without the switch gets it appended too, and the crashpad handler
-/// gets nothing ([`runtime::is_crashpad_handler`]). The drawing was lost
-/// whatever the arch, so the rule pins no `arch`.
-///
-/// [`runtime::is_crashpad_handler`]: crate::runtime::is_crashpad_handler
-#[must_use]
-pub fn octolauncher_in_process_gpu() -> Rule {
-    Rule {
-        exe: Exe::literal("OctoLauncher.exe"),
-        company: Some(Fingerprint::literal("OctoWoW")),
-        product: Some(Fingerprint::literal("OctoLauncher")),
-        arguments: vec![Argument::literal("--in-process-gpu")],
         ..Rule::default()
     }
 }
