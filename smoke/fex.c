@@ -14,7 +14,8 @@
  * and protections a child changes, other syscalls and reads of files, pipes and
  * sockets that write their buffer on a compiled page, stores into a page that
  * another thread takes execute from, locked operations over a cache line
- * boundary, x87 code that a fault or a write to its own page interrupts, the x87
+ * boundary, also on operands that fault, in the stack's guard pages or whose
+ * writes are tracked, x87 code that a fault or a write to its own page interrupts, the x87
  * registers in the contexts of handlers and of GetThreadContext, the MMX and YMM
  * registers of a block that a fault of the program's or one of FEX's own
  * interrupts,
@@ -36,7 +37,7 @@
  * also on new threads, the processor count GetSystemInfo reports, which must
  * match its active processor mask, and a scan of the process's own memory, in a
  * child, which must not find FEX's, on x86_64 also not while FEX allocates code
- * buffers.
+ * buffers, and the memory that is left of many terminated threads.
  * FEX has hung on or got most of these wrong; the others guard behaviour that
  * already worked.
  *
@@ -60,6 +61,7 @@
 #include <string.h>
 #include <winsock2.h>
 #include <windows.h>
+#include <psapi.h>
 
 #if defined(__x86_64__)
 #define ARCH "x86_64"
@@ -90,6 +92,9 @@
 #define RWX_ROUNDS_FULL 200
 #define RWX_STORE_ROUNDS 5000
 #define WRITE_ROUNDS 500
+#define SPLIT_CODE_ROUNDS 200
+#define COMPILER_THREADS 4
+#define COMPILER_ROUNDS 200
 #define WRITE_RACE_ROUNDS 20
 #define GUARD_THREADS 2
 #define GUARD_ROUNDS 100
@@ -112,6 +117,11 @@
 /* split_lock: the threads and the locked adds of each */
 #define SPLIT_THREADS 4
 #define SPLIT_ADDS 10000
+/* terminated_heaps: the threads it terminates in each way before it looks at the
+ * memory, those it terminates then, and how far the process may grow by them */
+#define HEAP_WARMUP 30
+#define HEAP_THREADS 400
+#define HEAP_MAX_GROWTH (8 * 1024 * 1024)
 /* The alias_view cases: the size of a view and how often each rewrites its code */
 #define ALIAS_SIZE 0x10000
 #define ALIAS_ROUNDS 100
@@ -2265,6 +2275,345 @@ static void split_lock_neighbour(void)
     }
 }
 
+/* The locked instructions of split_lock_fault. Each function runs one with its operand at DI, name##_at is the
+ * address of the instruction. */
+#ifdef __x86_64__
+#define SPLIT_DI "(%rdi)"
+#else
+#define SPLIT_DI "(%edi)"
+#endif
+#define SPLIT_CODE(name, insn)                                                                   \
+    asm(".text\n" #name ":\n\tnop\n" #name "_at:\n\t" insn "\n\tret\n");                          \
+    extern const BYTE name[] asm(#name), name##_at[] asm(#name "_at")
+
+SPLIT_CODE(split_add16, "lock addw $0x101, " SPLIT_DI);
+SPLIT_CODE(split_add, "lock addl $0x10001, " SPLIT_DI);
+SPLIT_CODE(split_xor, "lock xorl %ecx, " SPLIT_DI);
+SPLIT_CODE(split_and, "lock andl %ecx, " SPLIT_DI);
+SPLIT_CODE(split_xadd, "lock xaddl %ecx, " SPLIT_DI);
+SPLIT_CODE(split_xchg, "xchgl %ecx, " SPLIT_DI);
+SPLIT_CODE(split_cmpxchg, "lock cmpxchgl %ecx, " SPLIT_DI);
+SPLIT_CODE(split_cmpxchg8b, "lock cmpxchg8b " SPLIT_DI);
+#ifdef __x86_64__
+SPLIT_CODE(split_xadd64, "lock xaddq %rcx, " SPLIT_DI);
+SPLIT_CODE(split_cmpxchg64, "lock cmpxchgq %rcx, " SPLIT_DI);
+#endif
+
+typedef struct
+{
+    ULONG_PTR ax, bx, cx, dx;
+} split_regs;
+
+#define SPLIT_BYTES 32 /* of memory around the operand that split_lock_fault compares */
+
+static const BYTE *volatile split_fn, *volatile split_at; /* the function and its locked instruction */
+static BYTE *volatile fault_pages; /* two pages, of which one or both fault */
+static split_regs split_seen; /* what the last context of split_handler had */
+static volatile ULONG_PTR split_di;
+static volatile DWORD split_codes[4];
+static volatile ULONG_PTR split_addresses[4];
+static volatile LONG split_faults;
+static volatile BOOL split_exit; /* whether split_handler ends the thread */
+
+/* In front of handler. Makes the page writable, or ends the thread. */
+static LONG CALLBACK split_handler(EXCEPTION_POINTERS *e)
+{
+    EXCEPTION_RECORD *r = e->ExceptionRecord;
+    CONTEXT *c = e->ContextRecord;
+    ULONG_PTR address = r->ExceptionInformation[1];
+    LONG n;
+
+    if (!fault_pages || (r->ExceptionCode != AV && r->ExceptionCode != EXCEPTION_GUARD_PAGE))
+        return EXCEPTION_CONTINUE_SEARCH;
+    if (r->ExceptionAddress != split_at || (const BYTE *)(ULONG_PTR)CTX_PC(c) != split_at)
+        FAIL("exception %#lx at %p, pc %p, wanted %p, [0]=%p [1]=%p", r->ExceptionCode, r->ExceptionAddress,
+             (void *)(ULONG_PTR)CTX_PC(c), split_at, (void *)r->ExceptionInformation[0], (void *)address);
+    if (r->NumberParameters != 2 || r->ExceptionInformation[0] != 1 || address - (ULONG_PTR)fault_pages >= 2 * PAGE)
+        FAIL("exception %#lx with %lu parameters, [0]=%p [1]=%p, wanted 2 and a write to %p", r->ExceptionCode,
+             r->NumberParameters, (void *)r->ExceptionInformation[0], (void *)address, fault_pages);
+    n = InterlockedIncrement(&split_faults);
+    if (n > 4) FAIL("still faults, at %p", (void *)address);
+    split_codes[n - 1] = r->ExceptionCode;
+    split_addresses[n - 1] = address;
+#ifdef __x86_64__
+    split_seen = (split_regs){c->Rax, c->Rbx, c->Rcx, c->Rdx};
+    split_di = c->Rdi;
+#else
+    split_seen = (split_regs){c->Eax, c->Ebx, c->Ecx, c->Edx};
+    split_di = c->Edi;
+#endif
+    if (split_exit) ExitThread(7);
+    if (r->ExceptionCode == AV) protect((void *)(address & ~(ULONG_PTR)(PAGE - 1)), PAGE, PAGE_READWRITE);
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static void split_call(BYTE *operand, split_regs *regs)
+{
+    asm volatile("call *%[fn]" : "+a"(regs->ax), "+b"(regs->bx), "+c"(regs->cx), "+d"(regs->dx)
+                 : [fn] "m"(split_fn), "D"(operand) : "memory", "cc");
+}
+
+static DWORD WINAPI split_call_thread(void *operand)
+{
+    split_regs regs = {0};
+
+    split_call(operand, &regs);
+    return 0;
+}
+
+/* Locked operations on an operand over a 16-byte boundary that faults, in the
+ * page of its first byte, in the next one or in both. FEX runs such an operation
+ * in several accesses of its own. The handler has to see one write of the
+ * locked instruction with the program's registers, and when it makes the page
+ * writable, the operation has to take place once. */
+static void split_lock_fault(void)
+{
+    static const struct
+    {
+        const char *name;
+        const BYTE *code, *at;
+        int size;
+        BOOL differs; /* EAX is not the value in memory */
+    } ops[] =
+    {
+        {"add of 2 bytes", split_add16, split_add16_at, 2},
+        {"add", split_add, split_add_at, 4},
+        {"xor", split_xor, split_xor_at, 4},
+        {"and", split_and, split_and_at, 4},
+        {"xadd", split_xadd, split_xadd_at, 4},
+        {"xchg", split_xchg, split_xchg_at, 4},
+        {"cmpxchg", split_cmpxchg, split_cmpxchg_at, 4},
+        {"cmpxchg of another value", split_cmpxchg, split_cmpxchg_at, 4, TRUE},
+        {"cmpxchg8b", split_cmpxchg8b, split_cmpxchg8b_at, 8},
+        {"cmpxchg8b of another value", split_cmpxchg8b, split_cmpxchg8b_at, 8, TRUE},
+#ifdef __x86_64__
+        {"xadd of 8 bytes", split_xadd64, split_xadd64_at, 8},
+        {"cmpxchg of 8 bytes", split_cmpxchg64, split_cmpxchg64_at, 8},
+#endif
+    };
+    static const struct
+    {
+        const char *name;
+        DWORD low, high; /* the protections of the two pages */
+        int first, second; /* the pages of the expected faults, -1 for none */
+        BOOL inside; /* the operand is over a 16-byte boundary of the second page */
+    } places[] =
+    {
+        {"no access to the second page", PAGE_READWRITE, PAGE_NOACCESS, 1, -1},
+        {"no access to the first page", PAGE_NOACCESS, PAGE_READWRITE, 0, -1},
+        {"no access to both pages", PAGE_NOACCESS, PAGE_NOACCESS, 0, 1},
+        {"a read-only second page", PAGE_READWRITE, PAGE_READONLY, 1, -1},
+        {"a read-only first page", PAGE_READONLY, PAGE_READWRITE, 0, -1},
+        {"two read-only pages", PAGE_READONLY, PAGE_READONLY, 0, 1},
+        {"a second guard page", PAGE_READWRITE, PAGE_READWRITE | PAGE_GUARD, 1, -1},
+        {"a first guard page", PAGE_READWRITE | PAGE_GUARD, PAGE_READWRITE, 0, -1},
+        {"no access to its only page", PAGE_READWRITE, PAGE_NOACCESS, 1, -1, TRUE},
+    };
+    static const ULONGLONG value = 0x8899aabbccddeeffull;
+    BYTE *pages = new_pages(2 * PAGE, PAGE_READWRITE), *aligned = new_pages(PAGE, PAGE_READWRITE);
+    void *veh = AddVectoredExceptionHandler(1, split_handler);
+    unsigned int i, j;
+
+    for (i = 0; i < sizeof(ops) / sizeof(ops[0]); i++)
+    {
+        const int size = ops[i].size;
+        split_regs start = {(ULONG_PTR)value, 0x10203040, (ULONG_PTR)0x5060708090a0b0c0ull, (DWORD)(value >> 32)}, want;
+
+        if (size == 8 && ops[i].code == split_cmpxchg8b) start.ax = (DWORD)value;
+        if (ops[i].differs) start.ax ^= 0x100;
+        split_fn = ops[i].code;
+        split_at = ops[i].at;
+        fault_pages = NULL;
+        want = start;
+        memcpy(aligned, &value, size);
+        split_call(aligned, &want);
+
+        for (j = 0; j < sizeof(places) / sizeof(places[0]); j++)
+        {
+            BYTE *operand = pages + PAGE + (places[j].inside ? 16 : 0) - size / 2, *around = operand - SPLIT_BYTES / 2;
+            const int want_faults = places[j].second < 0 ? 1 : 2;
+            const DWORD want_code = (places[j].low | places[j].high) & PAGE_GUARD ? EXCEPTION_GUARD_PAGE : AV;
+            BYTE memory[SPLIT_BYTES];
+            split_regs regs = start;
+            int k;
+
+            memset(around, 0x55, SPLIT_BYTES);
+            memcpy(operand, &value, size);
+            memcpy(memory, around, SPLIT_BYTES);
+            memcpy(memory + SPLIT_BYTES / 2, aligned, size);
+            split_faults = 0;
+            fault_pages = pages;
+            protect(pages, PAGE, places[j].low);
+            protect(pages + PAGE, PAGE, places[j].high);
+            split_call(operand, &regs);
+            fault_pages = NULL;
+
+            if (split_faults != want_faults)
+                FAIL("%s, %s: %ld faults, wanted %d", ops[i].name, places[j].name, split_faults, want_faults);
+            for (k = 0; k < want_faults; k++)
+            {
+                const int page = k ? places[j].second : places[j].first;
+                BYTE *address = page && !places[j].inside ? pages + PAGE : operand;
+
+                if (split_codes[k] != want_code || split_addresses[k] != (ULONG_PTR)address)
+                    FAIL("%s, %s: fault %d is %#lx at %p, wanted %#lx at %p", ops[i].name, places[j].name, k,
+                         split_codes[k], (void *)split_addresses[k], want_code, address);
+            }
+            if (memcmp(&split_seen, &start, sizeof(start)) || split_di != (ULONG_PTR)operand)
+                FAIL("%s, %s: the handler saw %p %p %p %p, wanted %p %p %p %p", ops[i].name, places[j].name,
+                     (void *)split_seen.ax, (void *)split_seen.bx, (void *)split_seen.cx, (void *)split_seen.dx,
+                     (void *)start.ax, (void *)start.bx, (void *)start.cx, (void *)start.dx);
+            if (memcmp(&regs, &want, sizeof(want)))
+                FAIL("%s, %s: registers %p %p %p %p, wanted %p %p %p %p", ops[i].name, places[j].name,
+                     (void *)regs.ax, (void *)regs.bx, (void *)regs.cx, (void *)regs.dx, (void *)want.ax,
+                     (void *)want.bx, (void *)want.cx, (void *)want.dx);
+            protect(pages, 2 * PAGE, PAGE_READWRITE);
+            if (memcmp(around, memory, SPLIT_BYTES)) FAIL("%s, %s: wrong memory", ops[i].name, places[j].name);
+        }
+    }
+    RemoveVectoredExceptionHandler(veh);
+}
+
+/* A handler that ends the thread on such a fault. Other threads must still be
+ * able to allocate memory and to run split locked operations. */
+static void split_lock_fault_exit(void)
+{
+    BYTE *pages = new_pages(2 * PAGE, PAGE_READWRITE);
+    void *veh = AddVectoredExceptionHandler(1, split_handler);
+    DWORD exit_code;
+    HANDLE thread;
+    int i;
+
+    split_fn = split_add;
+    split_at = split_add_at;
+    for (i = 0; i < 10; i++)
+    {
+        split_faults = 0;
+        split_exit = TRUE;
+        fault_pages = pages;
+        protect(pages + PAGE, PAGE, PAGE_NOACCESS);
+        if (!(thread = CreateThread(NULL, 0, split_call_thread, pages + PAGE - 2, 0, NULL)))
+            FAIL("CreateThread: %lu", GetLastError());
+        if (WaitForSingleObject(thread, 10000)) FAIL("round %d: the thread does not end", i);
+        if (!GetExitCodeThread(thread, &exit_code) || exit_code != 7 || split_faults != 1)
+            FAIL("round %d: exit code %lu after %ld faults, wanted 7 after 1", i, exit_code, split_faults);
+        CloseHandle(thread);
+        split_exit = FALSE;
+        fault_pages = NULL;
+        VirtualFree(new_pages(PAGE, PAGE_READWRITE), 0, MEM_RELEASE);
+        protect(pages, 2 * PAGE, PAGE_READWRITE);
+    }
+    split_adds(pages, PAGE - 2);
+    RemoveVectoredExceptionHandler(veh);
+}
+
+static volatile LONG stack_overflows;
+static BYTE *volatile stack_operand;
+
+static LONG CALLBACK stack_handler(EXCEPTION_POINTERS *e)
+{
+    EXCEPTION_RECORD *r = e->ExceptionRecord;
+    const BYTE *pc = (const BYTE *)(ULONG_PTR)CTX_PC(e->ContextRecord);
+
+    if (!stack_operand) return EXCEPTION_CONTINUE_SEARCH;
+    if (r->ExceptionCode != EXCEPTION_STACK_OVERFLOW || r->ExceptionAddress != split_add_at || pc != split_add_at)
+        FAIL("exception %#lx at %p, pc %p, wanted %#lx at %p", r->ExceptionCode, r->ExceptionAddress, pc,
+             EXCEPTION_STACK_OVERFLOW, split_add_at);
+    if (r->NumberParameters != 2 || r->ExceptionInformation[0] != 1 ||
+        r->ExceptionInformation[1] != (ULONG_PTR)stack_operand)
+        FAIL("%lu parameters, [0]=%p [1]=%p, wanted 2 and a write to %p", r->NumberParameters,
+             (void *)r->ExceptionInformation[0], (void *)r->ExceptionInformation[1], stack_operand);
+    InterlockedIncrement(&stack_overflows);
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static DWORD WINAPI split_stack_thread(void *arg)
+{
+    BYTE *page = ((NT_TIB *)NtCurrentTeb())->StackLimit;
+    MEMORY_BASIC_INFORMATION info;
+    split_regs regs = {0};
+
+    if (!VirtualQuery(page, &info, sizeof(info))) FAIL("VirtualQuery: %lu", GetLastError());
+    while (!stack_overflows)
+    {
+        page -= PAGE;
+        if (page <= (BYTE *)info.AllocationBase) FAIL("no stack overflow down to %p", page);
+        stack_operand = page + PAGE / 2 - 2;
+        split_call(stack_operand, &regs);
+        if (*(int *)stack_operand != 0x10001) FAIL("%#x at %p, wanted 0x10001", *(int *)stack_operand, stack_operand);
+    }
+    stack_operand = NULL;
+    return 0;
+}
+
+/* Split locked operations on one guard page of the stack after the other. The
+ * stack grows without an exception until its last one, which raises a stack
+ * overflow at the locked instruction and is accessible from then on. */
+static void split_lock_stack(void)
+{
+    BYTE *pages = new_pages(2 * PAGE, PAGE_READWRITE);
+    void *veh = AddVectoredExceptionHandler(1, stack_handler);
+    HANDLE thread;
+
+    split_fn = split_add;
+    if (!(thread = CreateThread(NULL, 0x40000, split_stack_thread, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL)))
+        FAIL("CreateThread: %lu", GetLastError());
+    if (WaitForSingleObject(thread, 10000)) FAIL("the thread does not end");
+    CloseHandle(thread);
+    if (stack_overflows != 1) FAIL("%ld stack overflows, wanted 1", stack_overflows);
+    split_adds(pages, PAGE - 2);
+    RemoveVectoredExceptionHandler(veh);
+}
+
+/* Split locked operations on pages whose writes are tracked: with a write watch,
+ * which has to report both pages, and with code FEX compiled, which has to run
+ * as the operation changed it. */
+static void split_lock_tracked(void)
+{
+    BYTE *watched = VirtualAlloc(NULL, 3 * PAGE, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE);
+    BYTE *code = new_pages(2 * PAGE, PAGE_EXECUTE_READWRITE);
+    BYTE *below = code + PAGE - 6, *above = code + PAGE, *inside = code + 0x10d;
+    int i, want_below = 0, want_inside = 0;
+
+    if (!watched) FAIL("VirtualAlloc: %lu", GetLastError());
+    for (i = 0; i < 10; i++)
+    {
+        void *written[3];
+        ULONG_PTR count = 3;
+        ULONG size;
+
+        if (GetWriteWatch(WRITE_WATCH_FLAG_RESET, watched, 3 * PAGE, written, &count, &size))
+            FAIL("GetWriteWatch: %lu", GetLastError());
+        __asm__ volatile("lock addl $0x10001, %0" : "+m"(*(DWORD *)(watched + 2 * PAGE - 2)) : : "cc");
+        count = 3;
+        if (GetWriteWatch(0, watched, 3 * PAGE, written, &count, &size)) FAIL("GetWriteWatch: %lu", GetLastError());
+        if (count != 2 || written[0] != watched + PAGE || written[1] != watched + 2 * PAGE)
+            FAIL("round %d: %lu pages written, wanted the second and third", i, (unsigned long)count);
+    }
+    VirtualFree(watched, 0, MEM_RELEASE);
+
+    put_code(below, 0);
+    put_code(above, 0);
+    put_code(inside, 0);
+    set_code(code, 2 * PAGE);
+    for (i = 0; i < SPLIT_CODE_ROUNDS; i++)
+    {
+        int got_below = ((int (*)(void))below)(), got_above = ((int (*)(void))above)();
+        int got_inside = ((int (*)(void))inside)();
+
+        if (got_below != want_below || got_above != (i & 0xff) || got_inside != want_inside)
+            FAIL("round %d: the code returned %#x, %#x and %#x, wanted %#x, %#x and %#x", i, got_below, got_above,
+                 got_inside, want_below, i & 0xff, want_inside);
+        /* The highest byte of the first function's value, its ret, the second function's mov and the lowest byte of
+         * that one's value */
+        __asm__ volatile("lock xorl %1, %0" : "+m"(*(DWORD *)(code + PAGE - 2))
+                         : "r"((DWORD)((i & 0xff) ^ ((i + 1) & 0xff)) << 24 | 1) : "cc");
+        want_below ^= 0x1000000;
+        __asm__ volatile("lock addl $0x10001, %0" : "+m"(*(DWORD *)(inside + 1)) : : "cc");
+        want_inside += 0x10001;
+    }
+}
+
 /* A write to an RWX page racing a first compile of it, then a call from the
  * writing thread, which must run what it wrote. FEX write-protects the page at
  * the end of the compile, so a write after the compile read the code takes no
@@ -3275,6 +3624,17 @@ VECTOR_CODE(vector_load, "", "vmovups (" VECTOR_REG("di") "), %ymm0", "");
 VECTOR_CODE(vector_and, "", "vandps (" VECTOR_REG("di") "), %ymm1, %ymm1", "");
 VECTOR_CODE(vector_mask_load, "vcmpps $15, %ymm2, %ymm2, %ymm2\n\t",
             "vmaskmovps (" VECTOR_REG("di") "), %ymm2, %ymm3", "");
+VECTOR_CODE(vector_mask_load_self, "vcmpps $15, %ymm2, %ymm2, %ymm2\n\t",
+            "vmaskmovps (" VECTOR_REG("di") "), %ymm2, %ymm2", "");
+VECTOR_CODE(vector_load_near, "", "vmovups -48(" VECTOR_REG("di") "), %ymm0", "");
+VECTOR_CODE(vector_load_far, "", "vmovups -512(" VECTOR_REG("di") "), %ymm0", "");
+#ifdef __x86_64__
+#define VECTOR_TEB "%gs:"
+#else
+#define VECTOR_TEB "%fs:"
+#endif
+VECTOR_CODE(vector_load_teb, "", "vmovups " VECTOR_TEB "(" VECTOR_REG("di") "), %ymm0", "");
+VECTOR_CODE(vector_load_store, "", "vmovups (" VECTOR_REG("di") "), %ymm5", "vmovups %ymm5, 32(" VECTOR_REG("di") ")");
 VECTOR_CODE(vector_mask_store, "vcmpps $15, %ymm2, %ymm2, %ymm2\n\t",
             "vmaskmovps %ymm3, %ymm2, (" VECTOR_REG("di") ")", "");
 /* Zero and computed registers, and ones the instructions after the first store overwrite */
@@ -3313,6 +3673,7 @@ static vector_regs vector_old, vector_new, vector_seen; /* what the last context
 static volatile ULONG_PTR vector_bad;
 static volatile SIZE_T vector_size; /* from vector_bad on */
 static volatile LONG vector_faults;
+static volatile ULONG_PTR vector_addresses[2]; /* that the first faults reported */
 static enum vector_action vector_action;
 
 static BOOL has_avx(void)
@@ -3340,6 +3701,7 @@ static LONG CALLBACK vector_handler(EXCEPTION_POINTERS *e)
         || r->ExceptionInformation[1] - vector_bad >= vector_size)
         return EXCEPTION_CONTINUE_SEARCH;
     if (!high) FAIL("the context has no YMM registers");
+    if (vector_faults < 2) vector_addresses[vector_faults] = r->ExceptionInformation[1];
     InterlockedIncrement(&vector_faults);
     protect((void *)(r->ExceptionInformation[1] & ~(ULONG_PTR)(PAGE - 1)), PAGE, PAGE_READWRITE);
     for (i = 0; i < VECTOR_YMMS; i++)
@@ -3438,12 +3800,11 @@ static void vector_fault(void)
     {
         const char *name;
         const BYTE *code, *at;
-        int offset; /* of its operand from the page that faults */
+        int offset; /* of its operand from the start of the second page */
         enum vector_action action;
         BOOL x87; /* the context has the x87 stack in its MMX registers */
-        /* The XMM registers, as a mask, that the instruction loads from the page before. FEX loads both halves of a YMM
-         * register one after the other, so the handler can already see the new lower half (#642). */
-        int loaded;
+        int displacement; /* of its operand from DI */
+        BOOL teb; /* the operand is relative to the TEB */
     } vector_cases[] =
     {
         {"the handler changes no register", vector_store, vector_store_at, 0, VECTOR_KEEP},
@@ -3453,31 +3814,43 @@ static void vector_fault(void)
         {"MMX store, then overwritten registers", vector_mmx_store, vector_mmx_store_at, 0, VECTOR_KEEP},
         {"x87 store, then overwritten registers", vector_x87_store, vector_x87_store_at, 0, VECTOR_KEEP, TRUE},
         {"store across the page's start", vector_store, vector_store_at, -16, VECTOR_KEEP},
-        {"load across the page's start", vector_load, vector_load_at, -16, VECTOR_KEEP, FALSE, 1},
+        {"load across the page's start", vector_load, vector_load_at, -16, VECTOR_KEEP},
+        {"load that faults on its first byte", vector_load, vector_load_at, 0, VECTOR_KEEP},
+        {"load below its register", vector_load_near, vector_load_near_at, -16, VECTOR_KEEP, FALSE, -48},
+        {"load far below its register", vector_load_far, vector_load_far_at, -16, VECTOR_KEEP, FALSE, -512},
+        {"load relative to the TEB", vector_load_teb, vector_load_teb_at, -16, VECTOR_KEEP, FALSE, 0, TRUE},
         {"operation with an operand across the page's start", vector_and, vector_and_at, -16, VECTOR_KEEP},
-        {"masked load across the page's start", vector_mask_load, vector_mask_load_at, -16, VECTOR_KEEP, FALSE, 1 << 3},
+        {"load that a store follows", vector_load_store, vector_load_store_at, -16, VECTOR_KEEP},
+        {"masked load across the page's start", vector_mask_load, vector_mask_load_at, -16, VECTOR_KEEP},
+        {"masked load into its mask", vector_mask_load_self, vector_mask_load_self_at, -16, VECTOR_KEEP},
         {"masked store across the page's start", vector_mask_store, vector_mask_store_at, -16, VECTOR_KEEP},
+        {"locked add across the page's start", vector_add, vector_add_at, -2, VECTOR_KEEP},
     };
+    static const struct
+    {
+        const char *name;
+        BOOL first, second; /* the pages without access */
+    } places[] = {{"second page", FALSE, TRUE}, {"first page", TRUE, FALSE}, {"both pages", TRUE, TRUE}};
     BYTE *page = new_pages(2 * PAGE, PAGE_READWRITE) + PAGE, memory[128];
     vector_regs got, want, want_seen;
     void *veh;
-    size_t i;
-    int reg;
+    size_t i, j;
+    int k;
 
     if (!vector_init()) return;
     veh = AddVectoredExceptionHandler(1, vector_handler);
     for (i = 0; i < sizeof(vector_cases) / sizeof(vector_cases[0]); i++)
     {
-        const char *name = vector_cases[i].name;
-        BYTE *target = page + vector_cases[i].offset;
+        BYTE *operand = page + vector_cases[i].offset, *target = operand - vector_cases[i].displacement;
         BOOL mmx = !vector_cases[i].x87;
 
-        vector_bad = (ULONG_PTR)page;
-        vector_size = PAGE;
+        if (vector_cases[i].teb) target -= (ULONG_PTR)NtCurrentTeb();
+        vector_bad = (ULONG_PTR)page - PAGE;
+        vector_size = 2 * PAGE;
         vector_call(vector_cases[i].at, target, &want_seen);
         memset(page - 64, 0x55, sizeof(memory));
         vector_call(vector_cases[i].code, target, &want);
-        vector_check(name, "without a fault", &want, &want, mmx, 0);
+        vector_check(vector_cases[i].name, "without a fault", &want, &want, mmx, 0);
         memcpy(memory, page - 64, sizeof(memory));
         if (vector_cases[i].action == VECTOR_CHANGE)
         {
@@ -3485,15 +3858,28 @@ static void vector_fault(void)
             memset(&want.mm[2], 0xa2, 8);
         }
 
-        memset(page - 64, 0x55, sizeof(memory));
-        protect(page, PAGE, PAGE_NOACCESS);
-        vector_action = vector_cases[i].action;
-        vector_call(vector_cases[i].code, target, &got);
-        for (reg = 0; reg < VECTOR_YMMS; reg++)
-            if (vector_cases[i].loaded & (1 << reg)) memcpy(vector_seen.ymm[reg], want_seen.ymm[reg], 16);
-        vector_check(name, "in the handler", &vector_seen, &want_seen, mmx, 1);
-        vector_check(name, "after the code", &got, &want, mmx, 1);
-        if (memcmp(page - 64, memory, sizeof(memory))) FAIL("%s: wrong bytes in memory", name);
+        for (j = 0; j < (operand < page ? sizeof(places) / sizeof(places[0]) : 1); j++)
+        {
+            const int want_faults = places[j].first + places[j].second;
+            char name[128];
+
+            snprintf(name, sizeof(name), "%s, no access to the %s", vector_cases[i].name, places[j].name);
+            memset(page - 64, 0x55, sizeof(memory));
+            if (places[j].first) protect(page - PAGE, PAGE, PAGE_NOACCESS);
+            if (places[j].second) protect(page, PAGE, PAGE_NOACCESS);
+            vector_action = vector_cases[i].action;
+            vector_call(vector_cases[i].code, target, &got);
+            vector_check(name, "in the handler", &vector_seen, &want_seen, mmx, want_faults);
+            vector_check(name, "after the code", &got, &want, mmx, want_faults);
+            for (k = 0; k < want_faults; k++)
+            {
+                BYTE *address = places[j].first && !k ? operand : page;
+
+                if (vector_addresses[k] != (ULONG_PTR)address)
+                    FAIL("%s: fault %d is at %p, wanted %p", name, k, (void *)vector_addresses[k], address);
+            }
+            if (memcmp(page - 64, memory, sizeof(memory))) FAIL("%s: wrong bytes in memory", name);
+        }
     }
     vector_copy_fault();
     vector_bad = 0;
@@ -5150,6 +5536,117 @@ static void processor_count(void)
              (unsigned long long)info.dwActiveProcessorMask, bits);
 }
 
+static volatile LONG heap_threads;
+
+static DWORD WINAPI heap_waiter(void *arg)
+{
+    InterlockedIncrement(&heap_threads);
+    if (arg) WaitForSingleObject(arg, INFINITE);
+    for (;;) spin(1000);
+}
+
+static SIZE_T resident_memory(void)
+{
+    PROCESS_MEMORY_COUNTERS counters = {sizeof(counters)};
+
+    if (!K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters)))
+        FAIL("K32GetProcessMemoryInfo: %lu", GetLastError());
+    return counters.WorkingSetSize;
+}
+
+static void terminate_waiters(int count, HANDLE event)
+{
+    HANDLE thread;
+    int i;
+
+    for (i = 0; i < count; i++)
+    {
+        LONG before = heap_threads;
+
+        if (!(thread = CreateThread(NULL, 0, heap_waiter, event, 0, NULL))) FAIL("CreateThread: %lu", GetLastError());
+        while (heap_threads == before) Sleep(1);
+        Sleep(1); /* into its wait or its loop */
+        if (!TerminateThread(thread, 0) || WaitForSingleObject(thread, 10000)) FAIL("TerminateThread: %lu", GetLastError());
+        CloseHandle(thread);
+    }
+}
+
+/* The memory of FEX's own that threads leave which another thread terminates in
+ * a wait or while they compute. The next thread has to get it. */
+static void terminated_heaps(void)
+{
+    HANDLE event = CreateEventA(NULL, TRUE, FALSE, NULL);
+    SIZE_T before, after;
+
+    terminate_waiters(HEAP_WARMUP, event);
+    terminate_waiters(HEAP_WARMUP, NULL);
+    before = resident_memory();
+    terminate_waiters(HEAP_THREADS / 2, event);
+    terminate_waiters(HEAP_THREADS / 2, NULL);
+    after = resident_memory();
+    CloseHandle(event);
+    printf("wine-build smoke test: %s %d terminated threads left %ld KB\n", ARCH, HEAP_THREADS,
+           (long)(after - before) / 1024);
+    if (after > before + HEAP_MAX_GROWTH) FAIL("the process grew by %lu KB", (unsigned long)(after - before) / 1024);
+}
+
+#define COMPILER_STRIDE 64 /* between the functions on the page of a compiler thread */
+
+static BYTE *compiler_pages;
+static volatile LONG compilers_stop, compiler_calls[COMPILER_THREADS], compiler_errors;
+
+/* Writes new functions into its page and calls them until compilers_stop */
+static DWORD WINAPI compiler(void *arg)
+{
+    const int thread = (ULONG_PTR)arg;
+    BYTE *page = compiler_pages + thread * PAGE;
+    int i, value = 0;
+
+    while (!compilers_stop)
+    {
+        for (i = 0; i < PAGE; i += COMPILER_STRIDE) put_code(page + i, ++value);
+        for (i = PAGE - COMPILER_STRIDE; i >= 0; i -= COMPILER_STRIDE, value--)
+            if (((int (*)(void))(page + i))() != value) InterlockedIncrement(&compiler_errors);
+        value += PAGE / COMPILER_STRIDE + 1;
+        compiler_calls[thread]++;
+    }
+    return 0;
+}
+
+/* Threads terminated at random moments while their new code keeps FEX
+ * allocating. The next thread takes over what they leave while the others go
+ * on, and one that got it in the middle of an allocation would hang or crash. */
+static void terminated_compilers(void)
+{
+    HANDLE threads[COMPILER_THREADS] = {0};
+    int i, round, waited;
+
+    compiler_pages = new_pages(COMPILER_THREADS * PAGE, PAGE_EXECUTE_READWRITE);
+    for (round = 0; round < COMPILER_ROUNDS; round++)
+    {
+        i = round % COMPILER_THREADS;
+        if (threads[i])
+        {
+            spin_below(20000);
+            if (!TerminateThread(threads[i], 0) || WaitForSingleObject(threads[i], 10000))
+                FAIL("round %d: TerminateThread: %lu", round, GetLastError());
+            CloseHandle(threads[i]);
+        }
+        compiler_calls[i] = 0;
+        if (!(threads[i] = CreateThread(NULL, 0, compiler, (void *)(ULONG_PTR)i, 0, NULL)))
+            FAIL("CreateThread: %lu", GetLastError());
+        for (waited = 0; !compiler_calls[i]; waited++)
+        {
+            if (waited > 10000) FAIL("round %d: the new thread hangs", round);
+            Sleep(1);
+        }
+    }
+    compilers_stop = 1;
+    if (WaitForMultipleObjects(COMPILER_THREADS, threads, TRUE, 10000)) FAIL("the threads do not end");
+    for (i = 0; i < COMPILER_THREADS; i++) CloseHandle(threads[i]);
+    if (compiler_errors) FAIL("%ld calls returned a wrong value", compiler_errors);
+}
+
 static void ss_selectors(void)
 {
     static const BYTE code[] =
@@ -5487,6 +5984,10 @@ static const struct
     CASE(rwx_to_readonly_write),
     CASE(split_lock),
     CASE(split_lock_neighbour),
+    CASE(split_lock_fault),
+    CASE(split_lock_fault_exit),
+    CASE(split_lock_stack),
+    CASE(split_lock_tracked),
     CASE(rwx_write_race),
     CASE(cross_process_write_race),
     CASE(rx_to_rwx_race),
@@ -5530,6 +6031,8 @@ static const struct
 #endif
     CASE(ss_selectors),
     CASE(processor_count),
+    CASE(terminated_heaps),
+    CASE(terminated_compilers),
     CASE(scan_memory),
 #ifdef __x86_64__
     CASE(code_buffer_scan),

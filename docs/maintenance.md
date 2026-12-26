@@ -1080,6 +1080,13 @@ FEX to a newer tag:
     `NtSetContextThread` on the own thread, which `NtContinue` uses, and
     in `context_to_server`, so x86_64 code loses those flags when its
     context is continued, set or passed to the server.
+- `Source/Windows/Common/CRT/ThreadHeaps.c` includes `rpmalloc.c` and uses
+  its internals to hand the heap of a terminated thread on. The build stops
+  when that file changes. Check then that `heap_t` still has a `finalize`
+  field nothing uses, that `heap_release` only moves the heap between the
+  lists, that other threads free into a heap without reading its owner for
+  anything but themselves, and that FEX calls no function of rpmalloc that
+  the file does not wrap. Then update the hash in `CMakeLists.txt`.
 - `ContextImpl::IsCodeValidationRead` takes a load followed by a plain
   CRC32 for a full SMC check, which only `DEF_OP(ValidateCode)` emits.
   Check that `git grep -n 'crc32[bhwx](' FEXCore/Source` still finds
