@@ -2616,9 +2616,11 @@ check_streamout_runs() {
 # (packed-inputs), a centroid of a pixel covered in part or whole is at a
 # sample of the sample mask (masked-centroid), a write to a slot without a
 # view changes no buffer (unbound-uavs), shaders read no mip that
-# SetResourceMinLOD takes off (resource-clamp), and a pixel shader with forced
-# early tests keeps its stores on a multisampled target (early-stores);
-# smoke/dxmt.c says how.
+# SetResourceMinLOD takes off (resource-clamp), a pixel shader with forced
+# early tests keeps its stores on a multisampled target (early-stores),
+# ClearUnorderedAccessViewUint writes the bits it is given in every format
+# (uint-clears), and a SetResourceMinLOD clamp above a sampler's MaxLOD wins
+# (clamp-above-max); smoke/dxmt.c says how.
 # Each case is a process of its own, so a case that crashes cannot hide the
 # result of another, and each has to get DXMT's tree from compatdb.so, since
 # Wine's own d3d11 passes them too. DXMT's shader cache is off, so that a
@@ -2649,7 +2651,8 @@ check_dxmt_runs() {
            list-discard textures scissors fence-events depth-toggle atomic-bounds uav-usage
            data-pitch staging-copies srgb-copies display-modes failed-resize held-buffer
            frame-latency vertical-blank unset-outputs quad-derivatives mip-rounding sampler-bias
-           packed-inputs masked-centroid unbound-uavs resource-clamp early-stores)
+           packed-inputs masked-centroid unbound-uavs resource-clamp early-stores uint-clears
+           clamp-above-max)
     for arch in x86_64 i686 aarch64; do
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/dxmt-$arch.exe" \
             "$REPO_DIR/smoke/dxmt.c" -ld3d11 -ldxgi

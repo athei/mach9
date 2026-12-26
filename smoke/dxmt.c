@@ -214,6 +214,15 @@
  * - early-stores: a pixel shader with [earlydepthstencil] stores to an
  *   R32_UINT texture and typed buffer in each pixel at 1, 2, 4 and 8
  *   samples, and with a depth buffer only where its test passes.
+ * - uint-clears: ClearUnorderedAccessViewUint gives each channel of 2D,
+ *   array and 3D textures and of typed buffers the lower bits of its value,
+ *   in the UNORM, SNORM, FLOAT, UINT and SINT formats. The bytes of a copy
+ *   are compared. A clear of one mip of one array slice leaves the others.
+ *   Unordered access costs no texture its lossless compression, whose
+ *   metadata the texture's size shows.
+ * - clamp-above-max: a SetResourceMinLOD clamp above the sampler's MaxLOD is
+ *   the mip that all six sample functions read and CalculateLevelOfDetail
+ *   returns, with linear and point mip filters.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -6169,6 +6178,435 @@ static int check_resource_clamp(ID3D11Device *device, ID3D11DeviceContext *conte
     return bad != 0;
 }
 
+/* Mips by their numbers in eighths, read by all sample functions
+   struct V { float4 uv : UV; float4 pos : SV_Position; };
+   Texture2D<float> image : register(t0);
+   SamplerState plain : register(s0);
+   SamplerComparisonState compare : register(s1);
+   void main(V v, out float4 first : SV_Target0, out float4 second : SV_Target1) {
+     const float2 at = v.uv.xy / float2(160, 240), dx = float2(1.0 / 16, 0), dy = float2(0, 1.0 / 16);
+     float4 compared = 0;
+     [unroll] for (int mip = 1; mip < 5; mip++)
+       compared.xy += float2(image.SampleCmp(compare, at, (mip - 0.5) / 8), image.SampleCmpLevelZero(compare, at, (mip - 0.5) / 8));
+     first = 8 * float4(image.Sample(plain, at), image.SampleBias(plain, at, 1), image.SampleLevel(plain, at, 0),
+                        image.SampleGrad(plain, at, dx, dy));
+     second = float4(compared.xy, 8 * image.SampleLevel(plain, at, 2), image.CalculateLevelOfDetail(plain, at));
+   }
+*/
+static const DWORD limit_ps_code[] = {
+    0x43425844, 0x8953f113, 0x800b2492, 0x3f1b7754, 0xcf5bf3b1, 0x00000001, 0x00000658, 0x00000005,
+    0x00000034, 0x00000114, 0x00000164, 0x000001b0, 0x000005bc, 0x46454452, 0x000000d8, 0x00000000,
+    0x00000000, 0x00000003, 0x0000003c, 0xffff0500, 0x00000100, 0x000000b0, 0x31314452, 0x0000003c,
+    0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x0000009c, 0x00000003,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000001, 0x000000a2, 0x00000003,
+    0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000001, 0x00000003, 0x000000aa, 0x00000002,
+    0x00000005, 0x00000004, 0xffffffff, 0x00000000, 0x00000001, 0x00000001, 0x69616c70, 0x6f63006e,
+    0x7261706d, 0x6d690065, 0x00656761, 0x7263694d, 0x666f736f, 0x52282074, 0x4c482029, 0x53204c53,
+    0x65646168, 0x6f432072, 0x6c69706d, 0x31207265, 0x00312e30, 0x4e475349, 0x00000048, 0x00000002,
+    0x00000008, 0x00000038, 0x00000000, 0x00000000, 0x00000003, 0x00000000, 0x0000030f, 0x0000003b,
+    0x00000000, 0x00000001, 0x00000003, 0x00000001, 0x0000000f, 0x53005655, 0x6f505f56, 0x69746973,
+    0xab006e6f, 0x4e47534f, 0x00000044, 0x00000002, 0x00000008, 0x00000038, 0x00000000, 0x00000000,
+    0x00000003, 0x00000000, 0x0000000f, 0x00000038, 0x00000001, 0x00000000, 0x00000003, 0x00000001,
+    0x0000000f, 0x545f5653, 0x65677261, 0xabab0074, 0x58454853, 0x00000404, 0x00000050, 0x00000101,
+    0x0100086a, 0x0300005a, 0x00106000, 0x00000000, 0x0300085a, 0x00106000, 0x00000001, 0x04001858,
+    0x00107000, 0x00000000, 0x00005555, 0x03001062, 0x00101032, 0x00000000, 0x03000065, 0x001020f2,
+    0x00000000, 0x03000065, 0x001020f2, 0x00000001, 0x02000068, 0x00000003, 0x0a000038, 0x00100032,
+    0x00000000, 0x00101046, 0x00000000, 0x00004002, 0x3bcccccd, 0x3b888889, 0x00000000, 0x00000000,
+    0x8b000045, 0x800000c2, 0x00155543, 0x00100012, 0x00000001, 0x00100046, 0x00000000, 0x00107e46,
+    0x00000000, 0x00106000, 0x00000000, 0x8d00004a, 0x800000c2, 0x00155543, 0x00100022, 0x00000001,
+    0x00100046, 0x00000000, 0x00107e16, 0x00000000, 0x00106000, 0x00000000, 0x00004001, 0x3f800000,
+    0x8d000048, 0x800000c2, 0x00155543, 0x00100042, 0x00000001, 0x00100046, 0x00000000, 0x00107c96,
+    0x00000000, 0x00106000, 0x00000000, 0x00004001, 0x00000000, 0x95000049, 0x800000c2, 0x00155543,
+    0x00100082, 0x00000001, 0x00100046, 0x00000000, 0x00107396, 0x00000000, 0x00106000, 0x00000000,
+    0x00004002, 0x3d800000, 0x00000000, 0x00000000, 0x00000000, 0x00004002, 0x00000000, 0x3d800000,
+    0x00000000, 0x00000000, 0x0a000038, 0x001020f2, 0x00000000, 0x00100e46, 0x00000001, 0x00004002,
+    0x41000000, 0x41000000, 0x41000000, 0x41000000, 0x8d000046, 0x800000c2, 0x00155543, 0x00100012,
+    0x00000001, 0x00100046, 0x00000000, 0x00107006, 0x00000000, 0x00106000, 0x00000001, 0x00004001,
+    0x3d800000, 0x8d000047, 0x800000c2, 0x00155543, 0x00100022, 0x00000001, 0x00100046, 0x00000000,
+    0x00107006, 0x00000000, 0x00106000, 0x00000001, 0x00004001, 0x3d800000, 0x8d000046, 0x800000c2,
+    0x00155543, 0x00100012, 0x00000002, 0x00100046, 0x00000000, 0x00107006, 0x00000000, 0x00106000,
+    0x00000001, 0x00004001, 0x3e400000, 0x8d000047, 0x800000c2, 0x00155543, 0x00100022, 0x00000002,
+    0x00100046, 0x00000000, 0x00107006, 0x00000000, 0x00106000, 0x00000001, 0x00004001, 0x3e400000,
+    0x07000000, 0x001000c2, 0x00000000, 0x00100406, 0x00000001, 0x00100406, 0x00000002, 0x8d000046,
+    0x800000c2, 0x00155543, 0x00100012, 0x00000001, 0x00100046, 0x00000000, 0x00107006, 0x00000000,
+    0x00106000, 0x00000001, 0x00004001, 0x3ea00000, 0x8d000047, 0x800000c2, 0x00155543, 0x00100022,
+    0x00000001, 0x00100046, 0x00000000, 0x00107006, 0x00000000, 0x00106000, 0x00000001, 0x00004001,
+    0x3ea00000, 0x07000000, 0x001000c2, 0x00000000, 0x00100ea6, 0x00000000, 0x00100406, 0x00000001,
+    0x8d000046, 0x800000c2, 0x00155543, 0x00100012, 0x00000001, 0x00100046, 0x00000000, 0x00107006,
+    0x00000000, 0x00106000, 0x00000001, 0x00004001, 0x3ee00000, 0x8d000047, 0x800000c2, 0x00155543,
+    0x00100022, 0x00000001, 0x00100046, 0x00000000, 0x00107006, 0x00000000, 0x00106000, 0x00000001,
+    0x00004001, 0x3ee00000, 0x07000000, 0x00102032, 0x00000001, 0x00100ae6, 0x00000000, 0x00100046,
+    0x00000001, 0x8d000048, 0x800000c2, 0x00155543, 0x00100042, 0x00000000, 0x00100046, 0x00000000,
+    0x00107c96, 0x00000000, 0x00106000, 0x00000000, 0x00004001, 0x40000000, 0x0900006c, 0x00102082,
+    0x00000001, 0x00100046, 0x00000000, 0x0010700a, 0x00000000, 0x00106000, 0x00000000, 0x07000038,
+    0x00102042, 0x00000001, 0x0010002a, 0x00000000, 0x00004001, 0x41000000, 0x0100003e, 0x54415453,
+    0x00000094, 0x00000015, 0x00000003, 0x00000000, 0x00000003, 0x00000006, 0x00000000, 0x00000000,
+    0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001,
+    0x00000002, 0x00000008, 0x00000001, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+};
+
+/* A texture whose mips hold their numbers, in eighths, which a comparison takes as well */
+static HRESULT create_numbered_mips(ID3D11Device *device, UINT layers, UINT misc, ID3D11ShaderResourceView **srv)
+{
+    const D3D11_TEXTURE2D_DESC desc = {ROUND_SIZE, ROUND_SIZE, ROUND_MIPS, layers, DXGI_FORMAT_R32_FLOAT, {1, 0},
+                                       D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, misc};
+    static float texels[ROUND_MIPS][ROUND_SIZE * ROUND_SIZE];
+    D3D11_SUBRESOURCE_DATA data[6 * ROUND_MIPS];
+    ID3D11Texture2D *image;
+    UINT i, k;
+    HRESULT hr;
+
+    for (i = 0; i < ROUND_MIPS; i++)
+        for (k = 0; k < ROUND_SIZE * ROUND_SIZE; k++)
+            texels[i][k] = i / 8.0f;
+    for (i = 0; i < layers * ROUND_MIPS; i++)
+        data[i] = (D3D11_SUBRESOURCE_DATA){texels[i % ROUND_MIPS], ROUND_SIZE * sizeof(float), 0};
+    if (FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, data, &image)))
+        return hr;
+    hr = ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)image, NULL, srv);
+    ID3D11Texture2D_Release(image);
+    return hr;
+}
+
+static int check_clamp_above_max(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    /* The last three have a clamp that MaxLOD does not limit, and the same samplers without one again */
+    static const struct
+    {
+        float min_lod, max_lod, clamp, linear, point;
+    } rows[] = {
+        {0, 0, 1, 1, 1},          {0, 0, 2, 2, 2},          {0, 0, 3.25f, 3.25f, 3}, {0, 1.25f, 2, 2, 2},
+        {0, 1.25f, 3.25f, 3.25f, 3}, {1, 2, 3.25f, 3.25f, 3}, {0, 1.25f, 1.25f, 1.25f, 1}, {3, 3, 2, 3, 3},
+        {1, 1, 0, 1, 1},
+    };
+    static const D3D11_FILTER filters[][2] = {
+        {D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_FILTER_COMPARISON_MIN_MAG_MIP_LINEAR},
+        {D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT, D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT},
+        {D3D11_FILTER_MIN_LINEAR_MAG_MIP_POINT, D3D11_FILTER_COMPARISON_MIN_LINEAR_MAG_MIP_POINT},
+    };
+    D3D11_SAMPLER_DESC desc = {.AddressU = D3D11_TEXTURE_ADDRESS_WRAP, .AddressV = D3D11_TEXTURE_ADDRESS_WRAP,
+                               .AddressW = D3D11_TEXTURE_ADDRESS_WRAP, .MaxAnisotropy = 1,
+                               .ComparisonFunc = D3D11_COMPARISON_LESS_EQUAL};
+    ID3D11ShaderResourceView *srv = NULL;
+    ID3D11SamplerState *samplers[2];
+    D3D11_MAPPED_SUBRESOURCE maps[2];
+    ID3D11Resource *image = NULL;
+    ID3D11Texture2D *copies[2];
+    char name[80];
+    UINT i, f, k, bad = 0;
+    float want[2][4];
+    HRESULT hr;
+
+    if (SUCCEEDED(hr = create_numbered_mips(device, 1, D3D11_RESOURCE_MISC_RESOURCE_CLAMP, &srv)))
+        ID3D11ShaderResourceView_GetResource(srv, &image);
+    for (i = 0; SUCCEEDED(hr) && i < ARRAYSIZE(rows) * ARRAYSIZE(filters); i++)
+    {
+        const UINT row = i / ARRAYSIZE(filters);
+
+        f = i % ARRAYSIZE(filters);
+        desc.MinLOD = rows[row].min_lod;
+        desc.MaxLOD = rows[row].max_lod;
+        for (k = 0; SUCCEEDED(hr) && k < 2; k++)
+        {
+            desc.Filter = filters[f][k];
+            hr = ID3D11Device_CreateSamplerState(device, &desc, &samplers[k]);
+        }
+        if (FAILED(hr))
+            break;
+        for (k = 0; k < 8; k++)
+            want[k / 4][k % 4] = f ? rows[row].point : rows[row].linear;
+        ID3D11DeviceContext_SetResourceMinLOD(context, image, rows[row].clamp);
+        ID3D11DeviceContext_PSSetShaderResources(context, 0, 1, &srv);
+        ID3D11DeviceContext_PSSetSamplers(context, 0, 2, samplers);
+        if (SUCCEEDED(hr = draw_corners(device, context, limit_ps_code, sizeof(limit_ps_code), BIAS_WIDTH, 2, NULL,
+                                        copies, maps)))
+        {
+            snprintf(name, sizeof(name), "clamp-above-max, %g to %g, clamp %g, filter %u", rows[row].min_lod,
+                     rows[row].max_lod, rows[row].clamp, f);
+            bad += check_targets(context, name, BIAS_WIDTH, 2, want, copies, maps);
+        }
+        for (k = 0; k < 2; k++)
+            ID3D11SamplerState_Release(samplers[k]);
+    }
+    if (FAILED(hr))
+    {
+        printf(PREFIX "clamp-above-max: a call failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    printf(PREFIX "clamp-above-max: %u of %u pixels wrong\n", bad, i * 2 * BIAS_WIDTH * 2);
+    printf(PREFIX "clamp-above-max check %s\n", bad ? "FAILED" : "ok");
+    ID3D11Resource_Release(image);
+    ID3D11ShaderResourceView_Release(srv);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
+#define CLEAR_SIZE 8
+#define CLEAR_LAYERS 2
+#define CLEAR_LARGE 1024
+#define CLEAR_READINGS 5
+#define CLEAR_ATTEMPTS 3
+#define CLEAR_TEXELS (CLEAR_SIZE * CLEAR_SIZE * CLEAR_LAYERS)
+
+/* CLEAR_SLICE clears the second mip of the second of three slices */
+enum clear_kind { CLEAR_2D, CLEAR_ARRAY, CLEAR_SLICE, CLEAR_3D, CLEAR_BUFFER, CLEAR_KINDS };
+
+struct clear_format
+{
+    DXGI_FORMAT format;
+    UINT bits[4]; /* of red, green, blue and alpha */
+    BOOL blue_first;
+};
+
+/* A texel whose channels have the lower bits of the values. Returns its size in bytes */
+static UINT pack_texel(const struct clear_format *format, const UINT *values, BYTE *texel)
+{
+    UINT i, c, bit, at = 0;
+
+    memset(texel, 0, 16);
+    for (i = 0; i < 4; i++)
+    {
+        c = format->blue_first && i != 1 && i != 3 ? 2 - i : i;
+        for (bit = 0; bit < format->bits[c]; bit++, at++)
+            texel[at / 8] |= (values[c] >> bit & 1) << at % 8;
+    }
+    return at / 8;
+}
+
+static HRESULT create_cleared(ID3D11Device *device, enum clear_kind kind, DXGI_FORMAT format, UINT texel_size,
+                              BOOL staging, ID3D11Resource **resource)
+{
+    const D3D11_USAGE usage = staging ? D3D11_USAGE_STAGING : D3D11_USAGE_DEFAULT;
+    const UINT bind = staging ? 0 : D3D11_BIND_UNORDERED_ACCESS, cpu = staging ? D3D11_CPU_ACCESS_READ : 0;
+    const D3D11_TEXTURE2D_DESC image = {CLEAR_SIZE, CLEAR_SIZE, kind == CLEAR_SLICE ? 2 : 1,
+                                        kind == CLEAR_SLICE ? 3 : kind == CLEAR_ARRAY ? CLEAR_LAYERS : 1, format,
+                                        {1, 0}, usage, bind, cpu, 0};
+    const D3D11_TEXTURE3D_DESC volume = {CLEAR_SIZE, CLEAR_SIZE, CLEAR_LAYERS, 1, format, usage, bind, cpu, 0};
+
+    if (kind == CLEAR_BUFFER)
+        return create_buffer(device, CLEAR_TEXELS * texel_size, usage, bind, cpu, (ID3D11Buffer **)resource);
+    if (kind == CLEAR_3D)
+        return ID3D11Device_CreateTexture3D(device, &volume, NULL, (ID3D11Texture3D **)resource);
+    return ID3D11Device_CreateTexture2D(device, &image, NULL, (ID3D11Texture2D **)resource);
+}
+
+/* The texels of the copy that are not the wanted one, or not 0 where the view does not reach: in the first and the
+   last one of a buffer and in the other mips and slices of CLEAR_SLICE */
+static HRESULT count_wrong_texels(ID3D11DeviceContext *context, enum clear_kind kind, ID3D11Resource *copy,
+                                  const BYTE *want, UINT texel_size, UINT *wrong, BYTE *first)
+{
+    static const BYTE zero[16];
+    const UINT subresources = kind == CLEAR_SLICE ? 6 : kind == CLEAR_ARRAY ? CLEAR_LAYERS : 1;
+    const UINT depth = kind == CLEAR_3D || kind == CLEAR_BUFFER ? CLEAR_LAYERS : 1;
+    D3D11_MAPPED_SUBRESOURCE map;
+    UINT i, x, y, z, sub;
+    HRESULT hr;
+
+    *wrong = 0;
+    for (sub = 0; sub < subresources; sub++)
+    {
+        const UINT size = kind == CLEAR_SLICE && sub % 2 ? CLEAR_SIZE / 2 : CLEAR_SIZE;
+
+        if (FAILED(hr = ID3D11DeviceContext_Map(context, copy, sub, D3D11_MAP_READ, 0, &map)))
+            return hr;
+        for (i = 0; i < depth * size * size; i++)
+        {
+            const BYTE *got = (const BYTE *)map.pData + i * texel_size;
+            const BOOL outside = (kind == CLEAR_BUFFER && (!i || i == CLEAR_TEXELS - 1)) || (kind == CLEAR_SLICE && sub != 3);
+            const BYTE *right = outside ? zero : want;
+
+            x = i % size;
+            y = i / size % size;
+            z = i / (size * size);
+            if (kind != CLEAR_BUFFER)
+                got = (const BYTE *)map.pData + z * map.DepthPitch + y * map.RowPitch + x * texel_size;
+            if (memcmp(got, right, texel_size) && !(*wrong)++)
+                memcpy(first, got, texel_size);
+        }
+        ID3D11DeviceContext_Unmap(context, copy, sub);
+    }
+    return S_OK;
+}
+
+/* How much the memory of the device grows with an image of the format, without and with unordered access. DXMT allocates
+   and frees other memory on its own threads meanwhile, so it is the middle one of some readings */
+static HRESULT measure_images(ID3D11Device *device, IDXGIAdapter3 *adapter, DXGI_FORMAT format, UINT64 bytes[2])
+{
+    D3D11_TEXTURE2D_DESC desc = {CLEAR_LARGE, CLEAR_LARGE, 1, 1, format, {1, 0}, D3D11_USAGE_DEFAULT, 0, 0, 0};
+    ID3D11Texture2D *images[2 * CLEAR_READINGS] = {NULL};
+    DXGI_QUERY_VIDEO_MEMORY_INFO before, after;
+    UINT64 sorted[2][CLEAR_READINGS], growth;
+    HRESULT hr = S_OK;
+    UINT i, k;
+
+    for (i = 0; SUCCEEDED(hr) && i < ARRAYSIZE(images); i++)
+    {
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | (i % 2 ? D3D11_BIND_UNORDERED_ACCESS : 0);
+        if (FAILED(hr = IDXGIAdapter3_QueryVideoMemoryInfo(adapter, 0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &before))
+            || FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &images[i]))
+            || FAILED(hr = IDXGIAdapter3_QueryVideoMemoryInfo(adapter, 0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &after)))
+            break;
+        growth = after.CurrentUsage - before.CurrentUsage;
+        for (k = i / 2; k && sorted[i % 2][k - 1] > growth; k--)
+            sorted[i % 2][k] = sorted[i % 2][k - 1];
+        sorted[i % 2][k] = growth;
+    }
+    for (i = 0; i < ARRAYSIZE(images); i++)
+        if (images[i])
+            ID3D11Texture2D_Release(images[i]);
+    for (i = 0; SUCCEEDED(hr) && i < 2; i++)
+        bytes[i] = sorted[i][CLEAR_READINGS / 2];
+    return hr;
+}
+
+static int check_uint_clears(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    static const char *const kinds[CLEAR_KINDS] = {"2D", "2D array", "one mip and slice", "3D", "buffer"};
+    /* No NaN in any float format, and no lowest value of an SNORM one, which has a second representation */
+    static const UINT values[2][4] = {{0x11, 0x22, 0x33, 0x44}, {0x12345a9b, 0x9abc9c5d, 0x0def6e17, 0x76543a7a}};
+    static const struct clear_format formats[] = {
+        {DXGI_FORMAT_A8_UNORM, {0, 0, 0, 8}, FALSE},
+        {DXGI_FORMAT_R8_UNORM, {8}, FALSE},
+        {DXGI_FORMAT_R8_SNORM, {8}, FALSE},
+        {DXGI_FORMAT_R8_UINT, {8}, FALSE},
+        {DXGI_FORMAT_R8_SINT, {8}, FALSE},
+        {DXGI_FORMAT_R8G8_UNORM, {8, 8}, FALSE},
+        {DXGI_FORMAT_R8G8_SNORM, {8, 8}, FALSE},
+        {DXGI_FORMAT_R8G8B8A8_UNORM, {8, 8, 8, 8}, FALSE},
+        {DXGI_FORMAT_R8G8B8A8_SNORM, {8, 8, 8, 8}, FALSE},
+        {DXGI_FORMAT_R8G8B8A8_UINT, {8, 8, 8, 8}, FALSE},
+        {DXGI_FORMAT_R8G8B8A8_SINT, {8, 8, 8, 8}, FALSE},
+        {DXGI_FORMAT_B8G8R8A8_UNORM, {8, 8, 8, 8}, TRUE},
+        {DXGI_FORMAT_R10G10B10A2_UNORM, {10, 10, 10, 2}, FALSE},
+        {DXGI_FORMAT_R10G10B10A2_UINT, {10, 10, 10, 2}, FALSE},
+        {DXGI_FORMAT_R11G11B10_FLOAT, {11, 11, 10}, FALSE},
+        {DXGI_FORMAT_R16_UNORM, {16}, FALSE},
+        {DXGI_FORMAT_R16_SNORM, {16}, FALSE},
+        {DXGI_FORMAT_R16_FLOAT, {16}, FALSE},
+        {DXGI_FORMAT_R16G16_UNORM, {16, 16}, FALSE},
+        {DXGI_FORMAT_R16G16_SNORM, {16, 16}, FALSE},
+        {DXGI_FORMAT_R16G16_FLOAT, {16, 16}, FALSE},
+        {DXGI_FORMAT_R16G16B16A16_UNORM, {16, 16, 16, 16}, FALSE},
+        {DXGI_FORMAT_R16G16B16A16_SNORM, {16, 16, 16, 16}, FALSE},
+        {DXGI_FORMAT_R16G16B16A16_FLOAT, {16, 16, 16, 16}, FALSE},
+        {DXGI_FORMAT_R16G16B16A16_SINT, {16, 16, 16, 16}, FALSE},
+        {DXGI_FORMAT_R32_FLOAT, {32}, FALSE},
+        {DXGI_FORMAT_R32_SINT, {32}, FALSE},
+        {DXGI_FORMAT_R32G32_FLOAT, {32, 32}, FALSE},
+        {DXGI_FORMAT_R32G32B32A32_FLOAT, {32, 32, 32, 32}, FALSE},
+    };
+    UINT i, k, v, wrong, texel_size, checked = 0, bad = 0;
+    IDXGIAdapter *adapter = NULL;
+    IDXGIAdapter3 *adapter3 = NULL;
+    IDXGIDevice *dxgi = NULL;
+    HRESULT hr;
+
+    if (SUCCEEDED(hr = ID3D11Device_QueryInterface(device, &IID_IDXGIDevice, (void **)&dxgi))
+        && SUCCEEDED(hr = IDXGIDevice_GetAdapter(dxgi, &adapter)))
+        hr = IDXGIAdapter_QueryInterface(adapter, &IID_IDXGIAdapter3, (void **)&adapter3);
+    for (i = 0; SUCCEEDED(hr) && i < ARRAYSIZE(formats); i++)
+    {
+        UINT64 bytes[2] = {0, 1};
+
+        /* Allows atomic operations as well */
+        if (formats[i].format == DXGI_FORMAT_R32_SINT)
+            continue;
+        for (k = 0; SUCCEEDED(hr) && k < CLEAR_ATTEMPTS && bytes[0] != bytes[1]; k++)
+        {
+            /* The images before are freed once the GPU is done with them */
+            ID3D11DeviceContext_Flush(context);
+            Sleep(5);
+            hr = measure_images(device, adapter3, formats[i].format, bytes);
+        }
+        if (FAILED(hr) || bytes[0] == bytes[1])
+            continue;
+        bad++;
+        printf(PREFIX "uint-clears: format %u: %llu bytes with unordered access, %llu without\n", formats[i].format,
+               (unsigned long long)bytes[1], (unsigned long long)bytes[0]);
+    }
+    if (adapter3)
+        IDXGIAdapter3_Release(adapter3);
+    if (adapter)
+        IDXGIAdapter_Release(adapter);
+    if (dxgi)
+        IDXGIDevice_Release(dxgi);
+    for (i = 0; SUCCEEDED(hr) && i < ARRAYSIZE(formats); i++)
+    {
+        for (k = 0; SUCCEEDED(hr) && k < CLEAR_KINDS; k++)
+        {
+            D3D11_UNORDERED_ACCESS_VIEW_DESC desc = {.Format = formats[i].format};
+            ID3D11Resource *resource = NULL, *copy = NULL;
+            ID3D11UnorderedAccessView *uav = NULL;
+            BYTE want[16], first[16] = {0};
+
+            /* Has no typed buffers, see typed-buffers */
+            if (k == CLEAR_BUFFER && formats[i].format == DXGI_FORMAT_B8G8R8A8_UNORM)
+                continue;
+            desc.ViewDimension = k == CLEAR_2D      ? D3D11_UAV_DIMENSION_TEXTURE2D
+                                 : k == CLEAR_3D    ? D3D11_UAV_DIMENSION_TEXTURE3D
+                                 : k == CLEAR_BUFFER ? D3D11_UAV_DIMENSION_BUFFER
+                                                     : D3D11_UAV_DIMENSION_TEXTURE2DARRAY;
+            if (k == CLEAR_ARRAY)
+                desc.Texture2DArray.ArraySize = CLEAR_LAYERS;
+            else if (k == CLEAR_SLICE)
+                desc.Texture2DArray = (D3D11_TEX2D_ARRAY_UAV){1, 1, 1};
+            else if (k == CLEAR_3D)
+                desc.Texture3D.WSize = CLEAR_LAYERS;
+            else if (k == CLEAR_BUFFER)
+            {
+                desc.Buffer.FirstElement = 1;
+                desc.Buffer.NumElements = CLEAR_TEXELS - 2;
+            }
+            texel_size = pack_texel(&formats[i], values[0], want);
+            if (SUCCEEDED(hr = create_cleared(device, k, formats[i].format, texel_size, FALSE, &resource))
+                && SUCCEEDED(hr = create_cleared(device, k, formats[i].format, texel_size, TRUE, &copy)))
+                hr = ID3D11Device_CreateUnorderedAccessView(device, resource, &desc, &uav);
+            for (v = 0; SUCCEEDED(hr) && v < 2; v++, checked++)
+            {
+                static const UINT zeros[4];
+
+                pack_texel(&formats[i], values[v], want);
+                ID3D11DeviceContext_ClearUnorderedAccessViewUint(context, uav, zeros);
+                ID3D11DeviceContext_ClearUnorderedAccessViewUint(context, uav, values[v]);
+                ID3D11DeviceContext_CopyResource(context, copy, resource);
+                hr = count_wrong_texels(context, k, copy, want, texel_size, &wrong, first);
+                if (FAILED(hr) || !wrong)
+                    continue;
+                bad++;
+                printf(PREFIX "uint-clears: format %u, %s, %s values: %u texels wrong, bytes", formats[i].format, kinds[k],
+                       v ? "wide" : "small", wrong);
+                for (wrong = 0; wrong < texel_size; wrong++)
+                    printf(" %02x", first[wrong]);
+                printf(", want");
+                for (wrong = 0; wrong < texel_size; wrong++)
+                    printf(" %02x", want[wrong]);
+                printf("\n");
+            }
+            if (FAILED(hr))
+                printf(PREFIX "uint-clears: format %u, %s\n", formats[i].format, kinds[k]);
+            if (uav)
+                ID3D11UnorderedAccessView_Release(uav);
+            if (copy)
+                ID3D11Resource_Release(copy);
+            if (resource)
+                ID3D11Resource_Release(resource);
+        }
+    }
+    if (FAILED(hr))
+    {
+        printf(PREFIX "uint-clears: a call failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    printf(PREFIX "uint-clears: %u of %u checks wrong\n", bad, checked + (UINT)ARRAYSIZE(formats) - 1);
+    printf(PREFIX "uint-clears check %s\n", bad ? "FAILED" : "ok");
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
 #define EARLY_SIZE 16
 
 static int check_early_stores(ID3D11Device *device, ID3D11DeviceContext *context)
@@ -6329,6 +6767,8 @@ static const struct
     {"unbound-uavs", check_unbound_uavs},
     {"resource-clamp", check_resource_clamp},
     {"early-stores", check_early_stores},
+    {"uint-clears", check_uint_clears},
+    {"clamp-above-max", check_clamp_above_max},
 };
 
 int main(int argc, char **argv)
@@ -6351,7 +6791,7 @@ int main(int argc, char **argv)
                       "|staging-copies|srgb-copies|display-modes|failed-resize|held-buffer"
                       "|frame-latency|vertical-blank|unset-outputs|quad-derivatives|mip-rounding"
                       "|sampler-bias|packed-inputs|masked-centroid|unbound-uavs"
-                      "|resource-clamp|early-stores\n");
+                      "|resource-clamp|early-stores|uint-clears|clamp-above-max\n");
         return 4;
     }
 
