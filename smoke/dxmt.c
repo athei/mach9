@@ -204,10 +204,17 @@
  * - packed-inputs: EvaluateAttributeSnapped, EvaluateAttributeCentroid and
  *   EvaluateAttributeAtSample of each of two inputs in one register.
  * - masked-centroid: a centroid is at the sample that the sample mask has, in
- *   a pixel covered in part or whole, as an input and evaluated.
+ *   a pixel covered in part or whole, as an input, evaluated and as
+ *   SV_Position.
  * - unbound-uavs: a draw or dispatch without a view at the slot its shader
  *   writes to changes neither the buffer of the draw before it nor another
  *   one.
+ * - sample-counts: a pixel shader writes a UAV once in each pixel with a
+ *   covered sample in the sample mask, and in no other one. Without a target,
+ *   or with a forced sample count, it does so whatever the mask, and without
+ *   one an occlusion query counts the forced samples, also over passes of
+ *   different counts. WARP uses the mask without a target if no count is
+ *   forced, against D3D11.3 3.5.6.4.
  * - resource-clamp: SetResourceMinLOD, which counts from the first mip of
  *   the texture, applies to Sample, SampleLevel, Gather and Load through
  *   views of all mips, of the later ones and of the first ones.
@@ -5724,6 +5731,44 @@ static const DWORD early_ps_code[] = {
     0x00000000, 0x00000002,
 };
 
+/* SV_Position at the centroid
+   struct V { float4 uv : UV; centroid float4 pos : SV_Position; float4 a : A; };
+   RWStructuredBuffer<float4> shown : register(u1);
+   float4 main(V v) : SV_Target {
+     shown[uint(v.pos.y) * 4 + uint(v.pos.x)] = v.pos;
+     return 1;
+   }
+*/
+static const DWORD place_ps_code[] = {
+    0x43425844, 0x3fae09fb, 0x1e679964, 0x84f92932, 0x87325bc4, 0x00000001, 0x00000354, 0x00000005,
+    0x00000034, 0x0000013c, 0x000001a8, 0x000001dc, 0x000002b8, 0x46454452, 0x00000100, 0x00000001,
+    0x00000064, 0x00000001, 0x0000003c, 0xffff0500, 0x00000100, 0x000000d8, 0x31314452, 0x0000003c,
+    0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x0000005c, 0x00000006,
+    0x00000006, 0x00000001, 0x00000010, 0x00000001, 0x00000001, 0x00000001, 0x776f6873, 0xabab006e,
+    0x0000005c, 0x00000001, 0x0000007c, 0x00000010, 0x00000000, 0x00000003, 0x000000a4, 0x00000000,
+    0x00000010, 0x00000002, 0x000000b4, 0x00000000, 0xffffffff, 0x00000000, 0xffffffff, 0x00000000,
+    0x656c4524, 0x746e656d, 0x6f6c6600, 0x00347461, 0x00030001, 0x00040001, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x000000ad, 0x7263694d, 0x666f736f, 0x52282074,
+    0x4c482029, 0x53204c53, 0x65646168, 0x6f432072, 0x6c69706d, 0x31207265, 0x00312e30, 0x4e475349,
+    0x00000064, 0x00000003, 0x00000008, 0x00000050, 0x00000000, 0x00000000, 0x00000003, 0x00000000,
+    0x0000000f, 0x00000053, 0x00000000, 0x00000001, 0x00000003, 0x00000001, 0x00000f0f, 0x0000005f,
+    0x00000000, 0x00000000, 0x00000003, 0x00000002, 0x0000000f, 0x53005655, 0x6f505f56, 0x69746973,
+    0x41006e6f, 0xababab00, 0x4e47534f, 0x0000002c, 0x00000001, 0x00000008, 0x00000020, 0x00000000,
+    0x00000000, 0x00000003, 0x00000000, 0x0000000f, 0x545f5653, 0x65677261, 0xabab0074, 0x58454853,
+    0x000000d4, 0x00000050, 0x00000035, 0x0100086a, 0x0400009e, 0x0011e000, 0x00000001, 0x00000010,
+    0x04002864, 0x001010f2, 0x00000001, 0x00000001, 0x03000065, 0x001020f2, 0x00000000, 0x02000068,
+    0x00000001, 0x0500001c, 0x00100032, 0x00000000, 0x00101516, 0x00000001, 0x07000029, 0x00100012,
+    0x00000000, 0x0010000a, 0x00000000, 0x00004001, 0x00000002, 0x0700001e, 0x00100012, 0x00000000,
+    0x0010001a, 0x00000000, 0x0010000a, 0x00000000, 0x090000a8, 0x0011e0f2, 0x00000001, 0x0010000a,
+    0x00000000, 0x00004001, 0x00000000, 0x00101e46, 0x00000001, 0x08000036, 0x001020f2, 0x00000000,
+    0x00004002, 0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000, 0x0100003e, 0x54415453, 0x00000094,
+    0x00000006, 0x00000001, 0x00000000, 0x00000002, 0x00000000, 0x00000002, 0x00000000, 0x00000001,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000000, 0x00000001, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001,
+};
+
 /* The wrong pixels of the two targets of draw_corners, each of which has to have the target's values. Prints the first
    one and releases the copies. */
 static UINT check_targets(ID3D11DeviceContext *context, const char *name, UINT width, UINT height,
@@ -5854,8 +5899,12 @@ static int check_packed_inputs(ID3D11Device *device, ID3D11DeviceContext *contex
 
 #define MASKED_SIZE 4
 
-static int check_masked_centroid(ID3D11Device *device, ID3D11DeviceContext *context)
+/* Draws with the pixel shader and compares both halves of what it writes for each pixel. */
+static HRESULT draw_masked(ID3D11Device *device, ID3D11DeviceContext *context, const DWORD *code, SIZE_T size, BOOL place,
+                           UINT *bad)
 {
+    static const char *const names[2][2] = {{"centroid input", "evaluated centroid"},
+                                            {"position's x and y", "position's z and w"}};
     D3D11_TEXTURE2D_DESC desc = {MASKED_SIZE, MASKED_SIZE, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {4, 0},
                                  D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
     /* The triangle covers the right half of the first column, so samples 1 and 3 of its pixels, and the mask has
@@ -5868,19 +5917,16 @@ static int check_masked_centroid(ID3D11Device *device, ID3D11DeviceContext *cont
     ID3D11VertexShader *vs = NULL;
     ID3D11PixelShader *ps = NULL;
     D3D11_MAPPED_SUBRESOURCE map;
-    UINT row, column, i, bad = 0;
+    UINT row, column, i;
     HRESULT hr;
 
     if (FAILED(hr = ID3D11Device_CreateVertexShader(device, corners_vs_code, sizeof(corners_vs_code), NULL, &vs))
-        || FAILED(hr = ID3D11Device_CreatePixelShader(device, masked_ps_code, sizeof(masked_ps_code), NULL, &ps))
+        || FAILED(hr = ID3D11Device_CreatePixelShader(device, code, size, NULL, &ps))
         || FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &target))
         || FAILED(hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)target, NULL, &rtv))
         || FAILED(hr = create_uav(device, MASKED_SIZE * MASKED_SIZE * 16, 16, DXGI_FORMAT_UNKNOWN,
                                   MASKED_SIZE * MASKED_SIZE, 0, &buffer, &uav)))
-    {
-        printf(PREFIX "masked-centroid: setup failed, %#lx\n", (unsigned long)hr);
-        return 3;
-    }
+        return hr;
     ID3D11DeviceContext_RSSetViewports(context, 1, &viewport);
     ID3D11DeviceContext_IASetPrimitiveTopology(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ID3D11DeviceContext_VSSetShader(context, vs, NULL, 0);
@@ -5890,7 +5936,7 @@ static int check_masked_centroid(ID3D11Device *device, ID3D11DeviceContext *cont
     ID3D11DeviceContext_Draw(context, 3, 0);
     ID3D11DeviceContext_ClearState(context);
     if (FAILED(hr = map_buffer(device, context, buffer, MASKED_SIZE * MASKED_SIZE * 16, &staging, &map)))
-        return 3;
+        return hr;
     for (row = 0; row < MASKED_SIZE; row++)
     {
         for (column = 0; column < MASKED_SIZE; column++)
@@ -5898,20 +5944,20 @@ static int check_masked_centroid(ID3D11Device *device, ID3D11DeviceContext *cont
             const float *got = (const float *)map.pData + (row * MASKED_SIZE + column) * 4;
             const float x = 160 * (2 * (column + 0.625f - 0.5f) / MASKED_SIZE - 1);
             const float y = 15 * (1 - 2 * (row + 0.875f) / MASKED_SIZE);
+            const float inputs[4] = {x, y, x, y}, position[4] = {column + 0.625f, row + 0.875f, 0, 1};
+            const float *want = place ? position : inputs;
 
             for (i = 0; i < 2; i++)
             {
-                if (is_near(got[2 * i], x) && is_near(got[2 * i + 1], y))
+                if (is_near(got[2 * i], want[2 * i]) && is_near(got[2 * i + 1], want[2 * i + 1]))
                     continue;
-                if (!bad++)
+                if (!(*bad)++)
                     printf(PREFIX "masked-centroid: pixel %u, %u, the %s: %g %g, want %g %g\n", column, row,
-                           i ? "evaluated centroid" : "centroid input", got[2 * i], got[2 * i + 1], x, y);
+                           names[place][i], got[2 * i], got[2 * i + 1], want[2 * i], want[2 * i + 1]);
             }
         }
     }
     ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
-    printf(PREFIX "masked-centroid: %u of %u centroids wrong\n", bad, 2 * MASKED_SIZE * MASKED_SIZE);
-    printf(PREFIX "masked-centroid check %s\n", bad ? "FAILED" : "ok");
 
     ID3D11Buffer_Release(staging);
     ID3D11UnorderedAccessView_Release(uav);
@@ -5920,9 +5966,25 @@ static int check_masked_centroid(ID3D11Device *device, ID3D11DeviceContext *cont
     ID3D11Texture2D_Release(target);
     ID3D11PixelShader_Release(ps);
     ID3D11VertexShader_Release(vs);
+    return S_OK;
+}
+
+static int check_masked_centroid(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    UINT inputs = 0, places = 0;
+    HRESULT hr;
+
+    if (FAILED(hr = draw_masked(device, context, masked_ps_code, sizeof(masked_ps_code), FALSE, &inputs))
+        || FAILED(hr = draw_masked(device, context, place_ps_code, sizeof(place_ps_code), TRUE, &places)))
+    {
+        printf(PREFIX "masked-centroid: a call failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    printf(PREFIX "masked-centroid: %u of %u centroids wrong\n", inputs + places, 4 * MASKED_SIZE * MASKED_SIZE);
+    printf(PREFIX "masked-centroid check %s\n", inputs + places ? "FAILED" : "ok");
     ID3D11DeviceContext_Release(context);
     ID3D11Device_Release(device);
-    return bad != 0;
+    return inputs + places != 0;
 }
 
 /* Counts the runs of each pixel of a target with four columns
@@ -6101,6 +6163,175 @@ static int check_unbound_uavs(ID3D11Device *device, ID3D11DeviceContext *context
     ID3D11ComputeShader_Release(cs);
     ID3D11PixelShader_Release(ps);
     ID3D11VertexShader_Release(vs);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
+/* A triangle over the upper left half of the viewport
+   struct V { float4 uv : UV; float4 pos : SV_Position; float4 a : A; };
+   V main(uint id : SV_VertexID) {
+     V v;
+     v.pos = float4(id == 1 ? 1 : -1, id == 2 ? -1 : 1, 0, 1);
+     v.uv = v.a = v.pos;
+     return v;
+   }
+*/
+static const DWORD half_vs_code[] = {
+    0x43425844, 0x3bbe19ca, 0xc36a11a2, 0xdba7d394, 0xbd80c324, 0x00000001, 0x00000308, 0x00000005,
+    0x00000034, 0x000000a0, 0x000000d4, 0x00000140, 0x0000026c, 0x46454452, 0x00000064, 0x00000000,
+    0x00000000, 0x00000000, 0x0000003c, 0xfffe0500, 0x00000100, 0x0000003c, 0x31314452, 0x0000003c,
+    0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x7263694d, 0x666f736f,
+    0x52282074, 0x4c482029, 0x53204c53, 0x65646168, 0x6f432072, 0x6c69706d, 0x31207265, 0x00312e30,
+    0x4e475349, 0x0000002c, 0x00000001, 0x00000008, 0x00000020, 0x00000000, 0x00000006, 0x00000001,
+    0x00000000, 0x00000101, 0x565f5653, 0x65747265, 0x00444978, 0x4e47534f, 0x00000064, 0x00000003,
+    0x00000008, 0x00000050, 0x00000000, 0x00000000, 0x00000003, 0x00000000, 0x0000000f, 0x00000053,
+    0x00000000, 0x00000001, 0x00000003, 0x00000001, 0x0000000f, 0x0000005f, 0x00000000, 0x00000000,
+    0x00000003, 0x00000002, 0x0000000f, 0x53005655, 0x6f505f56, 0x69746973, 0x41006e6f, 0xababab00,
+    0x58454853, 0x00000124, 0x00010050, 0x00000049, 0x0100086a, 0x04000060, 0x00101012, 0x00000000,
+    0x00000006, 0x03000065, 0x001020f2, 0x00000000, 0x04000067, 0x001020f2, 0x00000001, 0x00000001,
+    0x03000065, 0x001020f2, 0x00000002, 0x02000068, 0x00000001, 0x0a000020, 0x00100032, 0x00000000,
+    0x00101006, 0x00000000, 0x00004002, 0x00000001, 0x00000002, 0x00000000, 0x00000000, 0x0f000037,
+    0x00100032, 0x00000000, 0x00100046, 0x00000000, 0x00004002, 0x00000001, 0xffffffff, 0x00000000,
+    0x00000000, 0x00004002, 0xffffffff, 0x00000001, 0x00000000, 0x00000000, 0x0500002b, 0x00100032,
+    0x00000000, 0x00100046, 0x00000000, 0x08000036, 0x001000c2, 0x00000000, 0x00004002, 0x00000000,
+    0x00000000, 0x00000000, 0x3f800000, 0x05000036, 0x001020f2, 0x00000000, 0x00100e46, 0x00000000,
+    0x05000036, 0x001020f2, 0x00000001, 0x00100e46, 0x00000000, 0x05000036, 0x001020f2, 0x00000002,
+    0x00100e46, 0x00000000, 0x0100003e, 0x54415453, 0x00000094, 0x00000008, 0x00000001, 0x00000000,
+    0x00000004, 0x00000000, 0x00000001, 0x00000000, 0x00000001, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000004, 0x00000001, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000,
+};
+
+/* Draws a triangle with count_ps_code into a target with the samples, or without a target, and counts it in an occlusion
+   query. The triangle ends far outside of the pixels but in the viewport, since Metal runs the pixel shader twice in a
+   pixel that lies in both parts of a clipped one. A second draw has the forced count "then", if that is not 0. */
+static HRESULT count_samples(ID3D11Device *device, ID3D11DeviceContext *context, UINT samples, UINT forced, UINT then,
+                             UINT mask, UINT counts[COUNTS], UINT64 *counted)
+{
+    D3D11_TEXTURE2D_DESC desc = {COUNTS_SIZE, COUNTS_SIZE, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {samples, 0},
+                                 D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
+    D3D11_RASTERIZER_DESC1 raster_desc = {.FillMode = D3D11_FILL_SOLID, .CullMode = D3D11_CULL_NONE,
+                                          .DepthClipEnable = TRUE, .ScissorEnable = TRUE,
+                                          .ForcedSampleCount = forced};
+    const D3D11_VIEWPORT viewport = {0.5f, 0, 4 * COUNTS_SIZE, 4 * COUNTS_SIZE, 0, 1};
+    const D3D11_RECT scissor = {0, 0, COUNTS_SIZE, COUNTS_SIZE};
+    const D3D11_QUERY_DESC query_desc = {D3D11_QUERY_OCCLUSION, 0};
+    ID3D11Buffer *buffer = NULL, *staging = NULL;
+    ID3D11UnorderedAccessView *uav = NULL;
+    ID3D11RasterizerState1 *raster = NULL, *second = NULL;
+    ID3D11RenderTargetView *rtv = NULL;
+    ID3D11Texture2D *target = NULL;
+    ID3D11VertexShader *vs = NULL;
+    ID3D11PixelShader *ps = NULL;
+    ID3D11Device1 *device1 = NULL;
+    ID3D11Query *query = NULL;
+    D3D11_MAPPED_SUBRESOURCE map;
+    ULONGLONG start;
+    HRESULT hr;
+
+    if (FAILED(hr = ID3D11Device_QueryInterface(device, &IID_ID3D11Device1, (void **)&device1))
+        || FAILED(hr = ID3D11Device1_CreateRasterizerState1(device1, &raster_desc, &raster))
+        || FAILED(hr = ID3D11Device_CreateVertexShader(device, half_vs_code, sizeof(half_vs_code), NULL, &vs))
+        || FAILED(hr = ID3D11Device_CreatePixelShader(device, count_ps_code, sizeof(count_ps_code), NULL, &ps))
+        || FAILED(hr = create_uav(device, COUNTS * 4, 4, DXGI_FORMAT_UNKNOWN, COUNTS, 0, &buffer, &uav))
+        || FAILED(hr = ID3D11Device_CreateQuery(device, &query_desc, &query)))
+        return hr;
+    raster_desc.ForcedSampleCount = then;
+    if (then && FAILED(hr = ID3D11Device1_CreateRasterizerState1(device1, &raster_desc, &second)))
+        return hr;
+    if (samples
+        && (FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &target))
+            || FAILED(hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)target, NULL, &rtv))))
+        return hr;
+    ID3D11DeviceContext_RSSetState(context, (ID3D11RasterizerState *)raster);
+    ID3D11DeviceContext_RSSetViewports(context, 1, &viewport);
+    ID3D11DeviceContext_RSSetScissorRects(context, 1, &scissor);
+    ID3D11DeviceContext_IASetPrimitiveTopology(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11DeviceContext_VSSetShader(context, vs, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(context, ps, NULL, 0);
+    ID3D11DeviceContext_OMSetBlendState(context, NULL, NULL, mask);
+    ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews(context, samples != 0, &rtv, NULL, 1, 1, &uav, NULL);
+    ID3D11DeviceContext_Begin(context, (ID3D11Asynchronous *)query);
+    ID3D11DeviceContext_Draw(context, 3, 0);
+    if (then)
+    {
+        ID3D11DeviceContext_RSSetState(context, (ID3D11RasterizerState *)second);
+        ID3D11DeviceContext_Draw(context, 3, 0);
+        ID3D11RasterizerState1_Release(second);
+    }
+    ID3D11DeviceContext_End(context, (ID3D11Asynchronous *)query);
+    ID3D11DeviceContext_ClearState(context);
+    if (FAILED(hr = map_buffer(device, context, buffer, COUNTS * 4, &staging, &map)))
+        return hr;
+    memcpy(counts, map.pData, COUNTS * 4);
+    ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
+    start = GetTickCount64();
+    while ((hr = ID3D11DeviceContext_GetData(context, (ID3D11Asynchronous *)query, counted, sizeof(*counted), 0))
+           == S_FALSE && GetTickCount64() - start < QUERY_WAIT_MS)
+        Sleep(1);
+    if (hr == S_FALSE)
+        hr = E_FAIL;
+
+    if (samples)
+    {
+        ID3D11RenderTargetView_Release(rtv);
+        ID3D11Texture2D_Release(target);
+    }
+    ID3D11Query_Release(query);
+    ID3D11Buffer_Release(staging);
+    ID3D11UnorderedAccessView_Release(uav);
+    ID3D11Buffer_Release(buffer);
+    ID3D11PixelShader_Release(ps);
+    ID3D11VertexShader_Release(vs);
+    ID3D11RasterizerState1_Release(raster);
+    ID3D11Device1_Release(device1);
+    return hr;
+}
+
+static int check_sample_counts(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    /* The runs in a pixel of the first column, of which the triangle covers the right half, with samples 1 and 3 of 4,
+       and in one of the others, which it covers whole. The count is only checked without a target. In the row without
+       a target and a forced count WARP has no run and counts 0: DXMT follows D3D11.3 3.5.6.4, not WARP */
+    static const struct
+    {
+        UINT samples, forced, then, mask, first, others, counted;
+    } rows[] = {
+        {4, 0, 0, ~0u, 1, 1, 0}, {4, 0, 0, 0x8, 1, 1, 0}, {4, 0, 0, 0x4, 0, 1, 0}, {4, 0, 0, 0x10, 0, 0, 0},
+        {1, 4, 0, 0x2, 1, 1, 0}, {0, 0, 0, 0x2, 1, 1, 4 * 4},
+        {0, 4, 0, ~0u, 1, 1, 4 * (2 + 3 * 4)}, {0, 8, 0, ~0u, 1, 1, 4 * (4 + 3 * 8)},
+        {0, 4, 0, 0x10, 1, 1, 4 * (2 + 3 * 4)}, {0, 4, 8, ~0u, 2, 2, 4 * (2 + 3 * 4) + 4 * (4 + 3 * 8)},
+    };
+    UINT counts[COUNTS], i, j, bad = 0;
+    UINT64 counted;
+    HRESULT hr;
+
+    for (i = 0; i < ARRAYSIZE(rows); i++)
+    {
+        UINT wrong = 0;
+
+        if (FAILED(hr = count_samples(device, context, rows[i].samples, rows[i].forced, rows[i].then, rows[i].mask,
+                                      counts, &counted)))
+        {
+            printf(PREFIX "sample-counts: a call failed, %#lx\n", (unsigned long)hr);
+            return 3;
+        }
+        for (j = 0; j < COUNTS; j++)
+            wrong += counts[j] != (j % COUNTS_SIZE ? rows[i].others : rows[i].first);
+        if (wrong || (!rows[i].samples && counted != rows[i].counted))
+        {
+            printf(PREFIX "sample-counts: %u samples, %u forced, then %u, mask %#x: %u of %u pixels wrong, runs %u and"
+                          " %u, want %u and %u, counted %llu, want %u\n", rows[i].samples, rows[i].forced, rows[i].then,
+                   rows[i].mask, wrong, COUNTS, counts[0], counts[1], rows[i].first, rows[i].others,
+                   (unsigned long long)counted, rows[i].counted);
+            bad++;
+        }
+    }
+    printf(PREFIX "sample-counts: %u of %u draws wrong\n", bad, (UINT)ARRAYSIZE(rows));
+    printf(PREFIX "sample-counts check %s\n", bad ? "FAILED" : "ok");
     ID3D11DeviceContext_Release(context);
     ID3D11Device_Release(device);
     return bad != 0;
@@ -6970,6 +7201,7 @@ static const struct
     {"packed-inputs", check_packed_inputs},
     {"masked-centroid", check_masked_centroid},
     {"unbound-uavs", check_unbound_uavs},
+    {"sample-counts", check_sample_counts},
     {"resource-clamp", check_resource_clamp},
     {"early-stores", check_early_stores},
     {"uint-clears", check_uint_clears},
@@ -6996,7 +7228,7 @@ int main(int argc, char **argv)
                       "|staging-copies|srgb-copies|display-modes|failed-resize|held-buffer"
                       "|frame-latency|vertical-blank|unset-outputs|quad-derivatives|mip-rounding"
                       "|sampler-bias|packed-inputs|masked-centroid|unbound-uavs"
-                      "|resource-clamp|early-stores|uint-clears|clamp-above-max\n");
+                      "|sample-counts|resource-clamp|early-stores|uint-clears|clamp-above-max\n");
         return 4;
     }
 
