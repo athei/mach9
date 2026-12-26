@@ -44,7 +44,10 @@
 #   the time of the average ends with the first of these frames. More than
 #   MAX_UNCOUNTED seconds of them are an error. So are frames without a
 #   counter before that, when they are more than MAX_BETWEEN of the counted
-#   ones: the average would be too low by about as much.
+#   ones: the average would be too low by about as much. The list can lack the
+#   frames of such a time too. So a time that has neither a counter nor a listed
+#   frame on the display is an error when it is more than MAX_BETWEEN of the
+#   average's time.
 # - A list of the shown frames, with the time of the present of each. The
 #   slowest 1 % is the frame rate of the mean of the longest hundredth of the
 #   times between them. A skipped frame is missing here, and its time counts
@@ -63,18 +66,21 @@
 # The list can lack frames that the display showed. The counters then have no
 # skipped frames, and the frame before the gap in the list was on the display
 # for a part of the time to the next one only. The rest of that time belongs to
-# the frames that the list lacks. The slowest 1 % takes the worst case for it:
+# the frames that the list lacks. The slowest 1 % of the run takes a guess for it:
 # frames as long as the longest one that the counters have at that time, or a
-# single frame when a part of it has no counter.
+# single frame when a part of it has no counter. The run's line then says how many
+# frames the list lacks at least.
 #
-# The slowest 1 % is printed as "invalid"
+# This guess can be wrong by more than the 5 % from which a difference between two
+# sides counts. So a comparison has no slowest 1 % when the list lacks more than
+# MAX_LACKING frames of any run. A single one is as long as its gap, and nothing
+# is guessed. Two can share a gap, and nothing says how long each was. Nothing
+# says how many frames a gap had that no counter covers, so it counts as more than
+# MAX_LACKING.
 #
-# - when more than MAX_HIDDEN of the frames were not shown. Those are the skipped
-#   ones, and the listed frames of a time without a counter, because nothing
-#   says how many were skipped there.
-# - when the frames that the list lacks can make it lower by more than MAX_APART.
-#   That is half of the 5 % from which a difference between two sides counts, so
-#   such frames alone are never such a difference.
+# The slowest 1 % is printed as "invalid" when more than MAX_HIDDEN of the frames
+# were not shown. Those are the skipped ones, and the listed frames of a time
+# without a counter, because nothing says how many were skipped there.
 #
 # A pause that reaches over an end of the measured time counts with its part
 # inside, for both numbers.
@@ -121,7 +127,7 @@ use Time::HiRes;
 use Time::Local qw(timegm);
 
 use constant MAX_HIDDEN => 0.05;
-use constant MAX_APART => 0.025;
+use constant MAX_LACKING => 1;
 # A shorter time between two listed frames is no gap in the list.
 use constant LEAST_GAP => 0.001;
 use constant MAX_OTHERS => 2;
@@ -291,13 +297,36 @@ sub present {
     return $_[0]{'In-Flight Drawable Info'}{'CPU End-to-End Walltime Interval'}{'End MCT Seconds'};
 }
 
+# The counters that cover a part of the time between two times.
+sub counters_in {
+    my ($all, $from, $to) = @_;
+    return grep { $_->{'Start MCT Seconds'} < $to && $_->{'End MCT Seconds'} > $from } @$all;
+}
+
+# How much of the time between two times no counter covers.
+sub uncounted {
+    my ($all, $from, $to) = @_;
+    return $to - $from - sum0(map { min($_->{'End MCT Seconds'}, $to) - max($_->{'Start MCT Seconds'}, $from) } counters_in($all, $from, $to));
+}
+
+# The gaps in the list from <start> to <end>, each with its own start and end.
+sub gaps {
+    my ($drawables, $start, $end) = @_;
+    my ($shown_until, @gaps);
+    for my $frame (@$drawables) {
+        my $shown = $frame->{'Start MCT Seconds'};
+        push @gaps, [max($shown_until, $start), min($shown, $end)]
+            if defined $shown_until && $shown - $shown_until > LEAST_GAP && $shown > $start && $shown_until < $end;
+        $shown_until = $shown + $frame->{'Duration MCT Seconds'};
+    }
+    return @gaps;
+}
+
 # The times of the frames in a gap of the list, in the worst case.
 sub unlisted {
     my ($all, $from, $to) = @_;
-    my @counters = grep { $_->{'Start MCT Seconds'} < $to && $_->{'End MCT Seconds'} > $from } @$all;
-    my $counted = sum0(map { min($_->{'End MCT Seconds'}, $to) - max($_->{'Start MCT Seconds'}, $from) } @counters);
-    my $longest = max(map { ($_->{'Frame-On-Glass Interval Stats'}{'Max (ms)'} // 0) / 1000 } @counters);
-    return $to - $from if !$longest || $to - $from - $counted > LEAST_GAP;
+    my $longest = max(map { ($_->{'Frame-On-Glass Interval Stats'}{'Max (ms)'} // 0) / 1000 } counters_in($all, $from, $to));
+    return $to - $from if !$longest || uncounted($all, $from, $to) > LEAST_GAP;
     my $whole = int(($to - $from) / $longest);
     my $rest = $to - $from - $whole * $longest;
     return (($longest) x $whole, $rest > LEAST_GAP ? $rest : ());
@@ -332,16 +361,29 @@ sub frame_times {
     return (\@listed, \@on_display, \@lacking);
 }
 
-# The frame rate of the longest hundredth of the times, and by which part the frames
-# that the list lacks can have made it lower.
+# The frame rate of the longest hundredth of the times.
 sub slowest {
-    my ($listed, $lacking) = @_;
-    my $count = int((@$listed + @$lacking) / 100) || 1;
-    my ($with, $without) = map {
-        my @longest = (sort { $b <=> $a } @$_)[0 .. min($count, scalar @$_) - 1];
-        @longest / sum0(@longest);
-    } [@$listed, @$lacking], $listed;
-    return ($with, 1 - $with / $without);
+    my @times = sort { $b <=> $a } @_;
+    my $count = int(@times / 100) || 1;
+    return $count / sum0(@times[0 .. $count - 1]);
+}
+
+# How many frames the list lacks from <start> to <end>: as many as the counters have
+# more than the list, and at least one per gap, or MAX_LACKING + 1 when no counter
+# covers a part of the gap. The counters that reach over an end count as a whole.
+# Without a gap it lacks none: a frame at an edge can be in the counters or the list
+# only.
+sub lacking {
+    my ($all, $drawables, $start, $end) = @_;
+    my @gaps = gaps($drawables, $start, $end) or return 0;
+    my @counters = counters_in($all, $start, $end);
+    my $listed = 0;
+    for my $frame (@$drawables) {
+        my $shown_until = $frame->{'Start MCT Seconds'} + $frame->{'Duration MCT Seconds'};
+        $listed++ if grep { $_->{'Start MCT Seconds'} < $shown_until && $_->{'End MCT Seconds'} >= $shown_until } @counters;
+    }
+    my $least = sum0(map { uncounted($all, @$_) > LEAST_GAP ? MAX_LACKING + 1 : 1 } @gaps);
+    return max($least, sum0(map { $_->{'Frame-On-Glass Interval Stats'}{Count} // 0 } @counters) - $listed);
 }
 
 sub frames {
@@ -382,11 +424,11 @@ sub frames {
     my $counted = sum0(map { $_->{'Frame Count'} } @stats);
     my $gpu_ms = sum0(map { $_->{'On-GPU Walltime Stats'}{'Total (ms)'} } @stats);
     die sprintf("d3d.pl: %s has no counters for %d frames before its last counter, and %d counted ones\n", $dir, $between, $counted) if $between > MAX_BETWEEN * $counted;
+    my $unknown = sum0(map { uncounted(\@all, @$_) } gaps($layer->{'On-Glass Drawable Timeline'}, $from, $to));
+    die sprintf("d3d.pl: %s has no counters for %.2f s in which macOS's list lacks frames too\n", $dir, $unknown) if $unknown > MAX_BETWEEN * ($to - $from);
     my $fps = $counted / ($to - $from);
 
     my ($listed, $on_display, $lacking) = frame_times(\@all, $layer->{'On-Glass Drawable Timeline'}, $start, $end);
-    my ($slowest, $apart) = slowest($listed, $lacking);
-    my ($slowest_display, $apart_display) = slowest($on_display, $lacking);
     my $size = $layer->{'Configuration Timeline'}[-1];
     my $shift = clock_shift($counters[-1]);
     my $load = $out =~ s/\.json$/.load/r;
@@ -395,9 +437,9 @@ sub frames {
     print $file encode_json({
         size => "$size->{'Width (pixels)'}x$size->{'Height (pixels)'}",
         average => $fps,
-        slowest => $slowest,
-        slowest_display => $slowest_display,
-        apart => max($apart, $apart_display),
+        slowest => slowest(@$listed, @$lacking),
+        slowest_display => slowest(@$on_display, @$lacking),
+        lacking => lacking(\@all, $layer->{'On-Glass Drawable Timeline'}, $start, $end),
         hidden => hidden(\@all, \@counters, [grep { $_ > $start && $_ < $end } @presents]),
         longest_ms => 1000 * max(@$listed, @$lacking),
         gpu_ms => $gpu_ms / $counted,
@@ -413,27 +455,28 @@ sub read_run {
     my ($file) = @_;
     open(my $in, '<', $file) or die "d3d.pl: $file: $!\n";
     my $run = decode_json(do { local $/; <$in> });
-    die "d3d.pl: $file is from an older d3d.pl: read its trace again\n" if !defined $run->{slowest_display};
+    die "d3d.pl: $file is from an older d3d.pl: read its trace again\n" if !defined $run->{lacking};
     return $run;
 }
 
-# Why the slowest 1 % of the runs does not count, or nothing.
+# Why the slowest 1 % of the compared runs does not count, or nothing.
 sub invalid {
     my (@runs) = @_;
     return sprintf('more than %g %% of a run\'s frames were not shown', 100 * MAX_HIDDEN) if grep { $_->{hidden} > MAX_HIDDEN } @runs;
-    return sprintf('frames that macOS did not list can change it by more than %g %%', 100 * MAX_APART) if grep { $_->{apart} > MAX_APART } @runs;
+    return 'no verdict, macOS\'s list lacks at least ' . max(map { $_->{lacking} } @runs) . ' frames of a run' if grep { $_->{lacking} > MAX_LACKING } @runs;
     return;
 }
 
 sub print_run {
     my ($name, $file) = @_;
     my $run = read_run($file);
-    printf "d3d: %-14s %9s  average %6.1f fps  slowest 1 %% %7s fps, on the display %7s  longest %6.1f ms  not shown %4.1f %%  GPU %5.2f ms, %3.0f %%  others %s%s\n",
+    printf "d3d: %-14s %9s  average %6.1f fps  slowest 1 %% %7s fps, on the display %7s  longest %6.1f ms  not shown %4.1f %%  GPU %5.2f ms, %3.0f %%  others %s%s%s\n",
         $name, $run->{size}, $run->{average},
-        (map { invalid($run) ? 'invalid' : sprintf('%.1f', $_) } @$run{qw(slowest slowest_display)}),
+        (map { $run->{hidden} > MAX_HIDDEN ? 'invalid' : sprintf('%.1f', $_) } @$run{qw(slowest slowest_display)}),
         $run->{longest_ms}, 100 * $run->{hidden}, $run->{gpu_ms}, 100 * $run->{gpu_busy},
         defined $run->{others} ? sprintf('%.1f cores, %.1f of them Metal\'s compiler', @$run{qw(others compiler)}) : 'unknown',
-        defined $run->{part} ? sprintf('  benchmark of %.1f s', $run->{part}) : '';
+        defined $run->{part} ? sprintf('  benchmark of %.1f s', $run->{part}) : '',
+        $run->{lacking} ? "  frames that macOS's list lacks: at least $run->{lacking}" : '';
 }
 
 sub table {

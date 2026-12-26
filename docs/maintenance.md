@@ -1375,11 +1375,14 @@ settings, is another program: give it a `--name` of its own.
 - Steam updates Black Myth: Wukong by itself. Compare the build in
   `steamapps/appmanifest_3132990.acf` with the table before a comparison.
 - `d3d.sh` prints the slowest 1 % as invalid when the program runs faster
-  than the display refreshes. Raise the resolution then. It does so too when
-  macOS's list of the shown frames has too many gaps: repeat that round with
-  `--drop`.
-- A run fails when macOS has no counters for more than 0.5 % of its frames. The
-  same call makes it again.
+  than the display refreshes. Raise the resolution then.
+- A comparison has no slowest 1 % when macOS's list of the shown frames lacks two
+  or more frames of a run. The run's line says how many at least. Report the
+  average then. `bench/results.tsv` has `invalid` for the ratio and for the own
+  slowest 1 % of the tree with such a run. Each run still prints its own.
+- A run fails when macOS has no counters for more than 0.5 % of its frames, or of
+  its time when its list has no frames there either. The same call makes it
+  again.
 
 What they do not cover:
 
