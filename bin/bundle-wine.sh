@@ -4171,22 +4171,24 @@ check_vktexelorder_host() {
 
 # check_vksamplewrites_host: build smoke/vksamplewrites.c for the host and run it
 # on the bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
-# smoke/vkalias.c. Exit unless fragment shaders that write memory are right on a
-# target with 4 samples, for which Metal runs them once per sample: a load from
-# an image finds the shader's own store (#570), also from a coherent image
-# (#523), an atomic counts a pixel once (#576), a discarded pixel writes nothing
-# (#592), and a loop that adds with a compare and exchange ends (#570), also in a
-# discarded pixel (#592). So does one that waits for its own atomic through a
-# read-only view (#624). 64-bit atomics on one word count each run once (#622).
+# smoke/vkalias.c. Exit unless fragment shaders that write memory are right on
+# targets with more than one sample, for which Metal runs them once per sample: a
+# load from an image finds the shader's own store (#570), also from a coherent
+# image (#523), an atomic counts a pixel once (#576), a discarded pixel writes
+# nothing (#592), and a loop that adds with a compare and exchange ends (#570),
+# also in a discarded pixel (#592) and in one that does not cover the sample
+# (#618). So does one that waits for its own atomic through a read-only view
+# (#624). 64-bit atomics on one word count each run once (#622), and so do
+# subgroup operations and a pipeline statistics query (#636).
 # The loops give up after a bounded number of turns, so a fault fails the check
 # and does not hang the GPU; only the driver's lock of the 64-bit atomics can.
-# The program's 5-second watchdog ends a hang before the limit. Skipped like
+# The program's 10-second watchdog ends a hang before the limit. Skipped like
 # check_vkalias_host on a Mac without a Metal 4 GPU.
 check_vksamplewrites_host() {
     local log="$TMP_DIR/vksamplewrites.log"
     local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
     if [ "$METAL4" -eq 0 ]; then
-        echo "  Skipping the host check of memory writes at 4 samples: it needs a KosmicKrisp device."
+        echo "  Skipping the host check of memory writes on multisampled targets: it needs a KosmicKrisp device."
         return 0
     fi
     if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
@@ -4194,17 +4196,17 @@ check_vksamplewrites_host() {
         exit 1
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vksamplewrites" "$REPO_DIR/smoke/vksamplewrites.c"
-    echo "  Running the host check of memory writes at 4 samples on lib/external/libvulkan.1.dylib..."
-    run_limited 10 "$log" "${HOST_ENV[@]}" \
+    echo "  Running the host check of memory writes on multisampled targets on lib/external/libvulkan.1.dylib..."
+    run_limited 15 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vksamplewrites" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
-        echo "Error: smoke/vksamplewrites.c did not exit within 10 seconds"
+        echo "Error: smoke/vksamplewrites.c did not exit within 15 seconds"
     elif [ "$RUN_STATUS" -eq 1 ]; then
-        echo "Error: a fragment shader that writes memory went wrong at 4 samples on the bundle's KosmicKrisp"
+        echo "Error: a fragment shader that writes memory went wrong on a multisampled target on the bundle's KosmicKrisp"
     elif [ "$RUN_STATUS" -ne 0 ]; then
         echo "Error: smoke/vksamplewrites.c could not run a case on the bundle's KosmicKrisp, a missing feature, a failed submit or wait or its watchdog included (status $RUN_STATUS)"
     else
-        echo "    KosmicKrisp: $(grep -c '^vksamplewrites: .*: ok,' "$log") cases of fragment shaders that write memory at 4 samples are right"
+        echo "    KosmicKrisp: $(grep -c '^vksamplewrites: .*: ok,' "$log") cases of fragment shaders that write memory on multisampled targets are right"
         return 0
     fi
     cat "$log"
