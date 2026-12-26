@@ -1,7 +1,7 @@
-// The shaders of the shared-flush case of smoke/dxmt.c. sharedflush.h is their
-// bytecode, from Microsoft's d3dcompiler_47: D3DCompile with
-// D3DCOMPILE_OPTIMIZATION_LEVEL3 and the profile named at each entry point,
-// then D3DStripShader without the reflection and debug data.
+// The shaders of the shared-flush and flush-wait cases of smoke/dxmt.c.
+// sharedflush.h is their bytecode, from Microsoft's d3dcompiler_47: D3DCompile
+// with D3DCOMPILE_OPTIMIZATION_LEVEL3 and the profile named at each entry
+// point, then D3DStripShader without the reflection and debug data.
 
 cbuffer constants : register(b0)
 {

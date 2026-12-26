@@ -125,6 +125,10 @@
  *   return while its work runs, and also with one once the context has
  *   waited for a fence (ID3D11DeviceContext4::Wait): a later fence may be
  *   signaled only after the Flush, which would then never return.
+ * - flush-wait: how the Flush of shared-flush waits. It waits for a write
+ *   again once the fence of an earlier Wait is signaled, it returns while
+ *   work submitted after the write still runs, and another thread can call
+ *   the context during the wait.
  * - initial-data: every subresource gets its initial data, however many are
  *   created before the next Flush. Forty array textures with 320
  *   subresources each hold another value in every one, and staging copies
@@ -1914,8 +1918,9 @@ done:
     return ret;
 }
 
-/* The steps of the dispatch the shared-flush case hides a write behind, for
-   each of the texels: 13 ms on an M5 Max, longer on a GPU with fewer cores */
+/* The steps of the dispatch the shared-flush and flush-wait cases hide a write
+   behind, for each of the texels: 13 ms on an M5 Max, longer on a GPU with
+   fewer cores */
 #define FLUSH_STEPS 1000000
 /* How often a write is repeated whose reader may have come after it by
    chance, and a Flush whose thread may have been held up until the work had
@@ -2132,20 +2137,18 @@ static HRESULT wait_fence(struct flush_side *side)
     return hr;
 }
 
-static int check_shared_flush(ID3D11Device *device, ID3D11DeviceContext *context)
+/* create_flush_sides: the creator, with the device and context of the run,
+   shares a texture, and the opener, with a device of its own, opens it */
+static HRESULT create_flush_sides(ID3D11Device *device, ID3D11DeviceContext *context, struct flush_side *creator,
+                                  struct flush_side *opener)
 {
     D3D11_TEXTURE2D_DESC desc = {0};
-    struct flush_side creator = {0}, opener = {0};
     IDXGIResource *resource = NULL;
-    UINT pixel = 0xff906010, count = 0, own = 0, direction, how, fence, i;
-    BOOL running = FALSE;
-    int right, ok = 1, ret = 3;
     HANDLE handle;
-    double ms;
     HRESULT hr;
 
-    creator.device = device;
-    creator.context = context;
+    creator->device = device;
+    creator->context = context;
     desc.Width = BIAS_SIZE;
     desc.Height = BIAS_SIZE;
     desc.MipLevels = 1;
@@ -2154,47 +2157,76 @@ static int check_shared_flush(ID3D11Device *device, ID3D11DeviceContext *context
     desc.SampleDesc.Count = 1;
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET | D3D11_BIND_UNORDERED_ACCESS;
     desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
-    if (FAILED(hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, NULL, 0, D3D11_SDK_VERSION,
-                                      &opener.device, NULL, &opener.context))
-        || FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &creator.shared))
-        || FAILED(hr = ID3D11Texture2D_QueryInterface(creator.shared, &IID_IDXGIResource, (void **)&resource))
-        || FAILED(hr = IDXGIResource_GetSharedHandle(resource, &handle))
-        || FAILED(hr = ID3D11Device_OpenSharedResource(opener.device, handle, &IID_ID3D11Texture2D,
-                                                       (void **)&opener.shared))
-        || FAILED(hr = create_flush_side(&creator))
-        || FAILED(hr = create_flush_side(&opener)))
+    if (SUCCEEDED(hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, NULL, 0, D3D11_SDK_VERSION,
+                                         &opener->device, NULL, &opener->context))
+        && SUCCEEDED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &creator->shared))
+        && SUCCEEDED(hr = ID3D11Texture2D_QueryInterface(creator->shared, &IID_IDXGIResource, (void **)&resource))
+        && SUCCEEDED(hr = IDXGIResource_GetSharedHandle(resource, &handle))
+        && SUCCEEDED(hr = ID3D11Device_OpenSharedResource(opener->device, handle, &IID_ID3D11Texture2D,
+                                                          (void **)&opener->shared))
+        && SUCCEEDED(hr = create_flush_side(creator)))
+        hr = create_flush_side(opener);
+    if (resource)
+        IDXGIResource_Release(resource);
+    return hr;
+}
+
+/* write_and_read: write the shared texture on one side, Flush and read it on
+   both, print the result with the label and clear *ok when a texel is old */
+static HRESULT write_and_read(struct flush_side *writer, struct flush_side *reader, enum flush_write how, UINT *pixel,
+                              const char *label, int *ok)
+{
+    UINT count = 0, own = 0, i;
+    BOOL running;
+    int right = 1;
+    double ms = 0;
+    HRESULT hr;
+
+    /* The first round has no long dispatch: both devices have made what the
+       write needs after it. A round whose Flush leaves no work running shows
+       all there is to see, one that leaves some may have been in order by
+       chance. */
+    for (i = 0; i <= FLUSH_ATTEMPTS && right; i++)
+    {
+        ++*pixel;
+        spin(writer, *pixel, i ? FLUSH_STEPS : 1);
+        if (FAILED(hr = write_shared(writer, how)))
+            return hr;
+        running = flush_running(writer, how == WRITE_SUBMITTED, &ms);
+        count = count_shared(reader, *pixel);
+        own = count_shared(writer, *pixel);
+        right = count == BIAS_SIZE * BIAS_SIZE && own == count;
+        if (i && !running)
+            break;
+    }
+    printf(PREFIX "%s: the other reads %u texels of %u, itself %u, Flush %.3f ms %s\n", label, count,
+           BIAS_SIZE * BIAS_SIZE, own, ms, right ? "ok" : "FAILED");
+    *ok &= right;
+    return S_OK;
+}
+
+static int check_shared_flush(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    struct flush_side creator = {0}, opener = {0};
+    UINT pixel = 0xff906010, direction, how, fence, i;
+    BOOL running = FALSE;
+    int ok = 1, ret = 3;
+    char label[128];
+    double ms;
+    HRESULT hr;
+
+    if (FAILED(hr = create_flush_sides(device, context, &creator, &opener)))
         goto done;
 
     for (direction = 0; direction < 2; direction++)
-    {
-        struct flush_side *writer = direction ? &opener : &creator, *reader = direction ? &creator : &opener;
-
         for (how = 0; how < WRITE_COUNT; how++)
         {
-            /* The first round has no long dispatch: both devices have made
-               what the write needs after it. A round whose Flush leaves no
-               work running shows all there is to see, one that leaves some
-               may have been in order by chance. */
-            right = 1;
-            for (i = 0; i <= FLUSH_ATTEMPTS && right; i++)
-            {
-                pixel++;
-                spin(writer, pixel, i ? FLUSH_STEPS : 1);
-                if (FAILED(hr = write_shared(writer, how)))
-                    goto done;
-                running = flush_running(writer, how == WRITE_SUBMITTED, &ms);
-                count = count_shared(reader, pixel);
-                own = count_shared(writer, pixel);
-                right = count == BIAS_SIZE * BIAS_SIZE && own == count;
-                if (i && !running)
-                    break;
-            }
-            printf(PREFIX "shared-flush: %s by the device that %s the texture: the other reads %u texels of %u, "
-                          "itself %u, Flush %.3f ms %s\n", flush_writes[how], direction ? "opened" : "created",
-                   count, BIAS_SIZE * BIAS_SIZE, own, ms, right ? "ok" : "FAILED");
-            ok &= right;
+            snprintf(label, sizeof(label), "shared-flush: %s by the device that %s the texture", flush_writes[how],
+                     direction ? "opened" : "created");
+            if (FAILED(hr = write_and_read(direction ? &opener : &creator, direction ? &creator : &opener, how, &pixel,
+                                           label, &ok)))
+                goto done;
         }
-    }
 
     /* Without a write of the shared texture the Flush has nothing to wait
        for, also when the work reads the texture, and after a wait for a fence
@@ -2229,8 +2261,129 @@ static int check_shared_flush(ID3D11Device *device, ID3D11DeviceContext *context
 done:
     if (ret == 3)
         printf(PREFIX "shared-flush: setup failed, %#lx\n", (unsigned long)hr);
-    if (resource)
-        IDXGIResource_Release(resource);
+    release_flush_side(&opener);
+    release_flush_side(&creator);
+    return ret;
+}
+
+/* A second thread that calls the context every millisecond until stop */
+struct context_caller
+{
+    ID3D11DeviceContext *context;
+    HANDLE called;
+    volatile LONG stop;
+    UINT calls;
+    double longest;
+};
+
+static DWORD WINAPI call_context(void *arg)
+{
+    struct context_caller *caller = arg;
+    LARGE_INTEGER frequency, start, end;
+    D3D11_VIEWPORT viewport;
+    double ms;
+
+    QueryPerformanceFrequency(&frequency);
+    while (!caller->stop)
+    {
+        UINT count = 1;
+
+        QueryPerformanceCounter(&start);
+        ID3D11DeviceContext_RSGetViewports(caller->context, &count, &viewport);
+        QueryPerformanceCounter(&end);
+        ms = (end.QuadPart - start.QuadPart) * 1000.0 / frequency.QuadPart;
+        if (ms > caller->longest)
+            caller->longest = ms;
+        caller->calls++;
+        SetEvent(caller->called);
+        Sleep(1);
+    }
+    return 0;
+}
+
+static int check_flush_wait(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    struct flush_side creator = {0}, opener = {0};
+    ID3D11Multithread *multithread = NULL;
+    struct context_caller caller = {0};
+    UINT pixel = 0xff906010, i;
+    BOOL running = FALSE, waited;
+    int callable = 0, ok = 1, ret = 3;
+    HANDLE thread;
+    double ms = 0;
+    HRESULT hr;
+
+    if (FAILED(hr = create_flush_sides(device, context, &creator, &opener)))
+        goto done;
+
+    /* The fence is reached once the texture could be read behind the Wait */
+    if (FAILED(hr = wait_fence(&creator)))
+        goto done;
+    count_shared(&creator, pixel);
+    if (FAILED(hr = write_and_read(&creator, &opener, WRITE_COPY, &pixel,
+                                   "flush-wait: a copy after a wait for a fence that is signaled", &ok)))
+        goto done;
+
+    /* The write is behind a dispatch of its own, so that the Flush finds it
+       running, and submitted before the longer one */
+    for (i = 0; i < FLUSH_ATTEMPTS && !running; i++)
+    {
+        spin(&creator, ++pixel, FLUSH_STEPS / 4);
+        write_shared(&creator, WRITE_COPY);
+        ID3D11DeviceContext_End(context, (ID3D11Asynchronous *)creator.query);
+        ID3D11DeviceContext_GetData(context, (ID3D11Asynchronous *)creator.query, NULL, 0, 0);
+        spin(&creator, pixel, FLUSH_STEPS);
+        running = flush_running(&creator, FALSE, &ms);
+        count_shared(&creator, pixel);
+    }
+    printf(PREFIX "flush-wait: with work submitted after the write the Flush took %.3f ms, that work was %s then %s\n",
+           ms, running ? "running" : "done", running ? "ok" : "FAILED");
+    ok &= running;
+
+    /* Repeated, since the machine can hold the thread up too */
+    if (FAILED(hr = ID3D11DeviceContext_QueryInterface(context, &IID_ID3D11Multithread, (void **)&multithread)))
+        goto done;
+    ID3D11Multithread_SetMultithreadProtected(multithread, TRUE);
+    caller.context = context;
+    if (!(caller.called = CreateEventW(NULL, FALSE, FALSE, NULL)))
+    {
+        hr = E_FAIL;
+        goto done;
+    }
+    for (i = 0; i < FLUSH_ATTEMPTS && !callable; i++)
+    {
+        spin(&creator, ++pixel, FLUSH_STEPS);
+        write_shared(&creator, WRITE_COPY);
+        caller.stop = 0;
+        caller.calls = 0;
+        caller.longest = 0;
+        ResetEvent(caller.called);
+        if (!(thread = CreateThread(NULL, 0, call_context, &caller, 0, NULL)))
+        {
+            hr = E_FAIL;
+            goto done;
+        }
+        WaitForSingleObject(caller.called, INFINITE);
+        waited = !flush_running(&creator, FALSE, &ms);
+        caller.stop = 1;
+        WaitForSingleObject(thread, INFINITE);
+        CloseHandle(thread);
+        callable = waited && caller.calls > 2 && caller.longest < ms / 2;
+    }
+    printf(PREFIX "flush-wait: during a Flush of %.3f ms another thread called the context %u times, for %.3f ms at "
+                  "most %s\n", ms, caller.calls, caller.longest, callable ? "ok" : "FAILED");
+    ok &= callable;
+
+    printf(PREFIX "flush-wait check %s\n", ok ? "ok" : "FAILED");
+    ret = ok ? 0 : 1;
+
+done:
+    if (ret == 3)
+        printf(PREFIX "flush-wait: setup failed, %#lx\n", (unsigned long)hr);
+    if (caller.called)
+        CloseHandle(caller.called);
+    if (multithread)
+        ID3D11Multithread_Release(multithread);
     release_flush_side(&opener);
     release_flush_side(&creator);
     return ret;
@@ -6147,6 +6300,7 @@ static const struct
     {"typed-buffers", check_typed_buffers},
     {"depth-copy", check_depth_copy},
     {"shared-flush", check_shared_flush},
+    {"flush-wait", check_flush_wait},
     {"initial-data", check_initial_data},
     {"view-hazard", check_view_hazard},
     {"list-discard", check_list_discard},
@@ -6190,7 +6344,7 @@ int main(int argc, char **argv)
     {
         printf(PREFIX "usage: dxmt.exe bytecode|swap-state|deferred|depth-bias|geometry-index|tessellation-index"
                       "|release-after-draw|pass-through|swap-chain-detach|factory7|cube-layers|query-end"
-                      "|typed-buffers|depth-copy|shared-flush|initial-data|view-hazard|list-discard"
+                      "|typed-buffers|depth-copy|shared-flush|flush-wait|initial-data|view-hazard|list-discard"
                       "|textures|scissors|fence-events|depth-toggle|atomic-bounds|uav-usage|data-pitch"
                       "|staging-copies|srgb-copies|display-modes|failed-resize|held-buffer"
                       "|frame-latency|vertical-blank|unset-outputs|quad-derivatives|mip-rounding"

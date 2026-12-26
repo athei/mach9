@@ -2586,14 +2586,16 @@ check_streamout_runs() {
 # them (typed-buffers), and depth and stencil survive copies from and to
 # staging textures (depth-copy), and a Flush returns only once the GPU has
 # written what the device wrote to a texture it shares with another one, and at
-# once without such a write (shared-flush), textures keep their initial data
-# however many are created before a flush (initial-data), a texture bound as an
-# output leaves its shader resource slots (view-hazard), a dynamic buffer that
-# a command list maps too keeps what each copy was to read (list-discard),
-# texture descriptions that Metal would abort on get an error (textures), a
-# render pass takes more scissor rectangles than Metal's driver keeps
-# (scissors), a fence sets the event it was given, at once for a value it has
-# (fence-events), a draw without a pixel shader writes its depth after one
+# once without such a write (shared-flush), and it waits again once the fence
+# of a Wait is signaled, not for work submitted after the write, and without
+# keeping other threads from the context (flush-wait), textures keep their
+# initial data however many are created before a flush (initial-data), a
+# texture bound as an output leaves its shader resource slots (view-hazard), a
+# dynamic buffer that a command list maps too keeps what each copy was to read
+# (list-discard), texture descriptions that Metal would abort on get an error
+# (textures), a render pass takes more scissor rectangles than Metal's driver
+# keeps (scissors), a fence sets the event it was given, at once for a value it
+# has (fence-events), a draw without a pixel shader writes its depth after one
 # without a depth test (depth-toggle), an atomic past the end of a view changes
 # nothing (atomic-bounds), a buffer of which a shader uses only the counter or
 # the size works (uav-usage), textures take their initial data at any pitch
@@ -2633,17 +2635,18 @@ check_streamout_runs() {
 # (METAL4=0, see metal4_probe) DXMT takes its experimental path for other GPUs
 # (dxmt_device.cpp), which the check is not for, so the programs are only built
 # there. A clean run of a case takes about 0.5 seconds with validation as
-# without, shared-flush up to twice that; the limits of 5 and 10 seconds leave
+# without, shared-flush up to twice that, and on an M5 Max flush-wait 0.3 to 0.4
+# seconds without and 0.85 with validation; the limits of 5 and 10 seconds leave
 # room for a loaded machine and for winedbg's backtrace of a case that crashes.
 check_dxmt_runs() {
     local arch exe log name cases
     cases=(bytecode swap-state deferred depth-bias geometry-index tessellation-index
            release-after-draw pass-through swap-chain-detach factory7 cube-layers query-end
-           typed-buffers depth-copy shared-flush initial-data view-hazard list-discard textures
-           scissors fence-events depth-toggle atomic-bounds uav-usage data-pitch staging-copies
-           srgb-copies display-modes failed-resize held-buffer frame-latency vertical-blank
-           unset-outputs quad-derivatives mip-rounding sampler-bias packed-inputs masked-centroid
-           unbound-uavs resource-clamp early-stores)
+           typed-buffers depth-copy shared-flush flush-wait initial-data view-hazard
+           list-discard textures scissors fence-events depth-toggle atomic-bounds uav-usage
+           data-pitch staging-copies srgb-copies display-modes failed-resize held-buffer
+           frame-latency vertical-blank unset-outputs quad-derivatives mip-rounding sampler-bias
+           packed-inputs masked-centroid unbound-uavs resource-clamp early-stores)
     for arch in x86_64 i686 aarch64; do
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/dxmt-$arch.exe" \
             "$REPO_DIR/smoke/dxmt.c" -ld3d11 -ldxgi
