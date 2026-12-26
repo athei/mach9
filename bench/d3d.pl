@@ -39,7 +39,10 @@
 #   frame is one a later frame replaced before the display showed it. The
 #   average comes from these counters. macOS writes none during a pause, so
 #   their frames are divided by the time from the first counter to the last
-#   one, pauses included, and not by the time they cover.
+#   one, pauses included, and not by the time they cover. The last counter of
+#   a program can be missing, although it presented frames in that time: then
+#   the time of the average ends with the first of these frames. More than
+#   MAX_UNCOUNTED seconds of them are an error.
 # - The time of the present of each shown frame. The slowest 1 % is the frame
 #   rate of the mean of the longest hundredth of the times between them. A
 #   skipped frame is missing here, and its time counts for the frame after
@@ -95,6 +98,7 @@ use constant MAX_HIDDEN => 0.05;
 use constant MAX_OTHERS => 2;
 use constant MIN_ROUNDS => 5;
 use constant PART_TOLERANCE => 1;
+use constant MAX_UNCOUNTED => 2;
 # The names of older bundles for the trees with the same D3D12.
 use constant OLD_NAMES => { dxmt => 'dxmt-vkd3d', mullion => 'dxmt-mullion' };
 use constant PINS => qw(mesa dxmt vkd3d-proton mullion fex);
@@ -265,6 +269,14 @@ sub frames {
     my ($first, $last) = ($over->($start), $over->($end));
     my $from = $first ? $first->{'End MCT Seconds'} : $start;
     my $to = $last ? $last->{'Start MCT Seconds'} : $end;
+    # Frames after the last counter: the next one is missing. A pause before
+    # the first of them still counts.
+    my $covered = $counters[-1]{'End MCT Seconds'};
+    my ($next) = grep { $_ > $covered && $_ < $end } @presents;
+    if (!$last && defined $next) {
+        die sprintf("d3d.pl: %s has no counters for the last %.1f s with frames\n", $dir, $end - $next) if $end - $next > MAX_UNCOUNTED;
+        $to = $next;
+    }
     my @stats = map { ($_->{'Presented Frame Stats'}, $_->{'Skipped Frame Stats'}) } @counters;
     my $counted = sum0(map { $_->{'Frame Count'} } @stats);
     my $gpu_ms = sum0(map { $_->{'On-GPU Walltime Stats'}{'Total (ms)'} } @stats);
