@@ -2635,9 +2635,10 @@ check_streamout_runs() {
 # (METAL4=0, see metal4_probe) DXMT takes its experimental path for other GPUs
 # (dxmt_device.cpp), which the check is not for, so the programs are only built
 # there. A clean run of a case takes about 0.5 seconds with validation as
-# without, shared-flush up to twice that, and on an M5 Max flush-wait 0.3 to 0.4
-# seconds without and 0.85 with validation; the limits of 5 and 10 seconds leave
-# room for a loaded machine and for winedbg's backtrace of a case that crashes.
+# without. On an M5 Max shared-flush takes about 0.5 seconds without and 2.5
+# with validation, flush-wait 0.3 to 0.4 and 0.85. The limits of 5 and 10
+# seconds leave room for a loaded machine and for winedbg's backtrace of a case
+# that crashes.
 check_dxmt_runs() {
     local arch exe log name cases
     cases=(bytecode swap-state deferred depth-bias geometry-index tessellation-index

@@ -2231,7 +2231,8 @@ static int check_shared_flush(ID3D11Device *device, ID3D11DeviceContext *context
     /* Without a write of the shared texture the Flush has nothing to wait
        for, also when the work reads the texture, and after a wait for a fence
        that is not reached it must not wait for a write either. The long
-       dispatch keeps the fence from being reached before the Flush. */
+       dispatch keeps the fence from being reached before the Flush, which
+       may wait for that dispatch. A second one before the write runs on. */
     for (fence = 0; fence < 2; fence++)
     {
         for (i = 0, running = FALSE; i < FLUSH_ATTEMPTS && !running; i++)
@@ -2241,6 +2242,7 @@ static int check_shared_flush(ID3D11Device *device, ID3D11DeviceContext *context
             {
                 if (FAILED(hr = wait_fence(&creator)))
                     goto done;
+                spin(&creator, pixel, FLUSH_STEPS);
                 write_shared(&creator, WRITE_COPY);
             }
             else
