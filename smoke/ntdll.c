@@ -61,10 +61,26 @@
  *              fault, once, and so does one to an address between two
  *              instructions of an executable page.
  *   other-write  WriteProcessMemory() into such a page of another process,
- *              WRITE_ROUNDS times (aarch64 only). A thread the case starts in
- *              that process has to run the new code. The wineserver took the
- *              page for a read-only one and failed the write (mach9 #527). A
- *              page that is read-only still has to fail.
+ *              WRITE_ROUNDS times, then NtWriteVirtualMemory() over OTHER_PAGES
+ *              pages, of which the first and the last ran code. The other
+ *              process has to run the new code, x86 code also without a flush
+ *              of the instruction cache, and VirtualQueryEx() has to report
+ *              the same before and after a write. The wineserver took a page
+ *              that ran code for a read-only one and failed the write: for
+ *              native code since macOS maps it executable (mach9 #527), for
+ *              x86 code since FEX write-protects it to see writes (mach9
+ *              #548). A handle with PROCESS_VM_WRITE alone is enough. A page
+ *              the other process or this one made read-only still has to fail,
+ *              with the bytes before it written.
+ *   other-watch, other-watch-exec  the same calls into PAGE_READWRITE and
+ *              PAGE_EXECUTE_READWRITE memory of another process that has a
+ *              write watch, after ResetWriteWatch(). GetWriteWatch() there has
+ *              to give exactly the pages written. Wine maps such pages
+ *              read-only until their first write, so the write failed, or,
+ *              into the executable ones, was not counted (mach9 #602).
+ *   other-suspended  a write into such memory of a process whose only thread
+ *              is suspended, and of one created suspended that never ran.
+ *   own-watch  the same writes into watched memory of this process.
  *   own-read   ReadFile() into such a page, READ_ROUNDS times, while another
  *              thread runs the page's code: on aarch64 into the page's data
  *              after its code, on x86_64 the code's own bytes. NtReadFile()
@@ -93,8 +109,7 @@
  *              so the list's header came out as one more entry.
  *
  * An i686 program reaches no native code through its pointers, and its ntdll
- * has no work list functions, so only selectors, grow and watch-reply are
- * built there.
+ * has no work list functions. The cases that need these are not built there.
  *
  * The cases run in order, or just those named on the command line. Each
  * prints its name first. A failed case prints why and ends the process with
@@ -121,10 +136,12 @@
 #define STATUS_NO_LDT ((LONG)0xc0000117)
 #define STATUS_ACCESS_VIOLATION_ ((LONG)0xc0000005)
 #define STATUS_PARTIAL_COPY_ ((LONG)0x8000000d)
-/* other-write: the argument that makes the program the other process, which waits for the process
- * whose handle follows, and how long a thread in it may take */
+/* The argument that makes the program the other process of the other- cases, which takes orders from
+ * the section whose handle follows, and how long an order may take */
 #define OTHER_ARG "other-process"
-#define OTHER_THREAD_MS 2000
+#define OTHER_ORDER_MS 2000
+#define OTHER_PAGES 3
+#define WATCH_PAGES 6
 #define FLIP_THREADS 4
 #define FLIP_ROUNDS 2000
 #define REPLY_SMALL 300
@@ -212,6 +229,371 @@ static void selectors(void)
              status, retlen, STATUS_INFO_LENGTH_MISMATCH);
 }
 
+#if defined(__aarch64__) && !defined(__arm64ec__)
+#define CODE_SIZE 8
+#define CODE_NEEDS_FLUSH 1
+/* mov w0, #value; ret */
+static void put_code(void *code, int value)
+{
+    ((UINT32 *)code)[0] = 0x52800000 | (value << 5);
+    ((UINT32 *)code)[1] = 0xd65f03c0;
+}
+#else
+#define CODE_SIZE 6
+#define CODE_NEEDS_FLUSH 0
+/* mov eax, value; ret */
+static void put_code(void *code, int value)
+{
+    ((BYTE *)code)[0] = 0xb8;
+    memcpy((BYTE *)code + 1, &value, sizeof(value));
+    ((BYTE *)code)[5] = 0xc3;
+}
+#endif
+
+typedef LONG (WINAPI *write_fn)(HANDLE, void *, const void *, SIZE_T, SIZE_T *);
+
+/* What the other process is told to do, in a section both map. The handles are inherited, so they have
+ * the same value there. */
+enum order_type { ORDER_RUN, ORDER_PROTECT, ORDER_RESET, ORDER_GET };
+
+struct order
+{
+    HANDLE parent, go, done;
+    enum order_type type;
+    BYTE *addr;
+    SIZE_T size;
+    DWORD prot;
+    DWORD result;             /* what the code returned, or the error */
+    ULONG_PTR count;          /* the written pages */
+    void *pages[WATCH_PAGES];
+};
+
+static struct
+{
+    HANDLE job, process, thread;
+    struct order *order;
+} other;
+
+static void carry_out(struct order *order)
+{
+    ULONG page_size;
+    DWORD old;
+
+    order->result = 0;
+    switch (order->type)
+    {
+    case ORDER_RUN:
+        order->result = ((int (*)(void))order->addr)();
+        break;
+    case ORDER_PROTECT:
+        if (!VirtualProtect(order->addr, order->size, order->prot, &old)) order->result = GetLastError();
+        break;
+    case ORDER_RESET:
+        order->result = ResetWriteWatch(order->addr, order->size);
+        break;
+    case ORDER_GET:
+        order->count = WATCH_PAGES;
+        order->result = GetWriteWatch(0, order->addr, order->size, order->pages, &order->count, &page_size);
+        break;
+    }
+}
+
+static int other_main(HANDLE section)
+{
+    struct order *order = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 0);
+    HANDLE waits[2];
+
+    if (!order) return 1;
+    waits[0] = order->go;
+    waits[1] = order->parent;
+    while (WaitForMultipleObjects(2, waits, FALSE, INFINITE) == WAIT_OBJECT_0)
+    {
+        carry_out(order);
+        SetEvent(order->done);
+    }
+    return 0;
+}
+
+/* starts the other process, in a job that ends it with this one */
+static void start_other(DWORD flags)
+{
+    SECURITY_ATTRIBUTES inherit = { sizeof(inherit), NULL, TRUE };
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit;
+    STARTUPINFOA si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    char exe[MAX_PATH], cmd[64];
+    HANDLE section;
+
+    memset(&limit, 0, sizeof(limit));
+    limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!(other.job = CreateJobObjectA(NULL, NULL)) ||
+        !SetInformationJobObject(other.job, JobObjectExtendedLimitInformation, &limit, sizeof(limit)))
+        FAIL("the job: error %lu", GetLastError());
+    if (!(section = CreateFileMappingA(INVALID_HANDLE_VALUE, &inherit, PAGE_READWRITE, 0, sizeof(*other.order), NULL)) ||
+        !(other.order = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 0)))
+        FAIL("the section: error %lu", GetLastError());
+    if (!(other.order->go = CreateEventA(&inherit, FALSE, FALSE, NULL)) ||
+        !(other.order->done = CreateEventA(&inherit, FALSE, FALSE, NULL)) ||
+        !DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(), &other.order->parent,
+                         SYNCHRONIZE, TRUE, 0))
+        FAIL("the handles: error %lu", GetLastError());
+    GetModuleFileNameA(NULL, exe, sizeof(exe));
+    sprintf(cmd, "ntdll " OTHER_ARG " %lu", HandleToUlong(section));
+    if (!CreateProcessA(exe, cmd, NULL, NULL, TRUE, flags | CREATE_SUSPENDED, NULL, NULL, &si, &pi))
+        FAIL("CreateProcess: error %lu", GetLastError());
+    if (!AssignProcessToJobObject(other.job, pi.hProcess)) FAIL("AssignProcessToJobObject: error %lu", GetLastError());
+    if (!(flags & CREATE_SUSPENDED)) ResumeThread(pi.hThread);
+    CloseHandle(section);
+    other.process = pi.hProcess;
+    other.thread = pi.hThread;
+}
+
+static void end_other(void)
+{
+    TerminateProcess(other.process, 0);
+    WaitForSingleObject(other.process, OTHER_ORDER_MS);
+    CloseHandle(other.order->go);
+    CloseHandle(other.order->done);
+    CloseHandle(other.order->parent);
+    UnmapViewOfFile(other.order);
+    CloseHandle(other.thread);
+    CloseHandle(other.process);
+    CloseHandle(other.job);
+}
+
+static DWORD order_other(enum order_type type, BYTE *addr, SIZE_T size, DWORD prot)
+{
+    other.order->type = type;
+    other.order->addr = addr;
+    other.order->size = size;
+    other.order->prot = prot;
+    SetEvent(other.order->go);
+    if (WaitForSingleObject(other.order->done, OTHER_ORDER_MS)) FAIL("the other process does not answer order %d", type);
+    if (type != ORDER_RUN && other.order->result)
+        FAIL("order %d in the other process: error %lu", type, other.order->result);
+    return other.order->result;
+}
+
+static void run_other(BYTE *addr, DWORD want)
+{
+    DWORD got = order_other(ORDER_RUN, addr, 0, 0);
+
+    if (got != want) FAIL("code at %p of the other process returned %lu, wanted %lu", addr, got, want);
+}
+
+/* a write that has to give the status and the count, and to put exactly that many bytes there */
+static void check_write(int line, HANDLE process, BYTE *addr, const BYTE *data, SIZE_T size, LONG want, SIZE_T want_size)
+{
+    static BYTE got[OTHER_PAGES * 0x1000];
+    write_fn write = ntdll_proc("NtWriteVirtualMemory");
+    SIZE_T written = 0xdead, done;
+    LONG status = write(process, addr, data, size, &written);
+
+    if (status != want || written != want_size)
+        FAIL("the write of line %d to %p: status %#lx, %lu bytes, wanted %#lx, %lu bytes", line, addr, status,
+             (ULONG)written, want, (ULONG)want_size);
+    if (!ReadProcessMemory(other.process ? other.process : GetCurrentProcess(), addr, got, want_size, &done))
+        FAIL("ReadProcessMemory at %p: error %lu", addr, GetLastError());
+    if (memcmp(got, data, want_size)) FAIL("the write of line %d to %p: wrong data", line, addr);
+}
+
+static BYTE *alloc_other(SIZE_T size, DWORD type, DWORD prot)
+{
+    BYTE *addr = VirtualAllocEx(other.process, NULL, size, MEM_RESERVE | MEM_COMMIT | type, prot);
+
+    if (!addr) FAIL("VirtualAllocEx: error %lu", GetLastError());
+    return addr;
+}
+
+static DWORD query_other(BYTE *addr)
+{
+    MEMORY_BASIC_INFORMATION info;
+
+    if (!VirtualQueryEx(other.process, addr, &info, sizeof(info))) FAIL("VirtualQueryEx: error %lu", GetLastError());
+    return info.Protect;
+}
+
+static void other_write(void)
+{
+    static BYTE data[OTHER_PAGES * 0x1000];
+    DWORD old, prots[OTHER_PAGES], prot;
+    BYTE *page, *last, code[CODE_SIZE];
+    HANDLE writer;
+    SIZE_T written;
+    int round, i;
+
+    start_other(0);
+    page = alloc_other(sizeof(data), 0, PAGE_EXECUTE_READWRITE);
+    last = page + sizeof(data) - 0x1000;
+    if (!(writer = OpenProcess(PROCESS_VM_WRITE, FALSE, GetProcessId(other.process))))
+        FAIL("OpenProcess: error %lu", GetLastError());
+    /* first, as WriteProcessMemory() changes the protection of a page that FEX protected */
+    for (round = 0; round <= WRITE_ROUNDS; round++)
+    {
+        memset(data, 0x10 + round, sizeof(data));
+        put_code(data, round);
+        put_code(data + sizeof(data) - 0x1000, round + 100);
+        for (i = 0; i < OTHER_PAGES; i++) prots[i] = query_other(page + i * 0x1000);
+        if (round < WRITE_ROUNDS) check_write(__LINE__, other.process, page, data, sizeof(data), 0, sizeof(data));
+        else check_write(__LINE__, writer, page, data, sizeof(data), 0, sizeof(data));
+        for (i = 0; i < OTHER_PAGES; i++)
+            if ((prot = query_other(page + i * 0x1000)) != prots[i])
+                FAIL("round %d: page %d has protection %#lx after the write, %#lx before", round, i, prot, prots[i]);
+        if (CODE_NEEDS_FLUSH || !(round & 1)) FlushInstructionCache(other.process, page, sizeof(data));
+        run_other(page, round);
+        run_other(last, round + 100);
+    }
+
+    /* read-only by the choice of the other process, then of this one */
+    order_other(ORDER_PROTECT, last, 0x1000, PAGE_EXECUTE_READ);
+    memset(data, 0x20, sizeof(data));
+    check_write(__LINE__, other.process, last - 0x1000, data, 0x1000 + CODE_SIZE, STATUS_PARTIAL_COPY_, 0x1000);
+    check_write(__LINE__, other.process, last, data, CODE_SIZE, STATUS_PARTIAL_COPY_, 0);
+    run_other(last, WRITE_ROUNDS + 100);
+    if (!VirtualProtectEx(other.process, page, 0x1000, PAGE_READONLY, &old))
+        FAIL("VirtualProtectEx: error %lu", GetLastError());
+    check_write(__LINE__, other.process, page, data, CODE_SIZE, STATUS_PARTIAL_COPY_, 0);
+    CloseHandle(writer);
+
+    page = alloc_other(0x1000, 0, PAGE_EXECUTE_READWRITE);
+    for (round = 0; round <= WRITE_ROUNDS; round++)
+    {
+        put_code(code, round);
+        if (!WriteProcessMemory(other.process, page, code, sizeof(code), &written) || written != sizeof(code))
+            FAIL("round %d: WriteProcessMemory to %p: error %lu, %lu bytes", round, page, GetLastError(), (ULONG)written);
+        FlushInstructionCache(other.process, page, sizeof(code));
+        run_other(page, round);
+    }
+    end_other();
+}
+
+/* the pages with a bit in want, and no others, have to count as written */
+static void check_watch(int line, const BYTE *base, void **pages, ULONG_PTR count, unsigned int want)
+{
+    unsigned int got = 0;
+    ULONG_PTR i;
+
+    for (i = 0; i < count; i++) got |= 1u << (((BYTE *)pages[i] - base) / 0x1000);
+    if (got != want) FAIL("line %d: the pages %#x count as written, wanted %#x", line, got, want);
+}
+
+static void check_other_watch(int line, BYTE *base, unsigned int want)
+{
+    order_other(ORDER_GET, base, WATCH_PAGES * 0x1000, 0);
+    check_watch(line, base, other.order->pages, other.order->count, want);
+}
+
+static void write_watched(DWORD prot)
+{
+    BYTE *base, data[16], code[CODE_SIZE];
+    SIZE_T written;
+
+    memset(data, 0x5a, sizeof(data));
+    start_other(0);
+    base = alloc_other(WATCH_PAGES * 0x1000, MEM_WRITE_WATCH, prot);
+    check_write(__LINE__, other.process, base, data, sizeof(data), 0, sizeof(data));
+    check_other_watch(__LINE__, base, 0x01);
+    order_other(ORDER_RESET, base, WATCH_PAGES * 0x1000, 0);
+    check_write(__LINE__, other.process, base + 0x1ff8, data, sizeof(data), 0, sizeof(data));
+    check_other_watch(__LINE__, base, 0x06);
+    /* from a page that is written already into one that is not */
+    check_write(__LINE__, other.process, base + 0x2ff8, data, sizeof(data), 0, sizeof(data));
+    check_other_watch(__LINE__, base, 0x0e);
+    order_other(ORDER_RESET, base, WATCH_PAGES * 0x1000, 0);
+    if (!WriteProcessMemory(other.process, base + 0x1000, data, sizeof(data), &written) || written != sizeof(data))
+        FAIL("WriteProcessMemory to %p: error %lu, %lu bytes", base, GetLastError(), (ULONG)written);
+    check_other_watch(__LINE__, base, 0x02);
+    /* a page that ran code */
+    if (prot == PAGE_EXECUTE_READWRITE)
+    {
+        put_code(code, 1);
+        check_write(__LINE__, other.process, base, code, sizeof(code), 0, sizeof(code));
+        FlushInstructionCache(other.process, base, sizeof(code));
+        run_other(base, 1);
+        order_other(ORDER_RESET, base, WATCH_PAGES * 0x1000, 0);
+        check_other_watch(__LINE__, base, 0);
+        put_code(code, 2);
+        check_write(__LINE__, other.process, base, code, sizeof(code), 0, sizeof(code));
+        FlushInstructionCache(other.process, base, sizeof(code));
+        check_other_watch(__LINE__, base, 0x01);
+        run_other(base, 2);
+    }
+    /* the write ends at a read-only page, and only what it wrote counts */
+    order_other(ORDER_PROTECT, base + 0x4000, 0x1000, PAGE_READONLY);
+    order_other(ORDER_RESET, base, WATCH_PAGES * 0x1000, 0);
+    check_write(__LINE__, other.process, base + 0x3ff8, data, sizeof(data), STATUS_PARTIAL_COPY_, 8);
+    check_other_watch(__LINE__, base, 0x08);
+    end_other();
+}
+
+static void other_watch(void)
+{
+    write_watched(PAGE_READWRITE);
+}
+
+static void other_watch_exec(void)
+{
+    write_watched(PAGE_EXECUTE_READWRITE);
+}
+
+static void other_suspended(void)
+{
+    BYTE *base, data[16];
+
+    memset(data, 0x5a, sizeof(data));
+    start_other(0);
+    base = alloc_other(WATCH_PAGES * 0x1000, MEM_WRITE_WATCH, PAGE_READWRITE);
+    order_other(ORDER_RESET, base, WATCH_PAGES * 0x1000, 0);
+    if (SuspendThread(other.thread)) FAIL("SuspendThread: error %lu", GetLastError());
+    check_write(__LINE__, other.process, base + 0x1ff8, data, sizeof(data), 0, sizeof(data));
+    ResumeThread(other.thread);
+    check_other_watch(__LINE__, base, 0x06);
+    end_other();
+
+    start_other(CREATE_SUSPENDED);
+    base = alloc_other(WATCH_PAGES * 0x1000, MEM_WRITE_WATCH, PAGE_READWRITE);
+    check_write(__LINE__, other.process, base + 0x1ff8, data, sizeof(data), 0, sizeof(data));
+    ResumeThread(other.thread);
+    check_other_watch(__LINE__, base, 0x06);
+    end_other();
+}
+
+static void own_watch(void)
+{
+    static const DWORD prots[] = { PAGE_READWRITE, PAGE_EXECUTE_READWRITE };
+    HANDLE process = OpenProcess(PROCESS_ALL_ACCESS, FALSE, GetCurrentProcessId()), handles[2];
+    void *pages[WATCH_PAGES];
+    ULONG_PTR count;
+    ULONG page_size;
+    BYTE *base, data[16];
+    DWORD old;
+    int i, j;
+
+    if (!process) FAIL("OpenProcess: error %lu", GetLastError());
+    other.process = NULL;
+    memset(data, 0x5a, sizeof(data));
+    handles[0] = GetCurrentProcess();
+    handles[1] = process;
+    for (i = 0; i < 2; i++)
+    {
+        base = VirtualAlloc(NULL, WATCH_PAGES * 0x1000, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, prots[i]);
+        if (!base) FAIL("VirtualAlloc: error %lu", GetLastError());
+        if (!VirtualProtect(base + 0x4000, 0x1000, PAGE_READONLY, &old)) FAIL("VirtualProtect: error %lu", GetLastError());
+        for (j = 0; j < 2; j++)
+        {
+            if (ResetWriteWatch(base, WATCH_PAGES * 0x1000)) FAIL("ResetWriteWatch: error %lu", GetLastError());
+            check_write(__LINE__, handles[j], base + 0x1ff8, data, sizeof(data), 0, sizeof(data));
+            check_write(__LINE__, handles[j], base + 0x3ff8, data, sizeof(data), STATUS_PARTIAL_COPY_, 8);
+            count = WATCH_PAGES;
+            if (GetWriteWatch(0, base, WATCH_PAGES * 0x1000, pages, &count, &page_size))
+                FAIL("GetWriteWatch: error %lu", GetLastError());
+            check_watch(__LINE__, base, pages, count, 0x0e);
+        }
+        VirtualFree(base, 0, MEM_RELEASE);
+    }
+    CloseHandle(process);
+}
+
 #ifndef __i386__
 static void write_own(HANDLE process, void *addr, const void *data, SIZE_T size)
 {
@@ -290,13 +672,6 @@ static void write_denied(void *addr, const void *data, SIZE_T size)
 #endif
 
 #if defined(__aarch64__) && !defined(__arm64ec__)
-/* mov w0, #value; ret */
-static void put_code(UINT32 *code, int value)
-{
-    code[0] = 0x52800000 | (value << 5);
-    code[1] = 0xd65f03c0;
-}
-
 static void run_code(UINT32 *page, int want)
 {
     int got = ((int (*)(void))page)();
@@ -390,58 +765,6 @@ static void own_write_split(void)
 static void own_write_split_below(void)
 {
     write_split(-SPLIT_SHIFT);
-}
-
-/* runs the code at page in the other process */
-static void run_other(HANDLE process, UINT32 *page, DWORD want)
-{
-    HANDLE thread = CreateRemoteThread(process, NULL, 0, (LPTHREAD_START_ROUTINE)page, NULL, 0, NULL);
-    DWORD got;
-
-    if (!thread) FAIL("CreateRemoteThread: error %lu", GetLastError());
-    if (WaitForSingleObject(thread, OTHER_THREAD_MS)) FAIL("the thread in the other process does not end");
-    if (!GetExitCodeThread(thread, &got)) FAIL("GetExitCodeThread: error %lu", GetLastError());
-    if (got != want) FAIL("code at %p of the other process returned %lu, wanted %lu", page, got, want);
-    CloseHandle(thread);
-}
-
-static void other_write(void)
-{
-    LONG (WINAPI *write)(HANDLE, void *, const void *, SIZE_T, SIZE_T *) = ntdll_proc("NtWriteVirtualMemory");
-    STARTUPINFOA si = { sizeof(si) };
-    PROCESS_INFORMATION pi;
-    char exe[MAX_PATH], cmd[64];
-    UINT32 *page, code[2];
-    HANDLE self;
-    SIZE_T written;
-    LONG status;
-    DWORD old;
-    int round;
-
-    GetModuleFileNameA(NULL, exe, sizeof(exe));
-    if (!DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(), &self, SYNCHRONIZE, TRUE, 0))
-        FAIL("DuplicateHandle: error %lu", GetLastError());
-    sprintf(cmd, "ntdll " OTHER_ARG " %lu", HandleToUlong(self));
-    if (!CreateProcessA(exe, cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi))
-        FAIL("CreateProcess: error %lu", GetLastError());
-    CloseHandle(self);
-    page = VirtualAllocEx(pi.hProcess, NULL, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
-    if (!page) FAIL("VirtualAllocEx: error %lu", GetLastError());
-    for (round = 0; round <= WRITE_ROUNDS; round++)
-    {
-        put_code(code, round);
-        write_own(pi.hProcess, page, code, sizeof(code));
-        FlushInstructionCache(pi.hProcess, page, sizeof(code));
-        run_other(pi.hProcess, page, round);
-    }
-    if (!VirtualProtectEx(pi.hProcess, page, 0x1000, PAGE_READONLY, &old))
-        FAIL("VirtualProtectEx: error %lu", GetLastError());
-    status = write(pi.hProcess, page, code, sizeof(code), &written);
-    if (status != STATUS_PARTIAL_COPY_)
-        FAIL("a write to a read-only page: status %#lx, wanted %#lx", status, STATUS_PARTIAL_COPY_);
-    TerminateProcess(pi.hProcess, 0);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
 }
 
 static UINT32 *flip_page;
@@ -849,6 +1172,11 @@ static const struct
     { "selectors", selectors },
     { "grow", grow },
     { "watch-reply", watch_reply },
+    { "own-watch", own_watch },
+    { "other-write", other_write },
+    { "other-watch", other_watch },
+    { "other-watch-exec", other_watch_exec },
+    { "other-suspended", other_suspended },
 #ifndef __i386__
     { "own-write", own_write },
     { "own-write-handle", own_write_handle },
@@ -857,7 +1185,6 @@ static const struct
     { "own-write-split-below", own_write_split_below },
     { "exec-reply", exec_reply },
     { "exec-flip", exec_flip },
-    { "other-write", other_write },
 #endif
     { "own-read", own_read },
     { "work-list", work_list },
@@ -871,10 +1198,7 @@ int main(int argc, char **argv)
 
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc == 3 && !strcmp(argv[1], OTHER_ARG))
-    {
-        WaitForSingleObject(ULongToHandle(strtoul(argv[2], NULL, 10)), INFINITE);
-        return 0;
-    }
+        return other_main(ULongToHandle(strtoul(argv[2], NULL, 10)));
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
     {
         for (arg = 1; arg < argc; arg++)

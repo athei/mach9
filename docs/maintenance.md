@@ -1006,7 +1006,10 @@ FEX to a newer tag:
     Wine, `Source/Windows/include/winternl.h` in FEX). For such a page
     the unix side of ntdll writes the data of a read or receive, and lets
     its own stores through, then queues `CrossProcessMemoryWrite` on the
-    process's cross-process work list. The wow64 and ARM64EC wrappers
+    process's cross-process work list. For a write of another process,
+    which the wineserver makes, the writer asks the process with
+    `APC_VIRTUAL_WRITE` which pages its program can write, and after the
+    write has it queue the same work. The wow64 and ARM64EC wrappers
     take the flag out of the program's calls. Either side works without
     the other, but then system calls that write into such a page fail.
     Recheck that every new helper that lets the kernel write guest memory
