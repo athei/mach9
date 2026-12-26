@@ -59,3 +59,9 @@ vkd3d-proton/d3d12/test_quad_tessellation_wrong_pso_topology_dxbc issue=434  # K
 vkd3d-proton/d3d12/test_quad_tessellation_wrong_pso_topology_dxil issue=434  # KosmicKrisp GPU hang; the check at line 364 is #442
 vkd3d-proton/d3d12/test_structured_buffer_addressing_wrap  # accepted: with strides 16 and 32 KosmicKrisp wraps index * stride at 32 bits before the bounds check, as Nvidia's and Intel's Windows drivers do; upstream's test allows it for vkd3d-proton, which a Windows build cannot detect
 vkd3d-proton/d3d12/test_unused_attachments_mix_and_match slow  # passes in 20 s once Metal's cache has its 130,560 pipeline variants; before that a run can print nothing for 45 s and count as a stall
+
+ws2_32/afd/test_poll issue=651 flaky  # 9 to 14 failed checks from run to run, with and without #610
+ws2_32/sock/test_TransmitFile issue=651 flaky  # reads right after a send, which can come before macOS has delivered the data on loopback
+ws2_32/sock/test_events issue=651 flaky  # 19 to 24 failed checks from run to run, with and without #610
+ws2_32/sock/test_send flaky slow  # macOS sometimes takes the whole last 1 MB at once, as Wine only records SO_SNDBUF 0
+ws2_32/sock/test_shutdown issue=651 flaky  # after a send to a peer that has closed, macOS mostly returns 0 from a read right after it, not yet the reset

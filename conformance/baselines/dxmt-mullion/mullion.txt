@@ -1,12 +1,12 @@
 # Conformance baseline of mullion_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record --dxgi dxmt-mullion mullion`: do not edit.
 # dxgi: dxmt-mullion
-# wine: wine-12.0-rc3-177-gb849ae3b222
-# component: dxmt=c98b08cb5d405aaf2ed049728e2f665728bc1ae3
-# component: fex=bad26c8bf3fa950cb862ea8fb9e35324182b0222
-# component: mesa=71aa2d66fd5d724b6b13b3337f593b72a1bd046a
-# component: mullion=eccab8172cbe360b5bf4383113420318cb5aa2ca
-# component: mullion-tests=eccab8172cbe360b5bf4383113420318cb5aa2ca
+# wine: wine-12.0-rc3-185-g5f1357d9069
+# component: dxmt=5c511d862e41056eceb0b83150c37e444b778ddd
+# component: fex=3864e67caf03dd9d23d9acb45832fb2d7ff06d3e
+# component: mesa=72c8834e11b0e42e5478cbaa9e13fee1beb4cf05
+# component: mullion=45d5976fd7a40929400221afbbcb031f239c7ebb
+# component: mullion-tests=45d5976fd7a40929400221afbbcb031f239c7ebb
 # component: vkd3d-proton=20ad9f8a32126abf8f68349aa8b1da09f1f0aa9f
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 
@@ -195,6 +195,8 @@ d3d12_dsv_unknown_format_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_dxbc_arithmetic_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_dxbc_calls_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_dxil_converted_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_early_stores_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_early_stores_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_embedded_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_embedded_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_feature_queries_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -948,6 +950,8 @@ d3d12_dsv_unknown_format_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_dxbc_arithmetic_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_dxbc_calls_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_dxil_converted_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_early_stores_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_early_stores_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_embedded_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_embedded_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_feature_queries_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
