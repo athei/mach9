@@ -2241,7 +2241,9 @@ dxgi_rule() {
 # says the thread that does it started, and the step that waits on that handle
 # each frame has to pass for the run to finish. A compute shader has to count
 # the bits of sign-extended 16-bit values and of masks right, and one in DXIL
-# of Mesa's compiler, which Godot ships, has to give the right words.
+# of Mesa's compiler, which Godot ships, has to give the right words. A pixel
+# shader at 1 and 4 samples has to get its coverage as an integer (#640) and
+# its centroids where WARP has them, also with a sample mask (#612).
 # vkd3d-proton reaches KosmicKrisp through winevulkan and the bundled loader,
 # as vulkan.exe does. On a Mac without a Metal 4 GPU (METAL4=0, see
 # metal4_probe) KosmicKrisp has no device, so each run must fail creating its

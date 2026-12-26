@@ -38,6 +38,10 @@
  * workaround in the driver.
  * It runs a compute shader in DXIL of Mesa's compiler, which writes an i1
  * true as 1 where Microsoft's writes -1.
+ * It draws a triangle that covers some pixels in part, at 1 and 4 samples and
+ * with sample masks, with DXBC and with DXIL, and wants a centroid input and
+ * EvaluateAttributeCentroid at the place WARP has them, and SV_Coverage as an
+ * integer.
  * Last it creates a committed texture with D3D12_HEAP_FLAG_SHARED, as games
  * with an embedded browser do, and asks for a shared handle to it, which may
  * succeed or fail with an error code: the winemac driver offers no Win32
@@ -68,6 +72,7 @@
  *                                               30  reserved BC textures
  *                                               31  counts of bits
  *                                               32  DXIL of Mesa's compiler
+ *                                               33  centroids and coverage
  *
  * A failure in a frame (recording, presenting, the fence wait, or a pixel
  * read back that is not the clear color) exits with the status of the
@@ -89,6 +94,7 @@
 #include <d3dcompiler.h>
 #include <dxgi1_6.h>
 #include "d3d12bools.comp.h"
+#include "d3d12centroid.h"
 #include "dxbc.h"
 
 #if defined(__aarch64__) && !defined(__arm64ec__)
@@ -503,16 +509,13 @@ static ID3D12Resource *create_buffer(D3D12_HEAP_TYPE type, UINT64 size, D3D12_RE
     return buffer;
 }
 
-/* A compute pipeline of the <size> bytes of compiled code at <code> with the
- * <count> root parameters <params>. Every failure exits with <status>. */
-static void create_compiled_pipeline(const void *code, SIZE_T size,
-                                     const D3D12_ROOT_PARAMETER *params, UINT count,
-                                     ID3D12RootSignature **signature,
-                                     ID3D12PipelineState **pipeline, int status)
+/* The root signature of the <count> parameters <params>. Every failure exits
+ * with <status>. */
+static ID3D12RootSignature *create_signature(const D3D12_ROOT_PARAMETER *params, UINT count, int status)
 {
     D3D12_ROOT_SIGNATURE_DESC desc = { count, params, 0, NULL, D3D12_ROOT_SIGNATURE_FLAG_NONE };
-    D3D12_COMPUTE_PIPELINE_STATE_DESC pipeline_desc = {0};
     PFN_D3D12_SERIALIZE_ROOT_SIGNATURE serialize;
+    ID3D12RootSignature *signature;
     ID3DBlob *blob, *errors = NULL;
     HRESULT hr;
 
@@ -524,9 +527,23 @@ static void create_compiled_pipeline(const void *code, SIZE_T size,
         fail(status, "D3D12SerializeRootSignature failed, %#lx", hr);
     if (FAILED(hr = ID3D12Device_CreateRootSignature(device, 0, ID3D10Blob_GetBufferPointer(blob),
                                                      ID3D10Blob_GetBufferSize(blob),
-                                                     &IID_ID3D12RootSignature, (void **)signature)))
+                                                     &IID_ID3D12RootSignature, (void **)&signature)))
         fail(status, "CreateRootSignature failed, %#lx", hr);
     ID3D10Blob_Release(blob);
+    return signature;
+}
+
+/* A compute pipeline of the <size> bytes of compiled code at <code> with the
+ * <count> root parameters <params>. Every failure exits with <status>. */
+static void create_compiled_pipeline(const void *code, SIZE_T size,
+                                     const D3D12_ROOT_PARAMETER *params, UINT count,
+                                     ID3D12RootSignature **signature,
+                                     ID3D12PipelineState **pipeline, int status)
+{
+    D3D12_COMPUTE_PIPELINE_STATE_DESC pipeline_desc = {0};
+    HRESULT hr;
+
+    *signature = create_signature(params, count, status);
     pipeline_desc.pRootSignature = *signature;
     pipeline_desc.CS.pShaderBytecode = code;
     pipeline_desc.CS.BytecodeLength = size;
@@ -869,6 +886,174 @@ static void mesa_dxil(void)
     ID3D12Resource_Release(upload);
     ID3D12PipelineState_Release(pipeline);
     ID3D12RootSignature_Release(signature);
+}
+
+#define CENTROID_SIDE 8 /* as in d3d12centroid.hlsl */
+
+/* What the pixel shader of d3d12centroid.hlsl stores for a pixel. */
+struct seen
+{
+    UINT32 coverage;
+    float input[2], evaluated[2];
+};
+
+struct code
+{
+    const char *name;
+    const void *vs, *ps;
+    UINT vs_size, ps_size;
+};
+
+/* Draws with <code> on a target of <samples> samples with <mask> and leaves
+ * what the pixel shader stored in <seen>. */
+static void draw_centroids(const struct code *code, UINT samples, UINT mask, struct seen *seen)
+{
+    const UINT size = CENTROID_SIDE * CENTROID_SIDE * sizeof(*seen);
+    const D3D12_VIEWPORT viewport = { 0, 0, CENTROID_SIDE, CENTROID_SIDE, 0, 1 };
+    const D3D12_RECT scissor = { 0, 0, CENTROID_SIDE, CENTROID_SIDE };
+    D3D12_HEAP_PROPERTIES heap_props = { D3D12_HEAP_TYPE_DEFAULT, D3D12_CPU_PAGE_PROPERTY_UNKNOWN,
+                                         D3D12_MEMORY_POOL_UNKNOWN, 0, 0 };
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC desc = {0};
+    D3D12_RANGE range = { 0, size }, none = { 0, 0 };
+    ID3D12Resource *target, *stored, *result;
+    D3D12_RESOURCE_DESC target_desc = {0};
+    D3D12_ROOT_PARAMETER param = {0};
+    ID3D12RootSignature *signature;
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv;
+    ID3D12PipelineState *pipeline;
+    void *data;
+    HRESULT hr;
+
+    param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+    param.Descriptor.ShaderRegister = 1;
+    signature = create_signature(&param, 1, 33);
+    desc.pRootSignature = signature;
+    desc.VS.pShaderBytecode = code->vs;
+    desc.VS.BytecodeLength = code->vs_size;
+    desc.PS.pShaderBytecode = code->ps;
+    desc.PS.BytecodeLength = code->ps_size;
+    desc.BlendState.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    desc.SampleMask = mask;
+    desc.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+    desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    desc.NumRenderTargets = 1;
+    desc.RTVFormats[0] = FORMAT;
+    desc.SampleDesc.Count = samples;
+    if (FAILED(hr = ID3D12Device_CreateGraphicsPipelineState(device, &desc, &IID_ID3D12PipelineState,
+                                                             (void **)&pipeline)))
+        fail(33, "CreateGraphicsPipelineState with %s failed, %#lx", code->name, hr);
+
+    target_desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    target_desc.Width = target_desc.Height = CENTROID_SIDE;
+    target_desc.DepthOrArraySize = target_desc.MipLevels = 1;
+    target_desc.Format = FORMAT;
+    target_desc.SampleDesc.Count = samples;
+    target_desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    if (FAILED(hr = ID3D12Device_CreateCommittedResource(device, &heap_props, D3D12_HEAP_FLAG_NONE,
+                                                         &target_desc, D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                                         NULL, &IID_ID3D12Resource, (void **)&target)))
+        fail(33, "creating a target with %u samples failed, %#lx", samples, hr);
+    stored = create_buffer(D3D12_HEAP_TYPE_DEFAULT, size, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                           D3D12_RESOURCE_STATE_COMMON, 33);
+    result = create_buffer(D3D12_HEAP_TYPE_READBACK, size, D3D12_RESOURCE_FLAG_NONE,
+                           D3D12_RESOURCE_STATE_COPY_DEST, 33);
+
+    record(33);
+    rtv = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(rtv_heap);
+    ID3D12Device_CreateRenderTargetView(device, target, NULL, rtv);
+    ID3D12GraphicsCommandList_ClearRenderTargetView(list, rtv, clear_color, 0, NULL);
+    ID3D12GraphicsCommandList_OMSetRenderTargets(list, 1, &rtv, FALSE, NULL);
+    ID3D12GraphicsCommandList_SetGraphicsRootSignature(list, signature);
+    ID3D12GraphicsCommandList_SetPipelineState(list, pipeline);
+    ID3D12GraphicsCommandList_SetGraphicsRootUnorderedAccessView(
+        list, 0, ID3D12Resource_GetGPUVirtualAddress(stored));
+    ID3D12GraphicsCommandList_RSSetViewports(list, 1, &viewport);
+    ID3D12GraphicsCommandList_RSSetScissorRects(list, 1, &scissor);
+    ID3D12GraphicsCommandList_IASetPrimitiveTopology(list, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D12GraphicsCommandList_DrawInstanced(list, 3, 1, 0, 0);
+    transition(stored, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    ID3D12GraphicsCommandList_CopyResource(list, result, stored);
+    execute(33);
+
+    if (FAILED(hr = ID3D12Resource_Map(result, 0, &range, &data)))
+        fail(33, "mapping the readback buffer failed, %#lx", hr);
+    memcpy(seen, data, size);
+    ID3D12Resource_Unmap(result, 0, &none);
+    ID3D12Resource_Release(result);
+    ID3D12Resource_Release(stored);
+    ID3D12Resource_Release(target);
+    ID3D12PipelineState_Release(pipeline);
+    ID3D12RootSignature_Release(signature);
+}
+
+static BOOL is_at(const float *place, float x, float y)
+{
+    const float dx = place[0] - x, dy = place[1] - y;
+
+    return dx > -0.01f && dx < 0.01f && dy > -0.01f && dy < 0.01f;
+}
+
+/* Checks the centroids and the coverage. With all samples in the mask, a
+ * centroid is at the center of a pixel that is covered whole, and else at its
+ * first covered sample. With fewer it is always at the first covered sample
+ * that the mask has. Every failure exits with 33. */
+static void centroids(void)
+{
+    /* The triangle covers the right half of the first column of pixels, up to
+     * the diagonal: the places of samples 1 and 3 of 4, which it covers there,
+     * and the center. */
+    static const float first[2] = { 14 / 16.0f, 6 / 16.0f }, third[2] = { 10 / 16.0f, 14 / 16.0f };
+    static const float center[2] = { 0.5f, 0.5f };
+    static const struct
+    {
+        UINT samples, mask, part_coverage, coverage;
+        const float *part, *whole;
+    } rows[] = {
+        /* The center of a pixel of the first column is on the edge there. */
+        { 1, ~0u, 0, 1, NULL, center },
+        { 4, ~0u, 0xa, 0xf, first, center },
+        { 4, 0x6, 0, 0, first, first },
+        { 4, 0x8, 0, 0, third, third },
+    };
+    DWORD vs_dxil[ARRAYSIZE(centroid_vs_dxil)], ps_dxil[ARRAYSIZE(centroid_ps_dxil)];
+    const struct code codes[] = {
+        { "DXBC", centroid_vs_dxbc, centroid_ps_dxbc, sizeof(centroid_vs_dxbc), sizeof(centroid_ps_dxbc) },
+        { "DXIL", vs_dxil, ps_dxil, sizeof(vs_dxil), sizeof(ps_dxil) },
+    };
+    struct seen seen[CENTROID_SIDE * CENTROID_SIDE];
+    UINT c, r, i;
+
+    /* dxc leaves the checksum to dxil.dll. */
+    memcpy(vs_dxil, centroid_vs_dxil, sizeof(vs_dxil));
+    memcpy(ps_dxil, centroid_ps_dxil, sizeof(ps_dxil));
+    set_dxbc_checksum(vs_dxil, sizeof(vs_dxil));
+    set_dxbc_checksum(ps_dxil, sizeof(ps_dxil));
+    for (c = 0; c < ARRAYSIZE(codes); c++)
+        for (r = 0; r < ARRAYSIZE(rows); r++)
+        {
+            draw_centroids(&codes[c], rows[r].samples, rows[r].mask, seen);
+            for (i = 0; i < ARRAYSIZE(seen); i++)
+            {
+                const UINT x = i % CENTROID_SIDE, y = i / CENTROID_SIDE;
+                const float *place = x ? rows[r].whole : rows[r].part;
+                const UINT coverage = x ? rows[r].coverage : rows[r].part_coverage;
+
+                if (x + y > CENTROID_SIDE - 2) continue; /* on the diagonal or past it */
+                if (place && !is_at(seen[i].input, x + place[0], y + place[1]))
+                    fail(33, "%s: a centroid input of pixel %u, %u is at %g, %g, not %g, %g, with %u samples "
+                         "and mask %#x", codes[c].name, x, y, seen[i].input[0], seen[i].input[1],
+                         x + place[0], y + place[1], rows[r].samples, rows[r].mask);
+                if (place && !is_at(seen[i].evaluated, x + place[0], y + place[1]))
+                    fail(33, "%s: EvaluateAttributeCentroid of pixel %u, %u is at %g, %g, not %g, %g, with %u "
+                         "samples and mask %#x", codes[c].name, x, y, seen[i].evaluated[0],
+                         seen[i].evaluated[1], x + place[0], y + place[1], rows[r].samples, rows[r].mask);
+                if (coverage && seen[i].coverage != coverage)
+                    fail(33, "%s: SV_Coverage of pixel %u, %u is %#x, not %#x, with %u samples", codes[c].name,
+                         x, y, seen[i].coverage, coverage, rows[r].samples);
+            }
+        }
+    say("centroids and coverage, with DXBC and DXIL");
 }
 
 /* Fill <data> with block <n> of a texture: BC1 or BC7 of one mode, with
@@ -1579,6 +1764,7 @@ int main(int argc, char **argv)
     reserved_texture(adapter);
     bit_counts();
     mesa_dxil();
+    centroids();
     shared_texture();
 
     ID3D12Resource_Release(readback);
