@@ -1009,9 +1009,12 @@ FEX to a newer tag:
     process's cross-process work list. For a write of another process,
     which the wineserver makes, the writer asks the process with
     `APC_VIRTUAL_WRITE` which pages its program can write, and after the
-    write has it queue the same work. The wow64 and ARM64EC wrappers
-    take the flag out of the program's calls. Either side works without
-    the other, but then system calls that write into such a page fail.
+    write has it queue the same work. The two protection changes of
+    `WriteProcessMemory` in another process keep the record of such a
+    page (`keep_page_traps`), as FEX keeps the page writable then. The
+    wow64 and ARM64EC wrappers take the flag out of the program's calls.
+    Either side works without the other, but then system calls that write
+    into such a page fail.
     Recheck that every new helper that lets the kernel write guest memory
     goes through `check_write_access` or a buffer of its own, as `read`
     and `recvmsg` lose the data when they fail with `EFAULT`;

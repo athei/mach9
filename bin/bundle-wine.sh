@@ -5651,9 +5651,9 @@ check_terminate_runs() {
 # and back (smoke/ntdll.c says how). A failed case prints why
 # and ends the program.
 # It waits only for its own threads and for the processes it starts, and
-# 40 clean runs for each arch took 0.4 to 1.6 seconds on a busy Mac. A block that
-# is copied on every step adds half a second, and up to 2 on a busy Mac, so the
-# limit of 5 seconds lets such a run print its ratio too.
+# 10 clean runs for each arch took 0.3 to 0.6 seconds. A block that is copied on
+# every step adds half a second, and up to 2 on a busy Mac, so the limit of 5
+# seconds lets such a run print its ratio too.
 check_ntdll_runs() {
     local arch exe log want last
     for arch in $SMOKE_PE_ARCHS; do

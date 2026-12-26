@@ -80,6 +80,16 @@
  *              into the executable ones, was not counted (mach9 #602).
  *   other-suspended  a write into such memory of a process whose only thread
  *              is suspended, and of one created suspended that never ran.
+ *   other-rewrite  ReadFile() of the other process into such a page and
+ *              NtWriteVirtualMemory() from this one, after a
+ *              WriteProcessMemory() and another run of the code, also when it
+ *              runs before the write gives the page its protection back. Both
+ *              have to succeed, and to fail once the page is read-only by a
+ *              protect of either process, also when the other one passes the
+ *              flags of WriteProcessMemory(). A write into a page that is
+ *              read-only for its program leaves it so. FEX write-protects a
+ *              page whose x86 code ran, and Wine forgot at WriteProcessMemory()
+ *              that the program can write it (mach9 #666).
  *   own-watch  the same writes into watched memory of this process.
  *   own-read   ReadFile() into such a page, READ_ROUNDS times, while another
  *              thread runs the page's code: on aarch64 into the page's data
@@ -146,6 +156,12 @@
 #define STATUS_NO_LDT ((LONG)0xc0000117)
 #define STATUS_ACCESS_VIOLATION_ ((LONG)0xc0000005)
 #define STATUS_PARTIAL_COPY_ ((LONG)0x8000000d)
+/* What WriteProcessMemory() adds to the protection when it makes a page writable and when it puts the
+ * protection back. llvm-mingw's winnt.h lacks the second. */
+#ifndef PAGE_ENCLAVE_NO_CHANGE
+#define PAGE_ENCLAVE_NO_CHANGE 0x20000000
+#endif
+#define REWRITE_FLAGS (PAGE_TARGETS_NO_UPDATE | PAGE_ENCLAVE_NO_CHANGE)
 /* The argument that makes the program the other process of the other- cases, which takes orders from
  * the section whose handle follows, and how long an order may take */
 #define OTHER_ARG "other-process"
@@ -269,7 +285,7 @@ typedef LONG (WINAPI *write_fn)(HANDLE, void *, const void *, SIZE_T, SIZE_T *);
 
 /* What the other process is told to do, in a section both map. The handles are inherited, so they have
  * the same value there. */
-enum order_type { ORDER_RUN, ORDER_PROTECT, ORDER_RESET, ORDER_GET };
+enum order_type { ORDER_RUN, ORDER_PROTECT, ORDER_RESET, ORDER_GET, ORDER_READ };
 
 struct order
 {
@@ -288,6 +304,22 @@ static struct
     HANDLE job, process, thread;
     struct order *order;
 } other;
+
+/* reads the start of this program's file into the memory, and gives the error */
+static DWORD read_file(BYTE *addr, DWORD size)
+{
+    char exe[MAX_PATH];
+    HANDLE file;
+    DWORD error, done = 0;
+
+    GetModuleFileNameA(NULL, exe, sizeof(exe));
+    file = CreateFileA(exe, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE) return GetLastError();
+    error = ReadFile(file, addr, size, &done, NULL) ? 0 : GetLastError();
+    if (!error && (done != size || addr[0] != 'M' || addr[1] != 'Z')) error = ERROR_READ_FAULT;
+    CloseHandle(file);
+    return error;
+}
 
 static void carry_out(struct order *order)
 {
@@ -309,6 +341,9 @@ static void carry_out(struct order *order)
     case ORDER_GET:
         order->count = WATCH_PAGES;
         order->result = GetWriteWatch(0, order->addr, order->size, order->pages, &order->count, &page_size);
+        break;
+    case ORDER_READ:
+        order->result = read_file(order->addr, order->size);
         break;
     }
 }
@@ -384,7 +419,7 @@ static DWORD order_other(enum order_type type, BYTE *addr, SIZE_T size, DWORD pr
     other.order->prot = prot;
     SetEvent(other.order->go);
     if (WaitForSingleObject(other.order->done, OTHER_ORDER_MS)) FAIL("the other process does not answer order %d", type);
-    if (type != ORDER_RUN && other.order->result)
+    if (type != ORDER_RUN && type != ORDER_READ && other.order->result)
         FAIL("order %d in the other process: error %lu", type, other.order->result);
     return other.order->result;
 }
@@ -570,6 +605,108 @@ static void other_suspended(void)
     check_write(__LINE__, other.process, base + 0x1ff8, data, sizeof(data), 0, sizeof(data));
     ResumeThread(other.thread);
     check_other_watch(__LINE__, base, 0x06);
+    end_other();
+}
+
+static DWORD protect_other(BYTE *page, DWORD prot)
+{
+    DWORD old;
+
+    if (!VirtualProtectEx(other.process, page, 0x1000, prot, &old))
+        FAIL("VirtualProtectEx to %#lx: error %lu", prot, GetLastError());
+    return old;
+}
+
+/* new code for the page, which then runs */
+static void rewrite_other(BYTE *page, int value)
+{
+    BYTE code[CODE_SIZE];
+    SIZE_T written;
+
+    put_code(code, value);
+    if (!WriteProcessMemory(other.process, page, code, sizeof(code), &written) || written != sizeof(code))
+        FAIL("WriteProcessMemory of code %d: error %lu, %lu bytes", value, GetLastError(), (ULONG)written);
+    FlushInstructionCache(other.process, page, sizeof(code));
+    run_other(page, value);
+}
+
+/* the same with the calls of WriteProcessMemory(), and the code runs before the last of them */
+static void rewrite_running(BYTE *page, int value)
+{
+    DWORD old = protect_other(page, PAGE_EXECUTE_READWRITE | REWRITE_FLAGS);
+    BYTE code[CODE_SIZE];
+
+    put_code(code, value);
+    check_write(__LINE__, other.process, page, code, sizeof(code), 0, sizeof(code));
+    FlushInstructionCache(other.process, page, sizeof(code));
+    run_other(page, value);
+    protect_other(page, old | REWRITE_FLAGS);
+    run_other(page, value);
+}
+
+/* the page has to be writable, or read-only, for a read of the other process and a write of this one */
+static void check_page(int line, BYTE *page, BOOL writable)
+{
+    DWORD error = order_other(ORDER_READ, page + 0x800, 64, 0), want = writable ? 0 : ERROR_NOACCESS;
+    BYTE code[CODE_SIZE];
+
+    if (error != want) FAIL("line %d: ReadFile gives error %lu, wanted %lu", line, error, want);
+    put_code(code, line);
+    check_write(line, other.process, page, code, sizeof(code), writable ? 0 : STATUS_PARTIAL_COPY_,
+                writable ? sizeof(code) : 0);
+    if (!writable) return;
+    FlushInstructionCache(other.process, page, sizeof(code));
+    run_other(page, line);
+}
+
+static void other_rewrite(void)
+{
+    BYTE *page;
+
+    start_other(0);
+    page = alloc_other(0x1000, 0, PAGE_EXECUTE_READWRITE);
+    rewrite_other(page, 1);
+    rewrite_other(page, 2);
+    check_page(__LINE__, page, TRUE);
+    rewrite_running(page, 3);
+    check_page(__LINE__, page, TRUE);
+
+    /* read-only by the choice of the other process, also after a write into the page */
+    rewrite_other(page, 4);
+    order_other(ORDER_PROTECT, page, 0x1000, PAGE_READONLY);
+    check_page(__LINE__, page, FALSE);
+    order_other(ORDER_PROTECT, page, 0x1000, PAGE_EXECUTE_READ);
+    check_page(__LINE__, page, FALSE);
+    rewrite_other(page, 5);
+    check_page(__LINE__, page, FALSE);
+    rewrite_running(page, 6);
+    check_page(__LINE__, page, FALSE);
+
+    /* with the flags in its own calls */
+    order_other(ORDER_PROTECT, page, 0x1000, PAGE_EXECUTE_READWRITE);
+    rewrite_other(page, 7);
+    order_other(ORDER_PROTECT, page, 0x1000, PAGE_EXECUTE_READ | REWRITE_FLAGS);
+    check_page(__LINE__, page, FALSE);
+    order_other(ORDER_PROTECT, page, 0x1000, PAGE_EXECUTE_READWRITE);
+    rewrite_other(page, 8);
+    order_other(ORDER_PROTECT, page, 0x1000, PAGE_EXECUTE_READWRITE | REWRITE_FLAGS);
+    order_other(ORDER_PROTECT, page, 0x1000, PAGE_EXECUTE_READ | REWRITE_FLAGS);
+    check_page(__LINE__, page, FALSE);
+
+    /* by the choice of this process */
+    order_other(ORDER_PROTECT, page, 0x1000, PAGE_EXECUTE_READWRITE);
+    rewrite_other(page, 9);
+    protect_other(page, PAGE_EXECUTE_READ);
+    check_page(__LINE__, page, FALSE);
+    order_other(ORDER_PROTECT, page, 0x1000, PAGE_EXECUTE_READWRITE);
+    rewrite_other(page, 10);
+    protect_other(page, PAGE_READONLY);
+    check_page(__LINE__, page, FALSE);
+    order_other(ORDER_PROTECT, page, 0x1000, PAGE_EXECUTE_READWRITE);
+    rewrite_other(page, 11);
+    protect_other(page, PAGE_EXECUTE_READWRITE | REWRITE_FLAGS);
+    protect_other(page, PAGE_READONLY | REWRITE_FLAGS);
+    check_page(__LINE__, page, FALSE);
     end_other();
 }
 
@@ -1421,6 +1558,7 @@ static const struct
     { "other-watch", other_watch },
     { "other-watch-exec", other_watch_exec },
     { "other-suspended", other_suspended },
+    { "other-rewrite", other_rewrite },
     { "bad-watch-granularity", bad_watch_granularity },
 #ifndef __i386__
     { "bad-watch-count", bad_watch_count },
