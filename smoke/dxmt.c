@@ -231,6 +231,13 @@
  *   the mip that all six sample functions read and CalculateLevelOfDetail
  *   returns, with linear and point mip filters, from 2D and cube textures and
  *   in a compute shader.
+ * - uav-order: two draws of one render pass store to an element of a typed
+ *   buffer from pixels in different tiles, and it keeps the second store.
+ * - pass-sharing: two draws that put nodes into lists per pixel share a
+ *   render pass, and each list has the second draw's node first.
+ * - discard-lock: a pixel shader that discards and then takes a lock in a
+ *   loop writes nothing behind the discard at 1 and 4 samples, nor for the
+ *   samples that the sample mask excludes.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -5769,6 +5776,174 @@ static const DWORD place_ps_code[] = {
     0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001,
 };
 
+/* Stores a number to a typed buffer, at the pixel or as many columns and rows on
+   cbuffer Draw : register(b0) { uint shift; uint value; };
+   struct V { float4 uv : UV; float4 pos : SV_Position; };
+   RWBuffer<uint> words : register(u1);
+   float4 main(V v) : SV_Target {
+     const uint2 at = (uint2(v.pos.xy) + shift) % 256;
+     words[at.y * 256 + at.x] = value;
+     return 1;
+   }
+*/
+static const DWORD order_ps_code[] = {
+    0x43425844, 0x30a41aa9, 0xab234c60, 0x4ddc3898, 0x89f84f32, 0x00000001, 0x000003d4, 0x00000005,
+    0x00000034, 0x0000018c, 0x000001dc, 0x00000210, 0x00000338, 0x46454452, 0x00000150, 0x00000001,
+    0x00000088, 0x00000002, 0x0000003c, 0xffff0500, 0x00000100, 0x00000126, 0x31314452, 0x0000003c,
+    0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x0000007c, 0x00000004,
+    0x00000004, 0x00000001, 0xffffffff, 0x00000001, 0x00000001, 0x00000001, 0x00000082, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000001, 0x64726f77, 0x72440073,
+    0xab007761, 0x00000082, 0x00000002, 0x000000a0, 0x00000010, 0x00000000, 0x00000000, 0x000000f0,
+    0x00000000, 0x00000004, 0x00000002, 0x000000fc, 0x00000000, 0xffffffff, 0x00000000, 0xffffffff,
+    0x00000000, 0x00000120, 0x00000004, 0x00000004, 0x00000002, 0x000000fc, 0x00000000, 0xffffffff,
+    0x00000000, 0xffffffff, 0x00000000, 0x66696873, 0x77640074, 0x0064726f, 0x00130000, 0x00010001,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x000000f6, 0x756c6176,
+    0x694d0065, 0x736f7263, 0x2074666f, 0x20295228, 0x4c534c48, 0x61685320, 0x20726564, 0x706d6f43,
+    0x72656c69, 0x2e303120, 0xabab0031, 0x4e475349, 0x00000048, 0x00000002, 0x00000008, 0x00000038,
+    0x00000000, 0x00000000, 0x00000003, 0x00000000, 0x0000000f, 0x0000003b, 0x00000000, 0x00000001,
+    0x00000003, 0x00000001, 0x0000030f, 0x53005655, 0x6f505f56, 0x69746973, 0xab006e6f, 0x4e47534f,
+    0x0000002c, 0x00000001, 0x00000008, 0x00000020, 0x00000000, 0x00000000, 0x00000003, 0x00000000,
+    0x0000000f, 0x545f5653, 0x65677261, 0xabab0074, 0x58454853, 0x00000120, 0x00000050, 0x00000048,
+    0x0100086a, 0x04000059, 0x00208e46, 0x00000000, 0x00000001, 0x0400089c, 0x0011e000, 0x00000001,
+    0x00004444, 0x04002064, 0x00101032, 0x00000001, 0x00000001, 0x03000065, 0x001020f2, 0x00000000,
+    0x02000068, 0x00000001, 0x0500001c, 0x00100032, 0x00000000, 0x00101046, 0x00000001, 0x0800001e,
+    0x00100032, 0x00000000, 0x00100046, 0x00000000, 0x00208006, 0x00000000, 0x00000000, 0x0b00008c,
+    0x00100022, 0x00000000, 0x00004001, 0x00000008, 0x00004001, 0x00000008, 0x0010001a, 0x00000000,
+    0x00004001, 0x00000000, 0x0b00008c, 0x00100012, 0x00000000, 0x00004001, 0x00000008, 0x00004001,
+    0x00000000, 0x0010000a, 0x00000000, 0x0010001a, 0x00000000, 0x080000a4, 0x0011e0f2, 0x00000001,
+    0x00100006, 0x00000000, 0x00208556, 0x00000000, 0x00000000, 0x08000036, 0x001020f2, 0x00000000,
+    0x00004002, 0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000, 0x0100003e, 0x54415453, 0x00000094,
+    0x00000007, 0x00000001, 0x00000000, 0x00000002, 0x00000000, 0x00000001, 0x00000000, 0x00000001,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000000, 0x00000001, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001,
+};
+
+/* Puts a node before the list of its pixel
+   cbuffer Frame : register(b0) { uint width; };
+   cbuffer Draw : register(b1) { uint number; };
+   struct V { float4 uv : UV; float4 pos : SV_Position; };
+   struct Node { uint number, next; };
+   RWByteAddressBuffer heads : register(u1);
+   RWStructuredBuffer<Node> nodes : register(u2);
+   [earlydepthstencil] float4 main(V v) : SV_Target {
+     const uint2 at = v.pos.xy;
+     Node node = {number, 0};
+     const uint slot = nodes.IncrementCounter();
+     heads.InterlockedExchange(4 * (width * at.y + at.x), slot, node.next);
+     nodes[slot] = node;
+     return 1;
+   }
+*/
+static const DWORD lists_ps_code[] = {
+    0x43425844, 0xc38fd2da, 0x92f83b1f, 0x18d6d5a1, 0x1715bb7f, 0x00000001, 0x0000052c, 0x00000005,
+    0x00000034, 0x000002a8, 0x000002f8, 0x0000032c, 0x00000490, 0x46454452, 0x0000026c, 0x00000003,
+    0x000000d4, 0x00000004, 0x0000003c, 0xffff0500, 0x00000100, 0x00000244, 0x31314452, 0x0000003c,
+    0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x000000bc, 0x00000008,
+    0x00000006, 0x00000001, 0x00000000, 0x00000001, 0x00000001, 0x00000001, 0x000000c2, 0x0000000b,
+    0x00000006, 0x00000001, 0x00000008, 0x00000002, 0x00000001, 0x00000001, 0x000000c8, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000001, 0x000000ce, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000001, 0x00000001, 0x64616568, 0x6f6e0073,
+    0x00736564, 0x6d617246, 0x72440065, 0xab007761, 0x000000c8, 0x00000001, 0x0000011c, 0x00000010,
+    0x00000000, 0x00000000, 0x000000ce, 0x00000001, 0x00000174, 0x00000010, 0x00000000, 0x00000000,
+    0x000000c2, 0x00000001, 0x000001a4, 0x00000008, 0x00000000, 0x00000003, 0x00000144, 0x00000000,
+    0x00000004, 0x00000002, 0x00000150, 0x00000000, 0xffffffff, 0x00000000, 0xffffffff, 0x00000000,
+    0x74646977, 0x77640068, 0x0064726f, 0x00130000, 0x00010001, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x0000014a, 0x0000019c, 0x00000000, 0x00000004, 0x00000002,
+    0x00000150, 0x00000000, 0xffffffff, 0x00000000, 0xffffffff, 0x00000000, 0x626d756e, 0xab007265,
+    0x000001cc, 0x00000000, 0x00000008, 0x00000002, 0x00000220, 0x00000000, 0xffffffff, 0x00000000,
+    0xffffffff, 0x00000000, 0x656c4524, 0x746e656d, 0x646f4e00, 0xabab0065, 0x00130000, 0x00010001,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x0000014a, 0x7478656e,
+    0xababab00, 0x0000019c, 0x000001dc, 0x00000000, 0x00000200, 0x000001dc, 0x00000004, 0x00000005,
+    0x00020001, 0x00020000, 0x00000208, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x000001d5,
+    0x7263694d, 0x666f736f, 0x52282074, 0x4c482029, 0x53204c53, 0x65646168, 0x6f432072, 0x6c69706d,
+    0x31207265, 0x00312e30, 0x4e475349, 0x00000048, 0x00000002, 0x00000008, 0x00000038, 0x00000000,
+    0x00000000, 0x00000003, 0x00000000, 0x0000000f, 0x0000003b, 0x00000000, 0x00000001, 0x00000003,
+    0x00000001, 0x0000030f, 0x53005655, 0x6f505f56, 0x69746973, 0xab006e6f, 0x4e47534f, 0x0000002c,
+    0x00000001, 0x00000008, 0x00000020, 0x00000000, 0x00000000, 0x00000003, 0x00000000, 0x0000000f,
+    0x545f5653, 0x65677261, 0xabab0074, 0x58454853, 0x0000015c, 0x00000050, 0x00000057, 0x0100286a,
+    0x04000059, 0x00208e46, 0x00000000, 0x00000001, 0x04000059, 0x00208e46, 0x00000001, 0x00000001,
+    0x0300009d, 0x0011e000, 0x00000001, 0x0480009e, 0x0011e000, 0x00000002, 0x00000008, 0x04002064,
+    0x00101032, 0x00000001, 0x00000001, 0x03000065, 0x001020f2, 0x00000000, 0x02000068, 0x00000002,
+    0x050000b2, 0x00100012, 0x00000000, 0x0011e000, 0x00000002, 0x0500001c, 0x00100062, 0x00000000,
+    0x00101106, 0x00000001, 0x0a000023, 0x00100022, 0x00000000, 0x0020800a, 0x00000000, 0x00000000,
+    0x0010002a, 0x00000000, 0x0010001a, 0x00000000, 0x07000029, 0x00100022, 0x00000000, 0x0010001a,
+    0x00000000, 0x00004001, 0x00000002, 0x090000b8, 0x00100012, 0x00000001, 0x0011e000, 0x00000001,
+    0x0010001a, 0x00000000, 0x0010000a, 0x00000000, 0x06000036, 0x00100022, 0x00000001, 0x0020800a,
+    0x00000001, 0x00000000, 0x090000a8, 0x0011e032, 0x00000002, 0x0010000a, 0x00000000, 0x00004001,
+    0x00000000, 0x00100516, 0x00000001, 0x08000036, 0x001020f2, 0x00000000, 0x00004002, 0x3f800000,
+    0x3f800000, 0x3f800000, 0x3f800000, 0x0100003e, 0x54415453, 0x00000094, 0x00000009, 0x00000002,
+    0x00000000, 0x00000002, 0x00000000, 0x00000002, 0x00000000, 0x00000001, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000002, 0x00000000, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000002, 0x00000001,
+};
+
+/* Counts its runs, discards every other column, tries 64 times to get a lock of four rows and counts again. Pixels that
+   wait may not get the lock, as DXMT leaves the release of a shader with a discard behind the loop
+   struct V { float4 uv : UV; float4 pos : SV_Position; };
+   RWStructuredBuffer<uint> words : register(u1);
+   float4 main(V v) : SV_Target {
+     const uint2 at = v.pos.xy;
+     const uint pixel = at.y * 16 + at.x;
+     uint old;
+     InterlockedAdd(words[pixel], 1);
+     if (at.x & 1)
+       discard;
+     [loop] for (uint turn = 0; turn < 64; turn++) {
+       InterlockedCompareExchange(words[512 + at.y / 4], 0, 1, old);
+       if (old == 0) {
+         InterlockedExchange(words[512 + at.y / 4], 0, old);
+         break;
+       }
+     }
+     InterlockedAdd(words[256 + pixel], 1);
+     return 1;
+   }
+*/
+static const DWORD lock_ps_code[] = {
+    0x43425844, 0x1d212235, 0x699f7e5c, 0x7cd09ce2, 0x668b818a, 0x00000001, 0x000004c0, 0x00000005,
+    0x00000034, 0x0000013c, 0x0000018c, 0x000001c0, 0x00000424, 0x46454452, 0x00000100, 0x00000001,
+    0x00000064, 0x00000001, 0x0000003c, 0xffff0500, 0x00000100, 0x000000d8, 0x31314452, 0x0000003c,
+    0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x0000005c, 0x00000006,
+    0x00000006, 0x00000001, 0x00000004, 0x00000001, 0x00000001, 0x00000001, 0x64726f77, 0xabab0073,
+    0x0000005c, 0x00000001, 0x0000007c, 0x00000004, 0x00000000, 0x00000003, 0x000000a4, 0x00000000,
+    0x00000004, 0x00000002, 0x000000b4, 0x00000000, 0xffffffff, 0x00000000, 0xffffffff, 0x00000000,
+    0x656c4524, 0x746e656d, 0x6f776400, 0xab006472, 0x00130000, 0x00010001, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x000000ad, 0x7263694d, 0x666f736f, 0x52282074,
+    0x4c482029, 0x53204c53, 0x65646168, 0x6f432072, 0x6c69706d, 0x31207265, 0x00312e30, 0x4e475349,
+    0x00000048, 0x00000002, 0x00000008, 0x00000038, 0x00000000, 0x00000000, 0x00000003, 0x00000000,
+    0x0000000f, 0x0000003b, 0x00000000, 0x00000001, 0x00000003, 0x00000001, 0x0000030f, 0x53005655,
+    0x6f505f56, 0x69746973, 0xab006e6f, 0x4e47534f, 0x0000002c, 0x00000001, 0x00000008, 0x00000020,
+    0x00000000, 0x00000000, 0x00000003, 0x00000000, 0x0000000f, 0x545f5653, 0x65677261, 0xabab0074,
+    0x58454853, 0x0000025c, 0x00000050, 0x00000097, 0x0100086a, 0x0400009e, 0x0011e000, 0x00000001,
+    0x00000004, 0x04002064, 0x00101032, 0x00000001, 0x00000001, 0x03000065, 0x001020f2, 0x00000000,
+    0x02000068, 0x00000003, 0x0500001c, 0x00100032, 0x00000000, 0x00101046, 0x00000001, 0x07000029,
+    0x00100042, 0x00000000, 0x0010001a, 0x00000000, 0x00004001, 0x00000004, 0x0700001e, 0x00100012,
+    0x00000001, 0x0010000a, 0x00000000, 0x0010002a, 0x00000000, 0x05000036, 0x00100022, 0x00000001,
+    0x00004001, 0x00000000, 0x070000ad, 0x0011e000, 0x00000001, 0x00100046, 0x00000001, 0x00004001,
+    0x00000001, 0x07000001, 0x00100012, 0x00000000, 0x0010000a, 0x00000000, 0x00004001, 0x00000001,
+    0x0304000d, 0x0010000a, 0x00000000, 0x07000055, 0x00100012, 0x00000000, 0x0010001a, 0x00000000,
+    0x00004001, 0x00000002, 0x0700001e, 0x00100012, 0x00000000, 0x0010000a, 0x00000000, 0x00004001,
+    0x00000200, 0x08000036, 0x001000a2, 0x00000000, 0x00004002, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x05000036, 0x00100022, 0x00000001, 0x00004001, 0x00000000, 0x01000030, 0x07000050,
+    0x00100042, 0x00000001, 0x0010001a, 0x00000001, 0x00004001, 0x00000040, 0x03040003, 0x0010002a,
+    0x00000001, 0x0b0000b9, 0x00100012, 0x00000002, 0x0011e000, 0x00000001, 0x00100046, 0x00000000,
+    0x00004001, 0x00000000, 0x00004001, 0x00000001, 0x0300001f, 0x0010000a, 0x00000002, 0x090000b8,
+    0x00100012, 0x00000002, 0x0011e000, 0x00000001, 0x00100046, 0x00000000, 0x00004001, 0x00000000,
+    0x01000002, 0x01000015, 0x0700001e, 0x00100022, 0x00000001, 0x0010001a, 0x00000001, 0x00004001,
+    0x00000001, 0x01000016, 0x0700001e, 0x00100042, 0x00000000, 0x0010000a, 0x00000001, 0x00004001,
+    0x00000100, 0x070000ad, 0x0011e000, 0x00000001, 0x00100ae6, 0x00000000, 0x00004001, 0x00000001,
+    0x08000036, 0x001020f2, 0x00000000, 0x00004002, 0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000,
+    0x0100003e, 0x54415453, 0x00000094, 0x00000019, 0x00000003, 0x00000000, 0x00000002, 0x00000000,
+    0x00000005, 0x00000003, 0x00000002, 0x00000002, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000004, 0x00000000,
+    0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000004, 0x00000000,
+};
+
 /* The wrong pixels of the two targets of draw_corners, each of which has to have the target's values. Prints the first
    one and releases the copies. */
 static UINT check_targets(ID3D11DeviceContext *context, const char *name, UINT width, UINT height,
@@ -7156,6 +7331,256 @@ static int check_early_stores(ID3D11Device *device, ID3D11DeviceContext *context
     return bad != 0;
 }
 
+#define ORDER_SIZE 256
+
+static int check_uav_order(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    /* The first draw stores to the elements of the pixels half the target away, which are in other tiles. Each element
+       has to keep what the second draw stored to it after that */
+    static const UINT draws[2][4] = {{ORDER_SIZE / 2, 7}, {0, 8}};
+    const D3D11_VIEWPORT viewport = {0, 0, ORDER_SIZE, ORDER_SIZE, 0.5f, 0.5f};
+    const D3D11_BUFFER_DESC desc = {sizeof(draws[0]), D3D11_USAGE_IMMUTABLE, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
+    const D3D11_TEXTURE2D_DESC target_desc = {ORDER_SIZE, ORDER_SIZE, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+                                              D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
+    const UINT size = ORDER_SIZE * ORDER_SIZE * sizeof(UINT);
+    ID3D11Buffer *words = NULL, *copy = NULL, *constants[2] = {NULL};
+    ID3D11UnorderedAccessView *uav = NULL;
+    ID3D11RenderTargetView *rtv = NULL;
+    D3D11_MAPPED_SUBRESOURCE map = {0};
+    ID3D11Texture2D *target = NULL;
+    ID3D11VertexShader *vs = NULL;
+    ID3D11PixelShader *ps = NULL;
+    UINT i, bad = 0;
+    HRESULT hr;
+
+    if (SUCCEEDED(hr = ID3D11Device_CreateVertexShader(device, corners_vs_code, sizeof(corners_vs_code), NULL, &vs))
+        && SUCCEEDED(hr = ID3D11Device_CreatePixelShader(device, order_ps_code, sizeof(order_ps_code), NULL, &ps))
+        && SUCCEEDED(hr = ID3D11Device_CreateTexture2D(device, &target_desc, NULL, &target))
+        && SUCCEEDED(hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)target, NULL, &rtv)))
+        hr = create_uav(device, size, 0, DXGI_FORMAT_R32_UINT, ORDER_SIZE * ORDER_SIZE, 0, &words, &uav);
+    for (i = 0; SUCCEEDED(hr) && i < 2; i++)
+    {
+        const D3D11_SUBRESOURCE_DATA data = {draws[i], 0, 0};
+
+        hr = ID3D11Device_CreateBuffer(device, &desc, &data, &constants[i]);
+    }
+    if (SUCCEEDED(hr))
+    {
+        ID3D11DeviceContext_IASetPrimitiveTopology(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ID3D11DeviceContext_VSSetShader(context, vs, NULL, 0);
+        ID3D11DeviceContext_PSSetShader(context, ps, NULL, 0);
+        ID3D11DeviceContext_RSSetViewports(context, 1, &viewport);
+        ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews(context, 1, &rtv, NULL, 1, 1, &uav, NULL);
+        for (i = 0; i < 2; i++)
+        {
+            ID3D11DeviceContext_PSSetConstantBuffers(context, 0, 1, &constants[i]);
+            ID3D11DeviceContext_Draw(context, 3, 0);
+        }
+        ID3D11DeviceContext_ClearState(context);
+        hr = map_buffer(device, context, words, size, &copy, &map);
+    }
+    if (FAILED(hr))
+    {
+        printf(PREFIX "uav-order: a call failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    for (i = 0; i < ORDER_SIZE * ORDER_SIZE; i++)
+        bad += ((const UINT *)map.pData)[i] != draws[1][1];
+    ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)copy, 0);
+    printf(PREFIX "uav-order: %u of %u elements without the second draw's store\n", bad, ORDER_SIZE * ORDER_SIZE);
+    printf(PREFIX "uav-order check %s\n", bad ? "FAILED" : "ok");
+    ID3D11Buffer_Release(constants[0]);
+    ID3D11Buffer_Release(constants[1]);
+    ID3D11Buffer_Release(copy);
+    ID3D11UnorderedAccessView_Release(uav);
+    ID3D11Buffer_Release(words);
+    ID3D11RenderTargetView_Release(rtv);
+    ID3D11Texture2D_Release(target);
+    ID3D11PixelShader_Release(ps);
+    ID3D11VertexShader_Release(vs);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
+#define LISTS_SIZE 512
+#define LISTS_PIXELS (LISTS_SIZE * LISTS_SIZE)
+
+static int check_pass_sharing(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    /* Two draws put a node into the list of each pixel. They cannot meet, so they should share a render pass. The GPU
+       then does both draws in the first tiles before it comes to the last ones, and nodes of the second draw are in
+       slots before some of the first. With a pass for each draw all nodes of the first come first */
+    static const UINT constants_data[3][4] = {{LISTS_SIZE}, {1}, {2}}, counts[2] = {0, 0};
+    const D3D11_VIEWPORT viewport = {0, 0, LISTS_SIZE, LISTS_SIZE, 0.5f, 0.5f};
+    const D3D11_BUFFER_DESC desc = {sizeof(constants_data[0]), D3D11_USAGE_IMMUTABLE, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
+    const D3D11_TEXTURE2D_DESC target_desc = {LISTS_SIZE, LISTS_SIZE, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+                                              D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
+    const UINT sizes[2] = {LISTS_PIXELS * 4, 2 * LISTS_PIXELS * 8};
+    ID3D11Buffer *buffers[2] = {NULL}, *copies[2] = {NULL}, *constants[3] = {NULL};
+    ID3D11UnorderedAccessView *uavs[2] = {NULL};
+    D3D11_MAPPED_SUBRESOURCE maps[2] = {{0}};
+    ID3D11RenderTargetView *rtv = NULL;
+    ID3D11Texture2D *target = NULL;
+    ID3D11VertexShader *vs = NULL;
+    ID3D11PixelShader *ps = NULL;
+    UINT i, early = 0, bad = 0;
+    const UINT *heads;
+    const struct
+    {
+        UINT number, next;
+    } *nodes;
+    HRESULT hr;
+
+    if (SUCCEEDED(hr = ID3D11Device_CreateVertexShader(device, corners_vs_code, sizeof(corners_vs_code), NULL, &vs))
+        && SUCCEEDED(hr = ID3D11Device_CreatePixelShader(device, lists_ps_code, sizeof(lists_ps_code), NULL, &ps))
+        && SUCCEEDED(hr = ID3D11Device_CreateTexture2D(device, &target_desc, NULL, &target))
+        && SUCCEEDED(hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)target, NULL, &rtv))
+        && SUCCEEDED(hr = create_uav(device, sizes[0], 0, DXGI_FORMAT_R32_TYPELESS, LISTS_PIXELS,
+                                     D3D11_BUFFER_UAV_FLAG_RAW, &buffers[0], &uavs[0])))
+        hr = create_uav(device, sizes[1], 8, DXGI_FORMAT_UNKNOWN, 2 * LISTS_PIXELS, D3D11_BUFFER_UAV_FLAG_COUNTER,
+                        &buffers[1], &uavs[1]);
+    for (i = 0; SUCCEEDED(hr) && i < ARRAYSIZE(constants); i++)
+    {
+        const D3D11_SUBRESOURCE_DATA data = {constants_data[i], 0, 0};
+
+        hr = ID3D11Device_CreateBuffer(device, &desc, &data, &constants[i]);
+    }
+    if (SUCCEEDED(hr))
+    {
+        ID3D11DeviceContext_IASetPrimitiveTopology(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ID3D11DeviceContext_VSSetShader(context, vs, NULL, 0);
+        ID3D11DeviceContext_PSSetShader(context, ps, NULL, 0);
+        ID3D11DeviceContext_RSSetViewports(context, 1, &viewport);
+        ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews(context, 1, &rtv, NULL, 1, 2, uavs, counts);
+        ID3D11DeviceContext_PSSetConstantBuffers(context, 0, 1, &constants[0]);
+        for (i = 1; i < ARRAYSIZE(constants); i++)
+        {
+            ID3D11DeviceContext_PSSetConstantBuffers(context, 1, 1, &constants[i]);
+            ID3D11DeviceContext_Draw(context, 3, 0);
+        }
+        ID3D11DeviceContext_ClearState(context);
+    }
+    for (i = 0; SUCCEEDED(hr) && i < 2; i++)
+        hr = map_buffer(device, context, buffers[i], sizes[i], &copies[i], &maps[i]);
+    if (FAILED(hr))
+    {
+        printf(PREFIX "pass-sharing: a call failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    heads = maps[0].pData;
+    nodes = maps[1].pData;
+    for (i = 0; i < LISTS_PIXELS; i++)
+    {
+        const UINT head = heads[i], next = head < 2 * LISTS_PIXELS ? nodes[head].next : ~0u;
+
+        early += nodes[i].number == 2;
+        bad += next >= 2 * LISTS_PIXELS || nodes[head].number != 2 || nodes[next].number != 1;
+    }
+    for (i = 0; i < 2; i++)
+        ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)copies[i], 0);
+    printf(PREFIX "pass-sharing: %u of %u lists wrong, %u nodes of the second draw before the last of the first\n", bad,
+           LISTS_PIXELS, early);
+    printf(PREFIX "pass-sharing check %s\n", bad || !early ? "FAILED" : "ok");
+    for (i = 0; i < ARRAYSIZE(constants); i++)
+        ID3D11Buffer_Release(constants[i]);
+    for (i = 0; i < 2; i++)
+    {
+        ID3D11Buffer_Release(copies[i]);
+        ID3D11UnorderedAccessView_Release(uavs[i]);
+        ID3D11Buffer_Release(buffers[i]);
+    }
+    ID3D11RenderTargetView_Release(rtv);
+    ID3D11Texture2D_Release(target);
+    ID3D11PixelShader_Release(ps);
+    ID3D11VertexShader_Release(vs);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad || !early;
+}
+
+#define LOCK_SIZE 16
+#define LOCK_PIXELS (LOCK_SIZE * LOCK_SIZE)
+
+static int check_discard_lock(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    /* In a shader with a lock DXMT writes for each sample that the mask has, not once per pixel */
+    static const struct
+    {
+        UINT samples, mask, writes;
+    } rows[] = {{1, ~0u, 1}, {4, ~0u, 4}, {4, 0x6, 2}};
+    const D3D11_VIEWPORT viewport = {0, 0, LOCK_SIZE, LOCK_SIZE, 0.5f, 0.5f};
+    const UINT count = 2 * LOCK_PIXELS + LOCK_SIZE / 4;
+    ID3D11VertexShader *vs = NULL;
+    ID3D11PixelShader *ps = NULL;
+    UINT row, i, bad = 0;
+    HRESULT hr;
+
+    if (SUCCEEDED(hr = ID3D11Device_CreateVertexShader(device, corners_vs_code, sizeof(corners_vs_code), NULL, &vs)))
+        hr = ID3D11Device_CreatePixelShader(device, lock_ps_code, sizeof(lock_ps_code), NULL, &ps);
+    for (row = 0; SUCCEEDED(hr) && row < ARRAYSIZE(rows); row++)
+    {
+        const D3D11_TEXTURE2D_DESC desc = {LOCK_SIZE, LOCK_SIZE, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM,
+                                           {rows[row].samples, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
+        UINT before = 0, kept = 0, lost = 0;
+        ID3D11UnorderedAccessView *uav;
+        D3D11_MAPPED_SUBRESOURCE map;
+        ID3D11Buffer *words, *copy;
+        ID3D11RenderTargetView *rtv;
+        ID3D11Texture2D *target;
+
+        if (FAILED(hr = create_uav(device, count * sizeof(UINT), 4, DXGI_FORMAT_UNKNOWN, count, 0, &words, &uav))
+            || FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &target))
+            || FAILED(hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)target, NULL, &rtv)))
+            break;
+        ID3D11DeviceContext_IASetPrimitiveTopology(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ID3D11DeviceContext_VSSetShader(context, vs, NULL, 0);
+        ID3D11DeviceContext_PSSetShader(context, ps, NULL, 0);
+        ID3D11DeviceContext_RSSetViewports(context, 1, &viewport);
+        ID3D11DeviceContext_OMSetBlendState(context, NULL, NULL, rows[row].mask);
+        ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews(context, 1, &rtv, NULL, 1, 1, &uav, NULL);
+        ID3D11DeviceContext_Draw(context, 3, 0);
+        ID3D11DeviceContext_ClearState(context);
+        if (FAILED(hr = map_buffer(device, context, words, count * sizeof(UINT), &copy, &map)))
+            break;
+        for (i = 0; i < LOCK_PIXELS; i++)
+        {
+            const UINT *pixel = (const UINT *)map.pData + i;
+
+            before += pixel[0] != rows[row].writes;
+            if (i & 1)
+                kept += pixel[LOCK_PIXELS] != 0;
+            else
+                lost += pixel[LOCK_PIXELS] != rows[row].writes;
+        }
+        ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)copy, 0);
+        if (before || kept || lost)
+        {
+            bad++;
+            printf(PREFIX "discard-lock: %u samples, mask %#x: %u pixels with wrong writes before the discard, %u"
+                          " discarded ones wrote behind it, %u drawn ones with wrong writes there\n", rows[row].samples,
+                   rows[row].mask, before, kept, lost);
+        }
+        ID3D11RenderTargetView_Release(rtv);
+        ID3D11Texture2D_Release(target);
+        ID3D11UnorderedAccessView_Release(uav);
+        ID3D11Buffer_Release(copy);
+        ID3D11Buffer_Release(words);
+    }
+    if (FAILED(hr))
+    {
+        printf(PREFIX "discard-lock: a call failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    printf(PREFIX "discard-lock: %u of %u draws wrong\n", bad, (UINT)ARRAYSIZE(rows));
+    printf(PREFIX "discard-lock check %s\n", bad ? "FAILED" : "ok");
+    ID3D11PixelShader_Release(ps);
+    ID3D11VertexShader_Release(vs);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
 static const struct
 {
     const char *name;
@@ -7206,6 +7631,9 @@ static const struct
     {"early-stores", check_early_stores},
     {"uint-clears", check_uint_clears},
     {"clamp-above-max", check_clamp_above_max},
+    {"uav-order", check_uav_order},
+    {"pass-sharing", check_pass_sharing},
+    {"discard-lock", check_discard_lock},
 };
 
 int main(int argc, char **argv)
@@ -7228,7 +7656,8 @@ int main(int argc, char **argv)
                       "|staging-copies|srgb-copies|display-modes|failed-resize|held-buffer"
                       "|frame-latency|vertical-blank|unset-outputs|quad-derivatives|mip-rounding"
                       "|sampler-bias|packed-inputs|masked-centroid|unbound-uavs"
-                      "|sample-counts|resource-clamp|early-stores|uint-clears|clamp-above-max\n");
+                      "|sample-counts|resource-clamp|early-stores|uint-clears|clamp-above-max"
+                      "|uav-order|pass-sharing|discard-lock\n");
         return 4;
     }
 
