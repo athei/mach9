@@ -487,10 +487,12 @@ impl Rule {
     /// (`WM_INPUT`) and `DirectInput` from GameController's `GCMouse`, in the
     /// device's own counts, instead of from the cursor's movement, which macOS
     /// accelerates and scales for retina. winemac.drv reads the value
-    /// through ntdll when it reads its settings.
+    /// through ntdll when it reads its settings. Movement that a program posts,
+    /// such as a remote desktop, is not in GameController's and comes from the
+    /// cursor with either value.
     ///
-    /// With no rule setting it, the Mac driver keeps upstream Wine's
-    /// behaviour, GameController's movement, which `true` gives too.
+    /// With no rule setting it, the Mac driver takes GameController's
+    /// movement, as `true` does and upstream Wine too.
     /// [`builtin::gcmouse`] sets it for every process.
     #[must_use]
     pub const fn gcmouse(&self) -> Setting<bool> {

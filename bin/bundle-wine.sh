@@ -1596,6 +1596,8 @@ smoke_test() {
     check_colorkey_run "${wine_env[@]}"
     check_layers_runs "${wine_env[@]}"
     check_sizing_run "${wine_env[@]}"
+    check_rawmotion_run "${wine_env[@]}"
+    check_capturekeys_runs "${wine_env[@]}"
     check_serverkill_runs "${wine_env[@]}"
     smoke_stop
     echo "  Programs for $SMOKE_PE_ARCHS run and load their Direct3D trees."
@@ -6896,8 +6898,22 @@ check_layers_runs() {
     done
 }
 
+# build_postinput: build smoke/postinput.m, which gives a program input with
+# posted events, unless an earlier check did.
+build_postinput() {
+    [ -x "$TMP_DIR/postinput" ] ||
+        xcrun clang -fobjc-arc -O2 -framework Cocoa -framework GameController -o "$TMP_DIR/postinput" "$REPO_DIR/smoke/postinput.m"
+}
+
+# no_post_access <log>: whether postinput left its program out because the app
+# that runs this step lacks the Accessibility permission; say so.
+no_post_access() {
+    grep -qx "postinput: no access to post events" "$1" || return 1
+    echo "    Not run: no Accessibility permission for the app that runs this step."
+}
+
 # check_sizing_run <env-command>...: build smoke/sizing.c for aarch64 and run
-# it in the booted throwaway prefix through smoke/edgedrag.m, which drags an
+# it in the booted throwaway prefix through smoke/postinput.m, which drags an
 # edge of its window that nothing covers with posted mouse events. The program
 # renders with OpenGL in a second thread, and for each WM_SIZING waits for that
 # thread's next frames. Exit with the log unless each wait ended: winemac used
@@ -6915,14 +6931,11 @@ check_sizing_run() {
         return 0
     fi
     "$MINGW_DIR/bin/aarch64-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/sizing.c" -lgdi32 -lopengl32
-    xcrun clang -fobjc-arc -O2 -framework Cocoa -o "$TMP_DIR/edgedrag" "$REPO_DIR/smoke/edgedrag.m"
+    build_postinput
     time_mark "smoke: sizing.exe"
     echo "  Running sizing.exe..."
-    run_limited 40 "$log" "$TMP_DIR/edgedrag" "$@" "$WINE_DIR/bin/wine" "$exe"
-    if grep -qx "edgedrag: no access to post events" "$log"; then
-        echo "    Not run: no Accessibility permission for the app that runs this step."
-        return 0
-    fi
+    run_limited 40 "$log" "$TMP_DIR/postinput" "$@" "$WINE_DIR/bin/wine" "$exe"
+    no_post_access "$log" && return 0
     smoke_check "sizing.exe" 40 "$log"
     if ! grep -q "wine-build smoke test: aarch64 sizing ok" "$log"; then
         echo "Error: sizing.exe did not print 'sizing ok'"
@@ -6931,6 +6944,88 @@ check_sizing_run() {
         exit 1
     fi
     grep "WM_SIZING, longest wait" "$log" | sed 's/^/    /'
+}
+
+# check_rawmotion_run <env-command>...: build smoke/rawmotion.c for aarch64 and
+# run it in the booted throwaway prefix through smoke/postinput.m, which moves
+# the pointer over its window with posted events, clicks and turns the wheel.
+# Exit with the log unless the raw input is what was posted: winemac used to
+# drop the raw motion of posted events while GameController reports a mouse
+# (mach9 #551). A hand on the mouse or another program that takes the focus
+# changes the result, so a failed run prints its log and is repeated once. Left
+# out without the Accessibility permission, like sizing.exe, and without a Metal
+# 4 GPU, as on CI's virtual machines, like the other programs that need posted
+# input. The program takes the focus and the pointer for about two seconds. A
+# clean run takes about 5; the limit of 30 covers the 12 for which the program
+# waits for input on a loaded machine.
+check_rawmotion_run() {
+    local exe="$TMP_DIR/rawmotion-aarch64.exe" log="$TMP_DIR/rawmotion.log" try
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping rawmotion.exe: posted input is checked only on a Mac with a Metal 4 GPU."
+        return 0
+    fi
+    "$MINGW_DIR/bin/aarch64-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/rawmotion.c"
+    build_postinput
+    time_mark "smoke: rawmotion.exe"
+    echo "  Running rawmotion.exe..."
+    for try in 1 2; do
+        run_limited 30 "$log" "$TMP_DIR/postinput" "$@" "$WINE_DIR/bin/wine" "$exe"
+        no_post_access "$log" && return 0
+        [ "$RUN_STATUS" -eq 0 ] && break
+        [ "$try" -eq 2 ] && break
+        echo "    The first run failed (status $RUN_STATUS), running it once more. Its log:"
+        sed 's/^/    /' "$log"
+    done
+    smoke_check "rawmotion.exe" 30 "$log"
+    if ! grep -q "wine-build smoke test: aarch64 rawmotion ok" "$log"; then
+        echo "Error: rawmotion.exe did not print 'rawmotion ok'"
+        cat "$log"
+        smoke_stop
+        exit 1
+    fi
+    grep "rawmotion: " "$log" | sed 's/^/    /'
+}
+
+# check_capturekeys_runs <env-command>...: build smoke/capturekeys.c for aarch64
+# and run it twice in the booted throwaway prefix, with compatdb's
+# vulkan_capture, through smoke/postinput.m, which presses Ctrl+Shift+P. Exit
+# with the log unless each run records one capture and, in the run whose one
+# thread presents and handles the messages while postinput drags an edge of the
+# window, no window procedure runs inside vkQueuePresentKHR (mach9 #639). In the
+# other run a thread without a window presents. Left out without the
+# Accessibility permission, like sizing.exe, and without a Metal 4 GPU. The
+# programs take the focus and the pointer for about six seconds. The clean runs
+# take about 8 and 5; the limit of 40 covers the waits of a loaded machine.
+check_capturekeys_runs() {
+    local exe="$TMP_DIR/capturekeys.exe" log mode
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping capturekeys.exe: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/capturekeys.c; bin/build-mesa.sh installs them"
+        smoke_stop
+        exit 1
+    fi
+    "$MINGW_DIR/bin/aarch64-w64-mingw32-clang" -O2 -I "$headers" -o "$exe" "$REPO_DIR/smoke/capturekeys.c"
+    build_postinput
+    for mode in window thread; do
+        log="$TMP_DIR/capturekeys-$mode.log"
+        time_mark "smoke: capturekeys.exe $mode"
+        echo "  Running capturekeys.exe $mode..."
+        run_limited 40 "$log" "$TMP_DIR/postinput" "$@" \
+            WINE_COMPATDB='exe=capturekeys.exe;vulkan_capture=true' "$WINE_DIR/bin/wine" "$exe" "$mode"
+        no_post_access "$log" && return 0
+        smoke_check "capturekeys.exe $mode" 40 "$log"
+        if ! grep -q "wine-build smoke test: aarch64 capturekeys $mode ok" "$log"; then
+            echo "Error: capturekeys.exe did not print 'capturekeys $mode ok'"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+        grep "capturekeys: " "$log" | sed 's/^/    /'
+    done
 }
 
 # wineserver_clients: print the pids of the processes connected to the

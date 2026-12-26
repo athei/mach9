@@ -1,9 +1,9 @@
 /* The program bundle-wine.sh builds for aarch64 and runs through
- * smoke/edgedrag.m under the bundled wine to check that a program may wait for
+ * smoke/postinput.m under the bundled wine to check that a program may wait for
  * its render thread while the user resizes its window.
  *
  * It shows a window that a second thread clears and swaps with OpenGL in a
- * loop, prints "sizing ready" and handles messages. edgedrag then drags one of
+ * loop, prints "sizing ready" and handles messages. postinput then drags one of
  * the window's edges. Until that begins, the window moves to another place now
  * and then. For each WM_SIZING the program waits until the second
  * thread has swapped two more frames, as a program does that renders the new
@@ -30,14 +30,14 @@
 
 /* Milliseconds: two frames take up to about 10, and more on a loaded machine. */
 #define FRAME_WAIT 2000
-/* several times the pause between two steps of edgedrag */
+/* several times the pause between two steps of postinput */
 #define CHANGE_TIME 100
-/* edgedrag gives up before this */
+/* postinput gives up before this */
 #define RESIZE_WAIT 15000
 /* how long the window stays in one place while nothing resizes it */
 #define PLACE_WAIT 1500
 /* More than the 4 pixels by which the Cocoa window is smaller than the window
- * on each side: edgedrag points inside of those. */
+ * on each side: postinput points inside of those. */
 #define EDGE 8
 
 static volatile LONG frames, quit;
@@ -155,7 +155,7 @@ static DWORD WINAPI render_thread(void *arg)
     return 0;
 }
 
-/* Move the window to the next place, for edgedrag to find one where no other
+/* Move the window to the next place, for postinput to find one where no other
  * window covers its edges, unless the pointer is at an edge to drag it. */
 static void next_place(HWND hwnd)
 {

@@ -1839,7 +1839,11 @@ is the spec of the trigger, the frames a capture holds and the file names.
   (`win32u_vkQueuePresentKHR` in
   [`dlls/win32u/vulkan.c`](https://github.com/athei/wine/blob/arm64-patched/dlls/win32u/vulkan.c)),
   starts the layer with `GFXRSetTrimmingState` and stops it after the
-  presents it counts. Without the setting the present path reads no key.
+  presents it counts. It reads the desktop's key state and handles no
+  events for it, so no window procedure of the game runs inside a present
+  because of the chord ([`smoke/capturekeys.c`](../smoke/capturekeys.c)
+  checks it), and a press counts once the game's window thread has taken
+  the key events. Without the setting the present path reads no key.
 - A capture starts only from a present through win32u: a game's own
   Vulkan, D3D12 on vkd3d-proton and wined3d's Vulkan renderer. mtld3d and
   DXMT do not use Vulkan; Zink loads the layer but presents without win32u,
@@ -2271,8 +2275,10 @@ the OpenGL runs of [`smoke/otherwindow.c`](../smoke/otherwindow.c) on
 Zink and on Apple's OpenGL. Without the Screen Recording permission of
 the app that runs the step, those runs cannot capture the window, and the
 step says that it did not check the colors, and without the
-Accessibility permission it leaves out the resize of
-[`smoke/sizing.c`](../smoke/sizing.c). Mullion's D3D12 still runs
+Accessibility permission it leaves out the programs that need posted
+input, [`smoke/sizing.c`](../smoke/sizing.c),
+[`smoke/rawmotion.c`](../smoke/rawmotion.c) and
+[`smoke/capturekeys.c`](../smoke/capturekeys.c). Mullion's D3D12 still runs
 without a Metal 4 GPU (`check_d3d12_mullion_no_metal4`, see
 [Mullion](#mullion)): its log must show Mullion's DLLs and no
 vkd3d-proton, and the run must pass or stop at its first device with the
