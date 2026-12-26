@@ -57,12 +57,17 @@
   `E_ACCESSDENIED` under `dxmt-mullion`, as on Windows, and works under
   `dxmt-vkd3d`. DXMT's D3D11 allows a second one under both and logs it
   ([#583](https://github.com/athei/mach9/issues/583)).
-- `dxmt-mullion` is never the default. The built-in rule
-  [`builtin::world_of_warcraft_x64`][wow-x64] sets it for the x64 World of
-  Warcraft client, which reaches its login screen with it; a user's rule
-  sets it for any other program, or for every process. That client uses D3D12
-  unless it is started with `-d3d11`. Under D3D12 it starts with a low
-  graphics preset; raise it in the game's settings.
+- `dxmt-mullion` is never the default. Two built-in rules set it for one
+  program each, and a user's rule sets it for any other program, or for every
+  process:
+  - [`builtin::world_of_warcraft_x64`][wow-x64], for the x64 World of
+    Warcraft client, which reaches its login screen with it. That client uses
+    D3D12 unless it is started with `-d3d11`. Under D3D12 it starts with a
+    low graphics preset; raise it in the game's settings.
+  - [`builtin::gta_v_enhanced`][gta-v], for GTA V Enhanced, which flickers
+    ([#660](https://github.com/athei/mach9/issues/660)) and keeps growing in
+    memory ([#659](https://github.com/athei/mach9/issues/659)) on
+    vkd3d-proton.
 - A tree the bundle lacks is not replaced by another one: the process gets
   no Direct3D of that family, and its line in the log says that the tree is
   missing. Every bundle `bundle-wine.sh` makes has all of them.
@@ -307,6 +312,7 @@ proves it, and for Mullion's `d3d12core.dll` one under
 [d3d8]: https://mach9.app/compatdb_core/struct.Rule.html#method.d3d8
 [d3d8-mtld3d]: https://mach9.app/compatdb_core/builtin/fn.d3d8_mtld3d.html
 [wow-x64]: https://mach9.app/compatdb_core/builtin/fn.world_of_warcraft_x64.html
+[gta-v]: https://mach9.app/compatdb_core/builtin/fn.gta_v_enhanced.html
 [superposition]: https://mach9.app/compatdb_core/builtin/fn.superposition_launcher.html
 [env]: https://mach9.app/compatdb_core/struct.Rule.html#method.env
 [nvext]: https://mach9.app/compatdb_core/struct.Rule.html#method.nvext

@@ -84,6 +84,7 @@ pub fn programs() -> Vec<Rule> {
         webview2_arm64(),
         webview2_no_software_dcomp(),
         gta_iv(),
+        gta_v_enhanced(),
         nostale(),
         age_of_empires_ii_hd(),
         dungeon_siege_2(),
@@ -573,6 +574,35 @@ pub fn gta_iv() -> Rule {
         company: Some(Fingerprint::literal("Rockstar Games")),
         product: Some(Fingerprint::literal("Grand Theft Auto IV")),
         arguments: vec![Argument::literal("-availablevidmem 2048.0")],
+        ..Rule::default()
+    }
+}
+
+/// D3D12 on Mullion for GTA V Enhanced.
+///
+/// The game's D3D12 runs on Mullion, and D3D11 stays on DXMT, as by default.
+/// In a reporter's runs of about 10 minutes each on an M3 Pro ([#336]), the
+/// picture flickers ([#660]) and the process grows to 19.5 GB ([#659]) with
+/// the default D3D12, vkd3d-proton on KosmicKrisp. On Mullion it did neither,
+/// at 62 instead of 52 fps. The older `GTA5.exe` uses D3D11 and is not
+/// matched.
+///
+/// The rule goes when Mullion is the default for D3D12 or both issues are
+/// fixed. A rule for the program with `dxgi = dxmt-vkd3d` gives it
+/// vkd3d-proton back.
+///
+/// [#336]: https://github.com/athei/mach9/issues/336
+/// [#659]: https://github.com/athei/mach9/issues/659
+/// [#660]: https://github.com/athei/mach9/issues/660
+#[must_use]
+pub fn gta_v_enhanced() -> Rule {
+    Rule {
+        exe: Exe::literal("GTA5_Enhanced.exe"),
+        company: Some(Fingerprint::literal("Rockstar Games")),
+        product: Some(Fingerprint::literal("Grand Theft Auto V")),
+        original_filename: Some(Fingerprint::literal("GTA5_Enhanced.exe")),
+        arch: Some(Arch::X86_64),
+        dxgi: Setting::Set(Dxgi::DxmtMullion),
         ..Rule::default()
     }
 }

@@ -1230,6 +1230,72 @@ fn a_rule_for_the_x64_world_of_warcraft_client_gives_it_vkd3d_proton_back() {
     }
 }
 
+/// The version resource of GTA V Enhanced's `GTA5_Enhanced.exe`, as
+/// compatdb.so logs it.
+fn gta_v_enhanced_version() -> VersionInfo {
+    VersionInfo {
+        company: "Rockstar Games".into(),
+        product: "Grand Theft Auto V".into(),
+        original_filename: "GTA5_Enhanced.exe".into(),
+        arch: Some(Arch::X86_64),
+    }
+}
+
+#[test]
+fn only_gta_v_enhanced_gets_mullion_s_d3d12() {
+    let table = Table::builtin();
+    let mut game = plain();
+    set_by(
+        &mut game,
+        Scalar::Dxgi,
+        ScalarValue::Dxgi(Dxgi::DxmtMullion),
+        &Origin::BuiltInFor(
+            "GTA5_Enhanced.exe [x86_64] (Rockstar Games, Grand Theft Auto V, \
+             GTA5_Enhanced.exe)"
+                .into(),
+        ),
+    );
+    assert_eq!(
+        table.resolve("GTA5_Enhanced.exe", &gta_v_enhanced_version(), None),
+        game
+    );
+    // The same name from another company, the older game's executable and
+    // a 32-bit process keep the default tree.
+    let other = VersionInfo {
+        company: "Some Vendor".into(),
+        ..gta_v_enhanced_version()
+    };
+    let older = VersionInfo {
+        original_filename: "GTA5.exe".into(),
+        ..gta_v_enhanced_version()
+    };
+    let i386 = VersionInfo {
+        arch: Some(Arch::I386),
+        ..gta_v_enhanced_version()
+    };
+    for (exe, version) in [
+        ("GTA5_Enhanced.exe", other),
+        ("GTA5.exe", older),
+        ("GTA5_Enhanced.exe", i386),
+    ] {
+        assert_eq!(table.resolve(exe, &version, None), plain(), "{exe}");
+    }
+}
+
+#[test]
+fn a_rule_for_gta_v_enhanced_gives_it_vkd3d_proton_back() {
+    // A rule naming the executable folds after the built-in one and wins;
+    // a `*` rule folds before it.
+    for (text, dxgi) in [
+        ("exe=GTA5_Enhanced.exe;dxgi=dxmt-vkd3d", Dxgi::DxmtVkd3d),
+        ("exe=*;dxgi=dxmt-vkd3d", Dxgi::DxmtMullion),
+    ] {
+        let table = with_lines(text);
+        let game = table.resolve("GTA5_Enhanced.exe", &gta_v_enhanced_version(), None);
+        assert_eq!(game.dxgi(), Some(dxgi), "{text}");
+    }
+}
+
 #[test]
 fn within_wine_compatdb_a_more_specific_rule_still_wins() {
     // Whatever the line order, the rule of WINE_COMPATDB for the game
@@ -1751,6 +1817,7 @@ fn the_rules_for_one_program_match_the_real_binaries_resources() {
         "steamwebhelper.exe",
         "SocialClubHelper.exe",
         "GTAIV.exe",
+        "GTA5_Enhanced.exe",
         "NostaleClientX.exe",
         "AoK HD.exe",
         "WoW.exe",

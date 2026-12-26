@@ -16,7 +16,8 @@ pub enum Dxgi {
     /// rule gives every program.
     DxmtVkd3d,
     /// DXMT for D3D10 and D3D11 and Mullion for D3D12, which the
-    /// built-in rule for the x64 World of Warcraft client selects.
+    /// built-in rules for the x64 World of Warcraft client and for GTA V
+    /// Enhanced select.
     DxmtMullion,
     /// Wine's own wined3d, what upstream Wine loads, and so what a process
     /// gets when no rule names an implementation.
