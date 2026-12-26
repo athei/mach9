@@ -185,13 +185,15 @@ cmake --build "$FEX_BUILD_DIR/unixlib"
 # Each tree is installed, as CMake installs it for the paths set above, into
 # a scratch prefix, since the install also carries headers, tools and data
 # that have no place in a Wine tree, and only the four files are staged.
+# DESTDIR and not --prefix names that prefix: FEX fixes the path of its data
+# files when it is configured, and --prefix does not move an absolute path.
 # They go into FEX_DIST.part, which is renamed into place once complete, so
 # an interrupted or failed run never leaves a FEX_DIST that looks finished.
 echo "==> Staging FEX into $FEX_DIST..."
 install="$FEX_BUILD_DIR/install"
 remove_tree "$install"
 for t in wow64 arm64ec unixlib; do
-    cmake --install "$FEX_BUILD_DIR/$t" --prefix "$install" >/dev/null
+    DESTDIR="$install" cmake --install "$FEX_BUILD_DIR/$t" --prefix / >/dev/null
 done
 part="$FEX_DIST.part"
 claim_tree "$part" fex-dist 1
