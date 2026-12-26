@@ -107,9 +107,19 @@
  *              other processes make on it, and Wine requests the flush when no
  *              entry is free. The first entry kept the flush flag as its link,
  *              so the list's header came out as one more entry.
+ *   bad-*      a memory call with a result pointer, or for bad-dirty an array
+ *              of ranges, that is not accessible. It has to return
+ *              STATUS_ACCESS_VIOLATION, and another thread has to get memory
+ *              within ALLOC_MS after it. ntdll used the pointer while it held
+ *              the lock of all memory calls, and the lock stayed taken
+ *              (mach9 #663). bad-working-set makes the end of the array
+ *              read-only during the call, which first clears and then sorts it,
+ *              and tries again when that came too late.
  *
- * An i686 program reaches no native code through its pointers, and its ntdll
- * has no work list functions. The cases that need these are not built there.
+ * An i686 program reaches no native code through its pointers, its ntdll has
+ * no work list functions, and wow64 passes ntdll pointers of its own for all
+ * results but the page size of a write watch. The cases that need these are
+ * not built there.
  *
  * The cases run in order, or just those named on the command line. Each
  * prints its name first. A failed case prints why and ends the process with
@@ -142,6 +152,11 @@
 #define OTHER_ORDER_MS 2000
 #define OTHER_PAGES 3
 #define WATCH_PAGES 6
+#define ALLOC_MS 1000
+/* bad-working-set: the entries, enough to sort for milliseconds, their pages, and the tries */
+#define SET_ENTRIES 0x10000
+#define SET_PAGES 0x4000
+#define SET_ROUNDS 50
 #define FLIP_THREADS 4
 #define FLIP_ROUNDS 2000
 #define REPLY_SMALL 300
@@ -593,6 +608,235 @@ static void own_watch(void)
     }
     CloseHandle(process);
 }
+
+/* The bad- cases: results on a page that can be read but not written, and memory for the calls */
+static struct bad_results
+{
+    void *addr;
+    SIZE_T size;
+    ULONG_PTR count;
+    ULONG granularity;
+} *bad;
+static BYTE *bad_mem;
+static HANDLE alloc_go;
+
+static DWORD WINAPI alloc_thread(void *arg)
+{
+    WaitForSingleObject(alloc_go, INFINITE);
+    return VirtualAlloc(NULL, 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) != NULL;
+}
+
+static void bad_protect(DWORD prot)
+{
+    DWORD old;
+
+    if (!VirtualProtect(bad, 0x1000, prot, &old)) FAIL("VirtualProtect: error %lu", GetLastError());
+}
+
+static HANDLE bad_start(void)
+{
+    HANDLE thread;
+
+    bad = VirtualAlloc(NULL, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    bad_mem = VirtualAlloc(NULL, 0x10000, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE);
+    if (!bad || !bad_mem) FAIL("VirtualAlloc: error %lu", GetLastError());
+    bad_mem[0] = 1;
+    bad->addr = bad_mem;
+    bad->size = 0;
+    bad->count = 4;
+    if (!(alloc_go = CreateEventA(NULL, FALSE, FALSE, NULL))) FAIL("CreateEvent: error %lu", GetLastError());
+    if (!(thread = CreateThread(NULL, 0, alloc_thread, NULL, 0, NULL))) FAIL("CreateThread: error %lu", GetLastError());
+    return thread;
+}
+
+static void bad_end(HANDLE thread, LONG status)
+{
+    DWORD ret = 0;
+
+    SetEvent(alloc_go);
+    if (WaitForSingleObject(thread, ALLOC_MS)) FAIL("status %#lx, and VirtualAlloc on another thread hangs", status);
+    GetExitCodeThread(thread, &ret);
+    if (!ret) FAIL("VirtualAlloc on another thread failed");
+    if (status != STATUS_ACCESS_VIOLATION_) FAIL("status %#lx, wanted %#lx", status, STATUS_ACCESS_VIOLATION_);
+    CloseHandle(thread);
+    CloseHandle(alloc_go);
+}
+
+typedef LONG (WINAPI *watch_fn)(HANDLE, ULONG, void *, SIZE_T, void **, ULONG_PTR *, ULONG *);
+
+static void bad_watch_granularity(void)
+{
+    HANDLE thread = bad_start();
+    watch_fn watch = ntdll_proc("NtGetWriteWatch");
+    ULONG_PTR count = 4;
+    void *pages[4];
+
+    bad_protect(PAGE_READONLY);
+    bad_end(thread, watch(GetCurrentProcess(), 0, bad_mem, 0x10000, pages, &count, &bad->granularity));
+}
+
+#ifndef __i386__
+static void bad_watch_count(void)
+{
+    HANDLE thread = bad_start();
+    watch_fn watch = ntdll_proc("NtGetWriteWatch");
+    ULONG granularity;
+    void *pages[4];
+
+    bad_protect(PAGE_READONLY);
+    bad_end(thread, watch(GetCurrentProcess(), 0, bad_mem, 0x10000, pages, &bad->count, &granularity));
+}
+
+static void bad_watch_pages(void)
+{
+    HANDLE thread = bad_start();
+    watch_fn watch = ntdll_proc("NtGetWriteWatch");
+    ULONG_PTR count = 4;
+    ULONG granularity;
+
+    bad_protect(PAGE_READONLY);
+    bad_end(thread, watch(GetCurrentProcess(), WRITE_WATCH_FLAG_RESET, bad_mem, 0x10000, &bad->addr, &count,
+                          &granularity));
+}
+
+static void bad_free(void)
+{
+    LONG (WINAPI *free_nt)(HANDLE, void **, SIZE_T *, ULONG) = ntdll_proc("NtFreeVirtualMemory");
+    HANDLE thread = bad_start();
+
+    bad_protect(PAGE_READONLY);
+    bad_end(thread, free_nt(GetCurrentProcess(), &bad->addr, &bad->size, MEM_RELEASE));
+}
+
+static void bad_flush(void)
+{
+    LONG (WINAPI *flush)(HANDLE, void **, SIZE_T *, void *) = ntdll_proc("NtFlushVirtualMemory");
+    HANDLE thread = bad_start();
+
+    bad_protect(PAGE_READONLY);
+    bad_end(thread, flush(GetCurrentProcess(), &bad->addr, &bad->size, NULL));
+}
+
+static void bad_map_section(DWORD type)
+{
+    LONG (WINAPI *map)(HANDLE, HANDLE, void **, ULONG_PTR, SIZE_T, const LARGE_INTEGER *, SIZE_T *, ULONG, ULONG,
+                       ULONG) = ntdll_proc("NtMapViewOfSection");
+    HANDLE thread = bad_start(), file, section;
+    char exe[MAX_PATH];
+
+    GetModuleFileNameA(NULL, exe, sizeof(exe));
+    file = CreateFileA(exe, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE) FAIL("CreateFile %s: error %lu", exe, GetLastError());
+    if (!(section = CreateFileMappingA(file, NULL, PAGE_READONLY | type, 0, 0, NULL)))
+        FAIL("CreateFileMapping: error %lu", GetLastError());
+    bad->addr = NULL;
+    bad_protect(PAGE_READONLY);
+    bad_end(thread, map(section, GetCurrentProcess(), &bad->addr, 0, 0, NULL, &bad->size, 1, 0, PAGE_READONLY));
+    CloseHandle(section);
+    CloseHandle(file);
+}
+
+static void bad_map(void)
+{
+    bad_map_section(0);
+}
+
+static void bad_map_image(void)
+{
+    bad_map_section(SEC_IMAGE);
+}
+
+static void bad_query_class(int class, SIZE_T size)
+{
+    LONG (WINAPI *query)(HANDLE, const void *, int, void *, SIZE_T, SIZE_T *) = ntdll_proc("NtQueryVirtualMemory");
+    HANDLE thread = bad_start();
+
+    bad_protect(PAGE_READONLY);
+    bad_end(thread, query(GetCurrentProcess(), bad_mem, class, bad, size, NULL));
+}
+
+static void bad_query(void)
+{
+    bad_query_class(0 /* MemoryBasicInformation */, sizeof(MEMORY_BASIC_INFORMATION));
+}
+
+static void bad_region(void)
+{
+    /* the size of MEMORY_REGION_INFORMATION */
+    bad_query_class(3 /* MemoryRegionInformation */, 48);
+}
+
+/* MEMORY_WORKING_SET_EX_INFORMATION */
+struct set_entry
+{
+    BYTE *addr;
+    ULONG_PTR attributes;
+};
+
+/* makes an entry read-only once the call has cleared it */
+static DWORD WINAPI protect_entry(void *arg)
+{
+    struct set_entry *entry = arg;
+    DWORD old;
+
+    while (*(volatile ULONG_PTR *)&entry->attributes) YieldProcessor();
+    return VirtualProtect(entry, sizeof(*entry), PAGE_READONLY, &old);
+}
+
+static void bad_working_set(void)
+{
+    LONG (WINAPI *query)(HANDLE, const void *, int, void *, SIZE_T, SIZE_T *) = ntdll_proc("NtQueryVirtualMemory");
+    SIZE_T size = SET_ENTRIES * sizeof(struct set_entry);
+    struct set_entry *set = VirtualAlloc(NULL, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    BYTE *pages = VirtualAlloc(NULL, SET_PAGES * 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    HANDLE thread = bad_start(), protect;
+    LONG status = 0;
+    DWORD old;
+    int i, round;
+
+    if (!set || !pages) FAIL("VirtualAlloc: error %lu", GetLastError());
+    for (i = 0; i < SET_ENTRIES; i++) set[i].addr = pages + (i * 40503u % SET_PAGES) * 0x1000;
+    for (round = 0; !status && round < SET_ROUNDS; round++)
+    {
+        if (!VirtualProtect(set, size, PAGE_READWRITE, &old)) FAIL("VirtualProtect: error %lu", GetLastError());
+        set[SET_ENTRIES - 1].attributes = 1;
+        if (!(protect = CreateThread(NULL, 0, protect_entry, &set[SET_ENTRIES - 1], 0, NULL)))
+            FAIL("CreateThread: error %lu", GetLastError());
+        status = query(GetCurrentProcess(), NULL, 4 /* MemoryWorkingSetExInformation */, set, size, NULL);
+        WaitForSingleObject(protect, INFINITE);
+        CloseHandle(protect);
+    }
+    bad_end(thread, status);
+}
+
+/* The call only works while writes to executable memory raise exceptions, so nothing may write any before
+ * they are turned off again */
+static void bad_dirty(void)
+{
+    LONG (WINAPI *set_memory)(HANDLE, int, ULONG_PTR, void *, void *, ULONG) = ntdll_proc("NtSetInformationVirtualMemory");
+    LONG (WINAPI *set_process)(HANDLE, int, void *, ULONG) = ntdll_proc("NtSetInformationProcess");
+    HANDLE thread = bad_start();
+    struct
+    {
+        ULONG version : 8;
+        ULONG enable : 1;
+        ULONG spare : 23;
+        void *signal;
+    } manage = { 2, 1 };
+    LONG status, ret;
+    ULONG zero = 0;
+
+    bad_protect(PAGE_NOACCESS);
+    if ((status = set_process(GetCurrentProcess(), 83 /* ProcessManageWritesToExecutableMemory */, &manage, sizeof(manage))))
+        FAIL("NtSetInformationProcess: status %#lx", status);
+    status = set_memory(GetCurrentProcess(), 3 /* VmPageDirtyStateInformation */, 1, bad, &zero, sizeof(zero));
+    manage.enable = 0;
+    /* takes the same lock, so not before the check */
+    bad_end(thread, status);
+    if ((ret = set_process(GetCurrentProcess(), 83, &manage, sizeof(manage))))
+        FAIL("NtSetInformationProcess to turn it off: status %#lx", ret);
+}
+#endif
 
 #ifndef __i386__
 static void write_own(HANDLE process, void *addr, const void *data, SIZE_T size)
@@ -1177,7 +1421,18 @@ static const struct
     { "other-watch", other_watch },
     { "other-watch-exec", other_watch_exec },
     { "other-suspended", other_suspended },
+    { "bad-watch-granularity", bad_watch_granularity },
 #ifndef __i386__
+    { "bad-watch-count", bad_watch_count },
+    { "bad-watch-pages", bad_watch_pages },
+    { "bad-free", bad_free },
+    { "bad-flush", bad_flush },
+    { "bad-map", bad_map },
+    { "bad-map-image", bad_map_image },
+    { "bad-query", bad_query },
+    { "bad-region", bad_region },
+    { "bad-working-set", bad_working_set },
+    { "bad-dirty", bad_dirty },
     { "own-write", own_write },
     { "own-write-handle", own_write_handle },
 #if defined(__aarch64__) && !defined(__arm64ec__)

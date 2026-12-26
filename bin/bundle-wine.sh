@@ -5645,8 +5645,10 @@ check_terminate_runs() {
 # aarch64 into a page that native code ran on, and on every arch writes of
 # another process into a page that code ran on and into pages with a write
 # watch, which must then count as written, also while its threads are suspended,
-# and of the process itself into the latter, and on aarch64 code running while
-# its page is made writable and back (smoke/ntdll.c says how). A failed case prints why
+# and of the process itself into the latter, and memory calls with a result
+# pointer that is not accessible, which must leave the memory calls of other
+# threads working, and on aarch64 code running while its page is made writable
+# and back (smoke/ntdll.c says how). A failed case prints why
 # and ends the program.
 # It waits only for its own threads and for the processes it starts, and
 # 40 clean runs for each arch took 0.4 to 1.6 seconds on a busy Mac. A block that
