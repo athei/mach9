@@ -1,0 +1,34 @@
+#version 460
+// The shader of the step of d3d12.c that runs DXIL of Mesa's compiler. For
+// each word it stores how many of the bits 3, 8, 13, ... 28 it read until one
+// was set, or 0x80000000 more than their number if none was. Whether it found
+// one is an i1 true or false, and Mesa's compiler writes that true as 1 where
+// Microsoft's writes -1.
+//
+// Compiled with glslang and with spirv2dxil of Mesa 27.0.0-devel at
+// 8c3d257dfc, which its build option spirv-to-dxil=true makes:
+//
+// glslangValidator -V --target-env vulkan1.1 -o d3d12bools.spv d3d12bools.comp
+// spirv2dxil -s compute -e main -m 0 -o d3d12bools.dxil d3d12bools.spv
+// od -An -v -t x4 d3d12bools.dxil
+//
+// d3d12bools.comp.h holds the words od prints, eight a line. The second to
+// the fifth, the checksum, are zero: spirv2dxil leaves it to its caller, and
+// d3d12.c sets it.
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) buffer Words { uint words[]; };
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x;
+    uint x = words[i];
+    bool found = false;
+    uint steps = 0;
+
+    for (uint bit = 3; bit < 32 && !found; bit += 5) {
+        steps++;
+        if ((x >> bit & 1) != 0)
+            found = true;
+    }
+    words[i] = found ? steps : 0x80000000u | steps;
+}

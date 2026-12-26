@@ -40,23 +40,30 @@ ensure_llvm15() {
 }
 
 # ensure_llvm23: build LLVM 23 into MULLION_LLVM unless it holds a build of
-# the pinned commit.
+# the pinned commit without assertions. With them its reader ends a program
+# whose DXIL has an i1 true written as 1, as Mesa's compiler writes it and
+# Godot ships it; without them it keeps the low bits, as LLVM 15 does.
 ensure_llvm23() {
     build_llvm mullion "$MULLION_BUILD_DIR" "$MULLION_LLVM" install_llvm23 \
-        "$LLVM23_GIT_URL" "$LLVM23_GIT_TAG" "$LLVM23_GIT_COMMIT"
+        "$LLVM23_GIT_URL" "$LLVM23_GIT_TAG" "$LLVM23_GIT_COMMIT" \
+        -DLLVM_ENABLE_ASSERTIONS=Off
 }
 
 # build_llvm <component> <build-dir> <prefix> <install-function> <url> <tag>
 # <commit> [<cmake option>...]: build the LLVM at <commit> into <prefix>
 # unless its COMMIT file says it holds that one, so a bumped pin rebuilds
-# it. The source and build trees lie in <build-dir>, the tree <component>,
-# and are claimed only when there is something to build, so a current
-# <prefix> is only read. Only the libraries airconv links: no targets, no
-# tools. zstd is off so the result needs nothing from Homebrew.
+# it. The file also says when the build has no assertions, which are on
+# unless an option turns them off. The source and build trees lie in
+# <build-dir>, the tree <component>, and are claimed only when there is
+# something to build, so a current <prefix> is only read. Only the libraries
+# airconv links: no targets, no tools. zstd is off so the result needs
+# nothing from Homebrew.
 build_llvm() {
     local component="$1" dir="$2" prefix="$3" install="$4" url="$5" tag="$6" commit="$7"
     shift 7
-    [ "$(cat "$prefix/COMMIT" 2>/dev/null)" != "$commit" ] || return 0
+    local built="$commit"
+    case " $* " in *" -DLLVM_ENABLE_ASSERTIONS=Off "*) built="$commit without assertions" ;; esac
+    [ "$(cat "$prefix/COMMIT" 2>/dev/null)" != "$built" ] || return 0
     echo "==> Building the static libraries of LLVM $tag into $prefix..."
     claim_tree "$dir" "$component"
     claim_tree "$prefix" "$component-llvm"
@@ -82,7 +89,7 @@ build_llvm() {
     claim_tree "$prefix.part" "$component-llvm" 1
     "$install" "$dir/llvm-build" "$prefix.part"
     stage_licenses "$dir/llvm-project" "$prefix.part" "LICENSE.TXT=llvm/LICENSE.TXT"
-    echo "$commit" > "$prefix.part/COMMIT"
+    echo "$built" > "$prefix.part/COMMIT"
     mv "$prefix.part" "$prefix"
     # The source and build trees are large and no longer needed.
     remove_tree "$dir/llvm-build" "$dir/llvm-project"

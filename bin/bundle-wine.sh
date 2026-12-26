@@ -2236,11 +2236,12 @@ dxgi_rule() {
 # handle of the waitable swapchain once the GPU has completed a present, which
 # says the thread that does it started, and the step that waits on that handle
 # each frame has to pass for the run to finish. A compute shader has to count
-# the bits of sign-extended 16-bit values and of masks right. vkd3d-proton
-# reaches KosmicKrisp through winevulkan and the bundled loader, as vulkan.exe
-# does. On a Mac without a Metal 4 GPU (METAL4=0, see metal4_probe) KosmicKrisp
-# has no device, so each run must fail creating its first device instead
-# (check_d3d12_no_gpu).
+# the bits of sign-extended 16-bit values and of masks right, and one in DXIL
+# of Mesa's compiler, which Godot ships, has to give the right words.
+# vkd3d-proton reaches KosmicKrisp through winevulkan and the bundled loader,
+# as vulkan.exe does. On a Mac without a Metal 4 GPU (METAL4=0, see
+# metal4_probe) KosmicKrisp has no device, so each run must fail creating its
+# first device instead (check_d3d12_no_gpu).
 #
 # With dxmt-mullion D3D12 is Mullion's own on Metal, the same steps
 # without vkd3d-proton. The runs there add +loaddll to WINEDEBUG, and the log

@@ -569,8 +569,9 @@ only later runs on that ref, so runs on tags, pull requests and other
 branches read `main`'s caches and write none.
 
 - The two LLVM keys do not change with how
-  [`llvm.sh`](../bin/lib/llvm.sh) builds LLVM. To rebuild one after such a
-  change, delete the `dxmt-llvm15-*` or `mullion-llvm23-*` caches
+  [`llvm.sh`](../bin/lib/llvm.sh) builds LLVM, except for the `noassert` in
+  Mullion's, which stands for its LLVM without assertions. To rebuild one
+  after such a change, delete the `dxmt-llvm15-*` or `mullion-llvm23-*` caches
   (`gh cache list --key dxmt-llvm15-`, then `gh cache delete <id>`) or
   change the pin. A cache saved before `ensure_llvm15` kept LLVM's licence
   in it makes every run that builds DXMT fetch the licence alone; deleting

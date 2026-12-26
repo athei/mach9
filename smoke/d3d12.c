@@ -36,6 +36,8 @@
  * It counts the bits of sign-extended 16-bit values and of the masks of a
  * comparison in a compute shader, which Metal's compiler gets wrong without a
  * workaround in the driver.
+ * It runs a compute shader in DXIL of Mesa's compiler, which writes an i1
+ * true as 1 where Microsoft's writes -1.
  * Last it creates a committed texture with D3D12_HEAP_FLAG_SHARED, as games
  * with an embedded browser do, and asks for a shared handle to it, which may
  * succeed or fail with an error code: the winemac driver offers no Win32
@@ -65,6 +67,7 @@
  *                                               29  timestamp query heaps
  *                                               30  reserved BC textures
  *                                               31  counts of bits
+ *                                               32  DXIL of Mesa's compiler
  *
  * A failure in a frame (recording, presenting, the fence wait, or a pixel
  * read back that is not the clear color) exits with the status of the
@@ -76,6 +79,7 @@
 #define COBJMACROS
 #define WIDL_C_INLINE_WRAPPERS
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -84,6 +88,8 @@
 #include <d3d12.h>
 #include <d3dcompiler.h>
 #include <dxgi1_6.h>
+#include "d3d12bools.comp.h"
+#include "dxbc.h"
 
 #if defined(__aarch64__) && !defined(__arm64ec__)
 #define ARCH "aarch64"
@@ -497,25 +503,23 @@ static ID3D12Resource *create_buffer(D3D12_HEAP_TYPE type, UINT64 size, D3D12_RE
     return buffer;
 }
 
-/* A compute pipeline of the HLSL <code> with the <count> root parameters
- * <params>, with Wine's HLSL compiler. Every failure exits with <status>. */
-static void create_compute_pipeline(const char *code, const D3D12_ROOT_PARAMETER *params,
-                                    UINT count, ID3D12RootSignature **signature,
-                                    ID3D12PipelineState **pipeline, int status)
+/* A compute pipeline of the <size> bytes of compiled code at <code> with the
+ * <count> root parameters <params>. Every failure exits with <status>. */
+static void create_compiled_pipeline(const void *code, SIZE_T size,
+                                     const D3D12_ROOT_PARAMETER *params, UINT count,
+                                     ID3D12RootSignature **signature,
+                                     ID3D12PipelineState **pipeline, int status)
 {
     D3D12_ROOT_SIGNATURE_DESC desc = { count, params, 0, NULL, D3D12_ROOT_SIGNATURE_FLAG_NONE };
     D3D12_COMPUTE_PIPELINE_STATE_DESC pipeline_desc = {0};
     PFN_D3D12_SERIALIZE_ROOT_SIGNATURE serialize;
     ID3DBlob *blob, *errors = NULL;
-    pD3DCompile compile;
     HRESULT hr;
 
     serialize = (PFN_D3D12_SERIALIZE_ROOT_SIGNATURE)(void *)GetProcAddress(
         GetModuleHandleA("d3d12.dll"), "D3D12SerializeRootSignature");
-    compile = (pD3DCompile)(void *)GetProcAddress(LoadLibraryA("d3dcompiler_47.dll"), "D3DCompile");
-    if (!serialize || !compile)
-        fail(status, "d3d12.dll has no D3D12SerializeRootSignature or d3dcompiler_47.dll no "
-             "D3DCompile");
+    if (!serialize)
+        fail(status, "d3d12.dll has no D3D12SerializeRootSignature");
     if (FAILED(hr = serialize(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors)))
         fail(status, "D3D12SerializeRootSignature failed, %#lx", hr);
     if (FAILED(hr = ID3D12Device_CreateRootSignature(device, 0, ID3D10Blob_GetBufferPointer(blob),
@@ -523,17 +527,34 @@ static void create_compute_pipeline(const char *code, const D3D12_ROOT_PARAMETER
                                                      &IID_ID3D12RootSignature, (void **)signature)))
         fail(status, "CreateRootSignature failed, %#lx", hr);
     ID3D10Blob_Release(blob);
-    if (FAILED(hr = compile(code, strlen(code), NULL, NULL, NULL, "main", "cs_5_0", 0, 0, &blob,
-                            &errors)))
-        fail(status, "D3DCompile failed, %#lx: %s", hr,
-             errors ? (const char *)ID3D10Blob_GetBufferPointer(errors) : "no messages");
     pipeline_desc.pRootSignature = *signature;
-    pipeline_desc.CS.pShaderBytecode = ID3D10Blob_GetBufferPointer(blob);
-    pipeline_desc.CS.BytecodeLength = ID3D10Blob_GetBufferSize(blob);
+    pipeline_desc.CS.pShaderBytecode = code;
+    pipeline_desc.CS.BytecodeLength = size;
     if (FAILED(hr = ID3D12Device_CreateComputePipelineState(device, &pipeline_desc,
                                                             &IID_ID3D12PipelineState,
                                                             (void **)pipeline)))
         fail(status, "CreateComputePipelineState failed, %#lx", hr);
+}
+
+/* A compute pipeline of the HLSL <code> with the <count> root parameters
+ * <params>, with Wine's HLSL compiler. Every failure exits with <status>. */
+static void create_compute_pipeline(const char *code, const D3D12_ROOT_PARAMETER *params,
+                                    UINT count, ID3D12RootSignature **signature,
+                                    ID3D12PipelineState **pipeline, int status)
+{
+    ID3DBlob *blob, *errors = NULL;
+    pD3DCompile compile;
+    HRESULT hr;
+
+    compile = (pD3DCompile)(void *)GetProcAddress(LoadLibraryA("d3dcompiler_47.dll"), "D3DCompile");
+    if (!compile)
+        fail(status, "d3dcompiler_47.dll has no D3DCompile");
+    if (FAILED(hr = compile(code, strlen(code), NULL, NULL, NULL, "main", "cs_5_0", 0, 0, &blob,
+                            &errors)))
+        fail(status, "D3DCompile failed, %#lx: %s", hr,
+             errors ? (const char *)ID3D10Blob_GetBufferPointer(errors) : "no messages");
+    create_compiled_pipeline(ID3D10Blob_GetBufferPointer(blob), ID3D10Blob_GetBufferSize(blob),
+                             params, count, signature, pipeline, status);
     ID3D10Blob_Release(blob);
 }
 
@@ -778,6 +799,70 @@ static void bit_counts(void)
     }
     ID3D12Resource_Unmap(result, 0, &none);
     say("bits of 16-bit values and of masks counted");
+
+    ID3D12Resource_Release(result);
+    ID3D12Resource_Release(stored);
+    ID3D12Resource_Release(upload);
+    ID3D12PipelineState_Release(pipeline);
+    ID3D12RootSignature_Release(signature);
+}
+
+/* Runs d3d12bools.comp, DXIL of Mesa's compiler as Godot's games ship it, on
+ * 1024 words. The compiler leaves the checksum to its caller. Every failure
+ * exits with 32. */
+static void mesa_dxil(void)
+{
+    const UINT count = 1024, size = count * 4;
+    ID3D12Resource *upload, *stored, *result;
+    D3D12_RANGE range = { 0, size }, none = { 0, 0 };
+    D3D12_ROOT_PARAMETER param = {0};
+    ID3D12RootSignature *signature;
+    DWORD code[sizeof(d3d12bools_code) / sizeof(d3d12bools_code[0])];
+    ID3D12PipelineState *pipeline;
+    UINT32 *words;
+    HRESULT hr;
+    UINT i;
+
+    memcpy(code, d3d12bools_code, sizeof(code));
+    set_dxbc_checksum(code, sizeof(code));
+    param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+    create_compiled_pipeline(code, sizeof(code), &param, 1, &signature, &pipeline, 32);
+    upload = create_buffer(D3D12_HEAP_TYPE_UPLOAD, size, D3D12_RESOURCE_FLAG_NONE,
+                           D3D12_RESOURCE_STATE_GENERIC_READ, 32);
+    stored = create_buffer(D3D12_HEAP_TYPE_DEFAULT, size, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                           D3D12_RESOURCE_STATE_COMMON, 32);
+    result = create_buffer(D3D12_HEAP_TYPE_READBACK, size, D3D12_RESOURCE_FLAG_NONE,
+                           D3D12_RESOURCE_STATE_COPY_DEST, 32);
+    if (FAILED(hr = ID3D12Resource_Map(upload, 0, &none, (void **)&words)))
+        fail(32, "mapping the upload buffer failed, %#lx", hr);
+    for (i = 0; i < count; i++) words[i] = i * 0x9e3779b1u;
+
+    record(32);
+    ID3D12GraphicsCommandList_CopyResource(list, stored, upload);
+    transition(stored, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ID3D12GraphicsCommandList_SetComputeRootSignature(list, signature);
+    ID3D12GraphicsCommandList_SetPipelineState(list, pipeline);
+    ID3D12GraphicsCommandList_SetComputeRootUnorderedAccessView(
+        list, 0, ID3D12Resource_GetGPUVirtualAddress(stored));
+    ID3D12GraphicsCommandList_Dispatch(list, count / 64, 1, 1);
+    transition(stored, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    ID3D12GraphicsCommandList_CopyResource(list, result, stored);
+    execute(32);
+
+    if (FAILED(hr = ID3D12Resource_Map(result, 0, &range, (void **)&words)))
+        fail(32, "mapping the readback buffer failed, %#lx", hr);
+    for (i = 0; i < count; i++)
+    {
+        UINT32 x = i * 0x9e3779b1u, want = 0, bit;
+        BOOL found = FALSE;
+
+        for (bit = 3; bit < 32 && !found; bit += 5, want++) found = x >> bit & 1;
+        if (!found) want |= 0x80000000;
+        if (words[i] != want)
+            fail(32, "DXIL of Mesa's compiler gives %#x, not %#x, for %#x", words[i], want, x);
+    }
+    ID3D12Resource_Unmap(result, 0, &none);
+    say("DXIL of Mesa's compiler run");
 
     ID3D12Resource_Release(result);
     ID3D12Resource_Release(stored);
@@ -1493,6 +1578,7 @@ int main(int argc, char **argv)
     reserved_mips();
     reserved_texture(adapter);
     bit_counts();
+    mesa_dxil();
     shared_texture();
 
     ID3D12Resource_Release(readback);

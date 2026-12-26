@@ -398,7 +398,7 @@ jobs:
           sparkle=$(scripts/bin/ci/pins-key.sh SPARKLE_)
           {
             echo "llvm15=dxmt-llvm15-$LLVM15_GIT_COMMIT-floor$MACOS_FLOOR-xcode$xcode-$ImageOS-$llvm15"
-            echo "llvm23=mullion-llvm23-$LLVM23_GIT_COMMIT-floor$MACOS_FLOOR-xcode$xcode-$ImageOS-$llvm23"
+            echo "llvm23=mullion-llvm23-noassert-$LLVM23_GIT_COMMIT-floor$MACOS_FLOOR-xcode$xcode-$ImageOS-$llvm23"
             echo "redist-prefix=redist-"
             echo "redist=redist-$redist"
             echo "sparkle=sparkle-$sparkle-${{ hashFiles('scripts/launcher/scripts/fetch-sparkle.sh') }}"
