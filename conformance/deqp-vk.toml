@@ -531,3 +531,18 @@ cases = [
     "dEQP-VK.image.mismatched_write_op.*",
     "dEQP-VK.image.device_scope_access.*",
 ]
+
+# Accesses outside of a storage or sampled image, in a loop of 2101 turns in
+# compute, vertex and fragment shaders (#650). The 32-bit integer images with a
+# format qualifier get a store, an atomic and a load for each coordinate, which
+# KosmicKrisp has to order without so many fences that Metal aborts the vertex
+# shader for its run time.
+[[group]]
+name = "image-robustness"
+issues = [498, 650]
+cases = ["dEQP-VK.robustness.image_robustness.*"]
+exclude = [
+    "dEQP-VK.robustness.image_robustness.*.rgen", # no ray tracing pipelines
+    "dEQP-VK.robustness.image_robustness.*.rgen_compute",
+    "dEQP-VK.robustness.image_robustness.*.comp_compute", # no queue family with compute and without graphics
+]

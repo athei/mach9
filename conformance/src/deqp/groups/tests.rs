@@ -63,7 +63,8 @@ fn the_committed_groups_parse_and_name_their_issues() {
             "subgroup-scans",
             "unused-attachments",
             "depth-bias",
-            "image"
+            "image",
+            "image-robustness"
         ]
     );
     for group in &groups.groups {
