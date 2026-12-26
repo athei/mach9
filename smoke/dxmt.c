@@ -222,7 +222,8 @@
  *   metadata the texture's size shows.
  * - clamp-above-max: a SetResourceMinLOD clamp above the sampler's MaxLOD is
  *   the mip that all six sample functions read and CalculateLevelOfDetail
- *   returns, with linear and point mip filters.
+ *   returns, with linear and point mip filters, from 2D and cube textures and
+ *   in a compute shader.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -6181,6 +6182,8 @@ static int check_resource_clamp(ID3D11Device *device, ID3D11DeviceContext *conte
 /* Mips by their numbers in eighths, read by all sample functions
    struct V { float4 uv : UV; float4 pos : SV_Position; };
    Texture2D<float> image : register(t0);
+   TextureCube<float> cube : register(t1);
+   RWStructuredBuffer<float4> results : register(u0);
    SamplerState plain : register(s0);
    SamplerComparisonState compare : register(s1);
    void main(V v, out float4 first : SV_Target0, out float4 second : SV_Target1) {
@@ -6191,6 +6194,24 @@ static int check_resource_clamp(ID3D11Device *device, ID3D11DeviceContext *conte
      first = 8 * float4(image.Sample(plain, at), image.SampleBias(plain, at, 1), image.SampleLevel(plain, at, 0),
                         image.SampleGrad(plain, at, dx, dy));
      second = float4(compared.xy, 8 * image.SampleLevel(plain, at, 2), image.CalculateLevelOfDetail(plain, at));
+   }
+   void main_cube(V v, out float4 first : SV_Target0, out float4 second : SV_Target1) {
+     const float3 at = float3(v.uv.xy / float2(200, 240), 1), dx = float3(1.0 / 16, 0, 0), dy = float3(0, 1.0 / 16, 0);
+     float4 compared = 0;
+     [unroll] for (int mip = 1; mip < 5; mip++)
+       compared.xy += float2(cube.SampleCmp(compare, at, (mip - 0.5) / 8), cube.SampleCmpLevelZero(compare, at, (mip - 0.5) / 8));
+     first = 8 * float4(cube.Sample(plain, at), cube.SampleBias(plain, at, 1), cube.SampleLevel(plain, at, 0),
+                        cube.SampleGrad(plain, at, dx, dy));
+     second = float4(compared.xy, 8 * cube.SampleLevel(plain, at, 2), cube.CalculateLevelOfDetail(plain, at));
+   }
+   [numthreads(1, 1, 1)] void main_cs() {
+     const float3 at = float3(0.25, 0.25, 1), dx = float3(1.0 / 16, 0, 0), dy = float3(0, 1.0 / 16, 0);
+     float4 compared = 0;
+     [unroll] for (int mip = 1; mip < 5; mip++)
+       compared.xy += float2(image.SampleCmpLevelZero(compare, at.xy, (mip - 0.5) / 8), cube.SampleCmpLevelZero(compare, at, (mip - 0.5) / 8));
+     results[0] = 8 * float4(image.SampleLevel(plain, at.xy, 0), image.SampleGrad(plain, at.xy, dx.xy, dy.xy),
+                             cube.SampleLevel(plain, at, 0), cube.SampleGrad(plain, at, dx, dy));
+     results[1] = float4(compared.xy, 8 * image.SampleLevel(plain, at.xy, 2), 8 * cube.SampleLevel(plain, at, 2));
    }
 */
 static const DWORD limit_ps_code[] = {
@@ -6247,11 +6268,133 @@ static const DWORD limit_ps_code[] = {
     0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
 };
 
+static const DWORD limit_cube_ps_code[] = {
+    0x43425844, 0x0257c8a2, 0x6fdb2383, 0x178cf1bb, 0x8408d375, 0x00000001, 0x0000066c, 0x00000005,
+    0x00000034, 0x00000114, 0x00000164, 0x000001b0, 0x000005d0, 0x46454452, 0x000000d8, 0x00000000,
+    0x00000000, 0x00000003, 0x0000003c, 0xffff0500, 0x00000100, 0x000000af, 0x31314452, 0x0000003c,
+    0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x0000009c, 0x00000003,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000001, 0x000000a2, 0x00000003,
+    0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000001, 0x00000003, 0x000000aa, 0x00000002,
+    0x00000005, 0x00000009, 0xffffffff, 0x00000001, 0x00000001, 0x00000001, 0x69616c70, 0x6f63006e,
+    0x7261706d, 0x75630065, 0x4d006562, 0x6f726369, 0x74666f73, 0x29522820, 0x534c4820, 0x6853204c,
+    0x72656461, 0x6d6f4320, 0x656c6970, 0x30312072, 0xab00312e, 0x4e475349, 0x00000048, 0x00000002,
+    0x00000008, 0x00000038, 0x00000000, 0x00000000, 0x00000003, 0x00000000, 0x0000030f, 0x0000003b,
+    0x00000000, 0x00000001, 0x00000003, 0x00000001, 0x0000000f, 0x53005655, 0x6f505f56, 0x69746973,
+    0xab006e6f, 0x4e47534f, 0x00000044, 0x00000002, 0x00000008, 0x00000038, 0x00000000, 0x00000000,
+    0x00000003, 0x00000000, 0x0000000f, 0x00000038, 0x00000001, 0x00000000, 0x00000003, 0x00000001,
+    0x0000000f, 0x545f5653, 0x65677261, 0xabab0074, 0x58454853, 0x00000418, 0x00000050, 0x00000106,
+    0x0100086a, 0x0300005a, 0x00106000, 0x00000000, 0x0300085a, 0x00106000, 0x00000001, 0x04003058,
+    0x00107000, 0x00000001, 0x00005555, 0x03001062, 0x00101032, 0x00000000, 0x03000065, 0x001020f2,
+    0x00000000, 0x03000065, 0x001020f2, 0x00000001, 0x02000068, 0x00000003, 0x0a000038, 0x00100032,
+    0x00000000, 0x00101046, 0x00000000, 0x00004002, 0x3ba3d70a, 0x3b888889, 0x00000000, 0x00000000,
+    0x05000036, 0x00100042, 0x00000000, 0x00004001, 0x3f800000, 0x8b000045, 0x80000182, 0x00155543,
+    0x00100012, 0x00000001, 0x00100246, 0x00000000, 0x00107e46, 0x00000001, 0x00106000, 0x00000000,
+    0x8d00004a, 0x80000182, 0x00155543, 0x00100022, 0x00000001, 0x00100246, 0x00000000, 0x00107e16,
+    0x00000001, 0x00106000, 0x00000000, 0x00004001, 0x3f800000, 0x8d000048, 0x80000182, 0x00155543,
+    0x00100042, 0x00000001, 0x00100246, 0x00000000, 0x00107c96, 0x00000001, 0x00106000, 0x00000000,
+    0x00004001, 0x00000000, 0x95000049, 0x80000182, 0x00155543, 0x00100082, 0x00000001, 0x00100246,
+    0x00000000, 0x00107396, 0x00000001, 0x00106000, 0x00000000, 0x00004002, 0x3d800000, 0x00000000,
+    0x00000000, 0x00000000, 0x00004002, 0x00000000, 0x3d800000, 0x00000000, 0x00000000, 0x0a000038,
+    0x001020f2, 0x00000000, 0x00100e46, 0x00000001, 0x00004002, 0x41000000, 0x41000000, 0x41000000,
+    0x41000000, 0x8d000046, 0x80000182, 0x00155543, 0x00100012, 0x00000001, 0x00100246, 0x00000000,
+    0x00107006, 0x00000001, 0x00106000, 0x00000001, 0x00004001, 0x3d800000, 0x8d000047, 0x80000182,
+    0x00155543, 0x00100022, 0x00000001, 0x00100246, 0x00000000, 0x00107006, 0x00000001, 0x00106000,
+    0x00000001, 0x00004001, 0x3d800000, 0x8d000046, 0x80000182, 0x00155543, 0x00100012, 0x00000002,
+    0x00100246, 0x00000000, 0x00107006, 0x00000001, 0x00106000, 0x00000001, 0x00004001, 0x3e400000,
+    0x8d000047, 0x80000182, 0x00155543, 0x00100022, 0x00000002, 0x00100246, 0x00000000, 0x00107006,
+    0x00000001, 0x00106000, 0x00000001, 0x00004001, 0x3e400000, 0x07000000, 0x00100032, 0x00000001,
+    0x00100046, 0x00000001, 0x00100046, 0x00000002, 0x8d000046, 0x80000182, 0x00155543, 0x00100012,
+    0x00000002, 0x00100246, 0x00000000, 0x00107006, 0x00000001, 0x00106000, 0x00000001, 0x00004001,
+    0x3ea00000, 0x8d000047, 0x80000182, 0x00155543, 0x00100022, 0x00000002, 0x00100246, 0x00000000,
+    0x00107006, 0x00000001, 0x00106000, 0x00000001, 0x00004001, 0x3ea00000, 0x07000000, 0x00100032,
+    0x00000001, 0x00100046, 0x00000001, 0x00100046, 0x00000002, 0x8d000046, 0x80000182, 0x00155543,
+    0x00100012, 0x00000002, 0x00100246, 0x00000000, 0x00107006, 0x00000001, 0x00106000, 0x00000001,
+    0x00004001, 0x3ee00000, 0x8d000047, 0x80000182, 0x00155543, 0x00100022, 0x00000002, 0x00100246,
+    0x00000000, 0x00107006, 0x00000001, 0x00106000, 0x00000001, 0x00004001, 0x3ee00000, 0x07000000,
+    0x00102032, 0x00000001, 0x00100046, 0x00000001, 0x00100046, 0x00000002, 0x8d000048, 0x80000182,
+    0x00155543, 0x00100082, 0x00000000, 0x00100246, 0x00000000, 0x00107396, 0x00000001, 0x00106000,
+    0x00000000, 0x00004001, 0x40000000, 0x0900006c, 0x00102082, 0x00000001, 0x00100246, 0x00000000,
+    0x0010700a, 0x00000001, 0x00106000, 0x00000000, 0x07000038, 0x00102042, 0x00000001, 0x0010003a,
+    0x00000000, 0x00004001, 0x41000000, 0x0100003e, 0x54415453, 0x00000094, 0x00000016, 0x00000003,
+    0x00000000, 0x00000003, 0x00000006, 0x00000000, 0x00000000, 0x00000001, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000002, 0x00000008, 0x00000001,
+    0x00000001, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000001, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000,
+};
+
+static const DWORD limit_cs_code[] = {
+    0x43425844, 0xffd74a5c, 0x5f2371ad, 0x044635e7, 0xb848c004, 0x00000001, 0x000007c8, 0x00000005,
+    0x00000034, 0x000001d8, 0x000001e8, 0x000001f8, 0x0000072c, 0x46454452, 0x0000019c, 0x00000001,
+    0x00000100, 0x00000005, 0x0000003c, 0x43530500, 0x00000100, 0x00000174, 0x31314452, 0x0000003c,
+    0x00000018, 0x00000020, 0x00000028, 0x00000024, 0x0000000c, 0x00000000, 0x000000dc, 0x00000003,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000001, 0x000000e2, 0x00000003,
+    0x00000000, 0x00000000, 0x00000000, 0x00000001, 0x00000001, 0x00000003, 0x000000ea, 0x00000002,
+    0x00000005, 0x00000004, 0xffffffff, 0x00000000, 0x00000001, 0x00000001, 0x000000f0, 0x00000002,
+    0x00000005, 0x00000009, 0xffffffff, 0x00000001, 0x00000001, 0x00000001, 0x000000f5, 0x00000006,
+    0x00000006, 0x00000001, 0x00000010, 0x00000000, 0x00000001, 0x00000001, 0x69616c70, 0x6f63006e,
+    0x7261706d, 0x6d690065, 0x00656761, 0x65627563, 0x73657200, 0x73746c75, 0xababab00, 0x000000f5,
+    0x00000001, 0x00000118, 0x00000010, 0x00000000, 0x00000003, 0x00000140, 0x00000000, 0x00000010,
+    0x00000002, 0x00000150, 0x00000000, 0xffffffff, 0x00000000, 0xffffffff, 0x00000000, 0x656c4524,
+    0x746e656d, 0x6f6c6600, 0x00347461, 0x00030001, 0x00040001, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000149, 0x7263694d, 0x666f736f, 0x52282074, 0x4c482029,
+    0x53204c53, 0x65646168, 0x6f432072, 0x6c69706d, 0x31207265, 0x00312e30, 0x4e475349, 0x00000008,
+    0x00000000, 0x00000008, 0x4e47534f, 0x00000008, 0x00000000, 0x00000008, 0x58454853, 0x0000052c,
+    0x00050050, 0x0000014b, 0x0100086a, 0x0300005a, 0x00106000, 0x00000000, 0x0300085a, 0x00106000,
+    0x00000001, 0x04001858, 0x00107000, 0x00000000, 0x00005555, 0x04003058, 0x00107000, 0x00000001,
+    0x00005555, 0x0400009e, 0x0011e000, 0x00000000, 0x00000010, 0x02000068, 0x00000002, 0x0400009b,
+    0x00000001, 0x00000001, 0x00000001, 0x90000048, 0x800000c2, 0x00155543, 0x00100012, 0x00000000,
+    0x00004002, 0x3e800000, 0x3e800000, 0x00000000, 0x00000000, 0x00107e46, 0x00000000, 0x00106000,
+    0x00000000, 0x00004001, 0x00000000, 0x98000049, 0x800000c2, 0x00155543, 0x00100022, 0x00000000,
+    0x00004002, 0x3e800000, 0x3e800000, 0x00000000, 0x00000000, 0x00107e16, 0x00000000, 0x00106000,
+    0x00000000, 0x00004002, 0x3d800000, 0x00000000, 0x00000000, 0x00000000, 0x00004002, 0x00000000,
+    0x3d800000, 0x00000000, 0x00000000, 0x90000048, 0x80000182, 0x00155543, 0x00100042, 0x00000000,
+    0x00004002, 0x3e800000, 0x3e800000, 0x3f800000, 0x00000000, 0x00107c96, 0x00000001, 0x00106000,
+    0x00000000, 0x00004001, 0x00000000, 0x98000049, 0x80000182, 0x00155543, 0x00100082, 0x00000000,
+    0x00004002, 0x3e800000, 0x3e800000, 0x3f800000, 0x00000000, 0x00107396, 0x00000001, 0x00106000,
+    0x00000000, 0x00004002, 0x3d800000, 0x00000000, 0x00000000, 0x00000000, 0x00004002, 0x00000000,
+    0x3d800000, 0x00000000, 0x00000000, 0x0a000038, 0x001000f2, 0x00000000, 0x00100e46, 0x00000000,
+    0x00004002, 0x41000000, 0x41000000, 0x41000000, 0x41000000, 0x090000a8, 0x0011e0f2, 0x00000000,
+    0x00004001, 0x00000000, 0x00004001, 0x00000000, 0x00100e46, 0x00000000, 0x90000047, 0x800000c2,
+    0x00155543, 0x00100012, 0x00000000, 0x00004002, 0x3e800000, 0x3e800000, 0x00000000, 0x00000000,
+    0x00107006, 0x00000000, 0x00106000, 0x00000001, 0x00004001, 0x3d800000, 0x90000047, 0x80000182,
+    0x00155543, 0x00100022, 0x00000000, 0x00004002, 0x3e800000, 0x3e800000, 0x3f800000, 0x00000000,
+    0x00107006, 0x00000001, 0x00106000, 0x00000001, 0x00004001, 0x3d800000, 0x90000047, 0x800000c2,
+    0x00155543, 0x00100012, 0x00000001, 0x00004002, 0x3e800000, 0x3e800000, 0x00000000, 0x00000000,
+    0x00107006, 0x00000000, 0x00106000, 0x00000001, 0x00004001, 0x3e400000, 0x90000047, 0x80000182,
+    0x00155543, 0x00100022, 0x00000001, 0x00004002, 0x3e800000, 0x3e800000, 0x3f800000, 0x00000000,
+    0x00107006, 0x00000001, 0x00106000, 0x00000001, 0x00004001, 0x3e400000, 0x07000000, 0x00100032,
+    0x00000000, 0x00100046, 0x00000000, 0x00100046, 0x00000001, 0x90000047, 0x800000c2, 0x00155543,
+    0x00100012, 0x00000001, 0x00004002, 0x3e800000, 0x3e800000, 0x00000000, 0x00000000, 0x00107006,
+    0x00000000, 0x00106000, 0x00000001, 0x00004001, 0x3ea00000, 0x90000047, 0x80000182, 0x00155543,
+    0x00100022, 0x00000001, 0x00004002, 0x3e800000, 0x3e800000, 0x3f800000, 0x00000000, 0x00107006,
+    0x00000001, 0x00106000, 0x00000001, 0x00004001, 0x3ea00000, 0x07000000, 0x00100032, 0x00000000,
+    0x00100046, 0x00000000, 0x00100046, 0x00000001, 0x90000047, 0x800000c2, 0x00155543, 0x00100012,
+    0x00000001, 0x00004002, 0x3e800000, 0x3e800000, 0x00000000, 0x00000000, 0x00107006, 0x00000000,
+    0x00106000, 0x00000001, 0x00004001, 0x3ee00000, 0x90000047, 0x80000182, 0x00155543, 0x00100022,
+    0x00000001, 0x00004002, 0x3e800000, 0x3e800000, 0x3f800000, 0x00000000, 0x00107006, 0x00000001,
+    0x00106000, 0x00000001, 0x00004001, 0x3ee00000, 0x07000000, 0x00100032, 0x00000000, 0x00100046,
+    0x00000000, 0x00100046, 0x00000001, 0x90000048, 0x800000c2, 0x00155543, 0x00100012, 0x00000001,
+    0x00004002, 0x3e800000, 0x3e800000, 0x00000000, 0x00000000, 0x00107e46, 0x00000000, 0x00106000,
+    0x00000000, 0x00004001, 0x40000000, 0x07000038, 0x00100042, 0x00000000, 0x0010000a, 0x00000001,
+    0x00004001, 0x41000000, 0x90000048, 0x80000182, 0x00155543, 0x00100012, 0x00000001, 0x00004002,
+    0x3e800000, 0x3e800000, 0x3f800000, 0x00000000, 0x00107e46, 0x00000001, 0x00106000, 0x00000000,
+    0x00004001, 0x40000000, 0x07000038, 0x00100082, 0x00000000, 0x0010000a, 0x00000001, 0x00004001,
+    0x41000000, 0x090000a8, 0x0011e0f2, 0x00000000, 0x00004001, 0x00000001, 0x00004001, 0x00000000,
+    0x00100e46, 0x00000000, 0x0100003e, 0x54415453, 0x00000094, 0x00000017, 0x00000002, 0x00000000,
+    0x00000000, 0x00000006, 0x00000000, 0x00000000, 0x00000001, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000004, 0x00000008, 0x00000000, 0x00000002,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x00000002,
+};
+
 /* A texture whose mips hold their numbers, in eighths, which a comparison takes as well */
 static HRESULT create_numbered_mips(ID3D11Device *device, UINT layers, UINT misc, ID3D11ShaderResourceView **srv)
 {
     const D3D11_TEXTURE2D_DESC desc = {ROUND_SIZE, ROUND_SIZE, ROUND_MIPS, layers, DXGI_FORMAT_R32_FLOAT, {1, 0},
-                                       D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, misc};
+                                       D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0,
+                                       misc | D3D11_RESOURCE_MISC_RESOURCE_CLAMP};
     static float texels[ROUND_MIPS][ROUND_SIZE * ROUND_SIZE];
     D3D11_SUBRESOURCE_DATA data[6 * ROUND_MIPS];
     ID3D11Texture2D *image;
@@ -6267,6 +6410,44 @@ static HRESULT create_numbered_mips(ID3D11Device *device, UINT layers, UINT misc
         return hr;
     hr = ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)image, NULL, srv);
     ID3D11Texture2D_Release(image);
+    return hr;
+}
+
+/* Dispatches limit_cs_code with the shader resources and samplers bound and adds its wrong values to bad */
+static HRESULT dispatch_limit(ID3D11Device *device, ID3D11DeviceContext *context, const char *name, float want, UINT *bad)
+{
+    ID3D11Buffer *buffer = NULL, *staging = NULL;
+    ID3D11UnorderedAccessView *uav = NULL;
+    ID3D11ComputeShader *cs = NULL;
+    D3D11_MAPPED_SUBRESOURCE map;
+    const float *got;
+    HRESULT hr;
+    UINT i;
+
+    if (SUCCEEDED(hr = create_uav(device, 32, 16, DXGI_FORMAT_UNKNOWN, 2, 0, &buffer, &uav))
+        && SUCCEEDED(hr = ID3D11Device_CreateComputeShader(device, limit_cs_code, sizeof(limit_cs_code), NULL, &cs)))
+    {
+        ID3D11DeviceContext_CSSetShader(context, cs, NULL, 0);
+        ID3D11DeviceContext_CSSetUnorderedAccessViews(context, 0, 1, &uav, NULL);
+        ID3D11DeviceContext_Dispatch(context, 1, 1, 1);
+        hr = map_buffer(device, context, buffer, 32, &staging, &map);
+    }
+    if (SUCCEEDED(hr))
+    {
+        got = map.pData;
+        for (i = 0; i < 8; i++)
+            if (!is_near(got[i], want) && !(*bad)++)
+                printf(PREFIX "%s, compute shader, value %u: %g, want %g\n", name, i, got[i], want);
+        ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
+    }
+    if (staging)
+        ID3D11Buffer_Release(staging);
+    if (cs)
+        ID3D11ComputeShader_Release(cs);
+    if (uav)
+        ID3D11UnorderedAccessView_Release(uav);
+    if (buffer)
+        ID3D11Buffer_Release(buffer);
     return hr;
 }
 
@@ -6289,18 +6470,29 @@ static int check_clamp_above_max(ID3D11Device *device, ID3D11DeviceContext *cont
     D3D11_SAMPLER_DESC desc = {.AddressU = D3D11_TEXTURE_ADDRESS_WRAP, .AddressV = D3D11_TEXTURE_ADDRESS_WRAP,
                                .AddressW = D3D11_TEXTURE_ADDRESS_WRAP, .MaxAnisotropy = 1,
                                .ComparisonFunc = D3D11_COMPARISON_LESS_EQUAL};
-    ID3D11ShaderResourceView *srv = NULL;
+    static const struct
+    {
+        const char *name;
+        const DWORD *code;
+        SIZE_T size;
+    } shaders[] = {
+        {"2D", limit_ps_code, sizeof(limit_ps_code)},
+        {"cube", limit_cube_ps_code, sizeof(limit_cube_ps_code)},
+    };
+    ID3D11ShaderResourceView *srvs[2] = {NULL};
     ID3D11SamplerState *samplers[2];
     D3D11_MAPPED_SUBRESOURCE maps[2];
-    ID3D11Resource *image = NULL;
+    ID3D11Resource *images[2] = {NULL};
     ID3D11Texture2D *copies[2];
     char name[80];
-    UINT i, f, k, bad = 0;
+    UINT i, f, k, bad = 0, bad_values = 0;
     float want[2][4];
     HRESULT hr;
 
-    if (SUCCEEDED(hr = create_numbered_mips(device, 1, D3D11_RESOURCE_MISC_RESOURCE_CLAMP, &srv)))
-        ID3D11ShaderResourceView_GetResource(srv, &image);
+    if (SUCCEEDED(hr = create_numbered_mips(device, 1, 0, &srvs[0])))
+        hr = create_numbered_mips(device, 6, D3D11_RESOURCE_MISC_TEXTURECUBE, &srvs[1]);
+    for (k = 0; SUCCEEDED(hr) && k < 2; k++)
+        ID3D11ShaderResourceView_GetResource(srvs[k], &images[k]);
     for (i = 0; SUCCEEDED(hr) && i < ARRAYSIZE(rows) * ARRAYSIZE(filters); i++)
     {
         const UINT row = i / ARRAYSIZE(filters);
@@ -6317,16 +6509,25 @@ static int check_clamp_above_max(ID3D11Device *device, ID3D11DeviceContext *cont
             break;
         for (k = 0; k < 8; k++)
             want[k / 4][k % 4] = f ? rows[row].point : rows[row].linear;
-        ID3D11DeviceContext_SetResourceMinLOD(context, image, rows[row].clamp);
-        ID3D11DeviceContext_PSSetShaderResources(context, 0, 1, &srv);
-        ID3D11DeviceContext_PSSetSamplers(context, 0, 2, samplers);
-        if (SUCCEEDED(hr = draw_corners(device, context, limit_ps_code, sizeof(limit_ps_code), BIAS_WIDTH, 2, NULL,
-                                        copies, maps)))
+        for (k = 0; k < 2; k++)
+            ID3D11DeviceContext_SetResourceMinLOD(context, images[k], rows[row].clamp);
+        for (k = 0; SUCCEEDED(hr) && k < ARRAYSIZE(shaders); k++)
         {
-            snprintf(name, sizeof(name), "clamp-above-max, %g to %g, clamp %g, filter %u", rows[row].min_lod,
-                     rows[row].max_lod, rows[row].clamp, f);
-            bad += check_targets(context, name, BIAS_WIDTH, 2, want, copies, maps);
+            snprintf(name, sizeof(name), "clamp-above-max, %g to %g, clamp %g, filter %u, %s", rows[row].min_lod,
+                     rows[row].max_lod, rows[row].clamp, f, shaders[k].name);
+            ID3D11DeviceContext_PSSetShaderResources(context, 0, 2, srvs);
+            ID3D11DeviceContext_PSSetSamplers(context, 0, 2, samplers);
+            if (SUCCEEDED(hr = draw_corners(device, context, shaders[k].code, shaders[k].size, BIAS_WIDTH, 2, NULL, copies,
+                                            maps)))
+                bad += check_targets(context, name, BIAS_WIDTH, 2, want, copies, maps);
         }
+        snprintf(name, sizeof(name), "clamp-above-max, %g to %g, clamp %g, filter %u", rows[row].min_lod,
+                 rows[row].max_lod, rows[row].clamp, f);
+        ID3D11DeviceContext_CSSetShaderResources(context, 0, 2, srvs);
+        ID3D11DeviceContext_CSSetSamplers(context, 0, 2, samplers);
+        if (SUCCEEDED(hr))
+            hr = dispatch_limit(device, context, name, want[0][0], &bad_values);
+        ID3D11DeviceContext_ClearState(context);
         for (k = 0; k < 2; k++)
             ID3D11SamplerState_Release(samplers[k]);
     }
@@ -6335,13 +6536,17 @@ static int check_clamp_above_max(ID3D11Device *device, ID3D11DeviceContext *cont
         printf(PREFIX "clamp-above-max: a call failed, %#lx\n", (unsigned long)hr);
         return 3;
     }
-    printf(PREFIX "clamp-above-max: %u of %u pixels wrong\n", bad, i * 2 * BIAS_WIDTH * 2);
-    printf(PREFIX "clamp-above-max check %s\n", bad ? "FAILED" : "ok");
-    ID3D11Resource_Release(image);
-    ID3D11ShaderResourceView_Release(srv);
+    printf(PREFIX "clamp-above-max: %u of %u pixels wrong, %u of %u values of the compute shader\n", bad,
+           i * (UINT)ARRAYSIZE(shaders) * 2 * BIAS_WIDTH * 2, bad_values, i * 8);
+    printf(PREFIX "clamp-above-max check %s\n", bad || bad_values ? "FAILED" : "ok");
+    for (k = 0; k < 2; k++)
+    {
+        ID3D11Resource_Release(images[k]);
+        ID3D11ShaderResourceView_Release(srvs[k]);
+    }
     ID3D11DeviceContext_Release(context);
     ID3D11Device_Release(device);
-    return bad != 0;
+    return bad || bad_values;
 }
 
 #define CLEAR_SIZE 8
