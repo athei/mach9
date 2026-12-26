@@ -1563,6 +1563,14 @@ D3D10 and D3D11 stay on [DXMT](#dxmt). How it is built is the header of
   DXMT too. They ask DXMT's `dxgi.dll` whether the extension is on, so
   `DXMT_ENABLE_NVEXT` is the only variable. Step 4e signs this `nvngx.dll`
   with the same build key.
+- Mullion reads most of its variables with `getEnvVar`
+  (`src/util/util_env.cpp`): a `MULLION_` variable that is unset or empty
+  takes the value of the `DXMT_` one of the same name. So `DXMT_CONFIG` or
+  `DXMT_SHADER_CACHE_PATH`, set for D3D11, also applies to D3D12 on Mullion,
+  unless its `MULLION_` variable is set. These have no such fallback or only
+  a partial one: `MULLION_METAL_CACHE_LIMIT`,
+  `MULLION_SHADER_LOG`, `MULLION_FLIGHT`, `MULLION_AIRCONV_SKIP`, and
+  `MULLION_DIAG_PATH` for the flight record.
 - Its mullionmetal.so links the LLVM 23 libraries in `MULLION_LLVM`,
   DXMT's winemetal.so the LLVM 15 ones in `DXMT_LLVM`. Each build script
   builds its own from the tag in [`redist.env`](../pins/redist.env) when
