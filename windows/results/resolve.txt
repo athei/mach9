@@ -1,0 +1,32 @@
+# Windows build 26100.34034
+# d3dcompiler_47.dll build 26100.34029
+# adapter Microsoft Basic Render Driver, vendor 0x1414, device 0x8c, software yes
+# D3D11 feature level 0xb100, output-merger logic operations 1
+# d3d11.dll build 26100.33648
+# d3d10warp.dll build 26100.33648
+2 samples, UNORM view, resolve as UNORM: 128 128 128 128
+2 samples, UNORM view, resolve as UNORM, after a Flush: 128 128 128 128
+2 samples, UNORM view, resolve as UNORM_SRGB: 188 188 188 128
+2 samples, UNORM view, resolve as UNORM_SRGB, after a Flush: 188 188 188 128
+2 samples, UNORM_SRGB view, resolve as UNORM: 128 128 128 128
+2 samples, UNORM_SRGB view, resolve as UNORM, after a Flush: 128 128 128 128
+2 samples, UNORM_SRGB view, resolve as UNORM_SRGB: 188 188 188 128
+2 samples, UNORM_SRGB view, resolve as UNORM_SRGB, after a Flush: 188 188 188 128
+4 samples, UNORM view, resolve as UNORM: 128 128 128 128
+4 samples, UNORM view, resolve as UNORM, after a Flush: 128 128 128 128
+4 samples, UNORM view, resolve as UNORM_SRGB: 188 188 188 128
+4 samples, UNORM view, resolve as UNORM_SRGB, after a Flush: 188 188 188 128
+4 samples, UNORM_SRGB view, resolve as UNORM: 128 128 128 128
+4 samples, UNORM_SRGB view, resolve as UNORM, after a Flush: 128 128 128 128
+4 samples, UNORM_SRGB view, resolve as UNORM_SRGB: 188 188 188 128
+4 samples, UNORM_SRGB view, resolve as UNORM_SRGB, after a Flush: 188 188 188 128
+8 samples, UNORM view, resolve as UNORM: 128 128 128 128
+8 samples, UNORM view, resolve as UNORM, after a Flush: 128 128 128 128
+8 samples, UNORM view, resolve as UNORM_SRGB: 188 188 188 128
+8 samples, UNORM view, resolve as UNORM_SRGB, after a Flush: 188 188 188 128
+8 samples, UNORM_SRGB view, resolve as UNORM: 128 128 128 128
+8 samples, UNORM_SRGB view, resolve as UNORM, after a Flush: 128 128 128 128
+8 samples, UNORM_SRGB view, resolve as UNORM_SRGB: 188 188 188 128
+8 samples, UNORM_SRGB view, resolve as UNORM_SRGB, after a Flush: 188 188 188 128
+
+controls failed: 0
