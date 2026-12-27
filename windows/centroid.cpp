@@ -27,6 +27,9 @@
 // that contradict the neighbour's own value; the places by neighbour of that
 // draw are then no evidence.
 //
+// With a centroid SV_Position two more lines say whether its z, and its w or
+// 1 / w, are the primitive's at the place x and y name or at the center.
+//
 // With a shading rate the classes are of coarse pixels, and "(1, 0) s2" is
 // sample 2 of the right pixel in the upper row. Another place is in pixels from
 // the coarse pixel's corner. Where the shader ran for each pixel all the same,
@@ -83,7 +86,10 @@ Varyings vs(uint id : SV_VertexID) {
   const float2 at = corners[id] / 256;
   Varyings v;
   v.position = float4(at.x / 32 - 1, 1 - at.y / 32, 0.5, 1);
-#ifndef POSITION
+#ifdef POSITION
+  // In the window z is 0.125 + x / 128 + y / 256, and 1 / w is linear too.
+  v.position = float4(v.position.xy, 0.125 + at.x / 128 + at.y / 256, 1) * float(1u << id);
+#else
   v.c = float4(at, 0, 0);
 #endif
   return v;
@@ -157,6 +163,8 @@ float4 ps(Varyings v
     entries[i].down = down;
 #ifdef SNAPPED
     entries[i].snapped = both(EvaluateAttributeSnapped(v.c, int2(4, -4))) - origin;
+#elif defined(POSITION)
+    entries[i].snapped = v.position.zw;
 #endif
   }
 #ifdef SAMPLED
@@ -170,7 +178,7 @@ float4 ps(Varyings v
 
 struct Entry {
     UINT runs, coverage;
-    float place[2], right[2], down[2], snapped[2];
+    float place[2], right[2], down[2], snapped[2]; // snapped: SV_Position's z and w in the forms with POSITION
 };
 static constexpr UINT slots = 4, entry_count = pixels * slots;
 
@@ -587,6 +595,27 @@ static std::vector<UINT> cover(UINT samples)
     return covered;
 }
 
+// The z and the 1 / w that the vertex shader of the forms with POSITION gives a
+// place in the window.
+static std::pair<double, double> depth_at(double x, double y)
+{
+    double rcp = 0, area = 0;
+    for (unsigned v = 0; v < 3; v++) {
+        const auto &a = corners[(v + 1) % 3], &b = corners[(v + 2) % 3];
+        const double weight = (b[0] - a[0]) * (y * 256 - a[1]) - (b[1] - a[1]) * (x * 256 - a[0]);
+        rcp += weight / (1u << v);
+        area += weight;
+    }
+    return {0.125 + x / 128 + y / 256, rcp / area};
+}
+
+// Which of the two places has the value.
+static std::string place_of(double value, double own, double center)
+{
+    const bool is_own = std::fabs(value - own) < 5e-5, is_center = std::fabs(value - center) < 5e-5;
+    return is_own && is_center ? "both" : is_own ? "x and y" : is_center ? "center" : "neither";
+}
+
 static unsigned failed_controls;
 
 static void control(bool holds, const char *what)
@@ -767,7 +796,7 @@ static void measure(Api &api, const char *name, const Draw &draw)
                                                                                             : PART_NOT_IN_MASK;
     };
     Places own[CLASSES], neighbours[CLASSES];
-    Tally runs[CLASSES], snapped, other_coverage;
+    Tally runs[CLASSES], snapped, other_coverage, z, w, rcp_w;
     unsigned sizes[CLASSES]{}, ran = 0, coverage_plain = 0, coverage_masked = 0, compared = 0, contradictions = 0;
     for (UINT p = 0; p < pixels; p++) {
         const Entry &e = entries[p * slots];
@@ -787,6 +816,10 @@ static void measure(Api &api, const char *name, const Draw &draw)
             if (r.coverage != covered[p] && r.coverage != (covered[p] & draw.mask)) other_coverage.add(text);
             snprintf(text, sizeof(text), "(%.2f, %.2f)", r.snapped[0], r.snapped[1]);
             snapped.add(text);
+            const auto own_depth = depth_at(x + r.place[0], y + r.place[1]), center_depth = depth_at(x + 0.5, y + 0.5);
+            z.add(place_of(r.snapped[0], own_depth.first, center_depth.first));
+            w.add(place_of(1 / r.snapped[1], own_depth.second, center_depth.second));
+            rcp_w.add(place_of(r.snapped[1], own_depth.second, center_depth.second));
         }
         if (draw.form.drawn) continue;
         for (UINT down = 0; down < 2; down++) {
@@ -821,6 +854,10 @@ static void measure(Api &api, const char *name, const Draw &draw)
         printf("  SV_Coverage of %u: the primitive's %u, with the mask %u", ran, coverage_plain, coverage_masked);
         if (!other_coverage.counts.empty()) printf(", neither: %s", other_coverage.text().c_str());
         printf("\n");
+    }
+    if (draw.form.defines.count("POSITION")) {
+        printf("  SV_Position.z is the one at: %s\n", z.text().c_str());
+        printf("  SV_Position.w is w at: %s, 1 / w at: %s\n", w.text().c_str(), rcp_w.text().c_str());
     }
     if (draw.form.defines.count("SNAPPED")) printf("  evaluated at (4, -4): %s\n", snapped.text().c_str());
 
