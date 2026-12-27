@@ -31,8 +31,6 @@ vkd3d-proton/d3d12/test_device_configuration issue=361  # a return code or cap
 vkd3d-proton/d3d12/test_update_tile_mappings issue=388  # Metal 3D sparse tiles are 1-texel slabs; D3D12 standard 32x32x16 tile shape cannot be built
 
 # The mullion suite, under Metal's API validation.
-mullion/native/d3d12_archive_memory_dxil issue=453 flaky  # the memory it measures changes by tens of MB between runs
-mullion/native_metal3/d3d12_archive_memory_dxil issue=453 flaky  # the memory it measures changes by tens of MB between runs
 mullion/native/d3d12_attachments_dxbc slow  # passes, in 67 to 189 s: Metal compiles its pipeline variants one after another
 mullion/native/d3d12_attachments_dxil slow  # passes, in 67 to 189 s: Metal compiles its pipeline variants one after another
 mullion/native_metal3/d3d12_attachments_dxbc slow  # passes, in 67 to 189 s: Metal compiles its pipeline variants one after another
