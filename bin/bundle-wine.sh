@@ -2266,7 +2266,8 @@ dxgi_rule() {
 # (mullion_d3d12_log_problems) and have no line of vkd3d-proton's. Each run
 # passes the value to d3d12.exe: Mullion gives timestamps written with
 # no work between them the end of the same pass, so there a query heap
-# may hold one value. Without a Metal 4 GPU Mullion still has a Metal device
+# may hold one value, and the shader that only a sample input makes run per
+# sample is left out. Without a Metal 4 GPU Mullion still has a Metal device
 # (check_d3d12_mullion_no_metal4).
 #
 # D3D12 is 64-bit only on every tree (Step 5 checks that no i386 d3d12.dll

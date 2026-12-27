@@ -32,7 +32,9 @@
  * mappings when some are copied from a texture that has none. The argument
  * "dxmt-mullion" says that the D3D12 is Mullion's own, which may give queries
  * written with no work between them one value, so a heap whose timestamps
- * are all the same passes there.
+ * are all the same passes there, and which loses the memory writes of a pixel
+ * shader that only a sample input makes run per sample, so that shader is left
+ * out there.
  * It counts the bits of sign-extended 16-bit values and of the masks of a
  * comparison in a compute shader, which Metal's compiler gets wrong without a
  * workaround in the driver.
@@ -134,6 +136,7 @@ static UINT64 fence_value;
 static HANDLE fence_event;
 static ID3D12DescriptorHeap *rtv_heap;
 static ID3D12Resource *readback;
+static BOOL on_mullion; /* the D3D12 is Mullion's */
 
 static void say(const char *fmt, ...)
 {
@@ -368,10 +371,8 @@ static void shared_texture(void)
  *
  * KosmicKrisp samples each timestamp after a dispatch of its own, so in both
  * rounds the last of a query heap has to be later than its first, unless
- * ticks_may_repeat says the D3D12 is Mullion's, which samples writes with no
+ * on_mullion says the D3D12 is Mullion's, which samples writes with no
  * work between them at one time. Every failure exits with 29. */
-static BOOL ticks_may_repeat;
-
 static void timestamp_heaps(void)
 {
     D3D12_HEAP_PROPERTIES heap_props = { D3D12_HEAP_TYPE_READBACK, D3D12_CPU_PAGE_PROPERTY_UNKNOWN,
@@ -444,7 +445,7 @@ static void timestamp_heaps(void)
                      "one written before it, %llu", round, q % TS_QUERIES, q / TS_QUERIES + 1,
                      (unsigned long long)ticks[q], (unsigned long long)last);
             last = ticks[q];
-            if (!ticks_may_repeat && q % TS_QUERIES == TS_QUERIES - 1
+            if (!on_mullion && q % TS_QUERIES == TS_QUERIES - 1
                 && ticks[q] == ticks[q - (TS_QUERIES - 1)])
                 fail(29, "round %d: the %d timestamps of query heap %d are all %llu", round,
                      TS_QUERIES, q / TS_QUERIES + 1, (unsigned long long)ticks[q]);
@@ -1117,6 +1118,9 @@ static void centroids(void)
             const BOOL per_sample = codes[c].ps == centroid_ps_sample_dxbc;
 
             if (per_sample && (rows[r].samples != 4 || rows[r].mask != ~0u)) continue;
+            /* Mullion takes a shader for one that runs per sample only when it has
+             * a sample index, and lets the first covered sample alone write (#710). */
+            if (per_sample && on_mullion) continue;
             draw_centroids(&codes[c], rows[r].samples, rows[r].mask, seen);
             for (i = 0; i < ARRAYSIZE(seen); i++)
             {
@@ -1857,7 +1861,7 @@ int main(int argc, char **argv)
     DestroyWindow(window);
     say("swapchains on a compute queue and for the desktop window are refused");
 
-    ticks_may_repeat = argc > 1 && !strcmp(argv[1], "dxmt-mullion");
+    on_mullion = argc > 1 && !strcmp(argv[1], "dxmt-mullion");
     timestamp_heaps();
     reserved_fallbacks();
     reserved_mips();
