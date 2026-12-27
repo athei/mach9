@@ -1032,9 +1032,18 @@ FEX to a newer tag:
     (`virtual_enter_foreign_call`) when the range has committed pages
     that are executable and not writable, as pages with a write trap
     are: FEX can have compiled code from those. The calls of an emulated
-    process on such a range are queued there once more. When the list is full,
-    Wine asks for the heavy flush, and FEX drops the queued work and all
-    code. FEX processes the list when it compiles and on every way from
+    process on such a range are queued there once more. An unmap by any
+    other process queues nothing, as ntdll:wow64 checks. The process
+    remembers the last view with such pages (`remember_unmapped_code`),
+    and queues its free when `create_view` or a replaced placeholder in
+    `map_view` puts something new there, or when the next such view is
+    unmapped. Recheck that when Wine gets another way to put memory at an
+    address. When the list is full, Wine drops the queued work and asks for
+    the heavy flush. FEX then drops all code and asks Wine again about every
+    page (`InvalidationTracker::HandleLostWork`), through a handle for the
+    pages it may have write-protected: Wine gives such a query the
+    protection the program gave a page, also when the handle is for the
+    process itself. FEX processes the list when it compiles and on every way from
     native code into x86 code: `enter_jit` in
     `Source/Windows/ARM64EC/Module.S`, which reads the first word of
     `work_list` directly, and `HandleSyscallImpl` in the WOW64 module.

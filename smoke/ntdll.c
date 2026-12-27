@@ -124,6 +124,21 @@
  *              the other program makes such calls on itself, through a handle
  *              OpenProcess() gives, its work list has to stay as it is: FEX
  *              has them from the program, and would get them again later.
+ *   other-unmap-x86, other-unmap-x64  a view of a section that this program maps
+ *              into the other one, whose program runs its code, and unmaps
+ *              again (aarch64 only). Then something new is at its address: a
+ *              view or memory, from this program or the other one, a commit in a
+ *              reservation, a view in the placeholder the unmap leaves. The
+ *              program has to run the new code. Also after it wrote into the old
+ *              view, and with a second view unmapped. An unmap puts nothing on
+ *              the work list on Windows, so Wine tells FEX when something new is
+ *              mapped there (mach9 #688).
+ *   other-full-x86, other-full-x64  a page that this program makes read-only
+ *              and, after more changes than the work list has entries, writable
+ *              again, which the other one learns only as a request to drop all
+ *              code (aarch64 only). New code that program puts there has to run,
+ *              and in another page that was writable all the time. FEX dropped
+ *              the code and kept what it knew of the pages (mach9 #687).
  *   own-watch  the same writes into watched memory of this process.
  *   own-read   ReadFile() into such a page, READ_ROUNDS times, while another
  *              thread runs the page's code: on aarch64 into the page's data
@@ -343,7 +358,8 @@ typedef LONG (WINAPI *write_fn)(HANDLE, void *, const void *, SIZE_T, SIZE_T *);
 
 /* What the other process is told to do, in a section both map. The handles are inherited, so they have
  * the same value there. */
-enum order_type { ORDER_RUN, ORDER_PROTECT, ORDER_RESET, ORDER_GET, ORDER_READ, ORDER_REWRITE, ORDER_CALLS, ORDER_STORE };
+enum order_type { ORDER_RUN, ORDER_PROTECT, ORDER_RESET, ORDER_GET, ORDER_READ, ORDER_REWRITE, ORDER_CALLS, ORDER_STORE,
+                  ORDER_MAP, ORDER_ALLOC };
 
 /* a field that is in the same place for 32-bit and 64-bit programs */
 #define SHARED(type, name) union { type name; UINT64 name##_shared; }
@@ -355,6 +371,7 @@ struct order
     SHARED(HANDLE, done);
     SHARED(BYTE *, addr);
     SHARED(SIZE_T, size);
+    SHARED(HANDLE, section);
     enum order_type type;
     DWORD prot;
     int value;                /* of the code to put there */
@@ -469,6 +486,14 @@ static void carry_out(struct order *order)
         break;
     case ORDER_STORE:
         order->result = count_faults(order->addr);
+        break;
+    case ORDER_MAP:
+        if (MapViewOfFileEx(order->section, FILE_MAP_READ | FILE_MAP_EXECUTE, 0, 0, 0, order->addr) != order->addr)
+            order->result = GetLastError();
+        break;
+    case ORDER_ALLOC:
+        if (VirtualAlloc(order->addr, order->size, MEM_RESERVE | MEM_COMMIT, order->prot) != order->addr)
+            order->result = GetLastError();
         break;
     }
 }
@@ -1131,6 +1156,185 @@ static void other_exec_x86(void)
 static void other_exec_x64(void)
 {
     exec_x86("x86_64");
+}
+
+/* a section of a file with the code that no handle and no other mapping can write. FEX checks the code of others. */
+static HANDLE create_code_section(int value)
+{
+    char dir[MAX_PATH], name[MAX_PATH];
+    HANDLE file, section = NULL;
+    BYTE page[0x1000];
+    DWORD done;
+
+    memset(page, 0xcc, sizeof(page));
+    put_x86_code(page, value);
+    if (!GetTempPathA(sizeof(dir), dir) || !GetTempFileNameA(dir, "cod", 0, name)) FAIL("no name: error %lu", GetLastError());
+    file = CreateFileA(name, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE || !WriteFile(file, page, sizeof(page), &done, NULL))
+        FAIL("the file %s: error %lu", name, GetLastError());
+    CloseHandle(file);
+    file = CreateFileA(name, GENERIC_READ | GENERIC_EXECUTE | DELETE, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL,
+                       OPEN_EXISTING, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (file == INVALID_HANDLE_VALUE || !(section = CreateFileMappingA(file, NULL, PAGE_EXECUTE_READ, 0, 0, NULL)))
+        FAIL("the section of %s: error %lu", name, GetLastError());
+    CloseHandle(file);
+    return section;
+}
+
+/* NtMapViewOfSectionEx() and NtUnmapViewOfSectionEx() on the other process */
+static void map_other(HANDLE section, BYTE *addr, DWORD type, DWORD prot)
+{
+    LONG (WINAPI *map)(HANDLE, HANDLE, void **, const LARGE_INTEGER *, SIZE_T *, ULONG, ULONG, void *, ULONG) =
+        ntdll_proc("NtMapViewOfSectionEx");
+    void *view = addr;
+    SIZE_T size = 0x1000;
+    LONG status = map(section, other.process, &view, NULL, &size, type, prot, NULL, 0);
+
+    if (status || view != addr) FAIL("NtMapViewOfSectionEx at %p: status %#lx, %p", addr, status, view);
+}
+
+static void unmap_other(BYTE *addr, DWORD flags)
+{
+    LONG (WINAPI *unmap)(HANDLE, void *, ULONG) = ntdll_proc("NtUnmapViewOfSectionEx");
+    LONG status = unmap(other.process, addr, flags);
+
+    if (status) FAIL("NtUnmapViewOfSectionEx at %p: status %#lx", addr, status);
+}
+
+static void alloc_other_at(BYTE *addr, DWORD type, DWORD prot)
+{
+    if (VirtualAllocEx(other.process, addr, 0x1000, type, prot) != addr)
+        FAIL("VirtualAllocEx with %#lx at %p: error %lu", type, addr, GetLastError());
+}
+
+/* a free address in the other process. Wine and FEX allocate there while its program waits, and get the lowest one that
+ * is large enough, so it is far from the start of the free range. */
+static BYTE *free_place(void)
+{
+    BYTE *range = alloc_other(16 << 20, 0, PAGE_NOACCESS);
+
+    if (!VirtualFreeEx(other.process, range, 0, MEM_RELEASE)) FAIL("VirtualFreeEx: error %lu", GetLastError());
+    return range + (8 << 20);
+}
+
+/* what is at the address of the view after it was unmapped */
+enum unmap_round { NEW_VIEW, NEW_VIEW_OWN, NEW_ALLOC, NEW_ALLOC_OWN, NEW_COMMIT, NEW_VIEW_AFTER_WRITE, NEW_TWO_VIEWS,
+                   NEW_PLACEHOLDER_VIEW, UNMAP_ROUNDS };
+
+static void unmap_round(const char *arch, enum unmap_round round)
+{
+    void *(WINAPI *alloc2)(HANDLE, void *, SIZE_T, ULONG, ULONG, void *, ULONG) =
+        (void *)GetProcAddress(GetModuleHandleA("kernelbase.dll"), "VirtualAlloc2");
+    HANDLE old = create_code_section(101), new = create_code_section(102), section;
+    BYTE *page, *second = NULL;
+    BOOL placeholder = round == NEW_PLACEHOLDER_VIEW;
+    int value = 0;
+
+    start_x86(arch);
+    page = free_place();
+    if (placeholder && alloc2(other.process, page, 0x1000, MEM_RESERVE | MEM_RESERVE_PLACEHOLDER, PAGE_NOACCESS, NULL, 0) != page)
+        FAIL("VirtualAlloc2: error %lu", GetLastError());
+    map_other(old, page, placeholder ? MEM_REPLACE_PLACEHOLDER : 0,
+              round == NEW_VIEW_AFTER_WRITE ? PAGE_EXECUTE_WRITECOPY : PAGE_EXECUTE_READ);
+    run_other(page, 101);
+    if (round == NEW_VIEW_AFTER_WRITE) check_own_rewrite(__LINE__, page, &value);
+    if (round == NEW_TWO_VIEWS)
+    {
+        second = free_place() + 0x10000;
+        map_other(old, second, 0, PAGE_EXECUTE_READ);
+        run_other(second, 101);
+    }
+    unmap_other(page, placeholder ? MEM_PRESERVE_PLACEHOLDER : 0);
+    if (second) unmap_other(second, 0);
+
+    switch (round)
+    {
+    case NEW_VIEW_OWN:
+        if (!DuplicateHandle(GetCurrentProcess(), new, other.process, &section, 0, FALSE, DUPLICATE_SAME_ACCESS))
+            FAIL("DuplicateHandle: error %lu", GetLastError());
+        other.order->section = section;
+        order_other(ORDER_MAP, page, 0, 0);
+        break;
+    case NEW_ALLOC:
+        alloc_other_at(page, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+        break;
+    case NEW_ALLOC_OWN:
+        order_other(ORDER_ALLOC, page, 0x1000, PAGE_EXECUTE_READWRITE);
+        break;
+    case NEW_COMMIT:
+        alloc_other_at(page, MEM_RESERVE, PAGE_NOACCESS);
+        alloc_other_at(page, MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+        break;
+    default:
+        map_other(new, page, placeholder ? MEM_REPLACE_PLACEHOLDER : 0, PAGE_EXECUTE_READ);
+        if (second) map_other(new, second, 0, PAGE_EXECUTE_READ);
+        break;
+    }
+    if (round == NEW_ALLOC || round == NEW_ALLOC_OWN || round == NEW_COMMIT) check_own_rewrite(__LINE__, page, &value);
+    else run_other(page, 102);
+    if (second) run_other(second, 102);
+    end_other();
+    CloseHandle(old);
+    CloseHandle(new);
+}
+
+static void unmap_x86(const char *arch)
+{
+    int i;
+
+    for (i = 0; i < UNMAP_ROUNDS; i++) unmap_round(arch, i);
+}
+
+static void other_unmap_x86(void)
+{
+    unmap_x86("i686");
+}
+
+static void other_unmap_x64(void)
+{
+    unmap_x86("x86_64");
+}
+
+/* more changes than the work list has entries, while the other program waits */
+static void fill_work_list(BYTE *page)
+{
+    int i;
+
+    for (i = 0; i < 500; i++) protect_other(page, PAGE_EXECUTE_READ);
+}
+
+static void full_x86(const char *arch)
+{
+    int i;
+
+    for (i = 0; i < 3; i++)
+    {
+        BYTE *page = start_x86(arch), *trapped = alloc_other(0x1000, 0, PAGE_EXECUTE_READWRITE);
+        int value = 0, trapped_value = 0;
+
+        /* the write trap of this page is there all the time */
+        check_own_rewrite(__LINE__, trapped, &trapped_value);
+        if (i) check_own_rewrite(__LINE__, page, &value);
+        else write_x86_code(page, ++value);
+        protect_other(page, PAGE_EXECUTE_READ);
+        run_other(page, value);
+        fill_work_list(page);
+        protect_other(page, PAGE_EXECUTE_READWRITE);
+        if (i < 2) run_other(page, value);
+        check_own_rewrite(__LINE__, page, &value);
+        check_own_rewrite(__LINE__, trapped, &trapped_value);
+        end_other();
+    }
+}
+
+static void other_full_x86(void)
+{
+    full_x86("i686");
+}
+
+static void other_full_x64(void)
+{
+    full_x86("x86_64");
 }
 #endif
 
@@ -2154,6 +2358,10 @@ static const struct
     { "other-free-x64", other_free_x64 },
     { "other-exec-x86", other_exec_x86 },
     { "other-exec-x64", other_exec_x64 },
+    { "other-unmap-x86", other_unmap_x86 },
+    { "other-unmap-x64", other_unmap_x64 },
+    { "other-full-x86", other_full_x86 },
+    { "other-full-x64", other_full_x64 },
 #endif
     { "bad-watch-granularity", bad_watch_granularity },
 #ifndef __i386__
