@@ -15,6 +15,8 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # GIT_SOURCES and published_repo, for the source notice Step 4c writes.
 # shellcheck source=lib/sources.sh
 . "$SCRIPT_DIR/lib/sources.sh"
+# shellcheck source=lib/vkd3d-patches.sh
+. "$SCRIPT_DIR/lib/vkd3d-patches.sh"
 # loader_bundle_id, the loader's identifier from LOADER_PROFILE.
 # shellcheck source=lib/loader.sh
 . "$SCRIPT_DIR/lib/loader.sh"
@@ -762,7 +764,8 @@ notice_texts() {
 #    with uncommitted changes, is written as not published, and one whose
 #    repository cannot be reached as not checked, each with a warning.
 #    Under --strict-floor the preflight refused both already, and one found
-#    here stops the bundle.
+#    here stops the bundle. vkd3d-proton's section also names the patches
+#    build-vkd3d-proton.sh applied (PATCHES in its dist).
 #  - glib and proxy-libintl (NOTICE_WRAPS): the tarball, its SHA-256 and the
 #    patches the wrap GStreamer was built with names.
 #  - Wine Mono, which Step 4c installs from its release's binary tarball:
@@ -831,6 +834,11 @@ write_source_notice() {
                     ;;
             esac
             unpublished+=("$name")
+        fi
+        if [ "$name" = vkd3d-proton ]; then
+            while read -r _ p; do
+                notice_line "- Patch: \`$p\` in the Mach9 build scripts above"
+            done < "$VKD3D_PROTON_DIST/PATCHES"
         fi
         notice_texts "$texts"
     done < <(notice_git_sources)
@@ -8427,10 +8435,11 @@ check_dxmt_build() {
 
 # check_vkd3d_proton_build: exit unless build-vkd3d-proton.sh staged both of
 # vkd3d-proton's DLLs, ARM64X only, from the commit VKD3D_PROTON_REF
-# (vkd3d-proton-src.ref unless the environment sets it) names now: the
-# COMMIT it wrote last. Its WINE_COMMIT is not compared: the DLLs link
-# nothing of Wine, and the builtin mark winebuild gave them does not change
-# with Wine. Needs the network, to resolve a branch or tag.
+# (vkd3d-proton-src.ref unless the environment sets it) names now, the
+# COMMIT it wrote last, with the patches pins/vkd3d-proton-patches has now.
+# Its WINE_COMMIT is not compared: the DLLs link nothing of Wine, and the
+# builtin mark winebuild gave them does not change with Wine. Needs the
+# network, to resolve a branch or tag.
 check_vkd3d_proton_build() {
     local f built want from
     built=$(cat "$VKD3D_PROTON_DIST/COMMIT" 2>/dev/null) || {
@@ -8448,12 +8457,17 @@ check_vkd3d_proton_build() {
         echo "(run build-vkd3d-proton.sh)"
         exit 1
     fi
-    for f in "$PE64_DIR/d3d12.dll" "$PE64_DIR/d3d12core.dll" DESCRIBE; do
+    for f in "$PE64_DIR/d3d12.dll" "$PE64_DIR/d3d12core.dll" DESCRIBE PATCHES PATCHED_COMMIT; do
         if [ ! -f "$VKD3D_PROTON_DIST/$f" ]; then
             echo "Error: no $f in $VKD3D_PROTON_DIST (run build-vkd3d-proton.sh)"
             exit 1
         fi
     done
+    if [ "$(cat "$VKD3D_PROTON_DIST/PATCHES")" != "$(vkd3d_proton_patches)" ]; then
+        echo "Error: vkd3d-proton was built with other patches than pins/vkd3d-proton-patches has now"
+        echo "(run build-vkd3d-proton.sh)"
+        exit 1
+    fi
     check_dist_licenses "$VKD3D_PROTON_DIST" build-vkd3d-proton.sh vkd3d-proton
     echo "  vkd3d-proton: $(cat "$VKD3D_PROTON_DIST/DESCRIBE") ($built)"
 }
@@ -8514,14 +8528,15 @@ MULLION_FILES="$PE64_DIR/d3d12.dll $PE64_DIR/d3d12core.dll $PE64_DIR/nvngx.dll
 # graphics tests run on, as <name>:<dist variable>/<file with its commit>.
 # lib/wine/tests/COMPONENTS (Step 2d) names the commit of each, so test
 # results can be told apart by what they ran on, also in a copy of
-# lib/wine/tests taken alone.
+# lib/wine/tests taken alone. vkd3d-proton's is that of the patched tree, so
+# that a changed patch shows too.
 TEST_COMPONENTS="mesa:MESA_DIST/COMMIT vulkan-loader:MESA_DIST/LOADER_COMMIT
-                 dxmt:DXMT_DIST/COMMIT vkd3d-proton:VKD3D_PROTON_DIST/COMMIT
+                 dxmt:DXMT_DIST/COMMIT vkd3d-proton:VKD3D_PROTON_DIST/PATCHED_COMMIT
                  mullion:MULLION_DIST/COMMIT fex:FEX_DIST/COMMIT"
 
 # test_components: print lib/wine/tests/COMPONENTS, one <name>=<commit> line
-# per TEST_COMPONENTS: the commit its build script wrote into its dist, which
-# the preflight has compared with the pin, so nothing is resolved again.
+# per TEST_COMPONENTS: the commit its build script wrote into its dist, whose
+# source the preflight has compared with the pin, so nothing is resolved again.
 test_components() {
     local c ref var file commit
     for c in $TEST_COMPONENTS; do

@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Alexander=20Thei=C3=9Fen?= <alex@theissen.io>
+Date: Sun, 27 Dec 2026 00:27:54 -0600
+Subject: [PATCH] ir: Only merge added selects when both false operands are
+ zero.
+
+With mutually exclusive conditions, select(c0, a, 0) + select(c1, b, c) was
+turned into select(c0, a, select(c1, b, c)). When c0 is true the sum is a + c,
+not a. The same goes for a non-zero false operand of the first select.
+---
+ ir/passes/ir_pass_arithmetic.cpp | 20 ++++++++------------
+ 1 file changed, 8 insertions(+), 12 deletions(-)
+
+diff --git a/ir/passes/ir_pass_arithmetic.cpp b/ir/passes/ir_pass_arithmetic.cpp
+index 0a5658c..8a7b867 100644
+--- a/ir/passes/ir_pass_arithmetic.cpp
++++ b/ir/passes/ir_pass_arithmetic.cpp
+@@ -1875,27 +1875,23 @@ std::pair<bool, Builder::iterator> ArithmeticPass::selectFAdd(Builder::iterator
+ 
+   if (aIsSelect && bIsSelect) {
+     /* If we can statically prove that c0 and c1 are mutually exclusive:
+-     * select(c0, a, 0) + select(c1, b, c) -> select(c0, a, select(c1, b, c))
+-     * select(c0, a, b) + select(c1, c, 0) -> select(c1, c, select(c0, a, b))
++     * select(c0, a, 0) + select(c1, b, 0) -> select(c1, b, select(c0, a, 0))
++     * Both false operands must be zero, since the other select returns its
++     * own when either condition is true.
+      * Note that this optimization may eliminate a denorm flush. */
+     const auto& ac = m_builder.getOpForOperand(a, 0u);
+-    const auto& at = m_builder.getOpForOperand(a, 1u);
+     const auto& af = m_builder.getOpForOperand(a, 2u);
+ 
+     const auto& bc = m_builder.getOpForOperand(b, 0u);
+     const auto& bt = m_builder.getOpForOperand(b, 1u);
+     const auto& bf = m_builder.getOpForOperand(b, 2u);
+ 
+-    if (!ConditionPass::evaluateBooleanAnd(m_builder, ac, bc)) {
+-      if (isConstantValue(bf, 0.0) || isConstantValue(bf, -0.0)) {
+-        m_builder.rewriteOp(op->getDef(), Op::Select(op->getType(), bc.getDef(), bt.getDef(), a.getDef()).setFlags(op->getFlags()));
+-        return std::make_pair(true, op);
+-      }
++    bool afIsZero = isConstantValue(af, 0.0) || isConstantValue(af, -0.0);
++    bool bfIsZero = isConstantValue(bf, 0.0) || isConstantValue(bf, -0.0);
+ 
+-      if (isConstantValue(af, 0.0) || isConstantValue(af, -0.0)) {
+-        m_builder.rewriteOp(op->getDef(), Op::Select(op->getType(), ac.getDef(), at.getDef(), b.getDef()).setFlags(op->getFlags()));
+-        return std::make_pair(true, op);
+-      }
++    if (afIsZero && bfIsZero && !ConditionPass::evaluateBooleanAnd(m_builder, ac, bc)) {
++      m_builder.rewriteOp(op->getDef(), Op::Select(op->getType(), bc.getDef(), bt.getDef(), a.getDef()).setFlags(op->getFlags()));
++      return std::make_pair(true, op);
+     }
+   }
+ 

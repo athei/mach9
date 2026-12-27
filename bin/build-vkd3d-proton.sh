@@ -13,9 +13,13 @@ set -e
 #                the licences of vkd3d-proton and of the submodules it
 #                compiles in (LICENSES below), which the bundle step installs
 #   KEY          what the dist was built from (dist_key in profile.sh)
-#   COMMIT       the source commit
-#   DESCRIBE     its `git describe --tags`, the version vkd3d-proton's build
-#                records for itself
+#   COMMIT       the source commit, without PATCHES
+#   PATCHES      the patches on top (vkd3d_proton_patches in vkd3d-patches.sh)
+#   PATCHED_COMMIT
+#                the commit of the patched tree, which no repository has;
+#                COMMIT when there are no patches
+#   DESCRIBE     the `git describe --tags` of the patched tree, the version
+#                vkd3d-proton's build records for itself
 #   WINE_COMMIT  the commit WINE_SRC was at (wine_src_commit) when the DLLs
 #                were marked
 #
@@ -45,6 +49,13 @@ set -e
 # vkd3d-proton compiles its internal shaders with glslang, from Homebrew
 # (pins/brew-formulae).
 #
+# Fixes to the shader translators, which are submodules of vkd3d-proton from
+# repositories of their own, are the patches in
+# pins/vkd3d-proton-patches/<submodule>/, one per fault, made with
+# `git format-patch`. They are applied to this script's scratch clone, never
+# to a checkout VKD3D_PROTON_REPO names. A patch that does not apply, or
+# whose change the submodule already has, stops the build.
+#
 # Nothing is built when VKD3D_PROTON_DIST is complete and has the KEY this
 # run would write (skip_current_dist in profile.sh). --clean wipes the
 # vkd3d-proton checkout, trees and VKD3D_PROTON_DIST first. --print-key
@@ -70,6 +81,8 @@ done
 path_setting MINGW_DIR /opt/llvm-mingw
 # shellcheck source=lib/licenses.sh
 . "$SCRIPT_DIR/lib/licenses.sh"
+# shellcheck source=lib/vkd3d-patches.sh
+. "$SCRIPT_DIR/lib/vkd3d-patches.sh"
 
 # The licence texts of what the DLLs are built from, as <staged
 # name>=<source in the checkout> (stage_licenses in licenses.sh):
@@ -96,6 +109,15 @@ fi
 
 VKD3D_PROTON_SRC="$VKD3D_PROTON_BUILD_DIR/src"
 PE_DLLS="d3d12 d3d12core"
+# The patches, and the submodules they are for as <directory in
+# PATCHES_DIR>=<path in the checkout>, a submodule before the one that
+# contains it.
+PATCHES_DIR="$PINS_DIR/vkd3d-proton-patches"
+PATCHED="dxbc-spirv=subprojects/dxil-spirv/subprojects/dxbc-spirv
+dxil-spirv=subprojects/dxil-spirv"
+shopt -s nullglob
+PATCHES=("$PATCHES_DIR"/*/*.patch)
+shopt -u nullglob
 WINEBUILD64="$BUILD_DIR/tools/winebuild/winebuild"
 
 # ── Preflight ───────────────────────────────────────────────────────────
@@ -114,14 +136,19 @@ fi
 
 # ── Dist ────────────────────────────────────────────────────────────────
 # vkd3d_proton_key <commit>: the KEY of a VKD3D_PROTON_DIST built from
-# <commit>, which fixes the submodules too, with what vkd3d_setup below
-# configures a tree again for, llvm-mingw's clang and glslang, and
-# llvm-mingw's release, whose headers and runtime the DLLs are built with.
-# As there, the Wine commit is not part of it: the DLLs link nothing of
-# Wine.
+# <commit>, which fixes the submodules too, and PATCHES, with what
+# vkd3d_setup below configures a tree again for, llvm-mingw's clang and
+# glslang, and llvm-mingw's release, whose headers and runtime the DLLs are
+# built with. As there, the Wine commit is not part of it: the DLLs link
+# nothing of Wine.
 vkd3d_proton_key() {
-    dist_key --hash "$SCRIPT_DIR/lib/licenses.sh" "$SCRIPT_DIR/build-vkd3d-proton.sh" "vkd3d-proton=$1" \
-        "$(mingw_key)" "glslang=$(cc_version "$GLSLANG")"
+    local p hashes=()
+    for p in "${PATCHES[@]}"; do
+        hashes+=(--hash "$p")
+    done
+    dist_key --hash "$SCRIPT_DIR/lib/licenses.sh" --hash "$SCRIPT_DIR/lib/vkd3d-patches.sh" \
+        "${hashes[@]}" "$SCRIPT_DIR/build-vkd3d-proton.sh" \
+        "vkd3d-proton=$1" "$(mingw_key)" "glslang=$(cc_version "$GLSLANG")"
 }
 VKD3D_PROTON_WANT=$(src_ref_commit "$VKD3D_PROTON_REF" "$VKD3D_PROTON_REPO")
 print_dist_key "$VKD3D_PROTON_WANT" "$(ref_source VKD3D_PROTON_REF vkd3d-proton-src.ref) ($VKD3D_PROTON_REF) in $VKD3D_PROTON_REPO" vkd3d_proton_key
@@ -202,23 +229,76 @@ if git -C "$VKD3D_PROTON_SRC" submodule status --recursive | grep '^[-+U]' >/dev
     exit 1
 fi
 VKD3D_PROTON_COMMIT=$(git -C "$VKD3D_PROTON_SRC" rev-parse HEAD)
+echo "    at $VKD3D_PROTON_COMMIT ($(git -C "$VKD3D_PROTON_SRC" describe --always --tags))"
+
+# commit_patched <dir>: commit the changed files and submodules of <dir>, if
+# any, with a fixed author and time, so that the same source and patches
+# always give the same commit.
+commit_patched() {
+    git -C "$1" add --update
+    if git -C "$1" diff --cached --quiet; then
+        return 0
+    fi
+    GIT_AUTHOR_DATE="2000-01-01T00:00:00Z" GIT_COMMITTER_DATE="2000-01-01T00:00:00Z" \
+        git -C "$1" -c user.name=mach9 -c user.email=mach9@localhost -c commit.gpgSign=false \
+        -c core.hooksPath=/dev/null commit --quiet --message "Mach9's patches"
+}
+
+# apply_patch <patch> <dir>: apply <patch> in the submodule <dir>.
+apply_patch() {
+    local name="${1#"$PATCHES_DIR"/}"
+    if git -C "$2" apply --check --reverse "$1" 2>/dev/null; then
+        echo "Error: $name: the submodule at $(git -C "$2" rev-parse HEAD) already has this change;"
+        echo "delete the patch"
+        exit 1
+    fi
+    if ! git -C "$2" apply --index "$1"; then
+        echo "Error: $name does not apply to the submodule at $(git -C "$2" rev-parse HEAD);"
+        echo "delete the patch if upstream fixed the fault in another way, else update it"
+        exit 1
+    fi
+    echo "    patch: $name"
+}
+
+# The checkout and the submodule update above have taken an earlier run's
+# patches out again. The patches are committed in the clone, up to
+# vkd3d-proton itself: vkd3d-proton accepts the translated shaders in a
+# game's cache when they come from the same `git describe` as its own, where
+# changed files only add a fixed mark, so a changed patch would leave the
+# shaders of the old one in use.
+applied=0
+while IFS='=' read -r name path; do
+    dir="$VKD3D_PROTON_SRC/$path"
+    for patch in "${PATCHES[@]}"; do
+        if [ "$(dirname "$patch")" = "$PATCHES_DIR/$name" ]; then
+            apply_patch "$patch" "$dir"
+            applied=$((applied + 1))
+        fi
+    done
+    commit_patched "$dir"
+done <<< "$PATCHED"
+if [ "$applied" -ne "${#PATCHES[@]}" ]; then
+    echo "Error: $PATCHES_DIR has ${#PATCHES[@]} patches, but $applied are in a directory PATCHED names"
+    exit 1
+fi
+commit_patched "$VKD3D_PROTON_SRC"
 VKD3D_PROTON_DESCRIBE=$(git -C "$VKD3D_PROTON_SRC" describe --always --tags)
-echo "    at $VKD3D_PROTON_COMMIT ($VKD3D_PROTON_DESCRIBE)"
+echo "    $applied patches, builds as $VKD3D_PROTON_DESCRIBE"
 
 # ── Meson trees ─────────────────────────────────────────────────────────
 # vkd3d_setup <dir> <cross-file> <option>...: configure a vkd3d-proton tree,
-# again from scratch whenever the commit, the options, llvm-mingw's clang or
-# glslang differ from what it was configured with, as build-dxmt.sh does: a
-# new compiler changes the code without a change ninja would see. Nothing
-# in it links against Wine, so the Wine commit is not part of the key. The
-# tests are not built.
+# again from scratch whenever the commit, the patches, the options,
+# llvm-mingw's clang or glslang differ from what it was configured with, as
+# build-dxmt.sh does: a new compiler changes the code without a change ninja
+# would see. Nothing in it links against Wine, so the Wine commit is not
+# part of the key. The tests are not built.
 CLANG_VERSION=$("$MINGW_DIR/bin/clang" --version | head -n 1)
 GLSLANG_VERSION=$("$GLSLANG" --version | head -n 1)
 vkd3d_setup() {
     local dir="$1" cross="$2" key
     shift 2
     set -- --buildtype release -Denable_tests=false "$@"
-    key="$VKD3D_PROTON_COMMIT $cross $* clang=$CLANG_VERSION glslang=$GLSLANG_VERSION"
+    key="$(git -C "$VKD3D_PROTON_SRC" rev-parse HEAD) $cross $* clang=$CLANG_VERSION glslang=$GLSLANG_VERSION"
     if [ "$(cat "$dir/.setup-key" 2>/dev/null)" != "$key" ]; then
         remove_tree "$dir"
         meson setup "$dir" "$VKD3D_PROTON_SRC" --cross-file "$VKD3D_PROTON_SRC/$cross" "$@" >/dev/null
@@ -287,6 +367,8 @@ stage_licenses "$VKD3D_PROTON_SRC" "$part/share/licenses/vkd3d-proton" "$LICENSE
 echo "    licences: $(cd "$part/share/licenses/vkd3d-proton" && echo *)"
 
 echo "$VKD3D_PROTON_DESCRIBE" > "$part/DESCRIBE"
+vkd3d_proton_patches > "$part/PATCHES"
+git -C "$VKD3D_PROTON_SRC" rev-parse HEAD > "$part/PATCHED_COMMIT"
 wine_src_commit > "$part/WINE_COMMIT"
 vkd3d_proton_key "$VKD3D_PROTON_COMMIT" > "$part/KEY"
 # Written last, so a staged directory without it is an incomplete one.

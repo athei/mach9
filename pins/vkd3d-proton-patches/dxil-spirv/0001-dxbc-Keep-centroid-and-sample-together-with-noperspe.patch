@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Alexander=20Thei=C3=9Fen?= <alex@theissen.io>
+Date: Sun, 27 Dec 2026 00:27:55 -0600
+Subject: [PATCH] dxbc: Keep centroid and sample together with noperspective.
+
+The interpolation mode of an input is a set of flags, but only single flags
+were converted. noperspective centroid and noperspective sample lost both
+modifiers. fxc always adds noperspective to SV_Position, so a centroid or
+sample SV_Position in DXBC never had the decoration, unlike in DXIL.
+---
+ bc/module_dxbc_ir.cpp | 27 ++++++++++++++-------------
+ 1 file changed, 14 insertions(+), 13 deletions(-)
+
+diff --git a/bc/module_dxbc_ir.cpp b/bc/module_dxbc_ir.cpp
+index a176022..fd819c6 100644
+--- a/bc/module_dxbc_ir.cpp
++++ b/bc/module_dxbc_ir.cpp
+@@ -239,21 +239,22 @@ static DXIL::Semantic convert_semantic(ir::BuiltIn builtin)
+ 	}
+ }
+ 
+-static DXIL::InterpolationMode convert_interpolation_mode(ir::InterpolationMode mode)
++static DXIL::InterpolationMode convert_interpolation_mode(ir::InterpolationModes mode)
+ {
+-	switch (mode)
+-	{
+-	case ir::InterpolationMode::eCentroid:
+-		return DXIL::InterpolationMode::LinearCentroid;
+-	case ir::InterpolationMode::eNoPerspective:
+-		return DXIL::InterpolationMode::LinearNoperspective;
+-	case ir::InterpolationMode::eFlat:
++	bool noperspective = bool(mode & ir::InterpolationMode::eNoPerspective);
++
++	if (mode & ir::InterpolationMode::eFlat)
+ 		return DXIL::InterpolationMode::Constant;
+-	case ir::InterpolationMode::eSample:
+-		return DXIL::InterpolationMode::LinearSample;
+-	default:
++	else if (mode & ir::InterpolationMode::eCentroid)
++		return noperspective ? DXIL::InterpolationMode::LinearNoperspectiveCentroid :
++		                       DXIL::InterpolationMode::LinearCentroid;
++	else if (mode & ir::InterpolationMode::eSample)
++		return noperspective ? DXIL::InterpolationMode::LinearNoperspectiveSample :
++		                       DXIL::InterpolationMode::LinearSample;
++	else if (noperspective)
++		return DXIL::InterpolationMode::LinearNoperspective;
++	else
+ 		return DXIL::InterpolationMode::Undefined;
+-	}
+ }
+ 
+ static DXIL::AtomicBinOp convert_atomic_binop(ir::AtomicOp binop)
+@@ -3035,7 +3036,7 @@ MDNode *ParseContext::create_stage_io_meta()
+ 
+ 			auto interpolation = DXIL::InterpolationMode::Invalid;
+ 			if (is_input)
+-				interpolation = convert_interpolation_mode(ir::InterpolationMode(io.op->getOperand(is_user ? 3 : 2)));
++				interpolation = convert_interpolation_mode(ir::InterpolationModes(io.op->getOperand(is_user ? 3 : 2)));
+ 
+ 			bool is_geom = shader_stage == ir::ShaderStage::eGeometry;
+ 			bool is_tess = shader_stage == ir::ShaderStage::eHull || shader_stage == ir::ShaderStage::eDomain;

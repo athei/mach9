@@ -363,7 +363,8 @@ and the i386 `d3d8_test.exe`.
   line for each component besides Wine that these scripts build from
   source and the tests run on (`TEST_COMPONENTS` in
   [`bundle-wine.sh`](../bin/bundle-wine.sh)), so results from two bundles
-  show what each ran on. The SDK has no such file.
+  show what each ran on. vkd3d-proton's commit is the one with our patches
+  ([vkd3d-proton](#vkd3d-proton)). The SDK has no such file.
 - `d3d12_test.exe` is built for x86_64 only, as D3D12 is 64-bit only in
   the bundle. It needs a `dxgi` value with D3D12, `dxmt-vkd3d`
   ([vkd3d-proton](#vkd3d-proton)) or `dxmt-mullion`.
@@ -1499,6 +1500,20 @@ at the ref in [`vkd3d-proton-src.ref`](../pins/vkd3d-proton-src.ref):
 upstream vkd3d-proton plus our commits. How it is built is the header of
 [`build-vkd3d-proton.sh`](../bin/build-vkd3d-proton.sh).
 
+- Its shader translators, dxil-spirv and dxbc-spirv, are submodules at
+  upstream's commits. The build applies the patches in
+  [`pins/vkd3d-proton-patches`](../pins/vkd3d-proton-patches) to them:
+
+  | Patch | Fault it fixes | Check in `smoke/d3d12.c` |
+  |-------|----------------|--------------------------|
+  | `dxbc-spirv/0001-ir-Only-merge-added-selects-when-both-false-operands.patch` | `(c0 ? a : 0) + (c1 ? b : c)` in DXBC gave `a` instead of `a + c` when `c0` is true and `c0` and `c1` are never true together | `selected_sums` |
+  | `dxil-spirv/0001-dxbc-Keep-centroid-and-sample-together-with-noperspe.patch` | `centroid` and `sample` were dropped from a `noperspective` input in DXBC, which includes every `SV_Position`. `sample` on `SV_Position` still has no effect when it is the shader's only `sample` input | `centroids` |
+
+  They are committed in the build's own clone, with a fixed author and
+  time, so the same patches give the same commit. No repository has it.
+  The version in vkd3d-proton's log and the `vkd3d-proton` line of
+  `lib/wine/tests/COMPONENTS` name it; the source notice names the fork's
+  commit and the patches.
 - It translates D3D12 to Vulkan on KosmicKrisp, whose features it needs
   are always on in our Mesa ([Vulkan](#vulkan)).
 - Our commits release a swapchain's frame latency handle once the GPU has
@@ -2115,7 +2130,8 @@ from the trees and packages that ship it, so a text follows its pin.
   - the Wine source's commit;
   - the repository and commit of each LGPL fork and of GStreamer and FFmpeg
     (`GIT_SOURCES` in `sources.sh`, which
-    [`package.sh`](../bin/ci/package.sh) prints into the release notes);
+    [`package.sh`](../bin/ci/package.sh) prints into the release notes), and
+    the patches on [vkd3d-proton](#vkd3d-proton);
   - the tarballs of the GStreamer wraps `build-gstreamer.sh` stages in its
     dist;
   - the source tarball of the [Wine Mono](#wine-mono) release, which
@@ -2450,7 +2466,7 @@ release notes still name the branch, with that commit.
 | FEX | [`fex-src.ref`](../pins/fex-src.ref) |
 | Mesa (KosmicKrisp) | [`mesa-src.ref`](../pins/mesa-src.ref) |
 | DXMT | [`dxmt-src.ref`](../pins/dxmt-src.ref) |
-| vkd3d-proton | [`vkd3d-proton-src.ref`](../pins/vkd3d-proton-src.ref); its submodules at the commits that ref records |
+| vkd3d-proton | [`vkd3d-proton-src.ref`](../pins/vkd3d-proton-src.ref); its submodules at the commits that ref records, with the patches in [`vkd3d-proton-patches`](../pins/vkd3d-proton-patches) on top |
 | Mullion | [`mullion-src.ref`](../pins/mullion-src.ref); its submodules at the commits that ref records |
 | mtld3d | [`redist.env`](../pins/redist.env): URL and SHA-256 of the release tarball |
 | Icon font | [`redist.env`](../pins/redist.env): URL at a commit of its repository and SHA-256 |

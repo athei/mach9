@@ -1171,6 +1171,13 @@ upgraded together when the swapchain interface between them changes.
   llvm-mingw, and that the DLLs still export what `build-vkd3d-proton.sh`
   checks. A new tool its build runs belongs in
   [`brew-formulae`](../pins/brew-formulae).
+- `build-vkd3d-proton.sh` stops when a patch in
+  [`vkd3d-proton-patches`](../pins/vkd3d-proton-patches) no longer applies
+  to its submodule or the submodule already has the change. Delete a patch
+  whose fault upstream has fixed, and make the others again with
+  `git format-patch --zero-commit --no-signature` on the submodule's new
+  commit. The table in [vkd3d-proton](internals.md#vkd3d-proton) lists them
+  with the smoke checks that fail without them.
 - Push the branch to athei/dxmt or athei/vkd3d-proton before building
   without `DXMT_REPO` or `VKD3D_PROTON_REPO` pointing at the local clone;
   the default builds what the remote has.
