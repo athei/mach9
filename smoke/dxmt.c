@@ -263,6 +263,8 @@
  * - sampled-store: a draw samples a texture, and the next one to the same
  *   target writes it through an unordered access view. The first one gets the
  *   texels from before the writes, in one pass and with a copy between.
+ * - sample-position: a pixel shader has SV_Position with the sample modifier.
+ *   Each of its runs gets the place, the depth and the w of its sample.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -8479,6 +8481,145 @@ static int check_sampled_store(ID3D11Device *device, ID3D11DeviceContext *contex
     return bad != 0;
 }
 
+/*
+   float4 vs(uint id : SV_VertexID) : SV_Position {
+     const float4 corners[3] = {{-1, 1, 0.1, 1}, {3, 1, 0.7, 1}, {-1, -3, 0.5, 1}};
+     const float w[3] = {1, 4, 2};
+     return corners[id] * w[id];
+   }
+   RWStructuredBuffer<float4> shown : register(u1);
+   float4 ps(sample float4 at : SV_Position, uint index : SV_SampleIndex) : SV_Target {
+     shown[(uint(at.y) * 4 + uint(at.x)) * 8 + index] = at;
+     return 1;
+   }
+*/
+static const DWORD sample_vs_code[] = {
+    0x43425844, 0x335ee83b, 0xd0c09e0f, 0x8d63a43c, 0x20c4fd19, 0x00000001, 0x00000190, 0x00000003,
+    0x0000002c, 0x00000060, 0x00000094, 0x4e475349, 0x0000002c, 0x00000001, 0x00000008, 0x00000020,
+    0x00000000, 0x00000006, 0x00000001, 0x00000000, 0x00000101, 0x565f5653, 0x65747265, 0x00444978,
+    0x4e47534f, 0x0000002c, 0x00000001, 0x00000008, 0x00000020, 0x00000000, 0x00000001, 0x00000003,
+    0x00000000, 0x0000000f, 0x505f5653, 0x7469736f, 0x006e6f69, 0x58454853, 0x000000f4, 0x00010050,
+    0x0000003d, 0x0100086a, 0x00001835, 0x00000016, 0xbf800000, 0x3f800000, 0x3dcccccd, 0x3f800000,
+    0x40400000, 0x3f800000, 0x3f333333, 0x3f800000, 0xbf800000, 0xc0400000, 0x3f000000, 0x3f800000,
+    0x00000000, 0x00000000, 0x00000000, 0x40800000, 0x00000000, 0x00000000, 0x00000000, 0x40000000,
+    0x04000060, 0x00101012, 0x00000000, 0x00000006, 0x04000067, 0x001020f2, 0x00000000, 0x00000001,
+    0x02000068, 0x00000002, 0x05000036, 0x00100082, 0x00000000, 0x00004001, 0x3f800000, 0x05000036,
+    0x00100012, 0x00000001, 0x0010100a, 0x00000000, 0x06000036, 0x00100072, 0x00000000, 0x00909246,
+    0x0010000a, 0x00000001, 0x09000038, 0x001020f2, 0x00000000, 0x00100e46, 0x00000000, 0x00d09ff6,
+    0x00000002, 0x0010000a, 0x00000001, 0x0100003e,
+};
+
+static const DWORD sample_ps_code[] = {
+    0x43425844, 0x810a8dac, 0xa63ff688, 0x7c989cff, 0xf87a89e4, 0x00000001, 0x000001e0, 0x00000003,
+    0x0000002c, 0x00000088, 0x000000bc, 0x4e475349, 0x00000054, 0x00000002, 0x00000008, 0x00000038,
+    0x00000000, 0x00000001, 0x00000003, 0x00000000, 0x00000f0f, 0x00000044, 0x00000000, 0x0000000a,
+    0x00000001, 0x00000001, 0x00000101, 0x505f5653, 0x7469736f, 0x006e6f69, 0x535f5653, 0x6c706d61,
+    0x646e4965, 0xab007865, 0x4e47534f, 0x0000002c, 0x00000001, 0x00000008, 0x00000020, 0x00000000,
+    0x00000000, 0x00000003, 0x00000000, 0x0000000f, 0x545f5653, 0x65677261, 0xabab0074, 0x58454853,
+    0x0000011c, 0x00000050, 0x00000047, 0x0100086a, 0x0400009e, 0x0011e000, 0x00000001, 0x00000010,
+    0x04003864, 0x001010f2, 0x00000000, 0x00000001, 0x04000863, 0x00101012, 0x00000001, 0x0000000a,
+    0x03000065, 0x001020f2, 0x00000000, 0x02000068, 0x00000001, 0x0500001c, 0x00100032, 0x00000000,
+    0x00101516, 0x00000000, 0x07000029, 0x00100012, 0x00000000, 0x0010000a, 0x00000000, 0x00004001,
+    0x00000002, 0x0700001e, 0x00100012, 0x00000000, 0x0010001a, 0x00000000, 0x0010000a, 0x00000000,
+    0x07000029, 0x00100012, 0x00000000, 0x0010000a, 0x00000000, 0x00004001, 0x00000003, 0x0700001e,
+    0x00100012, 0x00000000, 0x0010000a, 0x00000000, 0x0010100a, 0x00000001, 0x090000a8, 0x0011e0f2,
+    0x00000001, 0x0010000a, 0x00000000, 0x00004001, 0x00000000, 0x00101e46, 0x00000000, 0x08000036,
+    0x001020f2, 0x00000000, 0x00004002, 0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000, 0x0100003e,
+};
+
+static int check_sample_position(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    /* Where the samples are, in 16ths of a pixel from its center */
+    static const signed char places[3][8][2] = {
+        {{4, 4}, {-4, -4}},
+        {{-2, -6}, {6, -2}, {-6, 2}, {2, 6}},
+        {{1, -3}, {-1, 3}, {5, 1}, {-3, -5}, {-5, 5}, {-7, -1}, {3, 7}, {7, -7}},
+    };
+    static const char *const axes = "xyzw";
+    const D3D11_VIEWPORT viewport = {0, 0, 4, 4, 0, 1};
+    const D3D11_BUFFER_DESC shown_desc = {16 * 8 * 16, D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS, 0,
+                                          D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, 16};
+    const D3D11_BUFFER_DESC staging_desc = {16 * 8 * 16, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0, 0};
+    const UINT none[4] = {0};
+    ID3D11Buffer *shown = NULL, *staging = NULL;
+    ID3D11UnorderedAccessView *uav = NULL;
+    D3D11_MAPPED_SUBRESOURCE map;
+    ID3D11VertexShader *vs = NULL;
+    ID3D11PixelShader *ps = NULL;
+    UINT form, i, sample, bad = 0;
+    HRESULT hr;
+
+    if (SUCCEEDED(hr = ID3D11Device_CreateVertexShader(device, sample_vs_code, sizeof(sample_vs_code), NULL, &vs))
+        && SUCCEEDED(hr = ID3D11Device_CreatePixelShader(device, sample_ps_code, sizeof(sample_ps_code), NULL, &ps))
+        && SUCCEEDED(hr = ID3D11Device_CreateBuffer(device, &shown_desc, NULL, &shown))
+        && SUCCEEDED(hr = ID3D11Device_CreateUnorderedAccessView(device, (ID3D11Resource *)shown, NULL, &uav)))
+        hr = ID3D11Device_CreateBuffer(device, &staging_desc, NULL, &staging);
+    for (form = 0; SUCCEEDED(hr) && form < 3; form++)
+    {
+        const UINT samples = 2 << form;
+        const D3D11_TEXTURE2D_DESC desc = {4, 4, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {samples, 0}, D3D11_USAGE_DEFAULT,
+                                           D3D11_BIND_RENDER_TARGET, 0, 0};
+        ID3D11RenderTargetView *rtv = NULL;
+        ID3D11Texture2D *target = NULL;
+        UINT wrong = 0;
+
+        if (FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &target)))
+            break;
+        if (SUCCEEDED(hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)target, NULL, &rtv)))
+        {
+            ID3D11DeviceContext_ClearUnorderedAccessViewUint(context, uav, none);
+            ID3D11DeviceContext_IASetPrimitiveTopology(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            ID3D11DeviceContext_VSSetShader(context, vs, NULL, 0);
+            ID3D11DeviceContext_PSSetShader(context, ps, NULL, 0);
+            ID3D11DeviceContext_RSSetViewports(context, 1, &viewport);
+            ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews(context, 1, &rtv, NULL, 1, 1, &uav, NULL);
+            ID3D11DeviceContext_Draw(context, 3, 0);
+            ID3D11DeviceContext_OMSetRenderTargets(context, 0, NULL, NULL);
+            ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)staging, (ID3D11Resource *)shown);
+            hr = ID3D11DeviceContext_Map(context, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &map);
+        }
+        for (i = 0; SUCCEEDED(hr) && i < 16; i++)
+            for (sample = 0; sample < samples; sample++)
+            {
+                const float *got = (const float *)map.pData + (i * 8 + sample) * 4;
+                const float x = i % 4 + 0.5f + places[form][sample][0] / 16.0f;
+                const float y = i / 4 + 0.5f + places[form][sample][1] / 16.0f;
+                /* The triangle's corners are at 0, 0 and 8, 0 and 0, 8, with depths 0.1, 0.7 and 0.5 and w 1, 4 and 2 */
+                const float want[4] = {x, y, 0.1f + x * 0.075f + y * 0.05f, 1 / (1 - x * 0.09375f - y * 0.0625f)};
+                UINT axis;
+
+                for (axis = 0; axis < 4; axis++)
+                    if (!(fabsf(got[axis] - want[axis]) <= 1.0f / 1024) && !wrong++)
+                        printf(PREFIX "sample-position: %u samples: pixel %u, %u, sample %u: %c is %f, not %f\n", samples,
+                               i % 4, i / 4, sample, axes[axis], got[axis], want[axis]);
+            }
+        if (SUCCEEDED(hr))
+        {
+            ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
+            printf(PREFIX "sample-position: %u samples: %u of %u values wrong\n", samples, wrong, 16 * samples * 4);
+        }
+        bad += wrong;
+        if (rtv)
+            ID3D11RenderTargetView_Release(rtv);
+        ID3D11Texture2D_Release(target);
+    }
+    if (FAILED(hr))
+    {
+        printf(PREFIX "sample-position: a call failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    printf(PREFIX "sample-position check %s\n", bad ? "FAILED" : "ok");
+    ID3D11DeviceContext_ClearState(context);
+    ID3D11Buffer_Release(staging);
+    ID3D11UnorderedAccessView_Release(uav);
+    ID3D11Buffer_Release(shown);
+    ID3D11PixelShader_Release(ps);
+    ID3D11VertexShader_Release(vs);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
 static const struct
 {
     const char *name;
@@ -8538,6 +8679,7 @@ static const struct
     {"resolve-clear", check_resolve_clear},
     {"readonly-clear", check_readonly_clear},
     {"sampled-store", check_sampled_store},
+    {"sample-position", check_sample_position},
 };
 
 int main(int argc, char **argv)
@@ -8562,7 +8704,7 @@ int main(int argc, char **argv)
                       "|sampler-bias|packed-inputs|masked-centroid|unbound-uavs"
                       "|sample-counts|resource-clamp|early-stores|uint-clears|clear-view"
                       "|clamp-above-max|uav-order|pass-sharing|discard-lock|resolve-samples"
-                      "|resolve-read|resolve-clear|readonly-clear|sampled-store\n");
+                      "|resolve-read|resolve-clear|readonly-clear|sampled-store|sample-position\n");
         return 4;
     }
 
