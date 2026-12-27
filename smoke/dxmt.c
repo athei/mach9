@@ -265,6 +265,8 @@
  *   texels from before the writes, in one pass and with a copy between.
  * - sample-position: a pixel shader has SV_Position with the sample modifier.
  *   Each of its runs gets the place, the depth and the w of its sample.
+ * - resolve-format: a typeless target drawn to through a view of one format is
+ *   resolved in another one, which says how to average the samples.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -8620,6 +8622,99 @@ static int check_sample_position(ID3D11Device *device, ID3D11DeviceContext *cont
     return bad != 0;
 }
 
+/* A mask lets the red triangle into half of the samples, the others stay 0. The format of the resolve says how to average
+   them: 128 of 255 as UNORM, 188 as UNORM_SRGB. */
+static int check_resolve_format(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    static const DXGI_FORMAT formats[2] = {DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB};
+    static const char *const names[2] = {"UNORM", "UNORM_SRGB"};
+    static const float zero[4];
+    const D3D11_VIEWPORT viewport = {0, 0, 4, 4, 0, 1};
+    const D3D11_BLEND_DESC blend_desc = {.RenderTarget[0] = {.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL}};
+    D3D11_TEXTURE2D_DESC desc = {4, 4, 1, 1, DXGI_FORMAT_R8G8B8A8_TYPELESS, {1, 0}, D3D11_USAGE_DEFAULT,
+                                 D3D11_BIND_SHADER_RESOURCE, 0, 0};
+    ID3D11Texture2D *result = NULL, *staging = NULL;
+    ID3D11VertexShader *vs = NULL;
+    ID3D11BlendState *blend = NULL;
+    ID3D11PixelShader *ps = NULL;
+    D3D11_MAPPED_SUBRESOURCE map;
+    UINT form, bad = 0;
+    HRESULT hr;
+
+    if (SUCCEEDED(hr = ID3D11Device_CreateVertexShader(device, destination_vs_code, sizeof(destination_vs_code), NULL, &vs))
+        && SUCCEEDED(hr = ID3D11Device_CreatePixelShader(device, red_ps_code, sizeof(red_ps_code), NULL, &ps))
+        && SUCCEEDED(hr = ID3D11Device_CreateBlendState(device, &blend_desc, &blend)))
+        hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &result);
+    if (SUCCEEDED(hr))
+    {
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.BindFlags = 0;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &staging);
+    }
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    desc.CPUAccessFlags = 0;
+    for (form = 0; SUCCEEDED(hr) && form < 8; form++)
+    {
+        const UINT samples = form & 4 ? 8 : 4, view = form & 1, resolve = form >> 1 & 1;
+        const D3D11_RENDER_TARGET_VIEW_DESC view_desc = {.Format = formats[view],
+                                                         .ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DMS};
+        const int want = resolve ? 188 : 128;
+        ID3D11RenderTargetView *rtv = NULL;
+        ID3D11Texture2D *target = NULL;
+
+        desc.SampleDesc.Count = samples;
+        if (FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &target)))
+            break;
+        if (SUCCEEDED(hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)target, &view_desc, &rtv)))
+        {
+            ID3D11DeviceContext_IASetPrimitiveTopology(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            ID3D11DeviceContext_VSSetShader(context, vs, NULL, 0);
+            ID3D11DeviceContext_PSSetShader(context, ps, NULL, 0);
+            ID3D11DeviceContext_RSSetViewports(context, 1, &viewport);
+            ID3D11DeviceContext_OMSetBlendState(context, blend, NULL, (1u << samples / 2) - 1);
+            ID3D11DeviceContext_OMSetRenderTargets(context, 1, &rtv, NULL);
+            ID3D11DeviceContext_ClearRenderTargetView(context, rtv, zero);
+            ID3D11DeviceContext_Draw(context, 3, 0);
+            ID3D11DeviceContext_ResolveSubresource(context, (ID3D11Resource *)result, 0, (ID3D11Resource *)target, 0,
+                                                   formats[resolve]);
+            ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)staging, (ID3D11Resource *)result);
+            hr = ID3D11DeviceContext_Map(context, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &map);
+        }
+        if (SUCCEEDED(hr))
+        {
+            const int red = *(const BYTE *)map.pData;
+
+            ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
+            if (abs(red - want) > 1)
+            {
+                printf(PREFIX "resolve-format: %u samples, a %s view resolved as %s: %d, not %d\n", samples, names[view],
+                       names[resolve], red, want);
+                bad++;
+            }
+        }
+        if (rtv)
+            ID3D11RenderTargetView_Release(rtv);
+        ID3D11Texture2D_Release(target);
+    }
+    if (FAILED(hr))
+    {
+        printf(PREFIX "resolve-format: a call failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    printf(PREFIX "resolve-format check %s\n", bad ? "FAILED" : "ok");
+    ID3D11DeviceContext_ClearState(context);
+    ID3D11Texture2D_Release(staging);
+    ID3D11Texture2D_Release(result);
+    ID3D11BlendState_Release(blend);
+    ID3D11PixelShader_Release(ps);
+    ID3D11VertexShader_Release(vs);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
 static const struct
 {
     const char *name;
@@ -8680,6 +8775,7 @@ static const struct
     {"readonly-clear", check_readonly_clear},
     {"sampled-store", check_sampled_store},
     {"sample-position", check_sample_position},
+    {"resolve-format", check_resolve_format},
 };
 
 int main(int argc, char **argv)
@@ -8704,7 +8800,8 @@ int main(int argc, char **argv)
                       "|sampler-bias|packed-inputs|masked-centroid|unbound-uavs"
                       "|sample-counts|resource-clamp|early-stores|uint-clears|clear-view"
                       "|clamp-above-max|uav-order|pass-sharing|discard-lock|resolve-samples"
-                      "|resolve-read|resolve-clear|readonly-clear|sampled-store|sample-position\n");
+                      "|resolve-read|resolve-clear|readonly-clear|sampled-store|sample-position"
+                      "|resolve-format\n");
         return 4;
     }
 
