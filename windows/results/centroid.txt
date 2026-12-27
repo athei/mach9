@@ -41,6 +41,22 @@ D3D11, 1 samples, mask 0xffffffff, centroid SV_Position
   SV_Position.z is the one at: both 1714
   SV_Position.w is w at: both 1714, 1 / w at: neither 1714
 
+D3D11, 1 samples, mask 0xffffffff, SV_Position, per sample
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+  SV_Position.z is the one at: both 1714
+  SV_Position.w is w at: both 1714, 1 / w at: neither 1714
+
+D3D11, 1 samples, mask 0xffffffff, sample SV_Position, per sample
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+  SV_Position.z is the one at: both 1714
+  SV_Position.w is w at: both 1714, 1 / w at: neither 1714
+
 D3D11, 1 samples, mask 0xffffffff, centroid input beside EvaluateAttributeSnapped(4, -4)
   whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
   uncovered, by neighbour             120: center 120 | fits center; first of the mask
@@ -345,6 +361,138 @@ D3D11, 4 samples, mask 0x10, centroid SV_Position
   SV_Position.z is the one at: none
   SV_Position.w is w at: none, 1 / w at: none
 
+D3D11, 4 samples, mask 0xffffffff, SV_Position, per sample
+  whole                              6600: center 6600 | fits center
+  part, in mask                       258: center 258 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 4x 1650; part, in mask of 133: 1x 41, 2x 59, 3x 33
+  SV_Coverage of 6858: the primitive's 6858, with the mask 6858
+  SV_Position.z is the one at: both 6858
+  SV_Position.w is w at: both 6858, 1 / w at: neither 6858
+
+D3D11, 4 samples, mask 0xf, SV_Position, per sample
+  whole                              6600: center 6600 | fits center
+  part, in mask                       258: center 258 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 4x 1650; part, in mask of 133: 1x 41, 2x 59, 3x 33
+  SV_Coverage of 6858: the primitive's 6858, with the mask 6858
+  SV_Position.z is the one at: both 6858
+  SV_Position.w is w at: both 6858, 1 / w at: neither 6858
+
+D3D11, 4 samples, mask 0x6, SV_Position, per sample
+  whole                              3300: center 3300 | fits center
+  part, in mask                       132: center 132 | fits center
+  part, not in mask, by neighbour      13: center 13 | fits center
+  uncovered, by neighbour             105: center 105 | fits center
+  runs per pixel: whole of 1650: 2x 1650; part, in mask of 116: 1x 100, 2x 16; part, not in mask of 17: none
+  SV_Coverage of 3432: the primitive's 24, with the mask 3432
+  SV_Position.z is the one at: both 3432
+  SV_Position.w is w at: both 3432, 1 / w at: neither 3432
+
+D3D11, 4 samples, mask 0x8, SV_Position, per sample
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: center 65 | fits center
+  part, not in mask, by neighbour      52: center 52 | fits center
+  uncovered, by neighbour              68: center 68 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: none
+  SV_Coverage of 1715: the primitive's 0, with the mask 1715
+  SV_Position.z is the one at: both 1715
+  SV_Position.w is w at: both 1715, 1 / w at: neither 1715
+
+D3D11, 4 samples, mask 0xc, SV_Position, per sample
+  whole                              3300: center 3300 | fits center
+  part, in mask                       132: center 132 | fits center
+  part, not in mask, by neighbour      29: center 29 | fits center
+  uncovered, by neighbour              91: center 91 | fits center
+  runs per pixel: whole of 1650: 2x 1650; part, in mask of 96: 1x 60, 2x 36; part, not in mask of 37: none
+  SV_Coverage of 3432: the primitive's 68, with the mask 3432
+  SV_Position.z is the one at: both 3432
+  SV_Position.w is w at: both 3432, 1 / w at: neither 3432
+
+D3D11, 4 samples, mask 0x1, SV_Position, per sample
+  whole                              1650: center 1650 | fits center
+  part, in mask                        61: center 61 | fits center
+  part, not in mask, by neighbour      62: center 62 | fits center
+  uncovered, by neighbour              56: center 56 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: none
+  SV_Coverage of 1711: the primitive's 17, with the mask 1711
+  SV_Position.z is the one at: both 1711
+  SV_Position.w is w at: both 1711, 1 / w at: neither 1711
+
+D3D11, 4 samples, mask 0x10, SV_Position, per sample
+  runs per pixel: whole of 1650: none; part, not in mask of 133: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+  SV_Position.z is the one at: none
+  SV_Position.w is w at: none, 1 / w at: none
+
+D3D11, 4 samples, mask 0xffffffff, sample SV_Position, per sample
+  whole                              6600: s0 1650, s1 1650, s2 1650, s3 1650 | fits none
+  part, in mask                       258: s0 61, s1 65, s2 67, s3 65 | fits none
+  uncovered, by neighbour             116: s0 56, s1 20, s2 40 | fits none
+  runs per pixel: whole of 1650: 4x 1650; part, in mask of 133: 1x 41, 2x 59, 3x 33
+  derivatives that contradict the neighbour's own value: 124 of 3450
+  SV_Coverage of 6858: the primitive's 6858, with the mask 6858
+  SV_Position.z is the one at: x and y 6858
+  SV_Position.w is w at: x and y 6858, 1 / w at: neither 6858
+
+D3D11, 4 samples, mask 0xf, sample SV_Position, per sample
+  whole                              6600: s0 1650, s1 1650, s2 1650, s3 1650 | fits none
+  part, in mask                       258: s0 61, s1 65, s2 67, s3 65 | fits none
+  uncovered, by neighbour             116: s0 56, s1 20, s2 40 | fits none
+  runs per pixel: whole of 1650: 4x 1650; part, in mask of 133: 1x 41, 2x 59, 3x 33
+  derivatives that contradict the neighbour's own value: 124 of 3450
+  SV_Coverage of 6858: the primitive's 6858, with the mask 6858
+  SV_Position.z is the one at: x and y 6858
+  SV_Position.w is w at: x and y 6858, 1 / w at: neither 6858
+
+D3D11, 4 samples, mask 0x6, sample SV_Position, per sample
+  whole                              3300: s1 1650, s2 1650 | fits none
+  part, in mask                       132: s1 65, s2 67 | fits none
+  part, not in mask, by neighbour      13: s1 13 | fits first of the mask
+  uncovered, by neighbour             105: s1 53, s2 52 | fits none
+  runs per pixel: whole of 1650: 2x 1650; part, in mask of 116: 1x 100, 2x 16; part, not in mask of 17: none
+  derivatives that contradict the neighbour's own value: 100 of 3414
+  SV_Coverage of 3432: the primitive's 24, with the mask 3432
+  SV_Position.z is the one at: x and y 3432
+  SV_Position.w is w at: x and y 3432, 1 / w at: neither 3432
+
+D3D11, 4 samples, mask 0x8, sample SV_Position, per sample
+  whole                              1650: s3 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        65: s3 65 | fits first covered in the mask; first of the mask
+  part, not in mask, by neighbour      52: s3 52 | fits first of the mask
+  uncovered, by neighbour              68: s3 68 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: none
+  SV_Coverage of 1715: the primitive's 0, with the mask 1715
+  SV_Position.z is the one at: x and y 1715
+  SV_Position.w is w at: x and y 1715, 1 / w at: neither 1715
+
+D3D11, 4 samples, mask 0xc, sample SV_Position, per sample
+  whole                              3300: s2 1650, s3 1650 | fits none
+  part, in mask                       132: s2 67, s3 65 | fits none
+  part, not in mask, by neighbour      29: s2 24, s3 5 | fits none
+  uncovered, by neighbour              91: s2 76, s3 15 | fits none
+  runs per pixel: whole of 1650: 2x 1650; part, in mask of 96: 1x 60, 2x 36; part, not in mask of 37: none
+  derivatives that contradict the neighbour's own value: 36 of 3372
+  SV_Coverage of 3432: the primitive's 68, with the mask 3432
+  SV_Position.z is the one at: x and y 3432
+  SV_Position.w is w at: x and y 3432, 1 / w at: neither 3432
+
+D3D11, 4 samples, mask 0x1, sample SV_Position, per sample
+  whole                              1650: s0 1650 | fits first covered; first covered in the mask; first of the mask
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask, by neighbour      62: s0 62 | fits first of the mask
+  uncovered, by neighbour              56: s0 56 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: none
+  SV_Coverage of 1711: the primitive's 17, with the mask 1711
+  SV_Position.z is the one at: x and y 1711
+  SV_Position.w is w at: x and y 1711, 1 / w at: neither 1711
+
+D3D11, 4 samples, mask 0x10, sample SV_Position, per sample
+  runs per pixel: whole of 1650: none; part, not in mask of 133: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+  SV_Position.z is the one at: none
+  SV_Position.w is w at: none, 1 / w at: none
+
 D3D11, 4 samples, mask 0xffffffff, centroid input beside EvaluateAttributeSnapped(4, -4)
   whole                              1650: center 1650 | fits center
   part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
@@ -466,6 +614,45 @@ D3D11, 2 samples, mask 0x2, centroid SV_Position
   SV_Position.z is the one at: x and y 1712
   SV_Position.w is w at: x and y 1712, 1 / w at: neither 1712
 
+D3D11, 2 samples, mask 0xffffffff, SV_Position, per sample
+  whole                              3360: center 3360 | fits center
+  part, in mask                        66: center 66 | fits center
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1680: 2x 1680; part, in mask of 66: 1x 66
+  SV_Coverage of 3426: the primitive's 3426, with the mask 3426
+  SV_Position.z is the one at: both 3426
+  SV_Position.w is w at: both 3426, 1 / w at: neither 3426
+
+D3D11, 2 samples, mask 0x2, SV_Position, per sample
+  whole                              1680: center 1680 | fits center
+  part, in mask                        32: center 32 | fits center
+  part, not in mask, by neighbour      21: center 21 | fits center
+  uncovered, by neighbour              95: center 95 | fits center
+  runs per pixel: whole of 1680: 1x 1680; part, in mask of 32: 1x 32; part, not in mask of 34: none
+  SV_Coverage of 1712: the primitive's 32, with the mask 1712
+  SV_Position.z is the one at: both 1712
+  SV_Position.w is w at: both 1712, 1 / w at: neither 1712
+
+D3D11, 2 samples, mask 0xffffffff, sample SV_Position, per sample
+  whole                              3360: s0 1680, s1 1680 | fits none
+  part, in mask                        66: s0 34, s1 32 | fits first covered; first covered in the mask
+  uncovered, by neighbour             118: s0 99, s1 19 | fits none
+  runs per pixel: whole of 1680: 2x 1680; part, in mask of 66: 1x 66
+  derivatives that contradict the neighbour's own value: 42 of 3374
+  SV_Coverage of 3426: the primitive's 3426, with the mask 3426
+  SV_Position.z is the one at: x and y 3426
+  SV_Position.w is w at: x and y 3426, 1 / w at: neither 3426
+
+D3D11, 2 samples, mask 0x2, sample SV_Position, per sample
+  whole                              1680: s1 1680 | fits first covered in the mask; first of the mask
+  part, in mask                        32: s1 32 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask, by neighbour      21: s1 21 | fits first of the mask
+  uncovered, by neighbour              95: s1 95 | fits first of the mask
+  runs per pixel: whole of 1680: 1x 1680; part, in mask of 32: 1x 32; part, not in mask of 34: none
+  SV_Coverage of 1712: the primitive's 32, with the mask 1712
+  SV_Position.z is the one at: x and y 1712
+  SV_Position.w is w at: x and y 1712, 1 / w at: neither 1712
+
 D3D11, 8 samples, mask 0xffffffff, plain input
   whole                              1617: center 1617 | fits center
   part, in mask                       174: center 174 | fits center
@@ -555,6 +742,66 @@ D3D11, 8 samples, mask 0x66, centroid SV_Position
   SV_Position.w is w at: x and y 1758, 1 / w at: neither 1758
 
 D3D11, 8 samples, mask 0x80, centroid SV_Position
+  whole                              1617: s7 1617 | fits first covered in the mask; first of the mask
+  part, in mask                        95: s7 95 | fits first covered in the mask; first of the mask
+  part, not in mask, by neighbour      50: s7 50 | fits first of the mask
+  uncovered, by neighbour              64: s7 64 | fits first of the mask
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 95: 1x 95; part, not in mask of 79: none
+  SV_Coverage of 1712: the primitive's 6, with the mask 1712
+  SV_Position.z is the one at: x and y 1712
+  SV_Position.w is w at: x and y 1712, 1 / w at: neither 1712
+
+D3D11, 8 samples, mask 0xffffffff, SV_Position, per sample
+  whole                              6468: center 6468 | fits center
+  part, in mask                       581: center 581 | fits center
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 8x 1617; part, in mask of 174: 1x 19, 2x 20, 3x 18, 4x 34, 5x 25, 6x 6, 7x 52
+  SV_Coverage of 7049: the primitive's 7049, with the mask 7049
+  SV_Position.z is the one at: both 7049
+  SV_Position.w is w at: both 7049, 1 / w at: neither 7049
+
+D3D11, 8 samples, mask 0x66, SV_Position, per sample
+  whole                              6468: center 6468 | fits center
+  part, in mask                       389: center 389 | fits center
+  part, not in mask, by neighbour      27: center 27 | fits center
+  uncovered, by neighbour              91: center 91 | fits center
+  runs per pixel: whole of 1617: 4x 1617; part, in mask of 141: 1x 21, 2x 22, 3x 68, 4x 30; part, not in mask of 33: none
+  SV_Coverage of 6857: the primitive's 0, with the mask 6857
+  SV_Position.z is the one at: both 6857
+  SV_Position.w is w at: both 6857, 1 / w at: neither 6857
+
+D3D11, 8 samples, mask 0x80, SV_Position, per sample
+  whole                              1617: center 1617 | fits center
+  part, in mask                        95: center 95 | fits center
+  part, not in mask, by neighbour      50: center 50 | fits center
+  uncovered, by neighbour              64: center 64 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 95: 1x 95; part, not in mask of 79: none
+  SV_Coverage of 1712: the primitive's 6, with the mask 1712
+  SV_Position.z is the one at: both 1712
+  SV_Position.w is w at: both 1712, 1 / w at: neither 1712
+
+D3D11, 8 samples, mask 0xffffffff, sample SV_Position, per sample
+  whole                              6468: s0 1617, s1 1617, s2 1617, s3 1617 | fits none
+  part, in mask                       581: s0 95, s1 98, s2 96, s3 95, s4 48, s5 50, s6 49, s7 50 | fits none
+  uncovered, by neighbour             118: s0 47, s1 26, s2 12, s3 5, s4 22, s7 6 | fits none
+  runs per pixel: whole of 1617: 8x 1617; part, in mask of 174: 1x 19, 2x 20, 3x 18, 4x 34, 5x 25, 6x 6, 7x 52
+  derivatives that contradict the neighbour's own value: 148 of 3464
+  SV_Coverage of 7049: the primitive's 7049, with the mask 7049
+  SV_Position.z is the one at: x and y 7049
+  SV_Position.w is w at: x and y 7049, 1 / w at: neither 7049
+
+D3D11, 8 samples, mask 0x66, sample SV_Position, per sample
+  whole                              6468: s1 1617, s2 1617, s5 1617, s6 1617 | fits none
+  part, in mask                       389: s1 98, s2 96, s5 98, s6 97 | fits none
+  part, not in mask, by neighbour      27: s1 23, s2 1, s5 3 | fits none
+  uncovered, by neighbour              91: s1 63, s2 16, s5 12 | fits none
+  runs per pixel: whole of 1617: 4x 1617; part, in mask of 141: 1x 21, 2x 22, 3x 68, 4x 30; part, not in mask of 33: none
+  derivatives that contradict the neighbour's own value: 74 of 3398
+  SV_Coverage of 6857: the primitive's 0, with the mask 6857
+  SV_Position.z is the one at: x and y 6857
+  SV_Position.w is w at: x and y 6857, 1 / w at: neither 6857
+
+D3D11, 8 samples, mask 0x80, sample SV_Position, per sample
   whole                              1617: s7 1617 | fits first covered in the mask; first of the mask
   part, in mask                        95: s7 95 | fits first covered in the mask; first of the mask
   part, not in mask, by neighbour      50: s7 50 | fits first of the mask
@@ -1254,6 +1501,22 @@ D3D12, 1 samples, mask 0xffffffff, centroid SV_Position
   SV_Position.z is the one at: both 1714
   SV_Position.w is w at: both 1714, 1 / w at: neither 1714
 
+D3D12, 1 samples, mask 0xffffffff, SV_Position, per sample
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+  SV_Position.z is the one at: both 1714
+  SV_Position.w is w at: both 1714, 1 / w at: neither 1714
+
+D3D12, 1 samples, mask 0xffffffff, sample SV_Position, per sample
+  whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
+  uncovered, by neighbour             120: center 120 | fits center; first of the mask
+  runs per pixel: whole of 1714: 1x 1714
+  SV_Coverage of 1714: the primitive's 1714, with the mask 1714
+  SV_Position.z is the one at: both 1714
+  SV_Position.w is w at: both 1714, 1 / w at: neither 1714
+
 D3D12, 1 samples, mask 0xffffffff, centroid input beside EvaluateAttributeSnapped(4, -4)
   whole                              1714: center 1714 | fits center; first covered; first covered in the mask; first of the mask
   uncovered, by neighbour             120: center 120 | fits center; first of the mask
@@ -1558,6 +1821,138 @@ D3D12, 4 samples, mask 0x10, centroid SV_Position
   SV_Position.z is the one at: none
   SV_Position.w is w at: none, 1 / w at: none
 
+D3D12, 4 samples, mask 0xffffffff, SV_Position, per sample
+  whole                              6600: center 6600 | fits center
+  part, in mask                       258: center 258 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 4x 1650; part, in mask of 133: 1x 41, 2x 59, 3x 33
+  SV_Coverage of 6858: the primitive's 6858, with the mask 6858
+  SV_Position.z is the one at: both 6858
+  SV_Position.w is w at: both 6858, 1 / w at: neither 6858
+
+D3D12, 4 samples, mask 0xf, SV_Position, per sample
+  whole                              6600: center 6600 | fits center
+  part, in mask                       258: center 258 | fits center
+  uncovered, by neighbour             116: center 116 | fits center
+  runs per pixel: whole of 1650: 4x 1650; part, in mask of 133: 1x 41, 2x 59, 3x 33
+  SV_Coverage of 6858: the primitive's 6858, with the mask 6858
+  SV_Position.z is the one at: both 6858
+  SV_Position.w is w at: both 6858, 1 / w at: neither 6858
+
+D3D12, 4 samples, mask 0x6, SV_Position, per sample
+  whole                              3300: center 3300 | fits center
+  part, in mask                       132: center 132 | fits center
+  part, not in mask, by neighbour      13: center 13 | fits center
+  uncovered, by neighbour             105: center 105 | fits center
+  runs per pixel: whole of 1650: 2x 1650; part, in mask of 116: 1x 100, 2x 16; part, not in mask of 17: none
+  SV_Coverage of 3432: the primitive's 24, with the mask 3432
+  SV_Position.z is the one at: both 3432
+  SV_Position.w is w at: both 3432, 1 / w at: neither 3432
+
+D3D12, 4 samples, mask 0x8, SV_Position, per sample
+  whole                              1650: center 1650 | fits center
+  part, in mask                        65: center 65 | fits center
+  part, not in mask, by neighbour      52: center 52 | fits center
+  uncovered, by neighbour              68: center 68 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: none
+  SV_Coverage of 1715: the primitive's 0, with the mask 1715
+  SV_Position.z is the one at: both 1715
+  SV_Position.w is w at: both 1715, 1 / w at: neither 1715
+
+D3D12, 4 samples, mask 0xc, SV_Position, per sample
+  whole                              3300: center 3300 | fits center
+  part, in mask                       132: center 132 | fits center
+  part, not in mask, by neighbour      29: center 29 | fits center
+  uncovered, by neighbour              91: center 91 | fits center
+  runs per pixel: whole of 1650: 2x 1650; part, in mask of 96: 1x 60, 2x 36; part, not in mask of 37: none
+  SV_Coverage of 3432: the primitive's 68, with the mask 3432
+  SV_Position.z is the one at: both 3432
+  SV_Position.w is w at: both 3432, 1 / w at: neither 3432
+
+D3D12, 4 samples, mask 0x1, SV_Position, per sample
+  whole                              1650: center 1650 | fits center
+  part, in mask                        61: center 61 | fits center
+  part, not in mask, by neighbour      62: center 62 | fits center
+  uncovered, by neighbour              56: center 56 | fits center
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: none
+  SV_Coverage of 1711: the primitive's 17, with the mask 1711
+  SV_Position.z is the one at: both 1711
+  SV_Position.w is w at: both 1711, 1 / w at: neither 1711
+
+D3D12, 4 samples, mask 0x10, SV_Position, per sample
+  runs per pixel: whole of 1650: none; part, not in mask of 133: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+  SV_Position.z is the one at: none
+  SV_Position.w is w at: none, 1 / w at: none
+
+D3D12, 4 samples, mask 0xffffffff, sample SV_Position, per sample
+  whole                              6600: s0 1650, s1 1650, s2 1650, s3 1650 | fits none
+  part, in mask                       258: s0 61, s1 65, s2 67, s3 65 | fits none
+  uncovered, by neighbour             116: s0 56, s1 20, s2 40 | fits none
+  runs per pixel: whole of 1650: 4x 1650; part, in mask of 133: 1x 41, 2x 59, 3x 33
+  derivatives that contradict the neighbour's own value: 124 of 3450
+  SV_Coverage of 6858: the primitive's 6858, with the mask 6858
+  SV_Position.z is the one at: x and y 6858
+  SV_Position.w is w at: x and y 6858, 1 / w at: neither 6858
+
+D3D12, 4 samples, mask 0xf, sample SV_Position, per sample
+  whole                              6600: s0 1650, s1 1650, s2 1650, s3 1650 | fits none
+  part, in mask                       258: s0 61, s1 65, s2 67, s3 65 | fits none
+  uncovered, by neighbour             116: s0 56, s1 20, s2 40 | fits none
+  runs per pixel: whole of 1650: 4x 1650; part, in mask of 133: 1x 41, 2x 59, 3x 33
+  derivatives that contradict the neighbour's own value: 124 of 3450
+  SV_Coverage of 6858: the primitive's 6858, with the mask 6858
+  SV_Position.z is the one at: x and y 6858
+  SV_Position.w is w at: x and y 6858, 1 / w at: neither 6858
+
+D3D12, 4 samples, mask 0x6, sample SV_Position, per sample
+  whole                              3300: s1 1650, s2 1650 | fits none
+  part, in mask                       132: s1 65, s2 67 | fits none
+  part, not in mask, by neighbour      13: s1 13 | fits first of the mask
+  uncovered, by neighbour             105: s1 53, s2 52 | fits none
+  runs per pixel: whole of 1650: 2x 1650; part, in mask of 116: 1x 100, 2x 16; part, not in mask of 17: none
+  derivatives that contradict the neighbour's own value: 100 of 3414
+  SV_Coverage of 3432: the primitive's 24, with the mask 3432
+  SV_Position.z is the one at: x and y 3432
+  SV_Position.w is w at: x and y 3432, 1 / w at: neither 3432
+
+D3D12, 4 samples, mask 0x8, sample SV_Position, per sample
+  whole                              1650: s3 1650 | fits first covered in the mask; first of the mask
+  part, in mask                        65: s3 65 | fits first covered in the mask; first of the mask
+  part, not in mask, by neighbour      52: s3 52 | fits first of the mask
+  uncovered, by neighbour              68: s3 68 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 65: 1x 65; part, not in mask of 68: none
+  SV_Coverage of 1715: the primitive's 0, with the mask 1715
+  SV_Position.z is the one at: x and y 1715
+  SV_Position.w is w at: x and y 1715, 1 / w at: neither 1715
+
+D3D12, 4 samples, mask 0xc, sample SV_Position, per sample
+  whole                              3300: s2 1650, s3 1650 | fits none
+  part, in mask                       132: s2 67, s3 65 | fits none
+  part, not in mask, by neighbour      29: s2 24, s3 5 | fits none
+  uncovered, by neighbour              91: s2 76, s3 15 | fits none
+  runs per pixel: whole of 1650: 2x 1650; part, in mask of 96: 1x 60, 2x 36; part, not in mask of 37: none
+  derivatives that contradict the neighbour's own value: 36 of 3372
+  SV_Coverage of 3432: the primitive's 68, with the mask 3432
+  SV_Position.z is the one at: x and y 3432
+  SV_Position.w is w at: x and y 3432, 1 / w at: neither 3432
+
+D3D12, 4 samples, mask 0x1, sample SV_Position, per sample
+  whole                              1650: s0 1650 | fits first covered; first covered in the mask; first of the mask
+  part, in mask                        61: s0 61 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask, by neighbour      62: s0 62 | fits first of the mask
+  uncovered, by neighbour              56: s0 56 | fits first of the mask
+  runs per pixel: whole of 1650: 1x 1650; part, in mask of 61: 1x 61; part, not in mask of 72: none
+  SV_Coverage of 1711: the primitive's 17, with the mask 1711
+  SV_Position.z is the one at: x and y 1711
+  SV_Position.w is w at: x and y 1711, 1 / w at: neither 1711
+
+D3D12, 4 samples, mask 0x10, sample SV_Position, per sample
+  runs per pixel: whole of 1650: none; part, not in mask of 133: none
+  SV_Coverage of 0: the primitive's 0, with the mask 0
+  SV_Position.z is the one at: none
+  SV_Position.w is w at: none, 1 / w at: none
+
 D3D12, 4 samples, mask 0xffffffff, centroid input beside EvaluateAttributeSnapped(4, -4)
   whole                              1650: center 1650 | fits center
   part, in mask                       133: s0 61, s1 31, s2 41 | fits first covered; first covered in the mask
@@ -1679,6 +2074,45 @@ D3D12, 2 samples, mask 0x2, centroid SV_Position
   SV_Position.z is the one at: x and y 1712
   SV_Position.w is w at: x and y 1712, 1 / w at: neither 1712
 
+D3D12, 2 samples, mask 0xffffffff, SV_Position, per sample
+  whole                              3360: center 3360 | fits center
+  part, in mask                        66: center 66 | fits center
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1680: 2x 1680; part, in mask of 66: 1x 66
+  SV_Coverage of 3426: the primitive's 3426, with the mask 3426
+  SV_Position.z is the one at: both 3426
+  SV_Position.w is w at: both 3426, 1 / w at: neither 3426
+
+D3D12, 2 samples, mask 0x2, SV_Position, per sample
+  whole                              1680: center 1680 | fits center
+  part, in mask                        32: center 32 | fits center
+  part, not in mask, by neighbour      21: center 21 | fits center
+  uncovered, by neighbour              95: center 95 | fits center
+  runs per pixel: whole of 1680: 1x 1680; part, in mask of 32: 1x 32; part, not in mask of 34: none
+  SV_Coverage of 1712: the primitive's 32, with the mask 1712
+  SV_Position.z is the one at: both 1712
+  SV_Position.w is w at: both 1712, 1 / w at: neither 1712
+
+D3D12, 2 samples, mask 0xffffffff, sample SV_Position, per sample
+  whole                              3360: s0 1680, s1 1680 | fits none
+  part, in mask                        66: s0 34, s1 32 | fits first covered; first covered in the mask
+  uncovered, by neighbour             118: s0 99, s1 19 | fits none
+  runs per pixel: whole of 1680: 2x 1680; part, in mask of 66: 1x 66
+  derivatives that contradict the neighbour's own value: 42 of 3374
+  SV_Coverage of 3426: the primitive's 3426, with the mask 3426
+  SV_Position.z is the one at: x and y 3426
+  SV_Position.w is w at: x and y 3426, 1 / w at: neither 3426
+
+D3D12, 2 samples, mask 0x2, sample SV_Position, per sample
+  whole                              1680: s1 1680 | fits first covered in the mask; first of the mask
+  part, in mask                        32: s1 32 | fits first covered; first covered in the mask; first of the mask
+  part, not in mask, by neighbour      21: s1 21 | fits first of the mask
+  uncovered, by neighbour              95: s1 95 | fits first of the mask
+  runs per pixel: whole of 1680: 1x 1680; part, in mask of 32: 1x 32; part, not in mask of 34: none
+  SV_Coverage of 1712: the primitive's 32, with the mask 1712
+  SV_Position.z is the one at: x and y 1712
+  SV_Position.w is w at: x and y 1712, 1 / w at: neither 1712
+
 D3D12, 8 samples, mask 0xffffffff, plain input
   whole                              1617: center 1617 | fits center
   part, in mask                       174: center 174 | fits center
@@ -1768,6 +2202,66 @@ D3D12, 8 samples, mask 0x66, centroid SV_Position
   SV_Position.w is w at: x and y 1758, 1 / w at: neither 1758
 
 D3D12, 8 samples, mask 0x80, centroid SV_Position
+  whole                              1617: s7 1617 | fits first covered in the mask; first of the mask
+  part, in mask                        95: s7 95 | fits first covered in the mask; first of the mask
+  part, not in mask, by neighbour      50: s7 50 | fits first of the mask
+  uncovered, by neighbour              64: s7 64 | fits first of the mask
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 95: 1x 95; part, not in mask of 79: none
+  SV_Coverage of 1712: the primitive's 6, with the mask 1712
+  SV_Position.z is the one at: x and y 1712
+  SV_Position.w is w at: x and y 1712, 1 / w at: neither 1712
+
+D3D12, 8 samples, mask 0xffffffff, SV_Position, per sample
+  whole                              6468: center 6468 | fits center
+  part, in mask                       581: center 581 | fits center
+  uncovered, by neighbour             118: center 118 | fits center
+  runs per pixel: whole of 1617: 8x 1617; part, in mask of 174: 1x 19, 2x 20, 3x 18, 4x 34, 5x 25, 6x 6, 7x 52
+  SV_Coverage of 7049: the primitive's 7049, with the mask 7049
+  SV_Position.z is the one at: both 7049
+  SV_Position.w is w at: both 7049, 1 / w at: neither 7049
+
+D3D12, 8 samples, mask 0x66, SV_Position, per sample
+  whole                              6468: center 6468 | fits center
+  part, in mask                       389: center 389 | fits center
+  part, not in mask, by neighbour      27: center 27 | fits center
+  uncovered, by neighbour              91: center 91 | fits center
+  runs per pixel: whole of 1617: 4x 1617; part, in mask of 141: 1x 21, 2x 22, 3x 68, 4x 30; part, not in mask of 33: none
+  SV_Coverage of 6857: the primitive's 0, with the mask 6857
+  SV_Position.z is the one at: both 6857
+  SV_Position.w is w at: both 6857, 1 / w at: neither 6857
+
+D3D12, 8 samples, mask 0x80, SV_Position, per sample
+  whole                              1617: center 1617 | fits center
+  part, in mask                        95: center 95 | fits center
+  part, not in mask, by neighbour      50: center 50 | fits center
+  uncovered, by neighbour              64: center 64 | fits center
+  runs per pixel: whole of 1617: 1x 1617; part, in mask of 95: 1x 95; part, not in mask of 79: none
+  SV_Coverage of 1712: the primitive's 6, with the mask 1712
+  SV_Position.z is the one at: both 1712
+  SV_Position.w is w at: both 1712, 1 / w at: neither 1712
+
+D3D12, 8 samples, mask 0xffffffff, sample SV_Position, per sample
+  whole                              6468: s0 1617, s1 1617, s2 1617, s3 1617 | fits none
+  part, in mask                       581: s0 95, s1 98, s2 96, s3 95, s4 48, s5 50, s6 49, s7 50 | fits none
+  uncovered, by neighbour             118: s0 47, s1 26, s2 12, s3 5, s4 22, s7 6 | fits none
+  runs per pixel: whole of 1617: 8x 1617; part, in mask of 174: 1x 19, 2x 20, 3x 18, 4x 34, 5x 25, 6x 6, 7x 52
+  derivatives that contradict the neighbour's own value: 148 of 3464
+  SV_Coverage of 7049: the primitive's 7049, with the mask 7049
+  SV_Position.z is the one at: x and y 7049
+  SV_Position.w is w at: x and y 7049, 1 / w at: neither 7049
+
+D3D12, 8 samples, mask 0x66, sample SV_Position, per sample
+  whole                              6468: s1 1617, s2 1617, s5 1617, s6 1617 | fits none
+  part, in mask                       389: s1 98, s2 96, s5 98, s6 97 | fits none
+  part, not in mask, by neighbour      27: s1 23, s2 1, s5 3 | fits none
+  uncovered, by neighbour              91: s1 63, s2 16, s5 12 | fits none
+  runs per pixel: whole of 1617: 4x 1617; part, in mask of 141: 1x 21, 2x 22, 3x 68, 4x 30; part, not in mask of 33: none
+  derivatives that contradict the neighbour's own value: 74 of 3398
+  SV_Coverage of 6857: the primitive's 0, with the mask 6857
+  SV_Position.z is the one at: x and y 6857
+  SV_Position.w is w at: x and y 6857, 1 / w at: neither 6857
+
+D3D12, 8 samples, mask 0x80, sample SV_Position, per sample
   whole                              1617: s7 1617 | fits first covered in the mask; first of the mask
   part, in mask                        95: s7 95 | fits first covered in the mask; first of the mask
   part, not in mask, by neighbour      50: s7 50 | fits first of the mask

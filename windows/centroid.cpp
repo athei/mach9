@@ -27,7 +27,7 @@
 // that contradict the neighbour's own value; the places by neighbour of that
 // draw are then no evidence.
 //
-// With a centroid SV_Position two more lines say whether its z, and its w or
+// With SV_Position as the input two more lines say whether its z, and its w or
 // 1 / w, are the primitive's at the place x and y name or at the center.
 //
 // With a shading rate the classes are of coarse pixels, and "(1, 0) s2" is
@@ -72,7 +72,7 @@ static constexpr int corners[3][2] = {{577, 15407}, {16139, 14005}, {3111, 739}}
 static const char hlsl[] = R"hlsl(
 struct Varyings {
 #ifdef POSITION
-  centroid float4 position : SV_Position;
+  POSITION float4 position : SV_Position;
 #else
   float4 position : SV_Position;
   MODIFIER float4 c : C;
@@ -185,7 +185,7 @@ static constexpr UINT slots = 4, entry_count = pixels * slots;
 struct Form {
     const char *name;
     std::map<std::string, std::string> defines;
-    bool centroid, drawn;
+    bool centroid, drawn; // centroid: the place may be another one than the center
     unsigned sets;
 };
 
@@ -205,14 +205,16 @@ static const Form forms[] = {
      EVERY | BRIEF | CONSERVATIVE | FORCED | NO_TARGET},
     {"EvaluateAttributeCentroid, per sample", {{"MODIFIER", ""}, {"EVALUATED", "1"}, {"SAMPLED", "1"}}, true, false,
      CONSERVATIVE},
-    {"centroid SV_Position", {{"POSITION", "1"}}, true, false,
+    {"centroid SV_Position", {{"POSITION", "centroid"}}, true, false,
      EVERY | BRIEF | CONSERVATIVE | FORCED | NO_TARGET},
-    {"centroid SV_Position, per sample", {{"POSITION", "1"}, {"SAMPLED", "1"}}, true, false, CONSERVATIVE},
+    {"centroid SV_Position, per sample", {{"POSITION", "centroid"}, {"SAMPLED", "1"}}, true, false, CONSERVATIVE},
+    {"SV_Position, per sample", {{"POSITION", ""}, {"SAMPLED", "1"}}, true, false, EVERY | BRIEF},
+    {"sample SV_Position, per sample", {{"POSITION", "sample"}, {"SAMPLED", "1"}}, true, false, EVERY | BRIEF},
     {"centroid input beside EvaluateAttributeSnapped(4, -4)", {{"MODIFIER", "centroid"}, {"SNAPPED", "1"}}, true,
      false, EVERY},
     {"plain input, no SV_Coverage", {{"MODIFIER", ""}, {"COARSE", "1"}}, false, false, RATES},
     {"centroid input, no SV_Coverage", {{"MODIFIER", "centroid"}, {"COARSE", "1"}}, true, false, RATES},
-    {"centroid SV_Position, no SV_Coverage", {{"POSITION", "1"}, {"COARSE", "1"}}, true, false, RATES},
+    {"centroid SV_Position, no SV_Coverage", {{"POSITION", "centroid"}, {"COARSE", "1"}}, true, false, RATES},
 };
 
 // The size of a coarse pixel, or 0 where the draw sets no shading rate.
