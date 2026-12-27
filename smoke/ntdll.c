@@ -107,6 +107,20 @@
  *              write trap, or the old code runs again (mach9 #674). The other
  *              program is this one for that architecture, in the same
  *              directory.
+ *   other-commit-x86, other-commit-x64  the same after VirtualAllocEx() and
+ *              VirtualAlloc2() with MEM_COMMIT on such a page, which has its
+ *              memory already and only gets the protection (mach9 #679).
+ *   other-free-x86, other-free-x64  the same after VirtualFreeEx() of such a
+ *              page, with MEM_DECOMMIT and with MEM_RELEASE, and new memory
+ *              at its address (mach9 #679).
+ *   other-exec-x86, other-exec-x64  the same after VirtualProtectEx() to
+ *              PAGE_EXECUTE_READ, a run of the code, and VirtualProtectEx()
+ *              back to PAGE_EXECUTE_READWRITE, for a page the other program
+ *              ran as writable before and for one it didn't. FEX has no write
+ *              trap to lose on a page that isn't writable (mach9 #679). When
+ *              the other program makes such calls on itself, through a handle
+ *              OpenProcess() gives, its work list has to stay as it is: FEX
+ *              has them from the program, and would get them again later.
  *   own-watch  the same writes into watched memory of this process.
  *   own-read   ReadFile() into such a page, READ_ROUNDS times, while another
  *              thread runs the page's code: on aarch64 into the page's data
@@ -326,7 +340,7 @@ typedef LONG (WINAPI *write_fn)(HANDLE, void *, const void *, SIZE_T, SIZE_T *);
 
 /* What the other process is told to do, in a section both map. The handles are inherited, so they have
  * the same value there. */
-enum order_type { ORDER_RUN, ORDER_PROTECT, ORDER_RESET, ORDER_GET, ORDER_READ, ORDER_REWRITE };
+enum order_type { ORDER_RUN, ORDER_PROTECT, ORDER_RESET, ORDER_GET, ORDER_READ, ORDER_REWRITE, ORDER_CALLS };
 
 /* a field that is in the same place for 32-bit and 64-bit programs */
 #define SHARED(type, name) union { type name; UINT64 name##_shared; }
@@ -368,6 +382,28 @@ static DWORD read_file(BYTE *addr, DWORD size)
     return error;
 }
 
+static BOOL commit_page(HANDLE process, BYTE *page, DWORD prot, BOOL extended)
+{
+    void *(WINAPI *alloc2)(HANDLE, void *, SIZE_T, ULONG, ULONG, void *, ULONG) =
+        (void *)GetProcAddress(GetModuleHandleA("kernelbase.dll"), "VirtualAlloc2");
+
+    if (extended) return alloc2(process, page, 0x1000, MEM_COMMIT, prot, NULL, 0) == page;
+    return VirtualAllocEx(process, page, 0x1000, MEM_COMMIT, prot) == page;
+}
+
+/* memory calls of this process on its own page, through a handle that isn't GetCurrentProcess() */
+static DWORD call_own(BYTE *page)
+{
+    HANDLE process = OpenProcess(PROCESS_ALL_ACCESS, FALSE, GetCurrentProcessId());
+    DWORD old;
+
+    if (!process || !VirtualProtectEx(process, page, 0x1000, PAGE_EXECUTE_READ, &old) ||
+        !commit_page(process, page, PAGE_EXECUTE_READ, FALSE) || !commit_page(process, page, PAGE_EXECUTE_READ, TRUE) ||
+        !VirtualFreeEx(process, page, 0x1000, MEM_DECOMMIT) || !CloseHandle(process))
+        return GetLastError() ? GetLastError() : ERROR_INVALID_FUNCTION;
+    return 0;
+}
+
 static void carry_out(struct order *order)
 {
     ULONG page_size;
@@ -395,6 +431,9 @@ static void carry_out(struct order *order)
     case ORDER_REWRITE:
         put_code(order->addr, order->value);
         order->result = ((int (*)(void))order->addr)();
+        break;
+    case ORDER_CALLS:
+        order->result = call_own(order->addr);
         break;
     }
 }
@@ -841,19 +880,35 @@ static void check_own_rewrite(int line, BYTE *page, int *value)
     }
 }
 
-static void protect_x86(const char *arch)
+/* starts this program for another architecture, and returns a page of it */
+static BYTE *start_x86(const char *arch)
 {
     char exe[MAX_PATH], *name;
-    BYTE *page, code[X86_CODE_SIZE];
-    int value = 0, round;
-    SIZE_T done;
-    DWORD old;
 
     GetModuleFileNameA(NULL, exe, sizeof(exe));
     if (!(name = strstr(exe, ARCH ".exe"))) FAIL("the name of %s doesn't end in " ARCH ".exe", exe);
     sprintf(name, "%s.exe", arch);
     start_program(exe, 0);
-    page = alloc_other(0x1000, 0, PAGE_EXECUTE_READWRITE);
+    return alloc_other(0x1000, 0, PAGE_EXECUTE_READWRITE);
+}
+
+static void write_x86_code(BYTE *page, int value)
+{
+    BYTE code[X86_CODE_SIZE];
+    SIZE_T done;
+
+    put_x86_code(code, value);
+    if (!WriteProcessMemory(other.process, page, code, sizeof(code), &done))
+        FAIL("WriteProcessMemory: error %lu", GetLastError());
+}
+
+static void protect_x86(const char *arch)
+{
+    BYTE *page = start_x86(arch), code[X86_CODE_SIZE];
+    int value = 0, round;
+    SIZE_T done;
+    DWORD old;
+
     check_own_rewrite(__LINE__, page, &value);
 
     /* one change and back, then two before the other program runs again */
@@ -882,9 +937,7 @@ static void protect_x86(const char *arch)
     for (round = 0; round < 2; round++)
     {
         old = protect_other(page, PAGE_EXECUTE_READWRITE);
-        put_x86_code(code, ++value);
-        if (!WriteProcessMemory(other.process, page, code, sizeof(code), &done))
-            FAIL("WriteProcessMemory: error %lu", GetLastError());
+        write_x86_code(page, ++value);
         protect_other(page, old);
         if (round) run_other(page, value);
         check_own_rewrite(__LINE__, page, &value);
@@ -908,6 +961,125 @@ static void other_protect_x86(void)
 static void other_protect_x64(void)
 {
     protect_x86("x86_64");
+}
+
+static void commit_other(BYTE *page, DWORD prot, BOOL extended)
+{
+    if (!commit_page(other.process, page, prot, extended))
+        FAIL("a commit with %#lx at %p: error %lu", prot, page, GetLastError());
+}
+
+static void commit_x86(const char *arch)
+{
+    BYTE *page = start_x86(arch);
+    int value = 0, i;
+
+    check_own_rewrite(__LINE__, page, &value);
+    /* with each call, for a page that is writable, and for one whose code ran while it was not */
+    for (i = 0; i < 4; i++)
+    {
+        if (i & 1)
+        {
+            commit_other(page, PAGE_EXECUTE_READ, i / 2);
+            run_other(page, value);
+        }
+        commit_other(page, PAGE_EXECUTE_READWRITE, i / 2);
+        check_own_rewrite(__LINE__, page, &value);
+    }
+    end_other();
+}
+
+static void other_commit_x86(void)
+{
+    commit_x86("i686");
+}
+
+static void other_commit_x64(void)
+{
+    commit_x86("x86_64");
+}
+
+static void free_x86(const char *arch)
+{
+    static const struct { DWORD type; SIZE_T size; } frees[] =
+        { { MEM_DECOMMIT, 0x1000 }, { MEM_DECOMMIT, 0 }, { MEM_RELEASE, 0 } };
+    BYTE *page = start_x86(arch);
+    int value = 0, i;
+
+    check_own_rewrite(__LINE__, page, &value);
+    /* each of them for a page that is writable, and for one whose code ran while it was not */
+    for (i = 0; i < 6; i++)
+    {
+        DWORD type = frees[i / 2].type;
+
+        if (i & 1)
+        {
+            protect_other(page, PAGE_EXECUTE_READ);
+            run_other(page, value);
+        }
+        if (!VirtualFreeEx(other.process, page, frees[i / 2].size, type))
+            FAIL("VirtualFreeEx with %#lx: error %lu", type, GetLastError());
+        if (VirtualAllocEx(other.process, page, 0x1000, type == MEM_RELEASE ? MEM_RESERVE | MEM_COMMIT : MEM_COMMIT,
+                           PAGE_EXECUTE_READWRITE) != page)
+            FAIL("new memory after VirtualFreeEx with %#lx: error %lu", type, GetLastError());
+        check_own_rewrite(__LINE__, page, &value);
+    }
+    end_other();
+}
+
+static void other_free_x86(void)
+{
+    free_x86("i686");
+}
+
+static void other_free_x64(void)
+{
+    free_x86("x86_64");
+}
+
+static void exec_x86(const char *arch)
+{
+    static const DWORD between[] = { PAGE_EXECUTE_READ, PAGE_READWRITE, PAGE_NOACCESS };
+    void (WINAPI *open_list)(HANDLE, HANDLE *, void **) = ntdll_proc("RtlOpenCrossProcessEmulatorWorkConnection");
+    BYTE *page = start_x86(arch);
+    int value = 0, i;
+    HANDLE section;
+    UINT before;
+    void *list;
+
+    /* the first time the other program knows the page only as read-only */
+    write_x86_code(page, ++value);
+    for (i = 0; i < 3; i++)
+    {
+        protect_other(page, PAGE_EXECUTE_READ);
+        run_other(page, value);
+        protect_other(page, between[i]);
+        protect_other(page, PAGE_EXECUTE_READWRITE);
+        check_own_rewrite(__LINE__, page, &value);
+    }
+
+    /* the header of the work comes after that of the free entries, and counts the changes of the list */
+    open_list(other.process, &section, &list);
+    if (!list) FAIL("the other program has no work list");
+    order_other(ORDER_PROTECT, page, 0x1000, PAGE_EXECUTE_READ);
+    run_other(page, value);
+    before = ((volatile UINT *)list)[3];
+    order_other(ORDER_CALLS, page, 0, 0);
+    if (((volatile UINT *)list)[3] != before)
+        FAIL("the calls of the other program on itself changed its work list %u times", ((volatile UINT *)list)[3] - before);
+    UnmapViewOfFile(list);
+    CloseHandle(section);
+    end_other();
+}
+
+static void other_exec_x86(void)
+{
+    exec_x86("i686");
+}
+
+static void other_exec_x64(void)
+{
+    exec_x86("x86_64");
 }
 #endif
 
@@ -1925,6 +2097,12 @@ static const struct
 #if defined(__aarch64__) && !defined(__arm64ec__)
     { "other-protect-x86", other_protect_x86 },
     { "other-protect-x64", other_protect_x64 },
+    { "other-commit-x86", other_commit_x86 },
+    { "other-commit-x64", other_commit_x64 },
+    { "other-free-x86", other_free_x86 },
+    { "other-free-x64", other_free_x64 },
+    { "other-exec-x86", other_exec_x86 },
+    { "other-exec-x64", other_exec_x64 },
 #endif
     { "bad-watch-granularity", bad_watch_granularity },
 #ifndef __i386__

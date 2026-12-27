@@ -1009,12 +1009,11 @@ FEX to a newer tag:
     write has it queue the same work. Queries and protects of another
     process report the protection the program gave such a page
     (`get_page_trap`), so that a protect back to it leaves the page
-    writable. A protect of another process lifts the write traps of its
-    pages and queues them for FEX (`virtual_protect`), as a native
-    process doesn't tell FEX, which traps a page again only once it
-    dropped the code of it. FEX still keeps a page writable for its program when another
+    writable. FEX still keeps a page writable for its program when another
     process makes it read-only after any other protect of the page, as a
-    Wine that reports the trap's protection needs. The wow64 and ARM64EC
+    Wine that reports the trap's protection needs. Only a page with a write
+    trap that an emulated process makes read-only is read-only then, as
+    that protect is queued twice, see the work list. The wow64 and ARM64EC
     wrappers take the flag out of the program's calls. Either side works
     without the other, but then system calls that write into such a page
     fail.
@@ -1030,9 +1029,13 @@ FEX to a newer tag:
     (`ProcessWineCrossProcessWorkSection`), so every emulated caller
     with the rights Windows asks for the call reaches it. A native
     ARM64 caller queues only the work of kernelbase's
-    WriteProcessMemory and FlushInstructionCache; its VirtualProtectEx
-    and VirtualAllocEx queue nothing. When the list is full, Wine asks
-    for the heavy flush, and FEX drops the queued work and flushes all
+    WriteProcessMemory and FlushInstructionCache. Its allocations, frees
+    and protects run in the process they change, whose ntdll queues them
+    (`virtual_enter_foreign_call`) when the range has committed pages
+    that are executable and not writable, as pages with a write trap
+    are: FEX can have compiled code from those. The calls of an emulated
+    process on such a range are queued there once more. When the list is full,
+    Wine asks for the heavy flush, and FEX drops the queued work and all
     code. FEX processes the list when it compiles and on every way from
     native code into x86 code: `enter_jit` in
     `Source/Windows/ARM64EC/Module.S`, which reads the first word of
