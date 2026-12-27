@@ -2249,42 +2249,50 @@ struct split_operand
     int size;
 };
 
+#define SPLIT_LIMIT 10000 /* ms for the operations on one operand, which take well below a second */
+
 static volatile LONG split_storing;
 
+/* Stops by itself after SPLIT_LIMIT, so that operations its stores hold up can go on and the test can report them */
 static DWORD WINAPI split_storer(void *arg)
 {
     const struct split_operand *op = arg;
     volatile BYTE *below = op->p - 1, *above = op->p + op->size;
+    const ULONGLONG start = GetTickCount64();
+    unsigned int i;
 
     split_storing = 1;
-    while (split_storing)
+    for (i = 1; split_storing; i++)
     {
         ++*below;
         ++*above;
+        if (!(i % 0x100000) && GetTickCount64() - start >= SPLIT_LIMIT) break;
     }
     return 0;
 }
 
-/* Locked operations of one thread on an operand over a 16-byte and a cache line
- * boundary, while another one stores to the bytes on both sides of it. Arm needs
- * two exchanges for the operand, which cover such bytes too. Every operation has
- * to take place once and to report that. */
+/* Locked operations of one thread on an operand over a 16-byte, a cache line and
+ * a page boundary, while another one stores to the bytes on both sides of it. Arm
+ * needs two exchanges for the operand, which cover such bytes too. Every operation
+ * has to take place once and to report that, and the stores must not hold it up. */
 static void split_lock_neighbour(void)
 {
-    static const struct {DWORD offset; int size;} operands[] = {{14, 4}, {62, 4}, {10, 8}, {58, 8}};
-    BYTE *page = new_pages(PAGE, PAGE_READWRITE);
+    static const struct {DWORD offset; int size;} operands[] = {{14, 4}, {62, 4}, {10, 8}, {58, 8},
+                                                                {PAGE - 2, 4}, {PAGE - 6, 8}};
+    BYTE *pages = new_pages(2 * PAGE, PAGE_READWRITE);
     unsigned int i, j;
 
     for (i = 0; i < sizeof(operands) / sizeof(operands[0]); i++)
     {
-        struct split_operand op = {page + operands[i].offset, operands[i].size};
+        struct split_operand op = {pages + operands[i].offset, operands[i].size};
         const ULONGLONG step = op.size == 4 ? 0x10001 : 0x1000000010001ull;
-        ULONGLONG want = 0, got = 0;
+        ULONGLONG want = 0, got = 0, time;
         unsigned int failed = 0;
         HANDLE thread;
 
         memset(op.p, 0, op.size);
         split_storing = 0;
+        time = GetTickCount64();
         if (!(thread = CreateThread(NULL, 0, split_storer, &op, 0, NULL))) FAIL("CreateThread: %lu", GetLastError());
         while (!split_storing) Sleep(1);
         if (op.size == 4)
@@ -2316,10 +2324,14 @@ static void split_lock_neighbour(void)
             }
             if (!stored) failed = j + 1;
         }
+        time = GetTickCount64() - time;
         memcpy(&got, op.p, op.size);
         split_storing = 0;
         WaitForSingleObject(thread, INFINITE);
         CloseHandle(thread);
+        if (time >= SPLIT_LIMIT)
+            FAIL("offset %lu: the operations on %d bytes took %llu ms next to the stores", operands[i].offset, op.size,
+                 time);
         if (failed)
             FAIL("offset %lu: compare exchange %u of %d bytes failed, the value is %#llx", operands[i].offset, failed,
                  op.size, got);
