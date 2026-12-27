@@ -57,6 +57,7 @@
  *   counted per sample with one sample  the sample mask has one sample: the count is
  *             that of the pixels that cover it, which the case before finds
  *   counted per sample with the others  the rest of the runs without a mask
+ *   position per sample  FragCoord has x, y, z and 1 / w at the sample (#672)
  *
  * Without the sample no pixel may have more than one run (#576). In all of them
  * at least MIN_RUNS runs have to come, so an empty draw fails. The
@@ -85,6 +86,7 @@
 #include "vksamplewrites-atomic64.frag.h"
 #include "vksamplewrites-counted-writes.frag.h"
 #include "vksamplewrites-counted.frag.h"
+#include "vksamplewrites-position.frag.h"
 #include "vksamplewrites-samples.frag.h"
 #include "vksamplewrites-subgroups.frag.h"
 #include "vksamplewrites.frag.h"
@@ -102,7 +104,7 @@
 /* KIND of the shaders */
 enum { STORE, COHERENT, DISCARD, DEMOTED, EXCHANGE, VIEW, RETRY, RETRY_BUFFER, QUIET, WAIT };
 
-enum { PIXELS, SAMPLES, ATOMIC64, ATOMIC64_SAMPLES, SUBGROUPS, COUNTED, COUNTED_WRITES, SHADERS };
+enum { PIXELS, SAMPLES, ATOMIC64, ATOMIC64_SAMPLES, SUBGROUPS, COUNTED, COUNTED_WRITES, POSITION, SHADERS };
 
 static const struct
 {
@@ -151,6 +153,7 @@ static const struct
     { "counted with one sample", PIXELS, STORE, 4, true, .mask = ONE },
     { "counted per sample with one sample", SAMPLES, QUIET, 4, true, .mask = ONE },
     { "counted per sample with the others", SAMPLES, QUIET, 4, true, .mask = ALL & ~ONE },
+    { "position per sample", POSITION, 0, 4, false, false },
 };
 #define CASES (sizeof(cases) / sizeof(cases[0]))
 
@@ -466,7 +469,7 @@ static bool create_module(const uint32_t *code, size_t size, VkShaderModule *mod
 /* Whether the shader of case <i> writes a color, not a number. */
 static bool has_color(uint32_t i)
 {
-    return cases[i].shader == COUNTED || cases[i].shader == COUNTED_WRITES;
+    return cases[i].shader == COUNTED || cases[i].shader == COUNTED_WRITES || cases[i].shader == POSITION;
 }
 
 /* Creates the module of COUNTED_WRITES with FragCoord decorated Centroid, which
@@ -584,6 +587,8 @@ static bool create_pipelines(void)
                        &shaders[SUBGROUPS]) ||
         !create_module(vksamplewrites_counted_frag, sizeof(vksamplewrites_counted_frag),
                        &shaders[COUNTED]) ||
+        !create_module(vksamplewrites_position_frag, sizeof(vksamplewrites_position_frag),
+                       &shaders[POSITION]) ||
         !create_centroid_module(&shaders[COUNTED_WRITES]))
         return false;
     stages[1].pSpecializationInfo = &constants;
@@ -772,9 +777,10 @@ static int run_case(uint32_t n)
         printf("vksamplewrites:   %u runs beside a pixel with other samples\n", state->pairs);
         good = good && (state->pairs || cases[n].samples == 1);
     }
-    if (shader == COUNTED_WRITES)
+    if (shader == COUNTED_WRITES || shader == POSITION)
     {
-        printf("vksamplewrites:   %u positions are not the center of their pixel\n", state->pairs);
+        printf("vksamplewrites:   %u positions are not the %s\n", state->pairs,
+               shader == POSITION ? "ones of their sample" : "center of their pixel");
         good = good && !state->pairs;
     }
     if (cases[n].counted)
