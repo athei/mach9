@@ -90,6 +90,23 @@
  *              read-only for its program leaves it so. FEX write-protects a
  *              page whose x86 code ran, and Wine forgot at WriteProcessMemory()
  *              that the program can write it (mach9 #666).
+ *   other-protect  the same after VirtualProtectEx() to
+ *              PAGE_EXECUTE_READWRITE, a write, and VirtualProtectEx() back to
+ *              the old protection, also when the code runs before the last
+ *              call. The old protection and VirtualQueryEx() have to give
+ *              PAGE_EXECUTE_READWRITE for a page whose code ran, in one region
+ *              with the pages around it. Wine gave the protection of FEX's
+ *              write trap, PAGE_EXECUTE_READ, and the page was read-only once
+ *              it was put back (mach9 #674).
+ *   other-protect-x86, other-protect-x64  the same calls of an aarch64 program
+ *              on a page of an i686 and of an x86_64 one, whose program then
+ *              puts new code there itself and calls it, with no system call in
+ *              between (aarch64 only). The new code has to run, whatever this
+ *              program did to the page before. A native program doesn't tell
+ *              FEX that it changes a page, so Wine has to when it lifts a
+ *              write trap, or the old code runs again (mach9 #674). The other
+ *              program is this one for that architecture, in the same
+ *              directory.
  *   own-watch  the same writes into watched memory of this process.
  *   own-read   ReadFile() into such a page, READ_ROUNDS times, while another
  *              thread runs the page's code: on aarch64 into the page's data
@@ -260,6 +277,15 @@ static void selectors(void)
              status, retlen, STATUS_INFO_LENGTH_MISMATCH);
 }
 
+#define X86_CODE_SIZE 6
+/* mov eax, value; ret */
+static void put_x86_code(void *code, int value)
+{
+    ((BYTE *)code)[0] = 0xb8;
+    memcpy((BYTE *)code + 1, &value, sizeof(value));
+    ((BYTE *)code)[5] = 0xc3;
+}
+
 #if defined(__aarch64__) && !defined(__arm64ec__)
 #define CODE_SIZE 8
 #define CODE_NEEDS_FLUSH 1
@@ -270,14 +296,11 @@ static void put_code(void *code, int value)
     ((UINT32 *)code)[1] = 0xd65f03c0;
 }
 #else
-#define CODE_SIZE 6
+#define CODE_SIZE X86_CODE_SIZE
 #define CODE_NEEDS_FLUSH 0
-/* mov eax, value; ret */
 static void put_code(void *code, int value)
 {
-    ((BYTE *)code)[0] = 0xb8;
-    memcpy((BYTE *)code + 1, &value, sizeof(value));
-    ((BYTE *)code)[5] = 0xc3;
+    put_x86_code(code, value);
 }
 #endif
 
@@ -285,17 +308,23 @@ typedef LONG (WINAPI *write_fn)(HANDLE, void *, const void *, SIZE_T, SIZE_T *);
 
 /* What the other process is told to do, in a section both map. The handles are inherited, so they have
  * the same value there. */
-enum order_type { ORDER_RUN, ORDER_PROTECT, ORDER_RESET, ORDER_GET, ORDER_READ };
+enum order_type { ORDER_RUN, ORDER_PROTECT, ORDER_RESET, ORDER_GET, ORDER_READ, ORDER_REWRITE };
+
+/* a field that is in the same place for 32-bit and 64-bit programs */
+#define SHARED(type, name) union { type name; UINT64 name##_shared; }
 
 struct order
 {
-    HANDLE parent, go, done;
+    SHARED(HANDLE, parent);
+    SHARED(HANDLE, go);
+    SHARED(HANDLE, done);
+    SHARED(BYTE *, addr);
+    SHARED(SIZE_T, size);
     enum order_type type;
-    BYTE *addr;
-    SIZE_T size;
     DWORD prot;
+    int value;                /* of the code to put there */
     DWORD result;             /* what the code returned, or the error */
-    ULONG_PTR count;          /* the written pages */
+    ULONG_PTR count;          /* the written pages, only between programs of one architecture */
     void *pages[WATCH_PAGES];
 };
 
@@ -345,6 +374,10 @@ static void carry_out(struct order *order)
     case ORDER_READ:
         order->result = read_file(order->addr, order->size);
         break;
+    case ORDER_REWRITE:
+        put_code(order->addr, order->value);
+        order->result = ((int (*)(void))order->addr)();
+        break;
     }
 }
 
@@ -364,14 +397,14 @@ static int other_main(HANDLE section)
     return 0;
 }
 
-/* starts the other process, in a job that ends it with this one */
-static void start_other(DWORD flags)
+/* starts the program as the other process, in a job that ends it with this one */
+static void start_program(const char *exe, DWORD flags)
 {
     SECURITY_ATTRIBUTES inherit = { sizeof(inherit), NULL, TRUE };
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit;
     STARTUPINFOA si = { sizeof(si) };
     PROCESS_INFORMATION pi;
-    char exe[MAX_PATH], cmd[64];
+    char cmd[64];
     HANDLE section;
 
     memset(&limit, 0, sizeof(limit));
@@ -387,15 +420,22 @@ static void start_other(DWORD flags)
         !DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(), &other.order->parent,
                          SYNCHRONIZE, TRUE, 0))
         FAIL("the handles: error %lu", GetLastError());
-    GetModuleFileNameA(NULL, exe, sizeof(exe));
     sprintf(cmd, "ntdll " OTHER_ARG " %lu", HandleToUlong(section));
     if (!CreateProcessA(exe, cmd, NULL, NULL, TRUE, flags | CREATE_SUSPENDED, NULL, NULL, &si, &pi))
-        FAIL("CreateProcess: error %lu", GetLastError());
+        FAIL("CreateProcess of %s: error %lu", exe, GetLastError());
     if (!AssignProcessToJobObject(other.job, pi.hProcess)) FAIL("AssignProcessToJobObject: error %lu", GetLastError());
     if (!(flags & CREATE_SUSPENDED)) ResumeThread(pi.hThread);
     CloseHandle(section);
     other.process = pi.hProcess;
     other.thread = pi.hThread;
+}
+
+static void start_other(DWORD flags)
+{
+    char exe[MAX_PATH];
+
+    GetModuleFileNameA(NULL, exe, sizeof(exe));
+    start_program(exe, flags);
 }
 
 static void end_other(void)
@@ -419,7 +459,7 @@ static DWORD order_other(enum order_type type, BYTE *addr, SIZE_T size, DWORD pr
     other.order->prot = prot;
     SetEvent(other.order->go);
     if (WaitForSingleObject(other.order->done, OTHER_ORDER_MS)) FAIL("the other process does not answer order %d", type);
-    if (type != ORDER_RUN && type != ORDER_READ && other.order->result)
+    if (type != ORDER_RUN && type != ORDER_READ && type != ORDER_REWRITE && other.order->result)
         FAIL("order %d in the other process: error %lu", type, other.order->result);
     return other.order->result;
 }
@@ -477,7 +517,7 @@ static void other_write(void)
     last = page + sizeof(data) - 0x1000;
     if (!(writer = OpenProcess(PROCESS_VM_WRITE, FALSE, GetProcessId(other.process))))
         FAIL("OpenProcess: error %lu", GetLastError());
-    /* first, as WriteProcessMemory() changes the protection of a page that FEX protected */
+    /* NtWriteVirtualMemory() alone first: WriteProcessMemory() queries the page and may change its protection */
     for (round = 0; round <= WRITE_ROUNDS; round++)
     {
         memset(data, 0x10 + round, sizeof(data));
@@ -709,6 +749,149 @@ static void other_rewrite(void)
     check_page(__LINE__, page, FALSE);
     end_other();
 }
+
+/* a write into the page as patchers do it, with the old protection that has to be reported */
+static void patch_other(BYTE *page, int value, DWORD want, BOOL run_before)
+{
+    BYTE code[CODE_SIZE];
+    DWORD old = protect_other(page, PAGE_EXECUTE_READWRITE), prot;
+
+    if (old != want) FAIL("code %d: the old protection is %#lx, wanted %#lx", value, old, want);
+    put_code(code, value);
+    check_write(__LINE__, other.process, page, code, sizeof(code), 0, sizeof(code));
+    FlushInstructionCache(other.process, page, sizeof(code));
+    if (run_before) run_other(page, value);
+    if ((prot = protect_other(page, old)) != PAGE_EXECUTE_READWRITE)
+        FAIL("code %d: the protection before the last change is %#lx", value, prot);
+    run_other(page, value);
+}
+
+static void other_protect(void)
+{
+    MEMORY_BASIC_INFORMATION info;
+    BYTE *base, *page;
+    int i;
+
+    start_other(0);
+    base = alloc_other(OTHER_PAGES * 0x1000, 0, PAGE_EXECUTE_READWRITE);
+    page = base + 0x1000;
+    rewrite_other(page, 1);
+    for (i = 0; i < 2; i++)
+    {
+        if (!VirtualQueryEx(other.process, base + i * 0x1000, &info, sizeof(info)))
+            FAIL("VirtualQueryEx: error %lu", GetLastError());
+        if (info.Protect != PAGE_EXECUTE_READWRITE || info.RegionSize != (OTHER_PAGES - i) * 0x1000)
+            FAIL("page %d: protection %#lx, region size %#lx", i, info.Protect, (ULONG)info.RegionSize);
+    }
+    patch_other(page, 2, PAGE_EXECUTE_READWRITE, FALSE);
+    check_page(__LINE__, page, TRUE);
+    patch_other(page, 3, PAGE_EXECUTE_READWRITE, TRUE);
+    check_page(__LINE__, page, TRUE);
+
+    /* read-only by the choice of this process, after such a write and before one */
+    rewrite_other(page, 4);
+    protect_other(page, PAGE_EXECUTE_READ);
+    run_other(page, 4);
+    check_page(__LINE__, page, FALSE);
+    patch_other(page, 5, PAGE_EXECUTE_READ, FALSE);
+    check_page(__LINE__, page, FALSE);
+    patch_other(page, 6, PAGE_EXECUTE_READ, TRUE);
+    check_page(__LINE__, page, FALSE);
+
+    /* by the choice of the other process */
+    order_other(ORDER_PROTECT, page, 0x1000, PAGE_EXECUTE_READWRITE);
+    rewrite_other(page, 7);
+    order_other(ORDER_PROTECT, page, 0x1000, PAGE_EXECUTE_READ);
+    check_page(__LINE__, page, FALSE);
+    patch_other(page, 8, PAGE_EXECUTE_READ, TRUE);
+    check_page(__LINE__, page, FALSE);
+    end_other();
+}
+
+#if defined(__aarch64__) && !defined(__arm64ec__)
+/* the other program puts new code in the page, twice, and calls it each time */
+static void check_own_rewrite(int line, BYTE *page, int *value)
+{
+    DWORD got;
+    int i;
+
+    for (i = 0; i < 2; i++)
+    {
+        other.order->value = ++*value;
+        got = order_other(ORDER_REWRITE, page, 0, 0);
+        if (got != *value) FAIL("line %d: new code %d of the other process returned %lu", line, *value, got);
+    }
+}
+
+static void protect_x86(const char *arch)
+{
+    char exe[MAX_PATH], *name;
+    BYTE *page, code[X86_CODE_SIZE];
+    int value = 0, round;
+    SIZE_T done;
+    DWORD old;
+
+    GetModuleFileNameA(NULL, exe, sizeof(exe));
+    if (!(name = strstr(exe, ARCH ".exe"))) FAIL("the name of %s doesn't end in " ARCH ".exe", exe);
+    sprintf(name, "%s.exe", arch);
+    start_program(exe, 0);
+    page = alloc_other(0x1000, 0, PAGE_EXECUTE_READWRITE);
+    check_own_rewrite(__LINE__, page, &value);
+
+    /* one change and back, then two before the other program runs again */
+    for (round = 1; round <= 2; round++)
+    {
+        int i;
+
+        for (i = 0; i < round; i++)
+        {
+            if ((old = protect_other(page, PAGE_EXECUTE_READWRITE)) != PAGE_EXECUTE_READWRITE)
+                FAIL("round %d: the old protection is %#lx", round, old);
+            if (!ReadProcessMemory(other.process, page, code, sizeof(code), &done))
+                FAIL("ReadProcessMemory: error %lu", GetLastError());
+            protect_other(page, old);
+        }
+        check_own_rewrite(__LINE__, page, &value);
+    }
+
+    /* the code runs before the change back, so FEX has trapped the page again by then */
+    old = protect_other(page, PAGE_EXECUTE_READWRITE);
+    run_other(page, value);
+    protect_other(page, old);
+    check_own_rewrite(__LINE__, page, &value);
+
+    /* with a write in between, whose code runs before the other program puts its own there, or not */
+    for (round = 0; round < 2; round++)
+    {
+        old = protect_other(page, PAGE_EXECUTE_READWRITE);
+        put_x86_code(code, ++value);
+        if (!WriteProcessMemory(other.process, page, code, sizeof(code), &done))
+            FAIL("WriteProcessMemory: error %lu", GetLastError());
+        protect_other(page, old);
+        if (round) run_other(page, value);
+        check_own_rewrite(__LINE__, page, &value);
+    }
+
+    /* by way of a protection that isn't writable, and of one that isn't executable */
+    protect_other(page, PAGE_EXECUTE_READ);
+    protect_other(page, PAGE_EXECUTE_READWRITE);
+    check_own_rewrite(__LINE__, page, &value);
+    protect_other(page, PAGE_READWRITE);
+    protect_other(page, PAGE_EXECUTE_READWRITE);
+    check_own_rewrite(__LINE__, page, &value);
+    end_other();
+}
+
+static void other_protect_x86(void)
+{
+    protect_x86("i686");
+}
+
+static void other_protect_x64(void)
+{
+    protect_x86("x86_64");
+}
+#endif
 
 static void own_watch(void)
 {
@@ -1586,6 +1769,11 @@ static const struct
     { "other-watch-exec", other_watch_exec },
     { "other-suspended", other_suspended },
     { "other-rewrite", other_rewrite },
+    { "other-protect", other_protect },
+#if defined(__aarch64__) && !defined(__arm64ec__)
+    { "other-protect-x86", other_protect_x86 },
+    { "other-protect-x64", other_protect_x64 },
+#endif
     { "bad-watch-granularity", bad_watch_granularity },
 #ifndef __i386__
     { "bad-watch-count", bad_watch_count },

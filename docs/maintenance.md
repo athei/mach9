@@ -993,11 +993,8 @@ FEX to a newer tag:
     once without a query at process start. Either side works without the
     other: a FEX without the export gets no call, and a FEX that got no
     call at start keeps the pages it write-protected writable when the
-    guest makes them read-only. Queries from another process still
-    report FEX's protection, so FEX keeps a page writable when another
-    process gives it back read-only after changing its protection. On
-    ARM64EC the export also reports FEX's own memory as reserved, since
-    FEX decommits parts of it at any time;
+    guest makes them read-only. On ARM64EC the export also reports FEX's
+    own memory as reserved, since FEX decommits parts of it at any time;
   - FEX's `__wine_notify_memory_write` export, which they call around
     `NtWriteVirtualMemory` into the current process, so that the write
     of the wineserver gets through a page FEX write-protected;
@@ -1009,12 +1006,18 @@ FEX to a newer tag:
     process's cross-process work list. For a write of another process,
     which the wineserver makes, the writer asks the process with
     `APC_VIRTUAL_WRITE` which pages its program can write, and after the
-    write has it queue the same work. The two protection changes of
-    `WriteProcessMemory` in another process keep the record of such a
-    page (`keep_page_traps`), as FEX keeps the page writable then. The
-    wow64 and ARM64EC wrappers take the flag out of the program's calls.
-    Either side works without the other, but then system calls that write
-    into such a page fail.
+    write has it queue the same work. Queries and protects of another
+    process report the protection the program gave such a page
+    (`get_page_trap`), so that a protect back to it leaves the page
+    writable. A protect of another process lifts the write traps of its
+    pages and queues them for FEX (`virtual_protect`), as a native
+    process doesn't tell FEX, which traps a page again only once it
+    dropped the code of it. FEX still keeps a page writable for its program when another
+    process makes it read-only after any other protect of the page, as a
+    Wine that reports the trap's protection needs. The wow64 and ARM64EC
+    wrappers take the flag out of the program's calls. Either side works
+    without the other, but then system calls that write into such a page
+    fail.
     Recheck that every new helper that lets the kernel write guest memory
     goes through `check_write_access` or a buffer of its own, as `read`
     and `recvmsg` lose the data when they fail with `EFAULT`;
