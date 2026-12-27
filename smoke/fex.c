@@ -26,7 +26,8 @@
  * that compiles before it, code whose pages are protected and written over and
  * over, mostly with the same bytes, also while threads run it or link to it, or
  * are taken away and given back with the same bytes, in a view of a section too,
- * and the time a call takes after that, a jump whose target becomes ARM64EC
+ * and the time a call takes after that, returns into a function that another
+ * thread changed during the call, a jump whose target becomes ARM64EC
  * code, code in a view of a section that the program, or a child, rewrites
  * through another view, with and without flushes of the instruction cache, also
  * around WriteProcessMemory, once the section's handles are closed also, and in
@@ -127,6 +128,8 @@
 #define KEPT_WRITES 2000
 #define KEPT_THREADS 4
 #define LINK_ROUNDS 200
+#define RETURN_ROUNDS 40
+#define RETURN_MAX_RATIO 3.0
 #define EC_TARGET_ROUNDS 20
 #define KEPT_COST_ROUNDS 20
 #define KEPT_MIN_RATIO 3.0
@@ -4774,6 +4777,141 @@ static void link_race(void)
     CloseHandle(thread);
 }
 
+static struct
+{
+    volatile LONG go, waiting;
+} held;
+
+/* mov &held, %eax; movl $1, 4(%eax); cmpl $0, (%eax); je to the cmpl; then a
+ * cpuid, which serializes, so that the thread must see what was written before
+ * held.go, with ebx and edx saved; ret */
+static void put_wait(BYTE *p)
+{
+    static const BYTE rest[] = {0xc7, 0x40, 0x04, 1, 0, 0, 0, 0x83, 0x38, 0x00, 0x74, 0xfb,
+                                0x53, 0x52, 0x31, 0xc0, 0x0f, 0xa2, 0x5a, 0x5b, 0xc3};
+    void *addr = &held;
+
+#ifdef __x86_64__
+    *p++ = 0x48;
+#endif
+    *p++ = 0xb8;
+    memcpy(p, &addr, sizeof(addr));
+    memcpy(p + sizeof(addr), rest, sizeof(rest));
+}
+
+struct return_run
+{
+    BYTE *outer, *middle;
+    DWORD value;
+};
+
+static DWORD WINAPI return_runner(void *arg)
+{
+    struct return_run *run = arg;
+
+    if (run->middle)
+    {
+        run_code(run->middle);
+        /* In this order, so that the other thread sees no wait before outer's */
+        held.waiting = 0;
+        held.go = 0;
+    }
+    run->value = run_code(run->outer);
+    return 0;
+}
+
+/* The seconds of a call, by the fastest of 20 times 100 of them */
+static double call_time(const BYTE *fn)
+{
+    double best = 1e9, time;
+    LARGE_INTEGER start;
+    int i, j;
+
+    for (i = 0; i < 20; i++)
+    {
+        QueryPerformanceCounter(&start);
+        for (j = 0; j < 100; j++) run_code(fn);
+        time = seconds_since(start) / 100;
+        if (time < best) best = time;
+    }
+    return best;
+}
+
+/* A function is changed while a call it made waits in another thread, which must
+ * return into the new code. outer calls middle, middle calls inner, which waits,
+ * each on a page of its own. This thread runs them first, so FEX has linked the
+ * calls, and the other one gets into middle without a lookup of it. In a quarter
+ * of the rounds it called middle itself before. In half of them this thread also
+ * ran a jump to middle from the page before, whose block has the return address
+ * as well and is the one FEX finds there from then on, while outer still leads
+ * to the first. In half of these the page of the jump changes first, which drops
+ * only the jump's block: FEX must still find the first one when middle changes,
+ * and returns into it must not get slower meanwhile. The jump goes forward, as
+ * FEX ends the block at one that goes backward. */
+static void return_changed(void)
+{
+    BYTE *outer = new_pages(PAGE, PAGE_EXECUTE_READWRITE), *jump = new_pages(2 * PAGE, PAGE_EXECUTE_READWRITE);
+    BYTE *inner = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
+    BYTE *middle = jump + PAGE;
+    int i, value, bad[4] = {0, 0, 0, 0};
+    struct return_run run;
+    LARGE_INTEGER start;
+    double before, after;
+    HANDLE thread;
+
+    put_branch(outer, 0xe8, middle);
+    outer[5] = 0xc3;
+    put_branch(middle, 0xe8, inner);
+    put_code(middle + 5, 0);
+    put_branch(jump, 0xe9, middle);
+    put_wait(inner);
+    held.go = 1;
+    run_code(outer);
+    run_code(jump);
+    before = call_time(outer);
+    FlushInstructionCache(GetCurrentProcess(), jump, PAGE);
+    after = call_time(outer);
+    /* The thread can have moved to a slower core meanwhile */
+    for (i = 1; i < 10 && after > before * RETURN_MAX_RATIO; i++)
+    {
+        Sleep(20);
+        after = call_time(outer);
+    }
+    if (after > before * RETURN_MAX_RATIO)
+        FAIL("a call takes %.0f ns, and %.0f ns after a change of another page", before * 1e9, after * 1e9);
+    for (i = 1; i <= RETURN_ROUNDS; i++)
+    {
+        held.go = 1;
+        if (run_code(outer) != i - 1 || run_code(outer) != i - 1) FAIL("round %d: this thread got %ld", i, run_code(outer));
+        if (i % 4 >= 2 && run_code(jump) != i - 1) FAIL("round %d: this thread got %ld by the jump", i, run_code(jump));
+        run.outer = outer;
+        run.middle = i % 4 ? NULL : middle;
+        /* The thread's own call of middle doesn't wait, and clears both after it */
+        held.go = run.middle != NULL;
+        held.waiting = 0;
+        if (!(thread = CreateThread(NULL, 0, return_runner, &run, 0, NULL))) FAIL("CreateThread: %lu", GetLastError());
+        /* The last one waits in the call from outer */
+        QueryPerformanceCounter(&start);
+        while (held.go || !held.waiting)
+        {
+            YieldProcessor();
+            if (seconds_since(start) > 10) FAIL("round %d: the thread never waits", i);
+        }
+        if (i % 4 == 3) FlushInstructionCache(GetCurrentProcess(), jump, PAGE);
+        value = i;
+        memcpy(middle + 6, &value, 4);
+        FlushInstructionCache(GetCurrentProcess(), middle, PAGE);
+        held.go = 1;
+        if (WaitForSingleObject(thread, 10000)) FAIL("round %d: the thread hangs", i);
+        CloseHandle(thread);
+        if (run.value == i - 1) bad[i % 4]++;
+        else if (run.value != i) FAIL("round %d: the thread got %#lx", i, run.value);
+    }
+    if (bad[0] || bad[1] || bad[2] || bad[3])
+        FAIL("the thread returned into the old code %d times, %d times with another block there, %d times after a change "
+             "of only that block and %d times after a call of its own", bad[1], bad[2], bad[3], bad[0]);
+}
+
 #ifdef __x86_64__
 /* A jump whose target is x64 code in one round and ARM64EC code in the next, at
  * the same address. The jump's block stays, or is dropped by a protect and
@@ -6768,6 +6906,7 @@ static const struct
     CASE(kept_noaccess_race),
     CASE(kept_code_threads),
     CASE(link_race),
+    CASE(return_changed),
 #ifdef __x86_64__
     CASE(ec_target),
 #endif
