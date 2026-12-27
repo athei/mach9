@@ -4,9 +4,9 @@
 # wine: wine-12.0-rc3-185-g5f1357d9069
 # component: dxmt=5c511d862e41056eceb0b83150c37e444b778ddd
 # component: fex=3864e67caf03dd9d23d9acb45832fb2d7ff06d3e
-# component: mesa=72c8834e11b0e42e5478cbaa9e13fee1beb4cf05
-# component: mullion=45d5976fd7a40929400221afbbcb031f239c7ebb
-# component: mullion-tests=45d5976fd7a40929400221afbbcb031f239c7ebb
+# component: mesa=dc63e08b04601ee9ef9b8f62a268ded0e1091d99
+# component: mullion=8314ef3a1b2031610fe3db58b6938d2f05dd62ec
+# component: mullion-tests=8314ef3a1b2031610fe3db58b6938d2f05dd62ec
 # component: vkd3d-proton=20ad9f8a32126abf8f68349aa8b1da09f1f0aa9f
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 
@@ -342,8 +342,8 @@ d3d12_metal4_passes_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_metalfx ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_metalfx_downscaled ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_metalfx_warm ok failed=0 sites=0 todo_succeeded=0 skipped=0
-d3d12_minmax_dxbc fail failed=16 sites=1 todo_succeeded=0 skipped=0
-d3d12_minmax_dxil fail failed=16 sites=1 todo_succeeded=0 skipped=0
+d3d12_minmax_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_minmax_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_minmax_filters_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_minmax_filters_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_mip_rounding_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -465,8 +465,8 @@ d3d12_raster_bias_views_dxbc fail failed=488 sites=1 todo_succeeded=0 skipped=0
 d3d12_raster_bias_views_dxil fail failed=488 sites=1 todo_succeeded=0 skipped=0
 d3d12_raster_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_raster_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
-d3d12_raster_samples_dxbc fail failed=768 sites=1 todo_succeeded=0 skipped=0
-d3d12_raster_samples_dxil fail failed=768 sites=1 todo_succeeded=0 skipped=0
+d3d12_raster_samples_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_raster_samples_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_ray_bundle_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_ray_dispatch_limit_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_ray_exports_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -551,6 +551,8 @@ d3d12_sample_nan_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_sample_nan_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_sample_positions_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_sample_positions_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_sample_residency_array_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_sample_residency_array_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_sample_residency_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_sample_residency_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_sampler_anisotropy_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -1097,8 +1099,8 @@ d3d12_metal4_passes_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_metalfx ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_metalfx_downscaled ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_metalfx_warm ok failed=0 sites=0 todo_succeeded=0 skipped=0
-d3d12_minmax_dxbc fail failed=16 sites=1 todo_succeeded=0 skipped=0
-d3d12_minmax_dxil fail failed=16 sites=1 todo_succeeded=0 skipped=0
+d3d12_minmax_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_minmax_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_minmax_filters_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_minmax_filters_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_mip_rounding_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -1220,8 +1222,8 @@ d3d12_raster_bias_views_dxbc fail failed=488 sites=1 todo_succeeded=0 skipped=0
 d3d12_raster_bias_views_dxil fail failed=488 sites=1 todo_succeeded=0 skipped=0
 d3d12_raster_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_raster_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
-d3d12_raster_samples_dxbc fail failed=768 sites=1 todo_succeeded=0 skipped=0
-d3d12_raster_samples_dxil fail failed=768 sites=1 todo_succeeded=0 skipped=0
+d3d12_raster_samples_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_raster_samples_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_ray_bundle_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_ray_dispatch_limit_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_ray_exports_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -1306,6 +1308,8 @@ d3d12_sample_nan_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_sample_nan_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_sample_positions_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_sample_positions_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_sample_residency_array_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_sample_residency_array_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_sample_residency_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_sample_residency_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_sampler_anisotropy_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
