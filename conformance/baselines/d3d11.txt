@@ -1,10 +1,10 @@
 # Conformance baseline of d3d11_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record d3d11`: do not edit.
-# wine: wine-12.0-rc3-177-gb849ae3b222
-# component: dxmt=c98b08cb5d405aaf2ed049728e2f665728bc1ae3
-# component: fex=bad26c8bf3fa950cb862ea8fb9e35324182b0222
-# component: mesa=cd66aa6bb7a9cfbf00c83a5a950324c47d648d59
-# component: mullion=319351326bb1c22680084eff0dad849e5eb745d5
+# wine: wine-12.0-rc3-192-ge548db804c7
+# component: dxmt=cdac19b29b9ff76039059e479f849e388815ea16
+# component: fex=5bf7e0a40d99636ddd40bc5fa86a28cb549b70a8
+# component: mesa=dc63e08b04601ee9ef9b8f62a268ded0e1091d99
+# component: mullion=8314ef3a1b2031610fe3db58b6938d2f05dd62ec
 # component: vkd3d-proton=20ad9f8a32126abf8f68349aa8b1da09f1f0aa9f
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 
@@ -19,7 +19,7 @@ test_check_multisample_quality_levels ok failed=0 sites=0 todo_succeeded=0 skipp
 test_clear_buffer_unordered_access_view ok failed=0 sites=0 todo_succeeded=318 skipped=0
 test_clear_depth_stencil_view ok failed=0 sites=0 todo_succeeded=3 skipped=0
 test_clear_during_render ok failed=0 sites=0 todo_succeeded=1 skipped=0
-test_clear_image_unordered_access_view fail failed=6 sites=1 todo_succeeded=0 skipped=0
+test_clear_image_unordered_access_view ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_clear_render_target_view_1d ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_clear_render_target_view_2d ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_clear_render_target_view_3d ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -190,7 +190,7 @@ test_check_multisample_quality_levels ok failed=0 sites=0 todo_succeeded=0 skipp
 test_clear_buffer_unordered_access_view ok failed=0 sites=0 todo_succeeded=318 skipped=0
 test_clear_depth_stencil_view ok failed=0 sites=0 todo_succeeded=3 skipped=0
 test_clear_during_render ok failed=0 sites=0 todo_succeeded=1 skipped=0
-test_clear_image_unordered_access_view fail failed=6 sites=1 todo_succeeded=0 skipped=0
+test_clear_image_unordered_access_view ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_clear_render_target_view_1d ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_clear_render_target_view_2d ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_clear_render_target_view_3d ok failed=0 sites=0 todo_succeeded=0 skipped=0
