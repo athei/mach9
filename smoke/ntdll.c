@@ -142,6 +142,20 @@
  *              (mach9 #663). bad-working-set makes the end of the array
  *              read-only during the call, which first clears and then sorts it,
  *              and tries again when that came too late.
+ *   own-code   a function that runs for the first time while writes to
+ *              executable memory raise exceptions (x86_64 only). The x86
+ *              emulator writes the code it compiles for it, which is no
+ *              write of the program and must not raise one. FEX's memory
+ *              was only exempt where macOS has per-thread W^X memory (mach9
+ *              #681).
+ *   no-unwind  an exception raised below a function that has no unwind
+ *              data, and on aarch64 one of the function itself, on the
+ *              instruction after a call. There the function returns to itself
+ *              for the unwinder: each exception is in another process, which
+ *              has to end with its code within NO_UNWIND_MS. The search for a
+ *              handler never got past such a function (mach9 #681). On x86_64
+ *              the unwinder finds the caller on the stack, and the caller's
+ *              handler has to run.
  *
  * An i686 program reaches no native code through its pointers, its ntdll has
  * no work list functions, and wow64 passes ntdll pointers of its own for all
@@ -186,6 +200,10 @@
 #define OTHER_PAGES 3
 #define WATCH_PAGES 6
 #define ALLOC_MS 1000
+/* The argument that makes the program the process of no-unwind, the exception it raises, and its time */
+#define NO_UNWIND_ARG "no-unwind-process"
+#define NO_UNWIND_CODE 0xe0000681
+#define NO_UNWIND_MS 2000
 /* bad-working-set: the entries, enough to sort for milliseconds, their pages, and the tries */
 #define SET_ENTRIES 0x10000
 #define SET_PAGES 0x4000
@@ -1185,6 +1203,140 @@ static void bad_dirty(void)
 }
 #endif
 
+#ifdef __x86_64__
+static __attribute__((noinline)) int new_code(int value)
+{
+    return value * 3 + 1;
+}
+
+static void own_code(void)
+{
+    LONG (WINAPI *set_process)(HANDLE, int, void *, ULONG) = ntdll_proc("NtSetInformationProcess");
+    struct manage_writes manage = { .version = 2, .enable = 1 };
+    volatile int value = 5;
+    LONG status;
+
+    if ((status = set_process(GetCurrentProcess(), 83 /* ProcessManageWritesToExecutableMemory */, &manage, sizeof(manage))))
+        FAIL("NtSetInformationProcess: status %#lx", status);
+    value = new_code(value);
+    manage.enable = 0;
+    if ((status = set_process(GetCurrentProcess(), 83, &manage, sizeof(manage))))
+        FAIL("NtSetInformationProcess to turn it off: status %#lx", status);
+    if (value != 16) FAIL("the new code returned %d", value);
+}
+
+static int no_unwind_seen;
+
+static __attribute__((used)) EXCEPTION_DISPOSITION no_unwind_handler(EXCEPTION_RECORD *rec, void *frame, CONTEXT *context, void *dispatch)
+{
+    if (rec->ExceptionCode != NO_UNWIND_CODE) return ExceptionContinueSearch;
+    no_unwind_seen++;
+    return ExceptionContinueExecution;
+}
+
+/* code(exception, flags, count, args) with r10 = raise, below no_unwind_handler() */
+static __attribute__((naked)) void call_no_unwind(DWORD exception, DWORD flags, DWORD count, const ULONG_PTR *args,
+                                                  void *code, void *raise)
+{
+    asm(".seh_proc call_no_unwind\n\t"
+        "pushq %rbp\n\t"
+        ".seh_pushreg %rbp\n\t"
+        "movq %rsp, %rbp\n\t"
+        ".seh_setframe %rbp, 0\n\t"
+        "subq $32, %rsp\n\t"
+        ".seh_stackalloc 32\n\t"
+        ".seh_endprologue\n\t"
+        ".seh_handler no_unwind_handler, @except\n\t"
+        "movq 0x38(%rbp), %r10\n\t"
+        "callq *0x30(%rbp)\n\t"
+        "nop\n\t" /* what follows would count as the epilogue */
+        "addq $32, %rsp\n\t"
+        "popq %rbp\n\t"
+        "retq\n\t"
+        ".seh_endproc");
+}
+
+/* The return address is on top of the stack at the call, as the unwinder expects it of code without unwind data. */
+static void no_unwind(void)
+{
+    static const BYTE code[] =
+    {
+        0xff, 0x34, 0x24, /* pushq (%rsp) */
+        0x41, 0xff, 0xd2, /* callq *%r10 */
+        0x58,             /* popq %rax */
+        0xc3,             /* retq */
+    };
+    void *page = VirtualAlloc(NULL, sizeof(code), MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+
+    if (!page) FAIL("VirtualAlloc: error %lu", GetLastError());
+    memcpy(page, code, sizeof(code));
+    FlushInstructionCache(GetCurrentProcess(), page, sizeof(code));
+    call_no_unwind(NO_UNWIND_CODE, 0, 0, NULL, page, RaiseException);
+    if (no_unwind_seen != 1) FAIL("the handler ran %d times", no_unwind_seen);
+    VirtualFree(page, 0, MEM_RELEASE);
+}
+#endif
+
+#if defined(__aarch64__) && !defined(__arm64ec__)
+static void raise_exception(void)
+{
+    RaiseException(NO_UNWIND_CODE, 0, 0, NULL);
+}
+
+static void do_nothing(void)
+{
+}
+
+/* calls raise_exception() from code that no unwind data covers, or faults there right after a call */
+static int no_unwind_main(BOOL fault)
+{
+    UINT32 code[] =
+    {
+        0xa9bf7bfd, /* stp x29, x30, [sp, #-16]! */
+        0x910003fd, /* mov x29, sp */
+        0xd63f0000, /* blr x0 */
+        0xa8c17bfd, /* ldp x29, x30, [sp], #16 */
+        0xd65f03c0, /* ret */
+    };
+    void *page = VirtualAlloc(NULL, sizeof(code), MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+
+    if (!page) return 1;
+    if (fault) code[3] = 0; /* udf #0 */
+    memcpy(page, code, sizeof(code));
+    FlushInstructionCache(GetCurrentProcess(), page, sizeof(code));
+    ((void (*)(void (*)(void)))page)(fault ? do_nothing : raise_exception);
+    return 1;
+}
+
+static void no_unwind_process(const char *what, DWORD want)
+{
+    char exe[MAX_PATH], cmd[64];
+    STARTUPINFOA si = { sizeof(si) };
+    PROCESS_INFORMATION pi;
+    DWORD ret = 0;
+
+    GetModuleFileNameA(NULL, exe, sizeof(exe));
+    sprintf(cmd, "ntdll %s %s", NO_UNWIND_ARG, what);
+    if (!CreateProcessA(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        FAIL("CreateProcess: error %lu", GetLastError());
+    if (WaitForSingleObject(pi.hProcess, NO_UNWIND_MS))
+    {
+        TerminateProcess(pi.hProcess, 1);
+        FAIL("the process hangs after its exception, %s", what);
+    }
+    GetExitCodeProcess(pi.hProcess, &ret);
+    if (ret != want) FAIL("the process ended with %#lx, wanted %#lx, %s", ret, want, what);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+}
+
+static void no_unwind(void)
+{
+    no_unwind_process("raise", NO_UNWIND_CODE);
+    no_unwind_process("fault", STATUS_ILLEGAL_INSTRUCTION);
+}
+#endif
+
 #ifndef __i386__
 static void write_own(HANDLE process, void *addr, const void *data, SIZE_T size)
 {
@@ -1786,6 +1938,10 @@ static const struct
     { "bad-region", bad_region },
     { "bad-working-set", bad_working_set },
     { "bad-dirty", bad_dirty },
+#ifdef __x86_64__
+    { "own-code", own_code },
+    { "no-unwind", no_unwind },
+#endif
     { "own-write", own_write },
     { "own-write-handle", own_write_handle },
 #if defined(__aarch64__) && !defined(__arm64ec__)
@@ -1793,6 +1949,7 @@ static const struct
     { "own-write-split-below", own_write_split_below },
     { "exec-reply", exec_reply },
     { "exec-flip", exec_flip },
+    { "no-unwind", no_unwind },
 #endif
     { "own-read", own_read },
     { "work-list", work_list },
@@ -1807,6 +1964,9 @@ int main(int argc, char **argv)
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc == 3 && !strcmp(argv[1], OTHER_ARG))
         return other_main(ULongToHandle(strtoul(argv[2], NULL, 10)));
+#if defined(__aarch64__) && !defined(__arm64ec__)
+    if (argc == 3 && !strcmp(argv[1], NO_UNWIND_ARG)) return no_unwind_main(!strcmp(argv[2], "fault"));
+#endif
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
     {
         for (arg = 1; arg < argc; arg++)
