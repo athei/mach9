@@ -1,0 +1,661 @@
+# Windows build 26100.34034
+# ntdll.dll build 26100.34029
+# program for x86_64
+
+control: an operation whose callback is waited for
+  read 1 of A is pending
+  read 1 of A completes
+  callback of A begins: read 1, error 0, 1 bytes, on another thread
+  callback of A ends
+  CloseThreadpoolIo(A)
+  CloseThreadpoolIo(A) returns
+  the process lives
+
+library: freed while an I/O object is idle
+  FreeLibrary()
+  cabinet.dll is unloaded, on the main thread
+  cabinet.dll is not loaded
+  CloseThreadpoolIo(A)
+  CloseThreadpoolIo(A) returns
+  the process lives
+
+library: freed while a work object is idle
+  FreeLibrary()
+  cabinet.dll is unloaded, on the main thread
+  cabinet.dll is not loaded
+  CloseThreadpoolWork()
+  CloseThreadpoolWork() returns
+  the process lives
+
+library: freed while an operation is pending
+  read 1 of A is pending
+  FreeLibrary()
+  cabinet.dll is unloaded, on the main thread
+  cabinet.dll is not loaded
+  read 1 of A completes
+  CloseThreadpoolIo(A)
+  CloseThreadpoolIo(A) returns
+  the process lives
+
+library: freed while a callback is queued
+  SubmitThreadpoolWork()
+  FreeLibrary()
+  cabinet.dll is unloaded, on the main thread
+  cabinet.dll is not loaded
+  cabinet.dll is not loaded
+  the process lives
+
+library: freed while a simple callback is queued
+  TrySubmitThreadpoolCallback()
+  FreeLibrary()
+  cabinet.dll is unloaded, on the main thread
+  cabinet.dll is not loaded
+  cabinet.dll is not loaded
+  the process lives
+
+library: freed before a callback is due and waited for
+  FreeLibrary()
+  cabinet.dll is unloaded, on the main thread
+  cabinet.dll is not loaded
+  SubmitThreadpoolWork()
+  SubmitThreadpoolWork() returns
+  WaitForThreadpoolWorkCallbacks()
+  WaitForThreadpoolWorkCallbacks() returns
+  the process lives
+
+library: freed before a simple callback is submitted
+  FreeLibrary()
+  cabinet.dll is unloaded, on the main thread
+  cabinet.dll is not loaded
+  TrySubmitThreadpoolCallback(): 1, error 0
+  the process lives
+
+library: freed while a callback runs
+  read 1 of A is pending
+  read 1 of A completes
+  callback of A begins: read 1, error 0, 1 bytes, on another thread
+  FreeLibrary()
+  cabinet.dll is loaded
+  callback of A ends
+  cabinet.dll is unloaded, on another thread
+  cabinet.dll is not loaded
+  CloseThreadpoolIo(A)
+  CloseThreadpoolIo(A) returns
+  the process lives
+
+library: a callback with one is due while the loader lock is held
+  the loader lock is taken
+  the loader lock is released
+  work callback, on the private pool's thread
+  the process lives
+
+library: a callback without one is due while the loader lock is held
+  the loader lock is taken
+  work callback, on the private pool's thread
+  the loader lock is released
+  the process lives
+
+library: the holder of the loader lock cancels a due callback
+  the loader lock is taken
+  WaitForThreadpoolWorkCallbacks(cancel)
+  WaitForThreadpoolWorkCallbacks(cancel) returns
+  the loader lock is released
+  the process lives
+
+library: the holder of the loader lock waits for a due callback
+  the loader lock is taken
+  WaitForThreadpoolWorkCallbacks()
+  THE PROCESS HANGS, ended after 10 s
+
+library: the holder of the loader lock waits for a running callback
+  work callback begins, on the private pool's thread
+  the loader lock is taken
+  WaitForThreadpoolWorkCallbacks()
+  work callback ends
+  WaitForThreadpoolWorkCallbacks() returns
+  the loader lock is released
+  the process lives
+
+library: a wait ends while the loader lock is held
+  the wait is set
+  the loader lock is taken
+  SetEvent()
+  wait callback begins, on the private pool's thread
+  wait callback ends
+  the loader lock is released
+  the process lives
+
+library: a wait times out while the loader lock is held
+  the wait is set
+  the loader lock is taken
+  the loader lock is released
+  timed out wait callback begins, on the private pool's thread
+  timed out wait callback ends
+  the process lives
+
+library: a timer is due while the loader lock is held
+  the timer is set
+  the loader lock is taken
+  the loader lock is released
+  timer callback begins, on the private pool's thread
+  timer callback ends
+  the process lives
+
+library: the holder of the loader lock waits for the callback of a wait that ended
+  the wait is set
+  the loader lock is taken
+  SetEvent()
+  wait callback begins, on the private pool's thread
+  wait callback ends
+  WaitForThreadpoolWaitCallbacks()
+  WaitForThreadpoolWaitCallbacks() returns
+  the loader lock is released
+  the process lives
+
+library: the holder of the loader lock waits for the callback of a wait that timed out
+  the wait is set
+  the loader lock is taken
+  WaitForThreadpoolWaitCallbacks()
+  THE PROCESS HANGS, ended after 10 s
+
+library: the holder of the loader lock waits for the callback of a timer that is due
+  the timer is set
+  the loader lock is taken
+  WaitForThreadpoolTimerCallbacks()
+  THE PROCESS HANGS, ended after 10 s
+
+library: freed while a wait is set, then the wait ends
+  the wait is set
+  FreeLibrary()
+  cabinet.dll is unloaded, on the main thread
+  cabinet.dll is not loaded
+  SetEvent()
+  cabinet.dll is not loaded
+  CloseThreadpoolWait()
+  CloseThreadpoolWait() returns
+  cabinet.dll is not loaded
+  the process lives
+
+library: freed while a wait is set, then the wait times out
+  the wait is set
+  FreeLibrary()
+  cabinet.dll is unloaded, on the main thread
+  cabinet.dll is not loaded
+  cabinet.dll is not loaded
+  CloseThreadpoolWait()
+  CloseThreadpoolWait() returns
+  cabinet.dll is not loaded
+  the process lives
+
+library: freed while a timer is set, then the timer is due
+  the timer is set
+  FreeLibrary()
+  cabinet.dll is unloaded, on the main thread
+  cabinet.dll is not loaded
+  cabinet.dll is not loaded
+  CloseThreadpoolTimer()
+  CloseThreadpoolTimer() returns
+  cabinet.dll is not loaded
+  the process lives
+
+library: freed before a wait is set, then the wait ends
+  FreeLibrary()
+  cabinet.dll is unloaded, on the main thread
+  cabinet.dll is not loaded
+  the wait is set
+  SetEvent()
+  WaitForThreadpoolWaitCallbacks()
+  WaitForThreadpoolWaitCallbacks() returns
+  CloseThreadpoolWait()
+  CloseThreadpoolWait() returns
+  cabinet.dll is not loaded
+  the process lives
+
+library: freed before a timer is set, then the timer is due
+  FreeLibrary()
+  cabinet.dll is unloaded, on the main thread
+  cabinet.dll is not loaded
+  the timer is set
+  WaitForThreadpoolTimerCallbacks()
+  WaitForThreadpoolTimerCallbacks() returns
+  CloseThreadpoolTimer()
+  CloseThreadpoolTimer() returns
+  cabinet.dll is not loaded
+  the process lives
+
+library: freed while the callback of a wait runs
+  the wait is set
+  SetEvent()
+  wait callback begins, on the private pool's thread
+  FreeLibrary()
+  cabinet.dll is loaded
+  wait callback ends
+  cabinet.dll is unloaded, on the private pool's thread
+  cabinet.dll is not loaded
+  CloseThreadpoolWait()
+  CloseThreadpoolWait() returns
+  cabinet.dll is not loaded
+  the process lives
+
+library: freed while the callback of a timer runs
+  the timer is set
+  timer callback begins, on the private pool's thread
+  FreeLibrary()
+  cabinet.dll is loaded
+  timer callback ends
+  cabinet.dll is unloaded, on the private pool's thread
+  cabinet.dll is not loaded
+  CloseThreadpoolTimer()
+  CloseThreadpoolTimer() returns
+  cabinet.dll is not loaded
+  the process lives
+
+library: an operation completes while the loader lock is held
+  read 1 of A is pending
+  the loader lock is taken
+  read 1 of A completes
+  the loader lock is released
+  callback of A begins: read 1, error 0, 1 bytes, on the private pool's thread
+  callback of A ends
+  the process lives
+
+library: the holder of the loader lock creates other objects while a callback is due
+  work callback, on another thread
+  the loader lock is taken
+  CreateThreadpoolWait(), SetThreadpoolWait()
+  CreateThreadpoolWait(), SetThreadpoolWait() returns
+  CreateThreadpoolIo(A)
+  CreateThreadpoolIo(A) returns
+  CloseThreadpoolIo(A)
+  CloseThreadpoolIo(A) returns
+  the loader lock is released
+  work callback, on another thread
+  wait callback, result 0, on another thread
+  the process lives
+
+library: the holder of the loader lock closes the group of a due simple callback with cancelling
+  the loader lock is taken
+  CloseThreadpoolCleanupGroupMembers(cancel)
+  cancel callback of the group for the simple callback
+  CloseThreadpoolCleanupGroupMembers(cancel) returns
+  the loader lock is released
+  the process lives
+
+library: the holder of the loader lock cancels a due callback that another thread waits for
+  the loader lock is taken
+  WaitForThreadpoolWorkCallbacks() in another thread
+  WaitForThreadpoolWorkCallbacks(cancel)
+  WaitForThreadpoolWorkCallbacks(cancel) returns
+  WaitForThreadpoolWorkCallbacks() in another thread returns
+  the loader lock is released
+  the process lives
+
+queued work is cancelled while another thread waits for it
+  WaitForThreadpoolWorkCallbacks() in another thread
+  WaitForThreadpoolWorkCallbacks(cancel)
+  WaitForThreadpoolWorkCallbacks(cancel) returns
+  WaitForThreadpoolWorkCallbacks() in another thread returns
+  the process lives
+
+an operation is pending, its callback is cancelled while another thread waits for it
+  read 1 of A is pending
+  WaitForThreadpoolIoCallbacks(A) in another thread
+  WaitForThreadpoolIoCallbacks(A, cancel)
+  WaitForThreadpoolIoCallbacks(A, cancel) returns
+  WaitForThreadpoolIoCallbacks(A) in another thread returns
+  the process lives
+
+the object is closed with an operation pending
+  read 1 of A is pending
+  CloseThreadpoolIo(A)
+  CloseThreadpoolIo(A) returns
+  read 1 of A completes
+  callback of A begins: read 1, error 0, 1 bytes, on another thread
+  callback of A ends
+  the process lives
+
+the object is closed with two operations pending
+  read 1 of A is pending
+  read 2 of A is pending
+  CloseThreadpoolIo(A)
+  CloseThreadpoolIo(A) returns
+  read 1 of A completes
+  callback of A begins: read 1, error 0, 1 bytes, on another thread
+  callback of A ends
+  read 2 of A completes
+  callback of A begins: read 2, error 0, 1 bytes, on another thread
+  callback of A ends
+  the process lives
+
+the callback is cancelled, the operation completes, the object is closed
+  read 1 of A is pending
+  WaitForThreadpoolIoCallbacks(A, cancel)
+  WaitForThreadpoolIoCallbacks(A, cancel) returns
+  read 1 of A completes
+  CloseThreadpoolIo(A)
+  CloseThreadpoolIo(A) returns
+  the process lives
+
+the callback is cancelled, the object is closed, the operation completes
+  read 1 of A is pending
+  WaitForThreadpoolIoCallbacks(A, cancel)
+  WaitForThreadpoolIoCallbacks(A, cancel) returns
+  CloseThreadpoolIo(A)
+  CloseThreadpoolIo(A) returns
+  read 1 of A completes
+  the process lives
+
+the first of two callbacks is cancelled, then the object is closed
+  read 1 of A is pending
+  WaitForThreadpoolIoCallbacks(A, cancel)
+  WaitForThreadpoolIoCallbacks(A, cancel) returns
+  read 2 of A is pending
+  CloseThreadpoolIo(A)
+  CloseThreadpoolIo(A) returns
+  read 1 of A completes
+  callback of A begins: read 1, error 0, 1 bytes, on another thread
+  callback of A ends
+  read 2 of A completes
+  the process lives
+
+three operations complete while the pool's only thread is busy
+  read 1 of A is pending
+  read 2 of A is pending
+  read 3 of A is pending
+  read 1 of A completes
+  read 2 of A completes
+  read 3 of A completes
+  WaitForThreadpoolIoCallbacks(A)
+  callback of A begins: read 3, error 0, 1 bytes, on the private pool's thread
+  callback of A ends
+  callback of A begins: read 2, error 0, 1 bytes, on the private pool's thread
+  callback of A ends
+  callback of A begins: read 1, error 0, 1 bytes, on the private pool's thread
+  callback of A ends
+  WaitForThreadpoolIoCallbacks(A) returns
+  CloseThreadpoolIo(A)
+  CloseThreadpoolIo(A) returns
+  the process lives
+
+a group of idle objects is closed
+  CloseThreadpoolCleanupGroupMembers()
+  cancel callback of the group for the work object
+  cancel callback of the group for the timer
+  cancel callback of the group for the wait
+  cancel callback of the group for A
+  CloseThreadpoolCleanupGroupMembers() returns
+  the process lives
+
+a group of idle objects is closed with cancelling
+  CloseThreadpoolCleanupGroupMembers(cancel)
+  cancel callback of the group for the work object
+  cancel callback of the group for the timer
+  cancel callback of the group for the wait
+  cancel callback of the group for A
+  CloseThreadpoolCleanupGroupMembers(cancel) returns
+  the process lives
+
+a group is closed after the callbacks of its work and I/O objects ran, its timer and wait are idle
+  work callback, on another thread
+  read 1 of A is pending
+  read 1 of A completes
+  WaitForThreadpoolIoCallbacks(A)
+  callback of A begins: read 1, error 0, 1 bytes, on another thread
+  callback of A ends
+  WaitForThreadpoolIoCallbacks(A) returns
+  CloseThreadpoolCleanupGroupMembers()
+  cancel callback of the group for the work object
+  cancel callback of the group for the timer
+  cancel callback of the group for the wait
+  cancel callback of the group for A
+  CloseThreadpoolCleanupGroupMembers() returns
+  the process lives
+
+the group of an open object is closed with an operation pending
+  read 1 of A is pending
+  CloseThreadpoolCleanupGroupMembers()
+  read 1 of A completes
+  callback of A begins: read 1, error 0, 1 bytes, on another thread
+  callback of A ends
+  cancel callback of the group for A
+  CloseThreadpoolCleanupGroupMembers() returns
+  the process lives
+
+the same with cancelling, then another object
+  read 1 of A is pending
+  CloseThreadpoolCleanupGroupMembers(cancel)
+  cancel callback of the group for A
+  CloseThreadpoolCleanupGroupMembers(cancel) returns
+  read 2 of B is pending
+  read 1 of A completes
+  read 2 of B completes
+  callback of B begins: read 2, error 0, 1 bytes, on another thread
+  callback of B ends
+  CloseThreadpoolIo(B)
+  CloseThreadpoolIo(B) returns
+  the process lives
+
+the callback closes its object while the group is being closed
+  read 1 of A is pending
+  read 1 of A completes
+  callback of A begins: read 1, error 0, 1 bytes, on another thread
+  CloseThreadpoolCleanupGroupMembers()
+  CloseThreadpoolIo(A) in the callback
+  CloseThreadpoolIo(A) in the callback returns
+  callback of A ends
+  CloseThreadpoolCleanupGroupMembers() returns
+  the process lives
+
+the object is closed with an operation pending, then its group
+  read 1 of A is pending
+  CloseThreadpoolIo(A)
+  CloseThreadpoolIo(A) returns
+  CloseThreadpoolCleanupGroupMembers()
+  read 1 of A completes
+  callback of A begins: read 1, error 0, 1 bytes, on another thread
+  callback of A ends
+  CloseThreadpoolCleanupGroupMembers() returns
+  read 2 of B is pending
+  read 2 of B completes
+  callback of B begins: read 2, error 0, 1 bytes, on another thread
+  callback of B ends
+  CloseThreadpoolIo(B)
+  CloseThreadpoolIo(B) returns
+  the process lives
+
+the same with cancelling
+  read 1 of A is pending
+  CloseThreadpoolIo(A)
+  CloseThreadpoolIo(A) returns
+  CloseThreadpoolCleanupGroupMembers(cancel)
+  CloseThreadpoolCleanupGroupMembers(cancel) returns
+  read 1 of A completes
+  read 2 of B is pending
+  read 2 of B completes
+  callback of B begins: read 2, error 0, 1 bytes, on another thread
+  callback of B ends
+  CloseThreadpoolIo(B)
+  CloseThreadpoolIo(B) returns
+  the process lives
+
+the group is closed with cancelling: one callback runs, one is queued, one operation is pending
+  read 1 of A is pending
+  read 2 of A is pending
+  read 3 of A is pending
+  read 1 of A completes
+  callback of A begins: read 1, error 0, 1 bytes, on the private pool's thread
+  read 2 of A completes
+  CloseThreadpoolCleanupGroupMembers(cancel)
+  callback of A ends
+  cancel callback of the group for A
+  CloseThreadpoolCleanupGroupMembers(cancel) returns
+  read 3 of A completes
+  the process lives
+
+an operation fails to start
+  StartThreadpoolIo(A)
+  ReadFile() without a buffer: 0, error 998
+  CancelThreadpoolIo(A)
+  CancelThreadpoolIo(A) returns
+  WaitForThreadpoolIoCallbacks(A)
+  WaitForThreadpoolIoCallbacks(A) returns
+  read 2 of A is pending
+  read 2 of A completes
+  WaitForThreadpoolIoCallbacks(A)
+  callback of A begins: read 2, error 0, 1 bytes, on another thread
+  callback of A ends
+  WaitForThreadpoolIoCallbacks(A) returns
+  CloseThreadpoolIo(A)
+  CloseThreadpoolIo(A) returns
+  the process lives
+
+an operation fails to start after its callback was cancelled
+  StartThreadpoolIo(A)
+  WaitForThreadpoolIoCallbacks(A, cancel)
+  WaitForThreadpoolIoCallbacks(A, cancel) returns
+  ReadFile() without a buffer: 0, error 998
+  CancelThreadpoolIo(A)
+  CancelThreadpoolIo(A) returns
+  WaitForThreadpoolIoCallbacks(A)
+  WaitForThreadpoolIoCallbacks(A) returns
+  read 2 of A is pending
+  read 2 of A completes
+  WaitForThreadpoolIoCallbacks(A)
+  callback of A begins: read 2, error 0, 1 bytes, on another thread
+  callback of A ends
+  WaitForThreadpoolIoCallbacks(A) returns
+  CloseThreadpoolIo(A)
+  CloseThreadpoolIo(A) returns
+  the process lives
+
+the pool is closed, the operation completes, the object is closed
+  read 1 of A is pending
+  CloseThreadpool()
+  CloseThreadpool() returns
+  read 1 of A completes
+  the process lives
+  CloseThreadpoolIo(A)
+  CloseThreadpoolIo(A) returns
+  the process lives
+
+the object is closed, the pool is closed, the operation completes
+  read 1 of A is pending
+  CloseThreadpoolIo(A)
+  CloseThreadpoolIo(A) returns
+  CloseThreadpool()
+  CloseThreadpool() returns
+  read 1 of A completes
+  the process lives
+
+the pool is closed, the object is closed, the operation completes
+  read 1 of A is pending
+  CloseThreadpool()
+  CloseThreadpool() returns
+  CloseThreadpoolIo(A)
+  CloseThreadpoolIo(A) returns
+  read 1 of A completes
+  the process lives
+
+the pool is closed before the operation starts
+  CloseThreadpool()
+  CloseThreadpool() returns
+  read 1 of A is pending
+  read 1 of A completes
+  CloseThreadpoolIo(A)
+  CloseThreadpoolIo(A) returns
+  the process lives
+
+the pool is closed while work is queued
+  SubmitThreadpoolWork()
+  CloseThreadpool()
+  CloseThreadpool() returns
+  the process lives
+
+the pool is closed before work is submitted
+  CloseThreadpool()
+  CloseThreadpool() returns
+  SubmitThreadpoolWork()
+  SubmitThreadpoolWork() returns
+  CloseThreadpoolWork()
+  CloseThreadpoolWork() returns
+  the process lives
+
+the same, and the work is waited for
+  CloseThreadpool()
+  CloseThreadpool() returns
+  SubmitThreadpoolWork()
+  SubmitThreadpoolWork() returns
+  WaitForThreadpoolWorkCallbacks()
+  THE PROCESS HANGS, ended after 10 s
+
+the same with cancelling
+  CloseThreadpool()
+  CloseThreadpool() returns
+  SubmitThreadpoolWork()
+  SubmitThreadpoolWork() returns
+  WaitForThreadpoolWorkCallbacks(cancel)
+  WaitForThreadpoolWorkCallbacks(cancel) returns
+  the process lives
+
+the pool is closed, the operation completes, its callback is waited for
+  read 1 of A is pending
+  CloseThreadpool()
+  CloseThreadpool() returns
+  read 1 of A completes
+  WaitForThreadpoolIoCallbacks(A)
+  THE PROCESS HANGS, ended after 10 s
+
+the pool is closed, the operation completes, its callback is cancelled
+  read 1 of A is pending
+  CloseThreadpool()
+  CloseThreadpool() returns
+  read 1 of A completes
+  WaitForThreadpoolIoCallbacks(A, cancel)
+  WaitForThreadpoolIoCallbacks(A, cancel) returns
+  the process lives
+
+the pool is closed before a simple callback is submitted
+  CloseThreadpool()
+  CloseThreadpool() returns
+  TrySubmitThreadpoolCallback(): 1
+  the process lives
+
+the pool is closed before a timer is due
+  the timer is set
+  CloseThreadpool()
+  CloseThreadpool() returns
+  CloseThreadpoolTimer()
+  CloseThreadpoolTimer() returns
+  the process lives
+
+the pool is closed before a timer is due, its callback is cancelled
+  the timer is set
+  CloseThreadpool()
+  CloseThreadpool() returns
+  WaitForThreadpoolTimerCallbacks(cancel)
+  WaitForThreadpoolTimerCallbacks(cancel) returns
+  CloseThreadpoolTimer()
+  CloseThreadpoolTimer() returns
+  the process lives
+
+the pool is closed before a wait ends
+  the wait is set
+  CloseThreadpool()
+  CloseThreadpool() returns
+  SetEvent()
+  CloseThreadpoolWait()
+  CloseThreadpoolWait() returns
+  the process lives
+
+the pool is closed before a wait ends, its callback is cancelled
+  the wait is set
+  CloseThreadpool()
+  CloseThreadpool() returns
+  SetEvent()
+  WaitForThreadpoolWaitCallbacks(cancel)
+  WaitForThreadpoolWaitCallbacks(cancel) returns
+  CloseThreadpoolWait()
+  CloseThreadpoolWait() returns
+  the process lives
+
+controls failed: 0
