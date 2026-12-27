@@ -1490,6 +1490,7 @@ smoke_test() {
         echo "  The wineserver runs msync."
     fi
     check_c_drive_elsewhere "${wine_env[@]}"
+    check_service_repair "${wine_env[@]}"
 
     # A program that crashes would otherwise wait in winedbg's crash dialog
     # until the time limit, and look like a hang. Without the dialog winedbg
@@ -7694,6 +7695,65 @@ check_c_drive_elsewhere() {
     WINEPREFIX="$prefix" "$WINE_DIR/bin/wineserver" -k 2>/dev/null || true
 }
 
+# check_service_repair <env-command>...: make a prefix whose first boot cannot
+# run services.exe, which gives it its files and no services, and exit unless a
+# normal start installs the services that the prefix of
+# check_c_drive_elsewhere has, and the start after that one does not update
+# the prefix again.
+check_service_repair() {
+    local prefix="$TMP_DIR/no-services-prefix" log="$TMP_DIR/service-repair.log" missing
+    time_mark "smoke: prefix without services"
+    echo "  Starting a prefix that has no services..."
+    mkdir -p "$prefix"
+    run_limited 600 "$log" "$@" WINEPREFIX="$prefix" WINEDLLOVERRIDES=services.exe=d \
+        "$WINE_DIR/bin/wine" cmd /c exit
+    smoke_check "the boot of a prefix without services.exe (cmd /c exit)" 600 "$log"
+    WINEPREFIX="$prefix" "$WINE_DIR/bin/wineserver" -k 2>/dev/null || true
+    list_services "$TMP_DIR/c-drive-prefix" >"$TMP_DIR/services-expected"
+    list_services "$prefix" >"$TMP_DIR/services"
+    if [ ! -s "$TMP_DIR/services-expected" ] || [ -s "$TMP_DIR/services" ]; then
+        echo "Error: a prefix must have services, and none after a boot without services.exe:"
+        cat "$TMP_DIR/services-expected" "$TMP_DIR/services" "$log"
+        smoke_stop
+        exit 1
+    fi
+    run_limited 600 "$log" "$@" WINEPREFIX="$prefix" WINEDEBUG=-all,+wineboot \
+        "$WINE_DIR/bin/wine" cmd /c exit
+    smoke_check "the start of a prefix without services (cmd /c exit)" 600 "$log"
+    WINEPREFIX="$prefix" "$WINE_DIR/bin/wineserver" -k 2>/dev/null || true
+    if ! grep -qF "has been updated" "$log"; then
+        echo "Error: the start of a prefix without services did not report that it updated it:"
+        cat "$log"
+        smoke_stop
+        exit 1
+    fi
+    list_services "$prefix" >"$TMP_DIR/services"
+    missing="$(comm -23 "$TMP_DIR/services-expected" "$TMP_DIR/services")"
+    if [ -n "$missing" ]; then
+        echo "Error: the start of a prefix without services did not install these:"
+        echo "$missing"
+        cat "$log"
+        smoke_stop
+        exit 1
+    fi
+    run_limited 120 "$log" "$@" WINEPREFIX="$prefix" WINEDEBUG=-all,+wineboot \
+        "$WINE_DIR/bin/wine" cmd /c exit
+    smoke_check "the second start of the repaired prefix (cmd /c exit)" 120 "$log"
+    WINEPREFIX="$prefix" "$WINE_DIR/bin/wineserver" -k 2>/dev/null || true
+    if grep -qF "has been updated" "$log"; then
+        echo "Error: the second start of the repaired prefix updated it again:"
+        cat "$log"
+        smoke_stop
+        exit 1
+    fi
+}
+
+# list_services <prefix>: the sorted names of the services in the prefix's
+# registry file. Its wineserver writes the file when it stops.
+list_services() {
+    sed -n 's/^\[System\\\\ControlSet001\\\\Services\\\\\([^]\\]*\)\].*/\1/p' "$1/system.reg" | sort
+}
+
 # check_no_c_drive <what> <prefix> <c-drive> <env-command>...: exit unless a
 # program in <prefix>, whose dosdevices/c: points to the missing directory
 # <c-drive>, ends with an error that names both. It would otherwise set up a
@@ -7713,11 +7773,12 @@ check_no_c_drive() {
 }
 
 # smoke_stop: stop the wineservers of the throwaway prefixes: the main one is
-# persistent, and the ones of check_c_drive_elsewhere and
+# persistent, and the ones of check_c_drive_elsewhere, check_service_repair and
 # check_native_dotnet_kept stay while a program of their prefix hangs.
 smoke_stop() {
     local prefix
-    for prefix in "$TMP_DIR/prefix" "$TMP_DIR/c-drive-prefix" "$TMP_DIR/dotnet-prefix"; do
+    for prefix in "$TMP_DIR/prefix" "$TMP_DIR/c-drive-prefix" "$TMP_DIR/no-services-prefix" \
+        "$TMP_DIR/dotnet-prefix"; do
         if [ -d "$prefix" ]; then
             WINEPREFIX="$prefix" "$WINE_DIR/bin/wineserver" -k 2>/dev/null || true
         fi
