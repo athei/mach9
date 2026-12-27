@@ -15,7 +15,8 @@
  * sockets that write their buffer on a compiled page, stores into a page that
  * another thread takes execute from, locked operations over a cache line
  * boundary, also on operands that fault, in the stack's guard pages or whose
- * writes are tracked, x87 code that a fault or a write to its own page interrupts, the x87
+ * writes are tracked, and ones that change an instruction later in their own
+ * block, x87 code that a fault or a write to its own page interrupts, the x87
  * registers in the contexts of handlers and of GetThreadContext, the MMX and YMM
  * registers of a block that a fault of the program's or one of FEX's own
  * interrupts,
@@ -2611,6 +2612,49 @@ static void split_lock_tracked(void)
         want_below ^= 0x1000000;
         __asm__ volatile("lock addl $0x10001, %0" : "+m"(*(DWORD *)(inside + 1)) : : "cc");
         want_inside += 0x10001;
+    }
+}
+
+/* A locked add over a 16-byte boundary, and over a page boundary, to the
+ * immediate of an instruction later in its own block. The block must run the
+ * new immediate, and the add must take place once. FEX makes such an add in its
+ * own code, so the write fault comes from there, not from the block. The calls
+ * are more than the faults FEX leaves a page writable after. */
+static void split_lock_inline_smc(void)
+{
+    static const DWORD offsets[] = {0x100, PAGE - 0x10};
+    BYTE *pages = new_pages(2 * PAGE, PAGE_EXECUTE_READWRITE);
+    unsigned int i, j;
+
+    for (i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++)
+    {
+        /* lock addl $1, <the immediate>; nops; mov $0, %eax; ret */
+        BYTE *p = pages + offsets[i], *imm = p + 0xe;
+#ifdef __x86_64__
+        LONG disp = imm - (p + 8);
+#else
+        LONG disp = (LONG)imm;
+#endif
+
+        memset(p, 0x90, 0xd);
+        memcpy(p, "\xf0\x83\x05", 3);
+        memcpy(p + 3, &disp, 4);
+        p[7] = 1;
+        put_code(p + 0xd, 0);
+    }
+    set_code(pages, 2 * PAGE);
+    for (i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++)
+    {
+        for (j = 1; j <= 300; j++)
+        {
+            ULONG_PTR ax;
+            DWORD stored;
+
+            asm volatile("call *%[fn]" : "=a"(ax) : [fn] "r"(pages + offsets[i]) : "memory", "cc");
+            memcpy(&stored, pages + offsets[i] + 0xe, sizeof(stored));
+            if (ax != j || stored != j)
+                FAIL("offset %#lx, call %u: ran %lu, stored %lu", offsets[i], j, (unsigned long)ax, stored);
+        }
     }
 }
 
@@ -5988,6 +6032,7 @@ static const struct
     CASE(split_lock_fault_exit),
     CASE(split_lock_stack),
     CASE(split_lock_tracked),
+    CASE(split_lock_inline_smc),
     CASE(rwx_write_race),
     CASE(cross_process_write_race),
     CASE(rx_to_rwx_race),
