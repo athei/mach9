@@ -54,7 +54,8 @@
 #   a b, b a, b a, a b, and so on. The GPU's clock falls under load, by a
 #   quarter within 75 s, so a run is only comparable with its neighbours:
 #   take rounds in twos, and compare trees within one call. For the same reason
-#   each call starts with one run that does not count.
+#   each call starts with one run that does not count. A run's line and the table
+#   have the GPU's mean performance state (gpu-state.c), which shows it.
 # - Each run's line ends with the cores other processes used meanwhile. A call
 #   they disturbed is repeated with --drop: it sets the rounds <first> to
 #   <last> aside (<run>.dropped), and the call makes them again.
@@ -73,7 +74,8 @@
 # what it refuses.
 #
 # <out> gets, per run, the log (<run>.log), the trace (<run>.trace), the use
-# of the processors (<run>.load) and the numbers (<run>.json). It belongs to
+# of the processors (<run>.load), the GPU's performance states (<run>.gpu) and
+# the numbers (<run>.json). It belongs to
 # one comparison (setup) on one Mac, macOS and Wine (about). A run whose
 # numbers are there already is not repeated, so the same call with more
 # --rounds goes on with a comparison: --rounds 0 makes only the first runs,
@@ -221,13 +223,13 @@ free_prefix() {
     perl -e 'alarm shift; exec @ARGV' 10 "${clean[@]}" WINEPREFIX="$home" "$bundle/bin/wineserver" -w
 }
 
-load=""
-# end_session: end the prefix's session and the run's load record.
+load="" gpu=""
+# end_session: end the prefix's session and the run's records of the machine.
 end_session() {
     if [ -n "$load" ]; then
-        kill "$load" || true
-        wait "$load" || true
-        load=""
+        kill "$load" "$gpu" || true
+        wait "$load" "$gpu" || true
+        load="" gpu=""
     fi 2>/dev/null
     server -k 2>/dev/null || true
     server -w
@@ -243,10 +245,12 @@ run() {
         echo "Error: $home is in use"
         exit 2
     fi
-    rm -rf "$out/$run.trace" "$out/$run.log" "$out/$run.load"
+    rm -rf "$out/$run.trace" "$out/$run.log" "$out/$run.load" "$out/$run.gpu"
     trap end_session EXIT
     perl "$REPO_DIR/bench/d3d.pl" load "$out/$run.load" "$home" &
     load=$!
+    "$out/gpu-state" 1 > "$out/$run.gpu" &
+    gpu=$!
     start=$(date +%s)
     # The alarm ends only the first process, so the prefix's wineserver ends
     # the session after each run. Without METAL_PERFORMANCE_PER_FRAME_SIGNPOSTS
@@ -275,6 +279,9 @@ run() {
     perl "$REPO_DIR/bench/d3d.pl" frames "$out/$run.trace" "$seconds" "$out/$run.json" ${skip:+"$skip"} ${part:+"$part"} || exit 1
     perl "$REPO_DIR/bench/d3d.pl" run "$run" "$out/$run.json" || exit 1
 }
+
+xcrun clang -std=c11 -O2 -Wall -Wextra -o "$out/gpu-state" "$REPO_DIR/bench/gpu-state.c" \
+    -framework CoreFoundation -lIOReport
 
 made=0
 # count <run> <a|b> <program> [<argument>...]: a run of the comparison, unless

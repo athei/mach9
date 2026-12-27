@@ -1302,6 +1302,25 @@ verdict: report both ratios as "bases disagree". `--record` writes that too.
 
 Report the first run on each tree apart when its cache was empty.
 
+#### The GPU's performance state
+
+macOS lowers the GPU's clock when the machine gets hot, within the first two or
+three runs. `d3d.sh` therefore records the GPU's performance states beside every
+run ([`bench/gpu-state.c`](../bench/gpu-state.c)). A run's line has the mean, such
+as "state P9.7", and the table the median per side. A higher number is a higher
+clock. With vkd3d-proton, a frame of Godot's demo took the GPU of an M5 Max
+12.8 ms at P12.1, and 15.4 to 15.6 ms at P8.1 to P8.7.
+
+- Two sides with the same GPU load should have about the same state. When they
+  do not, the GPU time per frame does not compare: a faster clock makes it
+  shorter.
+- A side whose GPU is partly idle stays cooler and gets a higher state. Its GPU
+  time then looks better than its frame rate.
+- Frame rates of two sessions compare only at the same state. The median ratio
+  of one call does not need that, because the runs of a round are neighbours.
+- The thermal level that macOS reports is no substitute: at one level the mean
+  state was between P8.1 and P10.3.
+
 #### Recording
 
 A comparison of the two trees goes into `bench/results.tsv` once the rule above

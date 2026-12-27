@@ -9,7 +9,8 @@
 #   with <skip> the <seconds> that begin <skip> seconds after its first frame,
 #   and write what the other two commands read. With <part>, <skip> counts from
 #   the start of the benchmark that <run>.log names, and which has to last
-#   <part> seconds. <run>.load is the run's file from load, if there is one.
+#   <part> seconds. <run>.load is the run's file from load, and <run>.gpu the one
+#   from gpu-state, if there are any.
 # d3d.pl run <name> <file.json>: print one run.
 # d3d.pl table <a> <b> <rounds> <out>: print, for the runs a1 to a<rounds> of
 #   the side <a> and b1 to b<rounds> of <b>, the median and the range per side,
@@ -99,6 +100,9 @@
 # line is its mean per frame, and the share of the run the GPU was busy with
 # such frames: near 100 % the GPU limits the frame rate, well below it the
 # processor or a wait does. The table repeats the time per frame.
+#
+# "state" is the GPU's mean performance state while it was on. macOS lowers it
+# when the machine gets hot, and the same frame then takes the GPU longer.
 #
 # "others" in a run's line is how many cores everything but the run's Wine
 # session used during the measured time. Metal's compiler is in it and shown
@@ -238,6 +242,23 @@ sub others {
         $compiled += $inside * $compiler;
     }
     return $time > 0 ? ($used / $time, $compiled / $time) : ();
+}
+
+# The GPU's mean performance state between two times, weighted by the time it was
+# on, or nothing without samples.
+sub gpu_state {
+    my ($file, $from, $to) = @_;
+    open(my $in, '<', $file) or return;
+    my ($time, $sum) = (0, 0);
+    while (<$in>) {
+        my ($start, $end, $idle, $state) = split;
+        next if !defined $state;
+        my $on = (min($end, $to) - max($start, $from)) * (1 - $idle);
+        next if $on <= 0;
+        $time += $on;
+        $sum += $on * $state;
+    }
+    return $time > 0 ? $sum / $time : undef;
 }
 
 # The seconds since 1970 of a date such as 2026-01-31T10:20:30.123Z.
@@ -433,6 +454,7 @@ sub frames {
     my $shift = clock_shift($counters[-1]);
     my $load = $out =~ s/\.json$/.load/r;
     my ($others, $compiler) = defined $shift ? others($load, $start + $shift, $end + $shift) : ();
+    my $state = defined $shift ? gpu_state($out =~ s/\.json$/.gpu/r, $start + $shift, $end + $shift) : undef;
     open(my $file, '>', $out) or die "d3d.pl: $out: $!\n";
     print $file encode_json({
         size => "$size->{'Width (pixels)'}x$size->{'Height (pixels)'}",
@@ -444,6 +466,7 @@ sub frames {
         longest_ms => 1000 * max(@$listed, @$lacking),
         gpu_ms => $gpu_ms / $counted,
         gpu_busy => $gpu_ms / 1000 / ($to - $from),
+        gpu_state => $state,
         others => $others,
         compiler => $compiler,
         part => defined $part ? $finish - $begin : undef,
@@ -470,10 +493,11 @@ sub invalid {
 sub print_run {
     my ($name, $file) = @_;
     my $run = read_run($file);
-    printf "d3d: %-14s %9s  average %6.1f fps  slowest 1 %% %7s fps, on the display %7s  longest %6.1f ms  not shown %4.1f %%  GPU %5.2f ms, %3.0f %%  others %s%s%s\n",
+    printf "d3d: %-14s %9s  average %6.1f fps  slowest 1 %% %7s fps, on the display %7s  longest %6.1f ms  not shown %4.1f %%  GPU %5.2f ms, %3.0f %%, state %s  others %s%s%s\n",
         $name, $run->{size}, $run->{average},
         (map { $run->{hidden} > MAX_HIDDEN ? 'invalid' : sprintf('%.1f', $_) } @$run{qw(slowest slowest_display)}),
         $run->{longest_ms}, 100 * $run->{hidden}, $run->{gpu_ms}, 100 * $run->{gpu_busy},
+        defined $run->{gpu_state} ? sprintf('P%.1f', $run->{gpu_state}) : 'unknown',
         defined $run->{others} ? sprintf('%.1f cores, %.1f of them Metal\'s compiler', @$run{qw(others compiler)}) : 'unknown',
         defined $run->{part} ? sprintf('  benchmark of %.1f s', $run->{part}) : '',
         $run->{lacking} ? "  frames that macOS's list lacks: at least $run->{lacking}" : '';
@@ -497,6 +521,9 @@ sub table {
             spread(map { $b[$_]{$key} / $a[$_]{$key} } 0 .. $rounds - 1);
         printf "%-12s | %-24s | %-24s | %s\n", $title, @cells, $ratio;
     }
+    return if grep { !defined $_->{gpu_state} } @a, @b;
+    printf "%-12s | %-24s | %-24s |\n", 'GPU state',
+        map { sprintf 'P%.1f (%.1f to %.1f)', spread(map { $_->{gpu_state} } @$_) } \@a, \@b;
 }
 
 sub slurp {
