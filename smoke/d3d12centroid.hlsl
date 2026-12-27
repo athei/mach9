@@ -53,3 +53,33 @@ float4 ps_sample(SampleVaryings v) : SV_Target {
     seen[uint(y) * 8 + uint(x)].input = float2(x, y);
   return 1;
 }
+
+struct PlainPosition {
+  centroid float3 at : A;
+  float3 same : B;
+  float4 position : SV_Position;
+};
+
+// SV_SampleIndex makes the shader run once per sample. Stores what sample 1 gets.
+float4 ps_plain_position(PlainPosition v, uint index : SV_SampleIndex, uint coverage : SV_Coverage) : SV_Target {
+  if (index == 1) {
+    const uint pixel = uint(v.position.y) * 8 + uint(v.position.x);
+    seen[pixel].coverage = coverage;
+    seen[pixel].position = v.position;
+  }
+  return 1;
+}
+
+struct SamplePosition {
+  centroid float3 at : A;
+  float3 same : B;
+  sample float4 position : SV_Position;
+};
+
+// Only the modifier of SV_Position makes the shader run once per sample. Stores
+// at the place of sample 1 of 4, as ps_sample does.
+float4 ps_sample_position(SamplePosition v) : SV_Target {
+  if (frac(v.position.x) > 0.75)
+    seen[uint(v.position.y) * 8 + uint(v.position.x)].position = v.position;
+  return 1;
+}

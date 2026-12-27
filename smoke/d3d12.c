@@ -76,7 +76,7 @@
  *                                               30  reserved BC textures
  *                                               31  counts of bits
  *                                               32  DXIL of Mesa's compiler
- *                                               33  centroids and coverage
+ *                                               33  centroids, positions per sample and coverage
  *                                               34  sums of selected values
  *
  * A failure in a frame (recording, presenting, the fence wait, or a pixel
@@ -974,11 +974,21 @@ struct seen
     float input[2], evaluated[2], position[4];
 };
 
+enum
+{
+    STORES_COVERAGE = 1,
+    STORES_INPUT = 2,
+    STORES_EVALUATED = 4,
+    STORES_POSITION = 8,
+};
+
 struct code
 {
     const char *name;
     const void *vs, *ps;
     UINT vs_size, ps_size;
+    UINT stores;
+    const float *place; /* of what sample 1 of 4 stores, or NULL for the centroid */
 };
 
 /* Draws with <code> on a target of <samples> samples with <mask> and leaves
@@ -1074,10 +1084,13 @@ static BOOL is_at(const float *place, float x, float y)
     return is_near(place[0], x, 0.01f) && is_near(place[1], y, 0.01f);
 }
 
-/* Checks the centroids and the coverage, and an input at a sample. With all
- * samples in the mask, a centroid is at the center of a pixel that is covered
- * whole, and else at its first covered sample. With fewer it is always at the
- * first covered sample that the mask has. Every failure exits with 33. */
+/* Checks the centroids and the coverage, also in shaders that run per sample.
+ * With all samples in the mask, a centroid is at the center of a pixel that is
+ * covered whole, and else at its first covered sample. With fewer it is always
+ * at the first covered sample that the mask has. In a shader that runs per
+ * sample an input or SV_Position is at the sample with the sample modifier, and
+ * a plain SV_Position at the center. The coverage is that of the whole pixel.
+ * Every failure exits with 33. */
 static void centroids(void)
 {
     /* The triangle covers the right half of the first column of pixels, up to
@@ -1096,12 +1109,25 @@ static void centroids(void)
         { 4, 0x6, 0, 0, first, first },
         { 4, 0x8, 0, 0, third, third },
     };
+    const UINT all = STORES_COVERAGE | STORES_INPUT | STORES_EVALUATED | STORES_POSITION;
     DWORD vs_dxil[ARRAYSIZE(centroid_vs_dxil)], ps_dxil[ARRAYSIZE(centroid_ps_dxil)];
+    DWORD ps_plain_position_dxil[ARRAYSIZE(centroid_ps_plain_position_dxil)];
+    DWORD ps_sample_position_dxil[ARRAYSIZE(centroid_ps_sample_position_dxil)];
     const struct code codes[] = {
-        { "DXBC", centroid_vs_dxbc, centroid_ps_dxbc, sizeof(centroid_vs_dxbc), sizeof(centroid_ps_dxbc) },
-        { "DXIL", vs_dxil, ps_dxil, sizeof(vs_dxil), sizeof(ps_dxil) },
+        { "DXBC", centroid_vs_dxbc, centroid_ps_dxbc, sizeof(centroid_vs_dxbc), sizeof(centroid_ps_dxbc),
+          all, NULL },
+        { "DXIL", vs_dxil, ps_dxil, sizeof(vs_dxil), sizeof(ps_dxil), all, NULL },
         { "DXBC per sample", centroid_vs_dxbc, centroid_ps_sample_dxbc, sizeof(centroid_vs_dxbc),
-          sizeof(centroid_ps_sample_dxbc) },
+          sizeof(centroid_ps_sample_dxbc), STORES_INPUT, first },
+        { "DXBC per sample, plain position", centroid_vs_dxbc, centroid_ps_plain_position_dxbc,
+          sizeof(centroid_vs_dxbc), sizeof(centroid_ps_plain_position_dxbc),
+          STORES_POSITION | STORES_COVERAGE, center },
+        { "DXIL per sample, plain position", vs_dxil, ps_plain_position_dxil, sizeof(vs_dxil),
+          sizeof(ps_plain_position_dxil), STORES_POSITION | STORES_COVERAGE, center },
+        { "DXBC with only a sample position", centroid_vs_dxbc, centroid_ps_sample_position_dxbc,
+          sizeof(centroid_vs_dxbc), sizeof(centroid_ps_sample_position_dxbc), STORES_POSITION, first },
+        { "DXIL with only a sample position", vs_dxil, ps_sample_position_dxil, sizeof(vs_dxil),
+          sizeof(ps_sample_position_dxil), STORES_POSITION, first },
     };
     struct seen seen[CENTROID_SIDE * CENTROID_SIDE];
     UINT c, r, i;
@@ -1109,55 +1135,59 @@ static void centroids(void)
     /* dxc leaves the checksum to dxil.dll. */
     memcpy(vs_dxil, centroid_vs_dxil, sizeof(vs_dxil));
     memcpy(ps_dxil, centroid_ps_dxil, sizeof(ps_dxil));
+    memcpy(ps_plain_position_dxil, centroid_ps_plain_position_dxil, sizeof(ps_plain_position_dxil));
+    memcpy(ps_sample_position_dxil, centroid_ps_sample_position_dxil, sizeof(ps_sample_position_dxil));
     set_dxbc_checksum(vs_dxil, sizeof(vs_dxil));
     set_dxbc_checksum(ps_dxil, sizeof(ps_dxil));
+    set_dxbc_checksum(ps_plain_position_dxil, sizeof(ps_plain_position_dxil));
+    set_dxbc_checksum(ps_sample_position_dxil, sizeof(ps_sample_position_dxil));
     for (c = 0; c < ARRAYSIZE(codes); c++)
         for (r = 0; r < ARRAYSIZE(rows); r++)
         {
-            /* ps_sample stores only its input, at sample 1 of 4. */
-            const BOOL per_sample = codes[c].ps == centroid_ps_sample_dxbc;
+            const UINT stores = codes[c].stores;
 
-            if (per_sample && (rows[r].samples != 4 || rows[r].mask != ~0u)) continue;
+            if (codes[c].place && (rows[r].samples != 4 || rows[r].mask != ~0u)) continue;
             /* Mullion takes a shader for one that runs per sample only when it has
              * a sample index, and lets the first covered sample alone write (#710). */
-            if (per_sample && on_mullion) continue;
+            if (on_mullion && codes[c].ps == centroid_ps_sample_dxbc) continue;
             draw_centroids(&codes[c], rows[r].samples, rows[r].mask, seen);
             for (i = 0; i < ARRAYSIZE(seen); i++)
             {
                 const UINT x = i % CENTROID_SIDE, y = i / CENTROID_SIDE;
-                const float *place = per_sample ? first : x ? rows[r].whole : rows[r].part;
+                const float *place = codes[c].place ? codes[c].place : x ? rows[r].whole : rows[r].part;
                 const UINT coverage = x ? rows[r].coverage : rows[r].part_coverage;
                 const float at_x = place ? x + place[0] : 0, at_y = place ? y + place[1] : 0;
                 const float depth = (2 * at_x + at_y) / 32, w = 64 / (16 + at_x + 2 * at_y);
 
                 if (x + y > CENTROID_SIDE - 2) continue; /* on the diagonal or past it */
-                if (place && !is_at(seen[i].input, x + place[0], y + place[1]))
+                if (stores & STORES_INPUT && place && !is_at(seen[i].input, x + place[0], y + place[1]))
                     fail(33, "%s: the input of pixel %u, %u is at %g, %g, not %g, %g, with %u samples "
                          "and mask %#x", codes[c].name, x, y, seen[i].input[0], seen[i].input[1],
                          x + place[0], y + place[1], rows[r].samples, rows[r].mask);
-                if (per_sample) continue;
-                if (place && !is_at(seen[i].evaluated, x + place[0], y + place[1]))
+                if (stores & STORES_EVALUATED && place &&
+                    !is_at(seen[i].evaluated, x + place[0], y + place[1]))
                     fail(33, "%s: EvaluateAttributeCentroid of pixel %u, %u is at %g, %g, not %g, %g, with %u "
                          "samples and mask %#x", codes[c].name, x, y, seen[i].evaluated[0],
                          seen[i].evaluated[1], x + place[0], y + place[1], rows[r].samples, rows[r].mask);
-                if (place && !is_at(seen[i].position, x + place[0], y + place[1]))
-                    fail(33, "%s: a centroid SV_Position of pixel %u, %u is at %g, %g, not %g, %g, with %u "
+                if (stores & STORES_POSITION && place &&
+                    !is_at(seen[i].position, x + place[0], y + place[1]))
+                    fail(33, "%s: SV_Position of pixel %u, %u is at %g, %g, not %g, %g, with %u "
                          "samples and mask %#x", codes[c].name, x, y, seen[i].position[0],
                          seen[i].position[1], x + place[0], y + place[1], rows[r].samples, rows[r].mask);
-                if (place && !is_near(seen[i].position[2], depth, 0.001f))
-                    fail(33, "%s: a centroid SV_Position of pixel %u, %u has z %g, not %g, with %u samples "
+                if (stores & STORES_POSITION && place && !is_near(seen[i].position[2], depth, 0.001f))
+                    fail(33, "%s: SV_Position of pixel %u, %u has z %g, not %g, with %u samples "
                          "and mask %#x", codes[c].name, x, y, seen[i].position[2], depth, rows[r].samples,
                          rows[r].mask);
-                if (place && !is_near(seen[i].position[3], w, 0.001f))
-                    fail(33, "%s: a centroid SV_Position of pixel %u, %u has w %g, not %g, with %u samples "
+                if (stores & STORES_POSITION && place && !is_near(seen[i].position[3], w, 0.001f))
+                    fail(33, "%s: SV_Position of pixel %u, %u has w %g, not %g, with %u samples "
                          "and mask %#x", codes[c].name, x, y, seen[i].position[3], w, rows[r].samples,
                          rows[r].mask);
-                if (coverage && seen[i].coverage != coverage)
+                if (stores & STORES_COVERAGE && coverage && seen[i].coverage != coverage)
                     fail(33, "%s: SV_Coverage of pixel %u, %u is %#x, not %#x, with %u samples", codes[c].name,
                          x, y, seen[i].coverage, coverage, rows[r].samples);
             }
         }
-    say("centroids and coverage, with DXBC and DXIL");
+    say("centroids, positions per sample and coverage, with DXBC and DXIL");
 }
 
 /* Fill <data> with block <n> of a texture: BC1 or BC7 of one mode, with
