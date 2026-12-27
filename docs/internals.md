@@ -1234,9 +1234,10 @@ runner, Direct3D 11 and 12 on WARP, Microsoft's software renderer.
   with 1 when one fails and with 2 when it could not measure; its values
   then prove nothing, and the workflow fails. A case that the device
   cannot run prints `not run:` and no value.
-- The runner is `windows-2025`, x86_64. `windows-11-arm` would add WARP's
-  ARM64 code generator and a client Windows, for a question that depends
-  on one of them; `build.sh` takes the architecture.
+- The runner is `windows-2025`, x86_64. `threadpool.cpp` also runs on
+  `windows-11-arm`, arm64 and a client Windows, into the artifact
+  `measured-aarch64`. The Direct3D programs do not: that runner would add
+  WARP's ARM64 code generator, for a question that depends on it.
 
 | Program | What it measures |
 |---|---|
@@ -1245,6 +1246,7 @@ runner, Direct3D 11 and 12 on WARP, Microsoft's software renderer.
 | [`minlod.cpp`](../windows/minlod.cpp) | What `SetResourceMinLOD` does to each kind of read, on a texture with and without `D3D11_RESOURCE_MISC_RESOURCE_CLAMP` |
 | [`resolve.cpp`](../windows/resolve.cpp) | How `ResolveSubresource` averages when it names another format, UNORM or UNORM_SRGB, than the render target view |
 | [`sockets.cpp`](../windows/sockets.cpp) | TCP sockets after a refused connect, before any connect, during one and after a retry, two listeners on one address, and boolean options |
+| [`threadpool.cpp`](../windows/threadpool.cpp) | Thread pool I/O operations that outlast their object, their cleanup group or their pool, or fail to start: which callbacks run, where and in which order, and what waits. Work, simple callbacks, timers and waits on a closed pool. Which objects get the group's cancel callback. Callbacks that one thread cancels while another one waits for them. When the callback library is unloaded, and what the holder of the loader lock can do while a callback with a library is due |
 
 A new question is a case in one of them or one more `.cpp` file;
 `build.sh` and the workflow take every file there is.
