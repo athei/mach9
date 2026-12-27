@@ -755,10 +755,39 @@ static struct bad_results
     ULONG granularity;
 } *bad;
 static BYTE *bad_mem;
-static HANDLE alloc_go;
+static HANDLE alloc_go, alloc_ready;
+
+/* MANAGE_WRITES_TO_EXECUTABLE_MEMORY */
+struct manage_writes
+{
+    ULONG version : 8;
+    ULONG enable : 1;
+    ULONG allow : 1;
+    ULONG spare : 22;
+    void *signal;
+};
+
+#ifndef __i386__
+/* An x86 emulator writes the code it compiles on the thread that runs it. Where that memory is not
+ * exempt from the write exceptions, only this keeps such a write from raising one. */
+static void allow_exec_writes(void)
+{
+    LONG (WINAPI *set_thread)(HANDLE, int, void *, ULONG) = ntdll_proc("NtSetInformationThread");
+    struct manage_writes manage = { .version = 2, .allow = 1 };
+    LONG status;
+
+    if ((status = set_thread(GetCurrentThread(), 48 /* ThreadManageWritesToExecutableMemory */, &manage,
+                             sizeof(manage))))
+        FAIL("NtSetInformationThread: status %#lx", status);
+}
+#endif
 
 static DWORD WINAPI alloc_thread(void *arg)
 {
+#ifndef __i386__
+    allow_exec_writes();
+#endif
+    SetEvent(alloc_ready);
     WaitForSingleObject(alloc_go, INFINITE);
     return VirtualAlloc(NULL, 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) != NULL;
 }
@@ -782,7 +811,9 @@ static HANDLE bad_start(void)
     bad->size = 0;
     bad->count = 4;
     if (!(alloc_go = CreateEventA(NULL, FALSE, FALSE, NULL))) FAIL("CreateEvent: error %lu", GetLastError());
+    if (!(alloc_ready = CreateEventA(NULL, FALSE, FALSE, NULL))) FAIL("CreateEvent: error %lu", GetLastError());
     if (!(thread = CreateThread(NULL, 0, alloc_thread, NULL, 0, NULL))) FAIL("CreateThread: error %lu", GetLastError());
+    WaitForSingleObject(alloc_ready, INFINITE);
     return thread;
 }
 
@@ -796,6 +827,7 @@ static void bad_end(HANDLE thread, LONG status)
     if (!ret) FAIL("VirtualAlloc on another thread failed");
     if (status != STATUS_ACCESS_VIOLATION_) FAIL("status %#lx, wanted %#lx", status, STATUS_ACCESS_VIOLATION_);
     CloseHandle(thread);
+    CloseHandle(alloc_ready);
     CloseHandle(alloc_go);
 }
 
@@ -946,24 +978,19 @@ static void bad_working_set(void)
     bad_end(thread, status);
 }
 
-/* The call only works while writes to executable memory raise exceptions, so nothing may write any before
- * they are turned off again */
+/* The call only works while writes to executable memory raise exceptions, so both threads are allowed
+ * such writes before they are turned on */
 static void bad_dirty(void)
 {
     LONG (WINAPI *set_memory)(HANDLE, int, ULONG_PTR, void *, void *, ULONG) = ntdll_proc("NtSetInformationVirtualMemory");
     LONG (WINAPI *set_process)(HANDLE, int, void *, ULONG) = ntdll_proc("NtSetInformationProcess");
     HANDLE thread = bad_start();
-    struct
-    {
-        ULONG version : 8;
-        ULONG enable : 1;
-        ULONG spare : 23;
-        void *signal;
-    } manage = { 2, 1 };
+    struct manage_writes manage = { .version = 2, .enable = 1 };
     LONG status, ret;
     ULONG zero = 0;
 
     bad_protect(PAGE_NOACCESS);
+    allow_exec_writes();
     if ((status = set_process(GetCurrentProcess(), 83 /* ProcessManageWritesToExecutableMemory */, &manage, sizeof(manage))))
         FAIL("NtSetInformationProcess: status %#lx", status);
     status = set_memory(GetCurrentProcess(), 3 /* VmPageDirtyStateInformation */, 1, bad, &zero, sizeof(zero));
