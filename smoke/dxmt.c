@@ -238,7 +238,8 @@
  * - clamp-above-max: a SetResourceMinLOD clamp above the sampler's MaxLOD is
  *   the mip that all six sample functions read and CalculateLevelOfDetail
  *   returns, with linear and point mip filters, from 2D and cube textures and
- *   in a compute shader.
+ *   in a compute shader. A point filter rounds a clamp of 2.5 to mip 3, above
+ *   the sampler's range and within it.
  * - uav-order: two draws of one render pass store to an element of a typed
  *   buffer from pixels in different tiles, and it keeps the second store.
  * - pass-sharing: two draws that put nodes into lists per pixel share a
@@ -6926,14 +6927,14 @@ static HRESULT dispatch_limit(ID3D11Device *device, ID3D11DeviceContext *context
 
 static int check_clamp_above_max(ID3D11Device *device, ID3D11DeviceContext *context)
 {
-    /* The last three have a clamp that MaxLOD does not limit, and the same samplers without one again */
+    /* The last four have a clamp that MaxLOD does not limit, and the samplers above without one again */
     static const struct
     {
         float min_lod, max_lod, clamp, linear, point;
     } rows[] = {
         {0, 0, 1, 1, 1},          {0, 0, 2, 2, 2},          {0, 0, 3.25f, 3.25f, 3}, {0, 1.25f, 2, 2, 2},
-        {0, 1.25f, 3.25f, 3.25f, 3}, {1, 2, 3.25f, 3.25f, 3}, {0, 1.25f, 1.25f, 1.25f, 1}, {3, 3, 2, 3, 3},
-        {1, 1, 0, 1, 1},
+        {0, 1.25f, 3.25f, 3.25f, 3}, {1, 2, 3.25f, 3.25f, 3}, {0, 1.25f, 2.5f, 2.5f, 3}, {0, 8, 2.5f, 2.5f, 3},
+        {0, 1.25f, 1.25f, 1.25f, 1}, {3, 3, 2, 3, 3}, {1, 1, 0, 1, 1},
     };
     static const D3D11_FILTER filters[][2] = {
         {D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_FILTER_COMPARISON_MIN_MAG_MIP_LINEAR},
