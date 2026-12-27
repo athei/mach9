@@ -260,6 +260,9 @@
  *   comes late in each round if the resolve does not wait for it.
  * - readonly-clear: a clear of depth and stencil, then a pass that has one of
  *   the two read-only and samples it. The draw gets the cleared values.
+ * - sampled-store: a draw samples a texture, and the next one to the same
+ *   target writes it through an unordered access view. The first one gets the
+ *   texels from before the writes, in one pass and with a copy between.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -8375,6 +8378,107 @@ static int check_readonly_clear(ID3D11Device *device, ID3D11DeviceContext *conte
     return bad != 0;
 }
 
+static const DWORD sampled_store_ps_code[] = {
+    0x43425844, 0x0ade398a, 0xca650691, 0x01a39ac8, 0x61832c94, 0x00000001, 0x00000148, 0x00000003,
+    0x0000002c, 0x00000060, 0x00000094, 0x4e475349, 0x0000002c, 0x00000001, 0x00000008, 0x00000020,
+    0x00000000, 0x00000001, 0x00000003, 0x00000000, 0x0000030f, 0x505f5653, 0x7469736f, 0x006e6f69,
+    0x4e47534f, 0x0000002c, 0x00000001, 0x00000008, 0x00000020, 0x00000000, 0x00000000, 0x00000003,
+    0x00000000, 0x0000000f, 0x545f5653, 0x65677261, 0xabab0074, 0x58454853, 0x000000ac, 0x00000050,
+    0x0000002b, 0x0100086a, 0x0400189c, 0x0011e000, 0x00000001, 0x00005555, 0x04002064, 0x00101032,
+    0x00000000, 0x00000001, 0x03000065, 0x001020f2, 0x00000000, 0x02000068, 0x00000001, 0x0500001c,
+    0x001000f2, 0x00000000, 0x00101546, 0x00000000, 0x0a0000a4, 0x0011e0f2, 0x00000001, 0x00100e46,
+    0x00000000, 0x00004002, 0x3f400000, 0x3f400000, 0x3f400000, 0x3f400000, 0x0304000d, 0x00004001,
+    0xffffffff, 0x08000036, 0x001020f2, 0x00000000, 0x00004002, 0x00000000, 0x00000000, 0x00000000,
+    0x00000000, 0x0100003e,
+};
+
+static int check_sampled_store(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    static const float quarter[4] = {0.25f, 0.25f, 0.25f, 0.25f}, zero[4];
+    const D3D11_VIEWPORT viewport = {0, 0, DESTINATION_SIZE, DESTINATION_SIZE, 0, 1};
+    D3D11_TEXTURE2D_DESC desc = {DESTINATION_SIZE, DESTINATION_SIZE, 1, 1, DXGI_FORMAT_R16_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT,
+                                 D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS, 0, 0};
+    /* The one that is sampled and written, the target, and two for a copy */
+    ID3D11Texture2D *textures[4] = {NULL}, *staging = NULL;
+    ID3D11PixelShader *read = NULL, *store = NULL;
+    ID3D11ShaderResourceView *srv = NULL, *no_srv = NULL;
+    ID3D11RenderTargetView *rtvs[2] = {NULL};
+    ID3D11UnorderedAccessView *uav = NULL;
+    UINT form, round, i, bad = 0;
+    ID3D11VertexShader *vs = NULL;
+    HRESULT hr;
+
+    if (SUCCEEDED(hr = ID3D11Device_CreateVertexShader(device, destination_vs_code, sizeof(destination_vs_code), NULL, &vs))
+        && SUCCEEDED(hr = ID3D11Device_CreatePixelShader(device, destination_read_ps_code, sizeof(destination_read_ps_code),
+                                                         NULL, &read)))
+        hr = ID3D11Device_CreatePixelShader(device, sampled_store_ps_code, sizeof(sampled_store_ps_code), NULL, &store);
+    for (i = 0; SUCCEEDED(hr) && i < 4; i++)
+        if (SUCCEEDED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &textures[i])) && i < 2)
+            hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)textures[i], NULL, &rtvs[i]);
+    if (SUCCEEDED(hr)
+        && SUCCEEDED(hr = ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)textures[0], NULL, &srv))
+        && SUCCEEDED(hr = ID3D11Device_CreateUnorderedAccessView(device, (ID3D11Resource *)textures[0], NULL, &uav)))
+    {
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.BindFlags = 0;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &staging);
+    }
+    if (SUCCEEDED(hr))
+    {
+        ID3D11DeviceContext_IASetPrimitiveTopology(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ID3D11DeviceContext_VSSetShader(context, vs, NULL, 0);
+        ID3D11DeviceContext_RSSetViewports(context, 1, &viewport);
+    }
+    for (form = 0; SUCCEEDED(hr) && form < 2; form++)
+    {
+        UINT wrong = 0, lost = 0;
+
+        for (round = 0; SUCCEEDED(hr) && round < DESTINATION_ROUNDS; round++)
+        {
+            ID3D11DeviceContext_ClearRenderTargetView(context, rtvs[0], quarter);
+            ID3D11DeviceContext_ClearRenderTargetView(context, rtvs[1], zero);
+            ID3D11DeviceContext_OMSetRenderTargets(context, 1, &rtvs[1], NULL);
+            ID3D11DeviceContext_PSSetShader(context, read, NULL, 0);
+            ID3D11DeviceContext_PSSetShaderResources(context, 0, 1, &srv);
+            ID3D11DeviceContext_Draw(context, 3, 0);
+            ID3D11DeviceContext_PSSetShaderResources(context, 0, 1, &no_srv);
+            /* Ends the pass, and has nothing to do with it, so DXMT could merge the next one into it */
+            if (form)
+                ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)textures[3], (ID3D11Resource *)textures[2]);
+            ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews(context, 1, &rtvs[1], NULL, 1, 1, &uav, NULL);
+            ID3D11DeviceContext_PSSetShader(context, store, NULL, 0);
+            ID3D11DeviceContext_Draw(context, 3, 0);
+            ID3D11DeviceContext_OMSetRenderTargets(context, 0, NULL, NULL);
+            if (SUCCEEDED(hr = count_other_texels(context, staging, textures[1], 0x3800 /* 0.5 */, &wrong)))
+                hr = count_other_texels(context, staging, textures[0], 0x3a00 /* 0.75 */, &lost);
+        }
+        printf(PREFIX "sampled-store: %s: %u of %u texels wrong, %u not written\n", form ? "two passes" : "one pass", wrong,
+               round * DESTINATION_SIZE * DESTINATION_SIZE / 16, lost);
+        bad += wrong + lost;
+    }
+    if (FAILED(hr))
+    {
+        printf(PREFIX "sampled-store: a call failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    printf(PREFIX "sampled-store check %s\n", bad ? "FAILED" : "ok");
+    ID3D11DeviceContext_ClearState(context);
+    ID3D11Texture2D_Release(staging);
+    ID3D11UnorderedAccessView_Release(uav);
+    ID3D11ShaderResourceView_Release(srv);
+    for (i = 0; i < 2; i++)
+        ID3D11RenderTargetView_Release(rtvs[i]);
+    for (i = 0; i < 4; i++)
+        ID3D11Texture2D_Release(textures[i]);
+    ID3D11PixelShader_Release(store);
+    ID3D11PixelShader_Release(read);
+    ID3D11VertexShader_Release(vs);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
 static const struct
 {
     const char *name;
@@ -8433,6 +8537,7 @@ static const struct
     {"resolve-read", check_resolve_read},
     {"resolve-clear", check_resolve_clear},
     {"readonly-clear", check_readonly_clear},
+    {"sampled-store", check_sampled_store},
 };
 
 int main(int argc, char **argv)
@@ -8457,7 +8562,7 @@ int main(int argc, char **argv)
                       "|sampler-bias|packed-inputs|masked-centroid|unbound-uavs"
                       "|sample-counts|resource-clamp|early-stores|uint-clears|clear-view"
                       "|clamp-above-max|uav-order|pass-sharing|discard-lock|resolve-samples"
-                      "|resolve-read|resolve-clear|readonly-clear\n");
+                      "|resolve-read|resolve-clear|readonly-clear|sampled-store\n");
         return 4;
     }
 

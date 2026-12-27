@@ -2645,9 +2645,9 @@ check_streamout_runs() {
 # nothing behind a discard (discard-lock), targets of 8 samples keep the
 # right ones when they are resolved behind a pass that loads them
 # (resolve-samples), a resolve comes after a draw that reads the texture it
-# writes (resolve-read) and after a clear of it (resolve-clear), and a draw
-# samples read-only depth and stencil as cleared (readonly-clear); smoke/dxmt.c
-# says how.
+# writes (resolve-read) and after a clear of it (resolve-clear), a draw samples
+# read-only depth and stencil as cleared (readonly-clear) and a texture from
+# before the next draw writes it (sampled-store); smoke/dxmt.c says how.
 # Each case is a process of its own, so a case that crashes cannot hide the
 # result of another, and each has to get DXMT's tree from compatdb.so, since
 # Wine's own d3d11 passes them too. DXMT's shader cache is off, so that a
@@ -2681,7 +2681,8 @@ check_dxmt_runs() {
            frame-latency vertical-blank unset-outputs quad-derivatives mip-rounding sampler-bias
            packed-inputs masked-centroid unbound-uavs sample-counts resource-clamp
            early-stores uint-clears clear-view clamp-above-max uav-order pass-sharing
-           discard-lock resolve-samples resolve-read resolve-clear readonly-clear)
+           discard-lock resolve-samples resolve-read resolve-clear readonly-clear
+           sampled-store)
     for arch in x86_64 i686 aarch64; do
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/dxmt-$arch.exe" \
             "$REPO_DIR/smoke/dxmt.c" -ld3d11 -ldxgi
