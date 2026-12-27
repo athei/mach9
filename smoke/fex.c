@@ -2157,35 +2157,61 @@ static void rwx_to_rw_race(void)
     WaitForSingleObject(thread, INFINITE);
 }
 
+enum {STORE_PLAIN, STORE_ADD, STORE_EXCHANGE, STORE_COMPARE, STORE_KINDS};
+
+struct page_stores
+{
+    volatile LONG *page;
+    int kind;
+};
+
 static DWORD WINAPI page_storer(void *arg)
 {
-    volatile LONG *p = arg;
+    const struct page_stores *stores = arg;
     LONG i;
 
-    for (i = 0; !stop; i++) p[i & 255] = i;
+    for (i = 0; !stop; i++)
+    {
+        volatile LONG *p = stores->page + (i & 255);
+
+        switch (stores->kind)
+        {
+        case STORE_PLAIN: *p = i; break;
+        case STORE_ADD: InterlockedExchangeAdd(p, 1); break;
+        case STORE_EXCHANGE: InterlockedExchange(p, i); break;
+        /* half of them don't store, but need a writable page too */
+        case STORE_COMPARE: InterlockedCompareExchange(p, i & 0xffff, (i & 256) ? *p : -1); break;
+        }
+    }
     return 0;
 }
 
-/* Stores into a page that is always writable while another thread takes it from
- * RWX, where its code runs once, to RW and back. A store that hits FEX's trap
- * just before the page becomes RW must not fault. */
+/* Stores and locked operations on a page that is always writable while another
+ * thread takes it from RWX, where its code runs once, to RW and back. One that
+ * hits FEX's trap just before the page becomes RW must not fault. */
 static void rwx_to_rw_store(void)
 {
     BYTE *page = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
+    struct page_stores stores = {(volatile LONG *)(page + 0x800), 0};
     HANDLE thread;
     int i;
 
     page[0] = 0xc3;
-    thread = CreateThread(NULL, 0, page_storer, page + 0x800, 0, NULL);
-    if (!thread) FAIL("CreateThread: %lu", GetLastError());
-    for (i = 0; i < RWX_STORE_ROUNDS; i++)
+    for (; stores.kind < STORE_KINDS; stores.kind++)
     {
-        protect(page, PAGE, PAGE_EXECUTE_READWRITE);
-        ((void (*)(void))page)();
-        protect(page, PAGE, PAGE_READWRITE);
+        stop = 0;
+        thread = CreateThread(NULL, 0, page_storer, &stores, 0, NULL);
+        if (!thread) FAIL("CreateThread: %lu", GetLastError());
+        for (i = 0; i < RWX_STORE_ROUNDS; i++)
+        {
+            protect(page, PAGE, PAGE_EXECUTE_READWRITE);
+            ((void (*)(void))page)();
+            protect(page, PAGE, PAGE_READWRITE);
+        }
+        stop = 1;
+        WaitForSingleObject(thread, INFINITE);
+        CloseHandle(thread);
     }
-    stop = 1;
-    WaitForSingleObject(thread, INFINITE);
 }
 
 /* A write to a page made read-only after RWX is the guest's access violation,
