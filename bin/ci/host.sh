@@ -61,6 +61,9 @@ show "model" sysctl -n hw.model
 show "CPUs" sysctl -n hw.ncpu
 show "memory (bytes)" sysctl -n hw.memsize
 show "virtual machine" sysctl -n kern.hv_vmm_present
+# 0 where MAP_JIT memory is writable and executable at once
+show "per-thread W^X" python3 -c \
+    'import ctypes; print(ctypes.CDLL(None).pthread_jit_write_protect_supported_np())'
 show "page size" pagesize
 # The workspace holds the sources, the trees and the bundle, the runner's
 # temporary directory the caches; on a hosted runner both are usually on one
