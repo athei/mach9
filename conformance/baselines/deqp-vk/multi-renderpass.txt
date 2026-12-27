@@ -1,6 +1,6 @@
 # Expected deqp-vk results of the group multi-renderpass: every case that does not pass.
 # Written by `cargo run -p conformance -- deqp-vk record --group multi-renderpass`: do not edit.
-# component: mesa=dc63e08b04601ee9ef9b8f62a268ded0e1091d99
+# component: mesa=75940212b13600a760fec51b84fea9c77b451cec
 # component: vk-gl-cts=0d18b347943e5e843529a05c95220e27fe30c538
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 # cases: 250

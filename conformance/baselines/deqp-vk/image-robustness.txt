@@ -1,9 +1,9 @@
 # Expected deqp-vk results of the group image-robustness: every case that does not pass.
 # Written by `cargo run -p conformance -- deqp-vk record --group image-robustness`: do not edit.
-# component: mesa=dc63e08b04601ee9ef9b8f62a268ded0e1091d99
+# component: mesa=75940212b13600a760fec51b84fea9c77b451cec
 # component: vk-gl-cts=0d18b347943e5e843529a05c95220e27fe30c538
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
-# cases: 5940
+# cases: 6372
 
 dEQP-VK.robustness.image_robustness.bind.notemplate.r32f.dontunroll.nonvolatile.storage_image.fmt_qual.img.samples_4.* not-supported
 dEQP-VK.robustness.image_robustness.bind.notemplate.r32f.dontunroll.nonvolatile.storage_image.no_fmt_qual.img.samples_4.* not-supported
@@ -189,3 +189,19 @@ dEQP-VK.robustness.image_robustness.push.notemplate.rgba32ui.unroll.nonvolatile.
 dEQP-VK.robustness.image_robustness.push.notemplate.rgba32ui.unroll.nonvolatile.storage_image.no_fmt_qual.img.samples_4.* not-supported
 dEQP-VK.robustness.image_robustness.push.notemplate.rgba32ui.unroll.volatile.storage_image.fmt_qual.img.samples_4.* not-supported
 dEQP-VK.robustness.image_robustness.push.notemplate.rgba32ui.unroll.volatile.storage_image.no_fmt_qual.img.samples_4.* not-supported
+dEQP-VK.robustness.robustness2.bind.notemplate.r32i.dontunroll.nonvolatile.storage_image.fmt_qual.img.samples_4.* not-supported
+dEQP-VK.robustness.robustness2.bind.notemplate.r32i.dontunroll.nonvolatile.storage_image.fmt_qual.null_descriptor.samples_4.* not-supported
+dEQP-VK.robustness.robustness2.bind.notemplate.r32i.dontunroll.nonvolatile.storage_image.no_fmt_qual.img.samples_4.* not-supported
+dEQP-VK.robustness.robustness2.bind.notemplate.r32i.dontunroll.nonvolatile.storage_image.no_fmt_qual.null_descriptor.samples_4.* not-supported
+dEQP-VK.robustness.robustness2.bind.notemplate.r32i.dontunroll.volatile.storage_image.fmt_qual.img.samples_4.* not-supported
+dEQP-VK.robustness.robustness2.bind.notemplate.r32i.dontunroll.volatile.storage_image.fmt_qual.null_descriptor.samples_4.* not-supported
+dEQP-VK.robustness.robustness2.bind.notemplate.r32i.dontunroll.volatile.storage_image.no_fmt_qual.img.samples_4.* not-supported
+dEQP-VK.robustness.robustness2.bind.notemplate.r32i.dontunroll.volatile.storage_image.no_fmt_qual.null_descriptor.samples_4.* not-supported
+dEQP-VK.robustness.robustness2.bind.notemplate.r32i.unroll.nonvolatile.storage_image.fmt_qual.img.samples_4.* not-supported
+dEQP-VK.robustness.robustness2.bind.notemplate.r32i.unroll.nonvolatile.storage_image.fmt_qual.null_descriptor.samples_4.* not-supported
+dEQP-VK.robustness.robustness2.bind.notemplate.r32i.unroll.nonvolatile.storage_image.no_fmt_qual.img.samples_4.* not-supported
+dEQP-VK.robustness.robustness2.bind.notemplate.r32i.unroll.nonvolatile.storage_image.no_fmt_qual.null_descriptor.samples_4.* not-supported
+dEQP-VK.robustness.robustness2.bind.notemplate.r32i.unroll.volatile.storage_image.fmt_qual.img.samples_4.* not-supported
+dEQP-VK.robustness.robustness2.bind.notemplate.r32i.unroll.volatile.storage_image.fmt_qual.null_descriptor.samples_4.* not-supported
+dEQP-VK.robustness.robustness2.bind.notemplate.r32i.unroll.volatile.storage_image.no_fmt_qual.img.samples_4.* not-supported
+dEQP-VK.robustness.robustness2.bind.notemplate.r32i.unroll.volatile.storage_image.no_fmt_qual.null_descriptor.samples_4.* not-supported
