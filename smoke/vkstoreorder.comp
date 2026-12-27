@@ -1,6 +1,7 @@
 #version 450
 // The stores of smoke/vkstoreorder.c: every invocation stores FIRST and then
-// LAST to eight texels of its own, through an image the shader never reads.
+// LAST to eight texels of its own, through an image the shader never reads but
+// in the SHAPE_READ ones.
 // vkstoreorder.comp.h is its SPIR-V, and that of the same stores in other
 // stages is in vkstoreorder.frag.h, in vkstoreorder.points.h for a vertex
 // shader and in vkstoreorder.tese.h:
@@ -29,6 +30,8 @@ layout(set = 0, binding = 0) uniform writeonly image2D image;
 // whose format makes other bits of ONE
 layout(set = 0, binding = 0) uniform writeonly image2D images[2];
 layout(set = 0, binding = 1) uniform writeonly imageBuffer elements;
+// the same image again, for the shapes that also read it
+layout(set = 0, binding = 0, r32f) uniform image2D both;
 
 layout(push_constant) uniform Push
 {
@@ -51,9 +54,13 @@ const uint SHAPE_NESTED = 5u;   // SHAPE_BRANCH with a loop in the first loop
 const uint SHAPE_AHEAD = 6u;    // one loop: FIRST to the texel of the next turn,
                                 // LAST to that of this one
 const uint SHAPE_VIEWS = 7u;    // SHAPE_LOOPS with ONE through both views
-const uint SHAPE_EXIT = 8u;     // SHAPE_AHEAD with the second store behind the loop
-const uint SHAPE_BUFFER = 9u;   // SHAPE_LOOPS on a texel buffer
-const uint SHAPE_BUFFER_ROW = 10u; // stores in a row to a texel buffer
+const uint SHAPE_READ = 8u;     // a loop: a store, and a read of its texel
+const uint SHAPE_READ_BEHIND = 9u; // the same with the read in a second loop
+const uint SHAPE_READ_LOOPS = 10u; // SHAPE_LOOPS, and a read in a branch not taken
+const uint SHAPE_READ_AHEAD = 11u; // SHAPE_AHEAD, and a read in a branch not taken
+const uint SHAPE_EXIT = 12u;    // SHAPE_AHEAD with the second store behind the loop
+const uint SHAPE_BUFFER = 13u;  // SHAPE_LOOPS on a texel buffer
+const uint SHAPE_BUFFER_ROW = 14u; // stores in a row to a texel buffer
 
 const int ROWS = 8;
 const vec4 FIRST = vec4(1, 0, 1, 0);
@@ -128,6 +135,39 @@ void main()
             imageStore(image, own, LAST);
         }
     }
+    else if (SHAPE == SHAPE_READ)
+    {
+        // The value read goes to a texel of the other half, through a
+        // descriptor of its own: a second store through this one would need
+        // the fence too, and hide that the read does.
+        for (int i = 0; i < ROWS / 2 * one; i++)
+        {
+            imageStore(both, texel(i), LAST);
+            imageStore(image, texel(i + ROWS / 2), imageLoad(both, texel(i + zero)));
+        }
+    }
+    else if (SHAPE == SHAPE_READ_BEHIND)
+    {
+        for (int i = 0; i < ROWS / 2 * one; i++) imageStore(both, texel(i), LAST);
+        for (int i = 0; i < ROWS / 2 * one; i++)
+            imageStore(image, texel(i + ROWS / 2), imageLoad(both, texel(i + zero)));
+    }
+    else if (SHAPE == SHAPE_READ_LOOPS)
+    {
+        if (zero == 1) imageStore(both, texel(0), imageLoad(both, texel(1)));
+        for (int i = 0; i < ROWS * one; i++) imageStore(both, texel(i), FIRST);
+        for (int i = 0; i < ROWS * one; i++) imageStore(both, texel(i + zero), LAST);
+    }
+    else if (SHAPE == SHAPE_READ_AHEAD)
+    {
+        if (zero == 1) imageStore(both, texel(0), imageLoad(both, texel(1)));
+        for (int i = 0; i < ROWS * one; i++)
+        {
+            ivec2 own = texel(i);
+            if (i < ROWS - 1) imageStore(both, own + ivec2(0, 256), FIRST);
+            imageStore(both, own, LAST);
+        }
+    }
     else if (SHAPE == SHAPE_EXIT)
     {
         // The loop leaves y at the texel its last turn stored to. LAST in the
@@ -143,8 +183,9 @@ void main()
     }
     else if (SHAPE == SHAPE_BUFFER)
     {
-        // The bounds of these loops and of the first one of SHAPE_EXIT keep a
-        // compiler from unrolling them, which would change the fence count.
+        // The bounds of these loops, of those of the SHAPE_READ ones and of
+        // the first one of SHAPE_EXIT keep a compiler from unrolling them,
+        // which would change the fences.
         for (int i = 0; i < ROWS * one; i++) imageStore(elements, element(i), FIRST);
         for (int i = 0; i < ROWS * one; i++) imageStore(elements, element(i + zero), LAST);
     }

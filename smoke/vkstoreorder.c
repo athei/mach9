@@ -1,10 +1,11 @@
 /*
  * vkstoreorder <libvulkan.1.dylib> [cache|robust]: check that the last of a
- * shader invocation's stores to a texel stays, with no barrier between them, in an
- * image the shader only writes, in compute, fragment, vertex and tessellation
- * evaluation shaders. Vulkan orders an invocation's accesses to one location by
- * program order. Metal can keep the first of two such stores unless a texture
- * fence is between them (#417, #491), so KosmicKrisp has to put one there.
+ * shader invocation's stores to a texel stays, with no barrier between them, and
+ * that a read after a store gets its value, in compute, fragment, vertex and
+ * tessellation evaluation shaders. Vulkan orders an invocation's accesses to
+ * one location by program order. Metal can keep the first of two such stores,
+ * and a read can miss a store, unless a texture fence is between them (#417,
+ * #491), so KosmicKrisp has to put one there.
  *
  * Every invocation of vkstoreorder.comp stores one value and then another to
  * eight texels of its own: with one loop after another, with one store in a
@@ -20,6 +21,18 @@
  * only. "views" stores one value through two views of an image whose formats
  * make other bits of it, so the driver must not take the second store for a
  * repetition of the first.
+ *
+ * The four with "read" are on an image the shader also reads, in the first
+ * format only. "read" reads the texel it stored to in the same turn of a loop,
+ * and "read-behind" in a loop behind that of the stores. Both store what they
+ * read to another texel, so a read that misses the store leaves the clear value
+ * there. "read-loops" is "loops" with a read in a branch that is not taken. Its
+ * loops need no fence in vertex functions, see below, and one there makes a
+ * long loop lose the device (#498). So the program checks that the MSL has a
+ * fence for each store but the last there too, and none inside a loop.
+ * "read-ahead" is "ahead" with such a read. There the driver has to keep the
+ * order in vertex functions too, with a fence inside the loop, which the program
+ * looks for in the MSL of every stage.
  *
  * Metal kept the order of "exit" without a fence too, in this form and in four
  * others, with up to 56 stores in the loop. So the program also counts the
@@ -37,9 +50,10 @@
  * shader has no MSL text.
  *
  * The last two stages run as Metal vertex functions, which Metal aborts when
- * they take long. So KosmicKrisp puts no fence into their loops over an image
- * they only write, and "repeat" passes there only because Metal keeps that
- * order on its own. A fence in the outer loop of "nested" would pass here too:
+ * they take long. So KosmicKrisp puts no fence into their loops for the order
+ * of two stores to an image the shader only writes, and "repeat" passes there
+ * only because Metal keeps that order on its own. A fence in the outer loop of
+ * "nested" would pass here too:
  * only loops long enough for Metal to abort them would show it. For "branch"
  * and "nested" only the vertex stage shows a missing fence reliably: in
  * tessellation evaluation shaders "nested" passed 14 of 20 cases without it.
@@ -84,11 +98,14 @@
 #define WIDTH 256u
 #define HEIGHT 2048u /* 256 rows of invocations, eight texels each */
 #define ROUNDS 4
-#define SHAPES 11u
+#define SHAPES 15u
 #define AHEAD 6u
 #define VIEWS 7u
-#define EXIT 8u
-#define BUFFER 9u /* the first shape on a texel buffer */
+#define READ 8u
+#define READ_LOOPS 10u
+#define READ_AHEAD 11u
+#define EXIT 12u
+#define BUFFER 13u /* the first shape on a texel buffer */
 #define STAGES 4u
 #define FORMATS 5u
 #define BUFFER_FORMATS 2u
@@ -167,7 +184,8 @@ FUNCS(DECLARE)
 /* The SHAPE values of vkstoreorder.comp. */
 static const char *const shapes[SHAPES] = { "loops",   "repeat", "straight", "branch",
                                             "indexed", "nested", "ahead",    "views",
-                                            "exit",    "buffer", "buffer-row" };
+                                            "read",    "read-behind", "read-loops",
+                                            "read-ahead", "exit", "buffer", "buffer-row" };
 
 enum stage
 {
@@ -211,7 +229,7 @@ static VkDescriptorPool descriptor_pool;
 static VkPipelineLayout pipeline_layout;
 static VkPipeline pipelines[STAGES][SHAPES];
 static const char *msl_path;
-static bool fence_missing;
+static bool fence_missing, fence_in_loop;
 static VkImage images[FORMATS];
 static VkImageView views[FORMATS][2];
 static VkDescriptorSet sets[FORMATS];
@@ -590,13 +608,30 @@ static uint32_t count_in(const char *text, const char *word)
     return count;
 }
 
+/* The fences inside of loops, all of which the driver writes with for. */
+static uint32_t count_in_loops(const char *msl)
+{
+    uint32_t depth = 0, loop = 0, count = 0;
+
+    for (; *msl; msl++)
+    {
+        if (!loop && !strncmp(msl, "for (", 5)) loop = depth + 1;
+        if (loop && !strncmp(msl, ".fence()", 8)) count++;
+        if (*msl == '{') depth++;
+        if (*msl == '}' && --depth < loop) loop = 0;
+    }
+    return count;
+}
+
 /* Checks that each store but the last has a fence in the MSL that the driver
- * wrote for the shape from start on. False if there is none. */
+ * wrote for the shape from start on, and for "read-loops" that none is in a
+ * loop. For "read-ahead" only that one is in the loop. False if there is no
+ * MSL. */
 static bool check_fences(enum stage stage, uint32_t shape, long start)
 {
     static char msl[1 << 20];
     FILE *file = fopen(msl_path, "rb");
-    uint32_t stores, fences;
+    uint32_t stores, fences, in_loops;
 
     msl[0] = 0;
     if (file)
@@ -613,9 +648,24 @@ static bool check_fences(enum stage stage, uint32_t shape, long start)
                shapes[shape], stores);
         return false;
     }
+    if (shape == READ_AHEAD)
+    {
+        in_loops = count_in_loops(msl);
+        printf("vkstoreorder: %s %s: %u fences in the loop: %s\n", stages[stage], shapes[shape],
+               in_loops, in_loops ? "ok" : "none between the stores of two turns");
+        fence_missing |= !in_loops;
+        return true;
+    }
     printf("vkstoreorder: %s %s: %u stores and %u fences: %s\n", stages[stage], shapes[shape],
            stores, fences, fences + 1 == stores ? "ok" : "not one for each store but the last");
     fence_missing |= fences + 1 != stores;
+    in_loops = shape == READ_LOOPS ? count_in_loops(msl) : 0;
+    if (in_loops)
+    {
+        printf("vkstoreorder: %s %s: %u fences in a loop\n", stages[stage], shapes[shape],
+               in_loops);
+        fence_in_loop = true;
+    }
     return true;
 }
 
@@ -682,7 +732,9 @@ static bool create_pipelines(void)
                           "vkCreateComputePipelines")
                     : !create_draw_pipeline(stage, &spec, &pipelines[stage][shape]))
                 return false;
-            if (shape >= EXIT && msl_path && !check_fences(stage, shape, start)) return false;
+            if ((shape >= READ_AHEAD || (shape == READ_LOOPS && stage >= VERTEX)) && msl_path &&
+                !check_fences(stage, shape, start))
+                return false;
         }
     }
     vkDestroyShaderModule(device, info.stage.module, NULL);
@@ -906,6 +958,7 @@ int main(int argc, char **argv)
 
                 if ((shape == VIEWS) != (formats[i].second_view != VK_FORMAT_UNDEFINED) ||
                     (shape == AHEAD && stage >= VERTEX) ||
+                    (shape >= READ && shape <= READ_AHEAD && i) ||
                     (shape >= BUFFER && i >= BUFFER_FORMATS))
                     continue;
                 for (round = 0; round < ROUNDS; round++)
@@ -934,5 +987,5 @@ int main(int argc, char **argv)
         failed = true;
     }
     destroy_all(instance);
-    return failed || fence_missing;
+    return failed || fence_missing || fence_in_loop;
 }

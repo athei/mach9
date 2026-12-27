@@ -4989,13 +4989,16 @@ check_vkdeadelse_host() {
 # smoke/vkalias.c. Exit unless the last of a shader invocation's stores to a
 # texel stays, in compute, fragment, vertex and tessellation evaluation shaders
 # and in images of four formats the shader only writes, one of them also through
-# a second view, and in texel buffers. Metal can keep the first of two such
-# stores unless a texture fence is between them, which KosmicKrisp puts there
-# (#417, #491, #504). Metal kept the order of one of the cases without a fence
-# too, and in other programs that of texel buffers unless another process kept
-# the GPU busy, so for those the program also counts the fences in the MSL that
-# KosmicKrisp writes into MESA_LOG_FILE, with its shader cache off, as a cached
-# shader has no MSL text.
+# a second view, in an image it also reads, and in texel buffers, and unless a
+# read after a store gets its value. Metal can keep the first of two such
+# stores, and a read can miss one, unless a texture fence is between them, which
+# KosmicKrisp puts there (#417, #491, #504). In a loop of a vertex function that
+# stores one value no fence may be, as a long one would lose the device (#498),
+# but one has to be where two turns store to one texel of an image it reads. Metal
+# kept the order of one of the cases without a fence too, and in other programs
+# that of texel buffers unless another process kept the GPU busy, so for those
+# the program also counts the fences in the MSL that KosmicKrisp writes into
+# MESA_LOG_FILE, with its shader cache off, as a cached shader has no MSL text.
 # The program's watchdog ends it 20 s after the start, and the limit is 2 s
 # above that.
 # Skipped like check_vkalias_host on a Mac without a Metal 4 GPU.
@@ -5018,7 +5021,7 @@ check_vkstoreorder_host() {
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkstoreorder.c did not exit within 22 seconds"
     elif [ "$RUN_STATUS" -eq 1 ]; then
-        echo "Error: on the bundle's KosmicKrisp a texel kept the first of two stores of one invocation, no texture fence follows a store that another one follows, or a blit gave wrong texels (smoke/vkstoreorder.c)"
+        echo "Error: on the bundle's KosmicKrisp a texel kept the first of two stores of one invocation, a read missed a store, no texture fence follows a store that another one follows, one is in a vertex function's loop of stores, or a blit gave wrong texels (smoke/vkstoreorder.c)"
     elif [ "$RUN_STATUS" -ne 0 ]; then
         echo "Error: smoke/vkstoreorder.c could not run a case on the bundle's KosmicKrisp, a missing feature, no MSL in MESA_LOG_FILE, a failed setup, submit or wait or its watchdog included (status $RUN_STATUS)"
     else
