@@ -11,7 +11,8 @@
 #                           patterns over the case names of the vk-default
 #                           mustpass of the pinned VK-GL-CTS; `*` matches any
 #                           run of characters, dots included
-# exclude  = ["*.rgen"]     optional: patterns of matching cases left out;
+# exclude  = ["dEQP-VK.*.rgen"]
+#                           optional: patterns of matching cases left out;
 #                           only for a feature KosmicKrisp does not have at
 #                           all, each with its reason in a comment, never a
 #                           case that runs
