@@ -42,6 +42,21 @@
  *             the threads without a run for the sample (#636)
  *   counted per sample  a pipeline statistics query has to count each run once,
  *             with and without writes to memory (#636)
+ *   counted   the same without the sample: a pixel once (#671)
+ *   counted behind depth  the same with a depth test that some of the samples of
+ *             a pixel fail: the pixel counts if one passes. Its FragCoord has the
+ *             Centroid decoration, which Vulkan ignores: it has to be the center
+ *             of the pixel (#672)
+ *   counted without writes, counted with blending  the same for a shader that
+ *             does not write memory, whose target KosmicKrisp reads in the
+ *             shader for the blending
+ *   counted with a full mask  the same with a sample mask that has all samples of
+ *             the target
+ *   counted with a sample mask  a pixel counts if one of its covered samples is in
+ *             the mask
+ *   counted per sample with one sample  the sample mask has one sample: the count is
+ *             that of the pixels that cover it, which the case before finds
+ *   counted per sample with the others  the rest of the runs without a mask
  *
  * Without the sample no pixel may have more than one run (#576). In all of them
  * at least MIN_RUNS runs have to come, so an empty draw fails. The
@@ -68,6 +83,8 @@
 
 #include "vksamplewrites-atomic64-samples.frag.h"
 #include "vksamplewrites-atomic64.frag.h"
+#include "vksamplewrites-counted-writes.frag.h"
+#include "vksamplewrites-counted.frag.h"
 #include "vksamplewrites-samples.frag.h"
 #include "vksamplewrites-subgroups.frag.h"
 #include "vksamplewrites.frag.h"
@@ -75,13 +92,17 @@
 
 #define SIDE 64u /* as in vksamplewrites.frag */
 #define MIN_RUNS 1000u
+#define DEPTH 0.7f /* an eighth of the triangle is behind it */
+#define ALL 0xfu   /* the sample masks at 4 samples */
+#define SOME 0x6u
+#define ONE 0x2u
 #define WAIT_NS 3000000000ull
 #define WATCHDOG_SECONDS 10
 
 /* KIND of the shaders */
 enum { STORE, COHERENT, DISCARD, DEMOTED, EXCHANGE, VIEW, RETRY, RETRY_BUFFER, QUIET, WAIT };
 
-enum { PIXELS, SAMPLES, ATOMIC64, ATOMIC64_SAMPLES, SUBGROUPS, SHADERS };
+enum { PIXELS, SAMPLES, ATOMIC64, ATOMIC64_SAMPLES, SUBGROUPS, COUNTED, COUNTED_WRITES, SHADERS };
 
 static const struct
 {
@@ -90,6 +111,9 @@ static const struct
     VkSampleCountFlagBits samples;
     bool counted; /* by a query */
     bool robust;  /* storage buffers with robustBufferAccess2 */
+    bool depth;   /* a depth test against DEPTH */
+    bool blended;
+    VkSampleMask mask; /* or 0 for no mask */
 } cases[] = {
     { "store", PIXELS, STORE, 4, false, false },
     { "coherent", PIXELS, COHERENT, 4, false, false },
@@ -118,6 +142,15 @@ static const struct
     { "subgroups at 8 samples", SUBGROUPS, 0, 8, false, false },
     { "counted per sample", SUBGROUPS, 0, 4, true, false },
     { "counted per sample without writes", SAMPLES, QUIET, 4, true, false },
+    { "counted", PIXELS, STORE, 4, true, false },
+    { "counted behind depth", COUNTED_WRITES, 0, 4, true, .depth = true },
+    { "counted without writes", COUNTED, 0, 4, true, .depth = true },
+    { "counted with blending", COUNTED, 0, 4, true, .depth = true, .blended = true },
+    { "counted with a full mask", COUNTED, 0, 4, true, .depth = true, .mask = ALL },
+    { "counted with a sample mask", PIXELS, STORE, 4, true, .mask = SOME },
+    { "counted with one sample", PIXELS, STORE, 4, true, .mask = ONE },
+    { "counted per sample with one sample", SAMPLES, QUIET, 4, true, .mask = ONE },
+    { "counted per sample with the others", SAMPLES, QUIET, 4, true, .mask = ALL & ~ONE },
 };
 #define CASES (sizeof(cases) / sizeof(cases[0]))
 
@@ -192,6 +225,7 @@ static VkDevice device;
 static VkQueue queue;
 static uint32_t queue_family;
 static struct image targets[9], texels; /* a target by its samples */
+static struct image color_target, depth_target; /* of the counted shaders, 4 samples */
 static VkBuffer buffer;
 static struct state *state;
 static VkPipelineLayout pipeline_layout;
@@ -330,11 +364,14 @@ static bool create_state(void)
 }
 
 /* An image of SIDE by SIDE texels, left to the end of the process. */
-static bool create_image(struct image *image, VkSampleCountFlagBits samples, VkImageUsageFlags usage)
+static bool create_image(struct image *image, VkFormat format, VkSampleCountFlagBits samples,
+                         VkImageUsageFlags usage)
 {
+    const VkImageAspectFlags aspect = format == VK_FORMAT_D32_SFLOAT ? VK_IMAGE_ASPECT_DEPTH_BIT
+                                                                     : VK_IMAGE_ASPECT_COLOR_BIT;
     VkImageCreateInfo info = { .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
                                .imageType = VK_IMAGE_TYPE_2D,
-                               .format = VK_FORMAT_R32_UINT,
+                               .format = format,
                                .extent = { SIDE, SIDE, 1 },
                                .mipLevels = 1,
                                .arrayLayers = 1,
@@ -345,7 +382,7 @@ static bool create_image(struct image *image, VkSampleCountFlagBits samples, VkI
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .viewType = VK_IMAGE_VIEW_TYPE_2D,
         .format = info.format,
-        .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 }
+        .subresourceRange = { aspect, 0, 1, 0, 1 }
     };
     VkMemoryRequirements req;
     VkDeviceMemory memory;
@@ -426,9 +463,44 @@ static bool create_module(const uint32_t *code, size_t size, VkShaderModule *mod
     return ok(vkCreateShaderModule(device, &info, NULL, module), "vkCreateShaderModule");
 }
 
+/* Whether the shader of case <i> writes a color, not a number. */
+static bool has_color(uint32_t i)
+{
+    return cases[i].shader == COUNTED || cases[i].shader == COUNTED_WRITES;
+}
+
+/* Creates the module of COUNTED_WRITES with FragCoord decorated Centroid, which
+ * glslang does not take in GLSL. */
+static bool create_centroid_module(VkShaderModule *module)
+{
+    enum { WORDS = sizeof(vksamplewrites_counted_writes_frag) / sizeof(uint32_t) };
+    static const uint32_t decorate = 0x47; /* OpDecorate */
+    static const uint32_t built_in = 11, frag_coord = 15, centroid = 16;
+    uint32_t code[WORDS + 3], i, size = 0;
+
+    for (i = 0; i < WORDS; i++)
+    {
+        const uint32_t *word = &vksamplewrites_counted_writes_frag[i];
+
+        code[size++] = *word;
+        if (size != i + 1 || i < 3 || word[-3] != (4u << 16 | decorate) || word[-1] != built_in ||
+            word[0] != frag_coord)
+            continue;
+        code[size++] = 3u << 16 | decorate;
+        code[size++] = word[-2];
+        code[size++] = centroid;
+    }
+    if (size != WORDS + 3)
+    {
+        printf("vksamplewrites: the shader has no FragCoord to decorate\n");
+        return false;
+    }
+    return create_module(code, sizeof(code), module);
+}
+
 static bool create_pipelines(void)
 {
-    const VkFormat format = VK_FORMAT_R32_UINT;
+    VkFormat format;
     const VkViewport viewport = { 0.0f, 0.0f, SIDE, SIDE, 0.0f, 1.0f };
     const VkRect2D scissor = { { 0, 0 }, { SIDE, SIDE } };
     const VkSpecializationMapEntry constant = { .constantID = 0, .size = sizeof(uint32_t) };
@@ -466,7 +538,15 @@ static bool create_pipelines(void)
     VkPipelineMultisampleStateCreateInfo multisample = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO
     };
-    VkPipelineColorBlendAttachmentState mask = { .colorWriteMask = VK_COLOR_COMPONENT_R_BIT };
+    const VkPipelineDepthStencilStateCreateInfo depth = {
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+        .depthTestEnable = VK_TRUE,
+        .depthCompareOp = VK_COMPARE_OP_LESS
+    };
+    VkPipelineColorBlendAttachmentState mask = { .srcColorBlendFactor = VK_BLEND_FACTOR_ONE,
+                                                 .dstColorBlendFactor = VK_BLEND_FACTOR_ONE,
+                                                 .srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
+                                                 .dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE };
     VkPipelineColorBlendStateCreateInfo blend = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
         .attachmentCount = 1,
@@ -501,15 +581,24 @@ static bool create_pipelines(void)
         !create_module(vksamplewrites_atomic64_samples_frag,
                        sizeof(vksamplewrites_atomic64_samples_frag), &shaders[ATOMIC64_SAMPLES]) ||
         !create_module(vksamplewrites_subgroups_frag, sizeof(vksamplewrites_subgroups_frag),
-                       &shaders[SUBGROUPS]))
+                       &shaders[SUBGROUPS]) ||
+        !create_module(vksamplewrites_counted_frag, sizeof(vksamplewrites_counted_frag),
+                       &shaders[COUNTED]) ||
+        !create_centroid_module(&shaders[COUNTED_WRITES]))
         return false;
     stages[1].pSpecializationInfo = &constants;
     for (i = 0; i < CASES; i++)
     {
         kind = cases[i].kind;
         multisample.rasterizationSamples = cases[i].samples;
+        multisample.pSampleMask = cases[i].mask ? &cases[i].mask : NULL;
         stages[1].module = shaders[cases[i].shader];
         rendering.pNext = cases[i].robust ? &robustness : NULL;
+        rendering.depthAttachmentFormat = cases[i].depth ? VK_FORMAT_D32_SFLOAT : VK_FORMAT_UNDEFINED;
+        info.pDepthStencilState = cases[i].depth ? &depth : NULL;
+        format = has_color(i) ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R32_UINT;
+        mask.colorWriteMask = has_color(i) ? 0xf : VK_COLOR_COMPONENT_R_BIT;
+        mask.blendEnable = cases[i].blended;
         if (!ok(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, &pipelines[i]),
                 "vkCreateGraphicsPipelines"))
             return false;
@@ -542,8 +631,9 @@ static bool create_commands(void)
            ok(vkCreateFence(device, &fence_info, NULL, &fence), "vkCreateFence");
 }
 
-static void barrier(VkImage image, VkImageLayout from, VkPipelineStageFlags before,
-                    VkAccessFlags written, VkPipelineStageFlags after, VkAccessFlags used)
+static void barrier(VkImage image, VkImageAspectFlags aspect, VkImageLayout from,
+                    VkPipelineStageFlags before, VkAccessFlags written, VkPipelineStageFlags after,
+                    VkAccessFlags used)
 {
     const VkImageMemoryBarrier info = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
@@ -554,7 +644,7 @@ static void barrier(VkImage image, VkImageLayout from, VkPipelineStageFlags befo
         .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
         .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
         .image = image,
-        .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 }
+        .subresourceRange = { aspect, 0, 1, 0, 1 }
     };
 
     vkCmdPipelineBarrier(cmd, before, after, 0, 0, NULL, 0, NULL, 1, &info);
@@ -562,22 +652,29 @@ static void barrier(VkImage image, VkImageLayout from, VkPipelineStageFlags befo
 
 static bool draw(uint32_t i)
 {
-    const struct image *color_target = &targets[cases[i].samples];
+    const struct image *target = has_color(i) ? &color_target : &targets[cases[i].samples];
     const VkImageSubresourceRange range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
     /* Not 0, which an atomic that did not run might return. */
     const VkClearColorValue clear = { .uint32 = { 5 } };
     VkCommandBufferBeginInfo begin = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                        .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT };
     VkRenderingAttachmentInfo color = { .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-                                        .imageView = color_target->view,
+                                        .imageView = target->view,
                                         .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
                                         .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
                                         .storeOp = VK_ATTACHMENT_STORE_OP_STORE };
+    VkRenderingAttachmentInfo depth = { .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                                        .imageView = depth_target.view,
+                                        .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                                        .storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
+                                        .clearValue = { .depthStencil = { DEPTH, 0 } } };
     VkRenderingInfo rendering = { .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
                                   .renderArea = { { 0, 0 }, { SIDE, SIDE } },
                                   .layerCount = 1,
                                   .colorAttachmentCount = 1,
-                                  .pColorAttachments = &color };
+                                  .pColorAttachments = &color,
+                                  .pDepthAttachment = cases[i].depth ? &depth : NULL };
     VkSubmitInfo submit = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
                             .commandBufferCount = 1,
                             .pCommandBuffers = &cmd };
@@ -585,13 +682,21 @@ static bool draw(uint32_t i)
     if (!ok(vkResetFences(device, 1, &fence), "vkResetFences") ||
         !ok(vkBeginCommandBuffer(cmd, &begin), "vkBeginCommandBuffer"))
         return false;
-    barrier(texels.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
-            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-    barrier(color_target->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0,
-            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+    barrier(texels.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_ACCESS_TRANSFER_WRITE_BIT);
+    barrier(target->image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+            VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+    if (cases[i].depth)
+        barrier(depth_target.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT,
+                VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
+                    VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
     vkCmdClearColorImage(cmd, texels.image, VK_IMAGE_LAYOUT_GENERAL, &clear, 1, &range);
-    barrier(texels.image, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
-            VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+    barrier(texels.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
             VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
     vkCmdResetQueryPool(cmd, queries, 0, 1);
     if (cases[i].counted) vkCmdBeginQuery(cmd, queries, 0, 0);
@@ -631,8 +736,10 @@ static bool grouped(uint32_t runs)
 static int run_case(uint32_t n)
 {
     static uint32_t sample_runs; /* at 4 samples */
+    static uint32_t one_runs;    /* of the pixels that cover the sample of ONE */
+    static uint32_t depth_runs;  /* of the pixels that DEPTH does not hide whole */
     const uint32_t kind = cases[n].kind, shader = cases[n].shader;
-    const bool per_pixel = shader == PIXELS || shader == ATOMIC64;
+    const bool per_pixel = shader == PIXELS || shader == ATOMIC64 || shader == COUNTED_WRITES;
     const bool discards = shader == PIXELS && (kind == DISCARD || kind == DEMOTED);
     uint32_t i, runs = 0, twice = 0, discarded = 0;
     uint64_t count = 0;
@@ -652,7 +759,11 @@ static int run_case(uint32_t n)
         discarded += discards && i % SIDE % 3 == 0 && state->runs[i];
     }
     if (shader == SAMPLES && kind == EXCHANGE) sample_runs = runs;
+    if (shader == COUNTED_WRITES) depth_runs = runs;
+    if (shader == PIXELS && cases[n].mask == ONE) one_runs = runs;
     if (kind == QUIET) runs = sample_runs; /* it cannot count its own */
+    if (kind == QUIET && cases[n].mask) runs = cases[n].mask == ONE ? one_runs : runs - one_runs;
+    if (shader == COUNTED) runs = depth_runs;
     good = runs >= MIN_RUNS && !twice && !discarded && !state->old && !state->gave_up;
     if (shader == ATOMIC64 || shader == ATOMIC64_SAMPLES) good = counted(runs) && good;
     if (shader == SUBGROUPS) good = grouped(runs) && good;
@@ -660,6 +771,11 @@ static int run_case(uint32_t n)
     {
         printf("vksamplewrites:   %u runs beside a pixel with other samples\n", state->pairs);
         good = good && (state->pairs || cases[n].samples == 1);
+    }
+    if (shader == COUNTED_WRITES)
+    {
+        printf("vksamplewrites:   %u positions are not the center of their pixel\n", state->pairs);
+        good = good && !state->pairs;
     }
     if (cases[n].counted)
     {
@@ -718,11 +834,15 @@ int main(int argc, char **argv)
     FUNCS(LOAD)
 #undef LOAD
     if (!create_device() || !create_state() ||
-        !create_image(&targets[1], VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ||
-        !create_image(&targets[2], VK_SAMPLE_COUNT_2_BIT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ||
-        !create_image(&targets[4], VK_SAMPLE_COUNT_4_BIT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ||
-        !create_image(&targets[8], VK_SAMPLE_COUNT_8_BIT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ||
-        !create_image(&texels, VK_SAMPLE_COUNT_1_BIT,
+        !create_image(&targets[1], VK_FORMAT_R32_UINT, 1, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ||
+        !create_image(&targets[2], VK_FORMAT_R32_UINT, 2, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ||
+        !create_image(&targets[4], VK_FORMAT_R32_UINT, 4, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ||
+        !create_image(&targets[8], VK_FORMAT_R32_UINT, 8, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ||
+        !create_image(&color_target, VK_FORMAT_R8G8B8A8_UNORM, 4,
+                      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ||
+        !create_image(&depth_target, VK_FORMAT_D32_SFLOAT, 4,
+                      VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) ||
+        !create_image(&texels, VK_FORMAT_R32_UINT, 1,
                       VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
         !create_set() || !create_pipelines() || !create_commands())
         return 2;
