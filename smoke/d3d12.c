@@ -32,9 +32,7 @@
  * mappings when some are copied from a texture that has none. The argument
  * "dxmt-mullion" says that the D3D12 is Mullion's own, which may give queries
  * written with no work between them one value, so a heap whose timestamps
- * are all the same passes there, and which loses the memory writes of a pixel
- * shader that only a sample input makes run per sample, so that shader is left
- * out there.
+ * are all the same passes there.
  * It counts the bits of sign-extended 16-bit values and of the masks of a
  * comparison in a compute shader, which Metal's compiler gets wrong without a
  * workaround in the driver.
@@ -1111,6 +1109,7 @@ static void centroids(void)
     };
     const UINT all = STORES_COVERAGE | STORES_INPUT | STORES_EVALUATED | STORES_POSITION;
     DWORD vs_dxil[ARRAYSIZE(centroid_vs_dxil)], ps_dxil[ARRAYSIZE(centroid_ps_dxil)];
+    DWORD ps_sample_dxil[ARRAYSIZE(centroid_ps_sample_dxil)];
     DWORD ps_plain_position_dxil[ARRAYSIZE(centroid_ps_plain_position_dxil)];
     DWORD ps_sample_position_dxil[ARRAYSIZE(centroid_ps_sample_position_dxil)];
     const struct code codes[] = {
@@ -1119,6 +1118,8 @@ static void centroids(void)
         { "DXIL", vs_dxil, ps_dxil, sizeof(vs_dxil), sizeof(ps_dxil), all, NULL },
         { "DXBC per sample", centroid_vs_dxbc, centroid_ps_sample_dxbc, sizeof(centroid_vs_dxbc),
           sizeof(centroid_ps_sample_dxbc), STORES_INPUT, first },
+        { "DXIL per sample", vs_dxil, ps_sample_dxil, sizeof(vs_dxil), sizeof(ps_sample_dxil),
+          STORES_INPUT, first },
         { "DXBC per sample, plain position", centroid_vs_dxbc, centroid_ps_plain_position_dxbc,
           sizeof(centroid_vs_dxbc), sizeof(centroid_ps_plain_position_dxbc),
           STORES_POSITION | STORES_COVERAGE, center },
@@ -1135,10 +1136,12 @@ static void centroids(void)
     /* dxc leaves the checksum to dxil.dll. */
     memcpy(vs_dxil, centroid_vs_dxil, sizeof(vs_dxil));
     memcpy(ps_dxil, centroid_ps_dxil, sizeof(ps_dxil));
+    memcpy(ps_sample_dxil, centroid_ps_sample_dxil, sizeof(ps_sample_dxil));
     memcpy(ps_plain_position_dxil, centroid_ps_plain_position_dxil, sizeof(ps_plain_position_dxil));
     memcpy(ps_sample_position_dxil, centroid_ps_sample_position_dxil, sizeof(ps_sample_position_dxil));
     set_dxbc_checksum(vs_dxil, sizeof(vs_dxil));
     set_dxbc_checksum(ps_dxil, sizeof(ps_dxil));
+    set_dxbc_checksum(ps_sample_dxil, sizeof(ps_sample_dxil));
     set_dxbc_checksum(ps_plain_position_dxil, sizeof(ps_plain_position_dxil));
     set_dxbc_checksum(ps_sample_position_dxil, sizeof(ps_sample_position_dxil));
     for (c = 0; c < ARRAYSIZE(codes); c++)
@@ -1147,9 +1150,6 @@ static void centroids(void)
             const UINT stores = codes[c].stores;
 
             if (codes[c].place && (rows[r].samples != 4 || rows[r].mask != ~0u)) continue;
-            /* Mullion takes a shader for one that runs per sample only when it has
-             * a sample index, and lets the first covered sample alone write (#710). */
-            if (on_mullion && codes[c].ps == centroid_ps_sample_dxbc) continue;
             draw_centroids(&codes[c], rows[r].samples, rows[r].mask, seen);
             for (i = 0; i < ARRAYSIZE(seen); i++)
             {

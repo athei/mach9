@@ -44,7 +44,7 @@ struct SampleVaryings {
 
 // Stores the place of sample 1 of 4, the only one in the right quarter of a
 // pixel, and nothing in a shader that runs once per pixel, at the center. The
-// input is linear in the window, from the corners' place times w. ps_5_0 only.
+// input is linear in the window, from the corners' place times w.
 float4 ps_sample(SampleVaryings v) : SV_Target {
   const float3 w = 64 / float3(16.5, 24, 31.5);
   const float y = v.at.y / w.z;
