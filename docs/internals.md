@@ -2035,6 +2035,10 @@ such as those built with the WiX Toolset: `CorBindToRuntimeEx` and
   An existing prefix gets it at the first start of a bundle with a new
   `wine.inf` ([upgrade checklist](maintenance.md#upgrade-checklist)), and
   a newer release replaces an older one there.
+- A prefix that has Microsoft's .NET Framework does not get the package,
+  whose `mscorlib.dll`, `csc.exe` and `machine.config` would replace
+  Microsoft's. mscoree looks for a `clr.dll`, or a `mscorwks.dll` that is
+  not Wine's, below `C:\windows\Microsoft.NET`.
 - Wine opens its Mono installer dialog only when it finds no runtime, so a
   prefix of this bundle never shows it.
 - Its licence texts are in [`licenses/wine-mono.txt`](../licenses/wine-mono.txt),

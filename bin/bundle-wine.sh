@@ -1580,6 +1580,7 @@ smoke_test() {
     check_tls_runs "${wine_env[@]}"
     check_vcruntime_runs "${wine_env[@]}"
     check_clrhost_runs "${wine_env[@]}"
+    check_native_dotnet_kept "${wine_env[@]}"
     check_d3dkmtprio_runs "${wine_env[@]}"
     check_d3dversion_runs "${wine_env[@]}"
     check_reloc_runs "${wine_env[@]}"
@@ -5864,6 +5865,36 @@ check_clrhost_runs() {
     done
 }
 
+# check_native_dotnet_kept <env-command>...: boot a prefix of its own that has
+# a clr.dll where Microsoft's .NET Framework 4 has it, and exit if the boot
+# installed the support package of Wine Mono beside it, whose mscorlib.dll,
+# csc.exe and machine.config would replace Microsoft's. A program without
+# Wine's DLL signature stands in for clr.dll, since only that is looked at.
+# check_clrhost_runs shows that a prefix without one gets the package.
+check_native_dotnet_kept() {
+    local prefix="$TMP_DIR/dotnet-prefix" log="$TMP_DIR/dotnet.log" framework
+    framework="$prefix/drive_c/windows/Microsoft.NET/Framework64/v4.0.30319"
+    time_mark "smoke: prefix with Microsoft's .NET Framework"
+    echo "  Booting a prefix that has a clr.dll of Microsoft's .NET Framework..."
+    mkdir -p "$framework"
+    cp "$TMP_DIR/hello-x86_64.exe" "$framework/clr.dll"
+    run_limited 600 "$log" "$@" WINEPREFIX="$prefix" "$WINE_DIR/bin/wine" cmd /c exit
+    smoke_check "the boot of a prefix with a clr.dll (cmd /c exit)" 600 "$log"
+    WINEPREFIX="$prefix" "$WINE_DIR/bin/wineserver" -k 2>/dev/null || true
+    if [ ! -e "$prefix/drive_c/windows/system32/mscoree.dll" ]; then
+        echo "Error: the boot of a prefix with a clr.dll did not set it up"
+        cat "$log"
+        smoke_stop
+        exit 1
+    fi
+    if [ -e "$framework/mscorlib.dll" ]; then
+        echo "Error: the boot of a prefix with Microsoft's .NET Framework installed the support"
+        echo "package of Wine Mono over it (install_wine_mono in the Wine source's dlls/mscoree)"
+        smoke_stop
+        exit 1
+    fi
+}
+
 # check_d3dkmtprio_runs <env-command>...: build smoke/d3dkmtprio.c for each
 # arch of SMOKE_PE_ARCHS and run it in the booted throwaway prefix, and exit
 # with the log unless gdi32.dll exports D3DKMTSetProcessSchedulingPriorityClass
@@ -7674,11 +7705,11 @@ check_no_c_drive() {
 }
 
 # smoke_stop: stop the wineservers of the throwaway prefixes: the main one is
-# persistent, and the one of check_c_drive_elsewhere stays while a program of
-# its prefix hangs.
+# persistent, and the ones of check_c_drive_elsewhere and
+# check_native_dotnet_kept stay while a program of their prefix hangs.
 smoke_stop() {
     local prefix
-    for prefix in "$TMP_DIR/prefix" "$TMP_DIR/c-drive-prefix"; do
+    for prefix in "$TMP_DIR/prefix" "$TMP_DIR/c-drive-prefix" "$TMP_DIR/dotnet-prefix"; do
         if [ -d "$prefix" ]; then
             WINEPREFIX="$prefix" "$WINE_DIR/bin/wineserver" -k 2>/dev/null || true
         fi
