@@ -1,0 +1,213 @@
+# Windows build 26100.34034
+# ws2_32.dll build 26100.34029
+
+one urgent byte
+  select() before it, no wait: nothing | assumed nothing
+  select(), up to 5 s: except | assumed except
+  select() again, no wait: except | assumed except
+  WSAPoll(), no wait: band | assumed band
+  recv(): WSAEWOULDBLOCK | assumed WSAEWOULDBLOCK
+  recv(MSG_OOB): 1 | assumed 1
+  select() after it, no wait: nothing | assumed nothing
+  WSAPoll() after it, no wait: nothing | assumed nothing
+  recv(MSG_OOB) again: WSAEWOULDBLOCK | assumed WSAEWOULDBLOCK
+  select() after a second one, up to 5 s: except | assumed except
+  recv(MSG_OOB): 1 | assumed 1
+
+two normal bytes and an urgent one, which is read first
+  select(), no wait: read except | assumed read except
+  recv(MSG_OOB): 1 | assumed 1
+  select(), no wait: read | assumed read
+  WSAPoll(), no wait: normal | assumed normal
+  recv(): 2 | assumed 2
+  select(), no wait: nothing | assumed nothing
+  WSAPoll(), no wait: nothing | assumed nothing
+  select(), up to 0.5 s: nothing | assumed nothing
+  select() after two more normal ones, no wait: read | assumed read
+  recv(): 2 | assumed 2
+  select() after a second urgent one, up to 5 s: except | assumed except
+  recv(MSG_OOB): 1 | assumed 1
+
+two normal bytes and an urgent one, which is peeked at first
+  recv(MSG_OOB | MSG_PEEK): 1 | assumed 1
+  select(), no wait: read except | assumed read except
+  recv(MSG_OOB): 1 | assumed 1
+  select(), no wait: read | assumed read
+  recv(): 2 | assumed 2
+
+the same, and a second urgent byte right after the normal ones were read
+  recv(MSG_OOB): 1 | assumed 1
+  recv(): 2 | assumed 2
+  select(), up to 0.5 s: except | assumed except
+  recv(MSG_OOB): 1 | assumed 1
+
+an urgent byte and two normal ones behind it
+  select(), no wait: read except | assumed read except
+  WSAPoll(), no wait: normal band | assumed normal band
+  recv(MSG_OOB): 1 | assumed 1
+  select(), no wait: read | assumed read
+  recv(): 2 | assumed 2
+  select(), no wait: nothing | assumed nothing
+
+an urgent byte with SO_OOBINLINE
+  set SO_OOBINLINE: 0 | assumed 0
+  select(), up to 5 s: read | assumed read
+  WSAPoll(), no wait: normal | assumed normal
+  recv(MSG_OOB): WSAEINVAL | assumed WSAEINVAL
+  recv(): 1 | assumed 1
+  select(), no wait: nothing | assumed nothing
+
+WSAEventSelect() and urgent bytes
+  events of the first one: FD_OOB | assumed FD_OOB
+  events in the 0.3 s after it: nothing | assumed nothing
+  recv(MSG_OOB): 1 | assumed 1
+  events in the 0.3 s after it: nothing | assumed nothing
+  events of a second one: FD_OOB | assumed FD_OOB
+  events of normal data, the byte not read: FD_READ | assumed FD_READ
+  recv(MSG_OOB): 1 | assumed 1
+  recv(): 2 | assumed 2
+  events in the 0.3 s after it: nothing | assumed nothing
+
+WSAEventSelect(), two normal bytes and an urgent one, which is read first
+  events of the normal ones: FD_READ | assumed FD_READ
+  events of the urgent one: FD_OOB | assumed FD_OOB
+  recv(MSG_OOB): 1 | assumed 1
+  events in the 0.3 s after it: nothing | assumed nothing
+  recv(): 2 | assumed 2
+  events in the 0.3 s after it: nothing | assumed nothing
+
+WSAEventSelect() with FD_OOB and FD_READ, and an urgent byte with SO_OOBINLINE
+  events: FD_READ | assumed FD_READ
+  events in the 0.3 s after it: nothing | assumed nothing
+  recv(MSG_OOB): WSAEINVAL | assumed WSAEINVAL
+  recv(): 1 | assumed 1
+  events in the 0.3 s after it: nothing | assumed nothing
+
+WSAEventSelect() with FD_OOB alone, and an urgent byte with SO_OOBINLINE
+  events: nothing | assumed nothing
+  events in the 0.3 s after it: nothing | assumed nothing
+  recv(MSG_OOB): WSAEINVAL | assumed WSAEINVAL
+  recv(): 1 | assumed 1
+  events in the 0.3 s after it: nothing | assumed nothing
+
+WSAEventSelect() and a peer that closes the connection
+  events: FD_CLOSE 0 | assumed FD_CLOSE 0
+  events in the 0.3 s after it: nothing | assumed nothing
+  select(), no wait: read | assumed read
+  WSAPoll(), no wait: hangup
+
+WSAEventSelect() and a peer that resets the connection
+  events: FD_CLOSE WSAECONNABORTED | assumed FD_CLOSE WSAECONNABORTED
+  events in the 0.3 s after it: nothing | assumed nothing
+  select(), no wait: read | assumed read
+  WSAPoll(), no wait: hangup error
+
+WSAEventSelect() with FD_OOB alone and a peer that resets the connection
+  events in the 0.3 s after it: nothing | assumed nothing
+
+a pending normal WSARecv() and an urgent byte
+  WSARecv(): WSA_IO_PENDING | assumed WSA_IO_PENDING
+  events: FD_OOB | assumed FD_OOB
+  its end within 0.3 s: pending | assumed pending
+  select(), no wait: except | assumed except
+  recv(MSG_OOB): 1
+  its end after two normal bytes: 2 | assumed 2
+
+a pending WSARecv(MSG_OOB)
+  WSARecv(MSG_OOB): WSA_IO_PENDING | assumed WSA_IO_PENDING
+  its end within 0.3 s: pending | assumed pending
+  its end after an urgent byte: 1 | assumed 1
+  select(), no wait: nothing | assumed nothing
+
+WSARecv(MSG_OOB) with the byte there
+  WSARecv(MSG_OOB): 0 | assumed 0
+  its end: 1 | assumed 1
+
+two pending normal WSARecv() and a pending WSARecv(MSG_OOB)
+  first WSARecv(): WSA_IO_PENDING | assumed WSA_IO_PENDING
+  second WSARecv(): WSA_IO_PENDING | assumed WSA_IO_PENDING
+  WSARecv(MSG_OOB): WSA_IO_PENDING | assumed WSA_IO_PENDING
+  end of the first after two normal bytes: 2 | assumed 2
+  end of the second within 0.3 s: pending | assumed pending
+  end of the urgent one, no wait: pending | assumed pending
+  end of the urgent one after an urgent byte: 1 | assumed 1
+  end of the second within 0.3 s: pending | assumed pending
+  end of the second after three normal bytes: 3 | assumed 3
+
+a pending WSARecv(MSG_OOB) and normal data
+  WSARecv(MSG_OOB): WSA_IO_PENDING | assumed WSA_IO_PENDING
+  select(), up to 5 s: read | assumed read
+  recv(): 2 | assumed 2
+  its end within 0.3 s: pending | assumed pending
+  its end after an urgent byte: 1 | assumed 1
+
+a pending WSARecv(MSG_OOB) and a peer that closes the connection
+  WSARecv(MSG_OOB): WSA_IO_PENDING | assumed WSA_IO_PENDING
+  its end within 5 s: 0 | assumed 0
+
+two pending normal WSARecv() of 8 bytes and a peer that sends 12 and closes the connection
+  first WSARecv(): WSA_IO_PENDING | assumed WSA_IO_PENDING
+  second WSARecv(): WSA_IO_PENDING | assumed WSA_IO_PENDING
+  end of the first: 8 | assumed 8
+  end of the second: 4 | assumed 4
+  recv(): 0 | assumed 0
+
+a pending normal WSARecv() with SO_OOBINLINE
+  WSARecv(): WSA_IO_PENDING | assumed WSA_IO_PENDING
+  recv(MSG_OOB): WSAEINVAL
+  its end after an urgent byte: 1 | assumed 1
+
+connect() with AF_UNSPEC on a UDP socket, IPv4
+  on a socket that was never connected: WSAEAFNOSUPPORT | assumed WSAEAFNOSUPPORT
+  connect(): 0 | assumed 0
+  connect() with AF_UNSPEC and 28 bytes: 0
+  getpeername(): WSAENOTCONN
+  connect(): 0 | assumed 0
+  WSARecv(): WSA_IO_PENDING | assumed WSA_IO_PENDING
+  connect() with AF_UNSPEC: 0 | assumed 0
+  getpeername(): WSAENOTCONN | assumed WSAENOTCONN
+  send(): WSAENOTCONN | assumed WSAENOTCONN
+  the end of the WSARecv() within 0.3 s: pending | assumed pending
+  its end after a datagram: 4 | assumed 4
+  connect() with AF_UNSPEC again: WSAEAFNOSUPPORT | assumed WSAEAFNOSUPPORT
+  sendto(): 4 | assumed 4
+  connect(): 0 | assumed 0
+  getpeername(): 0 | assumed 0
+  send(): 4 | assumed 4
+  the peer's recv(): 4 | assumed 4
+  the peer's recv() again: 4 | assumed 4
+
+connect() with AF_UNSPEC on a UDP socket, IPv6
+  on a socket that was never connected: WSAEAFNOSUPPORT | assumed WSAEAFNOSUPPORT
+  connect(): 0 | assumed 0
+  connect() with AF_UNSPEC and 16 bytes: WSAEFAULT | assumed WSAEFAULT
+  getpeername(): 0 | assumed 0
+  WSARecv(): WSA_IO_PENDING | assumed WSA_IO_PENDING
+  connect() with AF_UNSPEC: 0 | assumed 0
+  getpeername(): WSAENOTCONN | assumed WSAENOTCONN
+  send(): WSAENOTCONN | assumed WSAENOTCONN
+  the end of the WSARecv() within 0.3 s: pending | assumed pending
+  its end after a datagram: 4 | assumed 4
+  connect() with AF_UNSPEC again: WSAEAFNOSUPPORT | assumed WSAEAFNOSUPPORT
+  sendto(): 4 | assumed 4
+  connect(): 0 | assumed 0
+  getpeername(): 0 | assumed 0
+  send(): 4 | assumed 4
+  the peer's recv(): 4 | assumed 4
+  the peer's recv() again: 4 | assumed 4
+
+connect() with AF_UNSPEC on a raw ICMP socket
+  on a socket that was never connected: WSAEAFNOSUPPORT | assumed WSAEAFNOSUPPORT
+  connect(): 0 | assumed 0
+  send(): 8 | assumed 8
+  connect() with AF_UNSPEC: 0 | assumed 0
+  getpeername(): WSAENOTCONN | assumed WSAENOTCONN
+  send(): WSAENOTCONN | assumed WSAENOTCONN
+  connect(): 0 | assumed 0
+  send(): 8 | assumed 8
+
+connect() with AF_UNSPEC on a TCP socket
+  on a socket that was never connected: WSAEAFNOSUPPORT | assumed WSAEAFNOSUPPORT
+
+lines that differ from what we assume: 0
+controls failed: 0

@@ -1248,6 +1248,7 @@ runner, Direct3D 11 and 12 on WARP, Microsoft's software renderer.
 | [`resolve.cpp`](../windows/resolve.cpp) | How `ResolveSubresource` averages when it names another format, UNORM or UNORM_SRGB, than the render target view |
 | [`sockets.cpp`](../windows/sockets.cpp) | TCP sockets after a refused connect, before any connect, during one and after a retry, two listeners on one address, and boolean options |
 | [`threadpool.cpp`](../windows/threadpool.cpp) | Thread pool I/O operations that outlast their object, their cleanup group or their pool, or fail to start: which callbacks run, where and in which order, and what waits. Work, simple callbacks, timers and waits on a closed pool. Which objects get the group's cancel callback. Callbacks that one thread cancels while another one waits for them. When the callback library is unloaded, and what the holder of the loader lock can do while a callback with a library is due |
+| [`urgent.cpp`](../windows/urgent.cpp) | Urgent data on a TCP connection: `select()`, `WSAPoll()`, `WSAEventSelect()` and overlapped receives, before and after the byte is read, and `connect()` with `AF_UNSPEC` on UDP and ICMP sockets |
 
 A new question is a case in one of them or one more `.cpp` file;
 `build.sh` and the workflow take every file there is.
