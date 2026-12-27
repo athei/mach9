@@ -1,11 +1,11 @@
 # Conformance baseline of ws2_32_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record ws2_32`: do not edit.
-# wine: wine-12.0-rc3-185-g5f1357d9069
-# component: dxmt=5c511d862e41056eceb0b83150c37e444b778ddd
-# component: fex=3864e67caf03dd9d23d9acb45832fb2d7ff06d3e
-# component: mesa=72c8834e11b0e42e5478cbaa9e13fee1beb4cf05
-# component: mullion=45d5976fd7a40929400221afbbcb031f239c7ebb
-# component: vkd3d-proton=20ad9f8a32126abf8f68349aa8b1da09f1f0aa9f
+# wine: wine-12.0-rc3-212-g0882417fb44
+# component: dxmt=ad4dd3b203916681a406773e3f63f0ad4b1d93bd
+# component: fex=539790db1d46dbff0d56124e8832b922e3b5d3ae
+# component: mesa=322d0bea6f46fa23627551f8bebcb03943256aec
+# component: mullion=8314ef3a1b2031610fe3db58b6938d2f05dd62ec
+# component: vkd3d-proton=21dd101488088b4faf8688ed9cebc046b2625dc5
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 
 [i386-windows afd]
@@ -29,7 +29,7 @@ do_test ok failed=0 sites=0 todo_succeeded=1 skipped=0
 test_AcceptEx ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_DisconnectEx ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_ProcessSocketNotifications ok failed=0 sites=0 todo_succeeded=0 skipped=1
-test_TransmitFile fail failed=21 sites=11 todo_succeeded=0 skipped=0
+test_TransmitFile ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_UDP ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSADuplicateSocket ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSAEnumNetworkEvents ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -57,9 +57,10 @@ test_connect_completion_port ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_connect_time ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_connect_to_closing_peer ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_connect_udp fail failed=3 sites=3 todo_succeeded=0 skipped=0
+test_connecting_io ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_empty_recv ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_errors ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_events fail failed=21 sites=8 todo_succeeded=3 skipped=0
+test_events fail failed=17 sites=6 todo_succeeded=3 skipped=0
 test_extendedSocketOptions ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_fionbio ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_fionread_siocatmark fail failed=4 sites=4 todo_succeeded=4 skipped=0
@@ -85,7 +86,7 @@ test_send ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_send_buffering ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_set_getsockopt fail failed=35 sites=11 todo_succeeded=0 skipped=1
 test_shared_port_after_failure ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_shutdown fail failed=1 sites=1 todo_succeeded=0 skipped=0
+test_shutdown ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shutdown_completion_port ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_simultaneous_async_recv ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_sioAddressListChange fail failed=7 sites=7 todo_succeeded=0 skipped=1
@@ -111,7 +112,7 @@ test_get_events ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_get_events_reset ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_getsockname ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_open_device ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_poll fail failed=10 sites=5 todo_succeeded=0 skipped=0
+test_poll fail failed=9 sites=5 todo_succeeded=0 skipped=0
 test_poll_completion_port ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_poll_exclusive ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_poll_reset fail failed=1 sites=1 todo_succeeded=0 skipped=0
@@ -123,7 +124,7 @@ do_test ok failed=0 sites=0 todo_succeeded=1 skipped=0
 test_AcceptEx ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_DisconnectEx ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_ProcessSocketNotifications ok failed=0 sites=0 todo_succeeded=0 skipped=1
-test_TransmitFile fail failed=21 sites=11 todo_succeeded=0 skipped=0
+test_TransmitFile ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_UDP ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSADuplicateSocket ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSAEnumNetworkEvents ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -151,9 +152,10 @@ test_connect_completion_port ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_connect_time ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_connect_to_closing_peer ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_connect_udp fail failed=3 sites=3 todo_succeeded=0 skipped=0
+test_connecting_io ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_empty_recv ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_errors ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_events fail failed=21 sites=8 todo_succeeded=3 skipped=0
+test_events fail failed=17 sites=6 todo_succeeded=3 skipped=0
 test_extendedSocketOptions ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_fionbio ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_fionread_siocatmark fail failed=4 sites=4 todo_succeeded=4 skipped=0
@@ -179,7 +181,7 @@ test_send fail failed=1 sites=1 todo_succeeded=0 skipped=0
 test_send_buffering ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_set_getsockopt fail failed=35 sites=11 todo_succeeded=0 skipped=1
 test_shared_port_after_failure ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_shutdown fail failed=1 sites=1 todo_succeeded=0 skipped=0
+test_shutdown ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shutdown_completion_port ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_simultaneous_async_recv ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_sioAddressListChange fail failed=7 sites=7 todo_succeeded=0 skipped=1
@@ -205,7 +207,7 @@ test_get_events ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_get_events_reset ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_getsockname ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_open_device ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_poll fail failed=12 sites=8 todo_succeeded=0 skipped=0
+test_poll fail failed=9 sites=5 todo_succeeded=0 skipped=0
 test_poll_completion_port ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_poll_exclusive ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_poll_reset fail failed=1 sites=1 todo_succeeded=0 skipped=0
@@ -217,7 +219,7 @@ do_test ok failed=0 sites=0 todo_succeeded=1 skipped=0
 test_AcceptEx ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_DisconnectEx ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_ProcessSocketNotifications ok failed=0 sites=0 todo_succeeded=0 skipped=1
-test_TransmitFile fail failed=21 sites=11 todo_succeeded=0 skipped=0
+test_TransmitFile ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_UDP ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSADuplicateSocket ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSAEnumNetworkEvents ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -245,9 +247,10 @@ test_connect_completion_port ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_connect_time ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_connect_to_closing_peer ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_connect_udp fail failed=3 sites=3 todo_succeeded=0 skipped=0
+test_connecting_io ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_empty_recv ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_errors ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_events fail failed=19 sites=8 todo_succeeded=3 skipped=0
+test_events fail failed=17 sites=6 todo_succeeded=3 skipped=0
 test_extendedSocketOptions ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_fionbio ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_fionread_siocatmark fail failed=4 sites=4 todo_succeeded=4 skipped=0
@@ -273,7 +276,7 @@ test_send fail failed=1 sites=1 todo_succeeded=0 skipped=0
 test_send_buffering ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_set_getsockopt fail failed=35 sites=11 todo_succeeded=0 skipped=1
 test_shared_port_after_failure ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_shutdown fail failed=1 sites=1 todo_succeeded=0 skipped=0
+test_shutdown ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_shutdown_completion_port ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_simultaneous_async_recv ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_sioAddressListChange fail failed=7 sites=7 todo_succeeded=0 skipped=1

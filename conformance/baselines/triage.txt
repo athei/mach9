@@ -60,4 +60,7 @@ vkd3d-proton/d3d12/test_quad_tessellation_wrong_pso_topology_dxil issue=434  # K
 vkd3d-proton/d3d12/test_structured_buffer_addressing_wrap  # accepted: with strides 16 and 32 KosmicKrisp wraps index * stride at 32 bits before the bounds check, as Nvidia's and Intel's Windows drivers do; upstream's test allows it for vkd3d-proton, which a Windows build cannot detect
 vkd3d-proton/d3d12/test_unused_attachments_mix_and_match slow  # passes in 20 s once Metal's cache has its 130,560 pipeline variants; before that a run can print nothing for 45 s and count as a stall
 
+ws2_32/afd/test_poll issue=694  # in part: AFD_POLL_OOB is never reported; the rest: after shutdown(SD_SEND) AFD_POLL_WRITE is missing, and AFD_POLL_HUP is set too early
+ws2_32/sock/test_connect_udp issue=695  # connect() with AF_UNSPEC fails
+ws2_32/sock/test_events issue=694  # in part: FD_OOB is never reported; the rest: a UDP connect() to an unbound address fails with WSAEADDRNOTAVAIL, and FD_CLOSE comes with FD_READ while data is unread
 ws2_32/sock/test_send flaky slow  # macOS sometimes takes the whole last 1 MB at once, as Wine only records SO_SNDBUF 0
