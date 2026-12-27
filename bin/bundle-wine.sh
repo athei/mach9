@@ -5397,7 +5397,7 @@ check_wmadec_runs() {
 # <env-command> drops the caller's FEX_* variables, so each run gets the mode it
 # names and only that run has it. A hang is how these cases usually fail, so the
 # limits are lower than the 120 seconds of the other runs. The first three modes
-# run all cases, which takes up to 12 seconds on a busy current Mac. 3 seconds of
+# run all cases, which takes 10 to 24 seconds on a busy current Mac. 3 seconds of
 # that are the fixed times of scan_memory and code_buffer_scan. The rest took more
 # than 20 seconds on a hosted runner for x86_64, where i686 takes up to 1.8 times
 # as long, and code_buffer_scan, on x86_64 only, goes on for up to 6 seconds more

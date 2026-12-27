@@ -22,12 +22,16 @@
  * interrupts,
  * stores into the code's own page after instructions that must run once, a page
  * its code keeps storing to and whose code then changes, also one below code
- * that compiles before it, code in a view of a section that the program, or a
- * child, rewrites through another view, with and without flushes of the
- * instruction cache, also around WriteProcessMemory, once the section's handles
- * are closed also, and in such a view that nothing can write, for which Wine
- * must say so, the time a compile takes for a long function against several
- * short ones, the time stores take beside code and calls take after file reads,
+ * that compiles before it, code whose pages are protected and written over and
+ * over, mostly with the same bytes, also while threads run it or link to it, or
+ * are taken away and given back with the same bytes, in a view of a section too,
+ * and the time a call takes after that, a jump whose target becomes ARM64EC
+ * code, code in a view of a section that the program, or a child, rewrites
+ * through another view, with and without flushes of the instruction cache, also
+ * around WriteProcessMemory, once the section's handles are closed also, and in
+ * such a view that nothing can write, for which Wine must say so, the time a
+ * compile takes for a long function against several short ones, the time stores
+ * take beside code and calls take after file reads,
  * a fault in a mov from a memory offset, window-proc callbacks between fetch
  * faults FEX runs again, stores into the code's own page from a block that
  * spills and suspends of a thread in such a block, IRETs to code selectors past
@@ -100,14 +104,31 @@
 #define GUARD_THREADS 2
 #define GUARD_ROUNDS 100
 #define CHILD_MS 1000
-/* cross_process_protect: how many protects it keeps the times of, and of how
- * many of its last calls, which start long before the child's first protect */
+/* cross_process_protect: the pages of its code, so that a compile takes much
+ * longer than a protect of the child, with fewer instructions than FEX compiles
+ * at once, how many protects it keeps the times of, and of how many of its last
+ * calls, which start long before the child's first protect */
+#define PROTECT_PAGES 8
 #define PROTECT_TIMES 16384
 #define CALL_TIMES 65536
 /* validated_page_below: the pages of code above its writable page, and how far
  * apart the functions there lie, one for each round */
 #define VALIDATED_BELOW_PAGES 2
 #define VALIDATED_BELOW_STRIDE 16
+/* kept_code and its neighbours: the instructions of the long function, on four
+ * pages and fewer than FEX compiles at once, the rounds, those of take_code,
+ * kept_view and take_code_race, the writes and threads of kept_code_threads, the
+ * rounds of link_race, ec_target and kept_cost, and the ratio that fails */
+#define KEPT_INSTS 4000
+#define KEPT_ROUNDS 600
+#define KEPT_TAKEN_ROUNDS 20
+#define KEPT_TAKE_RACE_ROUNDS 100
+#define KEPT_WRITES 2000
+#define KEPT_THREADS 4
+#define LINK_ROUNDS 200
+#define EC_TARGET_ROUNDS 20
+#define KEPT_COST_ROUNDS 20
+#define KEPT_MIN_RATIO 3.0
 /* trapped_read_many: the trapped pages, more than the 408 entries of the list */
 #define TRAPPED_MANY 600
 /* cross_process_smc_threads: the flushes, fewer than the list has entries, of
@@ -1834,6 +1855,18 @@ static void fill_page(BYTE *p, int last)
     p[PAGE - 1] = last ? 0xc3 : 0x90;
 }
 
+/* New bytes in the second nop of a filled page, so that FEX compiles the page
+ * instead of taking back the block it kept for the bytes before (kept_code).
+ * The page must be writable. */
+#define RENEW_OFFSET (15 + 11)
+static void renew_page(BYTE *p)
+{
+    static int count;
+
+    count++;
+    memcpy(p + RENEW_OFFSET, &count, sizeof(count));
+}
+
 static volatile LONG stop, sled_calls;
 
 static DWORD WINAPI sled_caller(void *arg)
@@ -1849,14 +1882,14 @@ static DWORD WINAPI sled_caller(void *arg)
 }
 
 /* Takes the last page of a sled away and gives it back while another thread
- * runs and compiles it. The page stays away for a while, so that compiles also
- * find it missing.
+ * runs and compiles it, which takes new bytes each time. The page stays away for
+ * a while, so that compiles also find it missing.
  *
  * A fault in the cycles does not show that FEX dropped code: each protect back
  * to RX invalidates the sled, and a decommit can overtake the compile after it.
- * So the page goes once more with the sled compiled. The bytes never change, so
- * only a fetch fault shows the code went: the other thread may finish the calls
- * it is in, and then has to fetch from the page. Under FEX_SMCCHECKS=full,
+ * So the page goes once more with the sled compiled. Its bytes stay as they
+ * are, so only a fetch fault shows the code went: the other thread may finish
+ * the calls it is in, and then has to fetch from the page. Under FEX_SMCCHECKS=full,
  * compiled code reads the guest's bytes before each instruction, and a fault in
  * that read must reach the guest as the instruction's fetch fault, so a read
  * fault fails the case. A call in flight on the page then faults at its next
@@ -1884,6 +1917,7 @@ static void decommit_race(void)
         spin(rand() % 2 ? (unsigned int)rand() * 64u : 0);
         if (!VirtualAlloc(page, PAGE, MEM_COMMIT, PAGE_READWRITE)) FAIL("VirtualAlloc: %lu", GetLastError());
         fill_page(page, 1);
+        renew_page(page);
         protect(page, PAGE, PAGE_EXECUTE_READ);
         spin(rand() % 20000);
     }
@@ -1934,14 +1968,16 @@ static DWORD WINAPI guard_race_thread(void *arg)
             continue;
         }
         seen = round;
-        if (fn() != 22) InterlockedIncrement(&guard_wrong);
+        if ((BYTE)fn() != 22) InterlockedIncrement(&guard_wrong);
         InterlockedIncrement(&done);
     }
     return 0;
 }
 
 /* Threads run into one guard page at once. Windows raises one exception and the
- * code runs in the others, so no thread may fault. With the main thread they all
+ * code runs in the others, so no thread may fault. Every other round has new
+ * bytes above the low one of the value, so that the threads compile the code, and
+ * in the others FEX can take back the block it kept. With the main thread they all
  * spin, so there are no more of them than a runner of 3 CPUs has room for. */
 static void guard_race(void)
 {
@@ -1960,6 +1996,11 @@ static void guard_race(void)
     while (guard_ready != GUARD_THREADS) YieldProcessor();
     for (i = 1; i <= GUARD_ROUNDS; i++)
     {
+        if (i % 2)
+        {
+            protect(page, PAGE, PAGE_READWRITE);
+            put_code(page, 22 + (i << 8));
+        }
         protect(page, PAGE, PAGE_EXECUTE_READ | PAGE_GUARD);
         wanted += GUARD_THREADS;
         go = i;
@@ -1978,13 +2019,15 @@ static DWORD WINAPI guard_caller(void *arg)
     int (*fn)(void) = arg;
 
     while (!stop)
-        if (fn() != 23) InterlockedIncrement(&guard_wrong);
+        if ((BYTE)fn() != 23) InterlockedIncrement(&guard_wrong);
     return 0;
 }
 
 /* Arms the guard of a page while another thread keeps calling its code, so a
- * call can be in code compiled before the arm. Each arm raises one guard
- * exception, at the fetch of an instruction on the page, and nothing faults.
+ * call can be in code compiled before the arm, or compile it. Every other arm
+ * comes after new bytes above the low one of the value, as FEX takes back the
+ * block it kept for the old ones. Each arm raises one guard exception, at the
+ * fetch of an instruction on the page, and nothing faults.
  * Under FEX_SMCCHECKS=full that code reads the page before it runs it, and the
  * read stands in for the fetch. */
 static void guard_while_running(void)
@@ -2000,6 +2043,13 @@ static void guard_while_running(void)
     if (!thread) FAIL("CreateThread: %lu", GetLastError());
     for (i = 1; i <= GUARD_ROUNDS; i++)
     {
+        if (i % 2)
+        {
+            int value = 23 + (i << 8);
+
+            protect(page, PAGE, PAGE_EXECUTE_READWRITE);
+            memcpy(page + 1, &value, 4);
+        }
         protect(page, PAGE, PAGE_EXECUTE_READ | PAGE_GUARD);
         while (guards != i && !faults) YieldProcessor();
         if (faults) break;
@@ -2044,9 +2094,9 @@ static double seconds_since(LARGE_INTEGER start)
     return (double)(now.QuadPart - start.QuadPart) / freq.QuadPart;
 }
 
-/* How many rounds of spin() one and a half first compiles of the page take, for
- * a race to place something in a compile another thread runs. Leaves the page
- * RW. */
+/* How many rounds of spin() one and a half compiles of the code that starts on
+ * the page, a filled one, take, for a race to place something in a compile
+ * another thread runs. Leaves the page RW. */
 static unsigned int compile_spins(BYTE *page)
 {
     void (*fn)(void) = (void *)page;
@@ -2057,6 +2107,7 @@ static unsigned int compile_spins(BYTE *page)
     for (i = 0; i < 50; i++)
     {
         protect(page, PAGE, PAGE_EXECUTE_READWRITE);
+        renew_page(page);
         QueryPerformanceCounter(&start);
         fn();
         elapsed = seconds_since(start);
@@ -2073,7 +2124,7 @@ static void spin_below(unsigned int range)
     spin(((unsigned int)rand() * 32768u + (unsigned int)rand()) % range);
 }
 
-/* RWX to RW racing a first compile, then a write from the guest, which must not
+/* RWX to RW racing a compile, then a write from the guest, which must not
  * fault: a compile that protects the page after the guest's protect leaves it
  * read-only. That takes the few microseconds after the guest's protect, so the
  * protect is placed by what a compile takes. */
@@ -2095,6 +2146,7 @@ static void rwx_to_rw_race(void)
     for (i = 1; i <= rounds; i++)
     {
         protect(page, PAGE, PAGE_EXECUTE_READWRITE);
+        renew_page(page);
         go = i;
         spin_below(range);
         protect(page, PAGE, PAGE_READWRITE);
@@ -2664,10 +2716,12 @@ static void split_lock_inline_smc(void)
  * fault that would drop the block. The write is placed by what a compile takes,
  * and the code fills the page so that a compile takes long enough to hit. Under
  * FEX_SMCCHECKS=full only a write while the compile decodes is lost, about one
- * round in 30, which sets the number of rounds. Each round ends with a protect
- * to RW: the writes fault at the same address every round, and without it FEX
- * would stop trapping the page after about a hundred and check its code instead
- * (validated_page), and the later rounds would not race a trapped page. */
+ * round in 30, which sets the number of rounds. Each round starts with new bytes
+ * in a nop, or the racing call would not compile: FEX kept the block of the
+ * round before. Each round ends with a protect to RW: the writes fault at the
+ * same address every round, and without it FEX would stop trapping the page
+ * after about a hundred and check its code instead (validated_page), and the
+ * later rounds would not race a trapped page. */
 static void rwx_write_race(void)
 {
     BYTE *page = new_pages(PAGE, PAGE_READWRITE);
@@ -2688,6 +2742,7 @@ static void rwx_write_race(void)
     for (i = 1; i <= WRITE_ROUNDS; i++)
     {
         protect(page, PAGE, PAGE_EXECUTE_READWRITE);
+        renew_page(page);
         go = i;
         spin_below(range);
         memcpy(page + 1, &i, 4);
@@ -2717,11 +2772,12 @@ static DWORD WINAPI apc_sleeper(void *arg)
 
 /* The child of cross_process_protect, started as "child <pid> <page> <range>
  * <times>": for CHILD_MS, takes the page of that process away, turn by turn as
- * NOACCESS and as a guard page, and gives it back, each after a spin below
- * <range>. At the end it writes the number of protects that took the page away
- * to <times> in that process, followed by the QueryPerformanceCounter values
- * from before and after each of them, of the first PROTECT_TIMES. Returns the
- * exit code. */
+ * NOACCESS and as a guard page, and gives it back with new bytes in a nop, each
+ * after a spin below <range>. It writes them while the page is not executable,
+ * so that no call compiles the page before it has its last protection. At the
+ * end it writes the number of protects that took the page away to <times> in
+ * that process, followed by the QueryPerformanceCounter values from before and
+ * after each of them, of the first PROTECT_TIMES. Returns the exit code. */
 static int child_protect(char **argv)
 {
     static LONGLONG times[1 + 2 * PROTECT_TIMES];
@@ -2749,7 +2805,9 @@ static int child_protect(char **argv)
             n++;
         }
         spin_below(range);
-        if (!VirtualProtectEx(process, page, PAGE, PAGE_EXECUTE_READ, &old)) return 4;
+        if (!VirtualProtectEx(process, page, PAGE, PAGE_READWRITE, &old)) return 4;
+        if (!WriteProcessMemory(process, (BYTE *)page + RENEW_OFFSET, &i, sizeof(i), &size) || size != sizeof(i)) return 6;
+        if (!VirtualProtectEx(process, page, PAGE, PAGE_EXECUTE_READ, &old)) return 7;
         spin_below(range);
     }
     times[0] = n;
@@ -2759,25 +2817,26 @@ static int child_protect(char **argv)
     return 0;
 }
 
-/* Calls the code of a page while a child process takes the page away and gives
- * it back, and checks that each fault and guard exception is the fetch of an
- * instruction on the page and that the call after the child ends runs. Every
- * call compiles the page. Wine runs the child's protects in apc_sleeper, so the
- * page can go while this thread compiles it. FEX learns of each protect later,
- * when a thread processes the work the child queued, at a syscall or at the
- * start of a compile. It prints how many of the protects that took the page
- * away during the calls it kept the times of began and ended inside a call,
- * whose time is mostly its compile. Under FEX_SMCCHECKS=full without
- * FEX_DISKCACHE=1, where every call compiles and a compile takes longer than a
- * protect of the child, the case fails when none did, as it then checked
- * nothing. With the disk cache most calls load a block instead, and in the
- * other modes a call is shorter than such a protect, so the count stays small
- * there and is only printed. */
+/* Calls code that goes on over the next pages while a child process takes its
+ * first page away and gives it back, and checks that each fault and guard
+ * exception is the fetch of an instruction on the page and that the call after
+ * the child ends runs. Every call finds the page's code dropped: the first one
+ * after the child wrote new bytes compiles it, the later ones take back the
+ * block FEX kept. Wine runs the child's protects in apc_sleeper, so the page
+ * can go while this thread compiles it. FEX learns of each protect later, when
+ * a thread processes the work the child queued, at a syscall or at the start of
+ * a compile. It prints how many of the protects that took the page away during
+ * the calls it kept the times of began and ended inside a call, whose time is
+ * mostly its compile. Under FEX_SMCCHECKS=full without FEX_DISKCACHE=1, where a
+ * compile takes longer than a protect of the child, the case fails when none
+ * did, as it then checked nothing. With the disk cache most calls load a block
+ * instead, and in the other modes a call is shorter than such a protect, so the
+ * count stays small there and is only printed. */
 static void cross_process_protect(void)
 {
     static LONGLONG times[1 + 2 * PROTECT_TIMES], calls[2 * CALL_TIMES];
     const char *smc = getenv("FEX_SMCCHECKS"), *disk_cache = getenv("FEX_DISKCACHE");
-    BYTE *page = new_pages(PAGE, PAGE_READWRITE);
+    BYTE *page = new_pages(PROTECT_PAGES * PAGE, PAGE_READWRITE);
     void (*fn)(void) = (void *)page;
     STARTUPINFOA si = {sizeof(si)};
     PROCESS_INFORMATION pi;
@@ -2790,8 +2849,9 @@ static void cross_process_protect(void)
     DWORD code;
     int n, j, k, first, kept, ncalls = 0, seen = 0, inside = 0;
 
-    fill_page(page, 1);
-    set_code(page, PAGE);
+    for (n = 0; n < PROTECT_PAGES; n++) fill_page(page + n * PAGE, n == PROTECT_PAGES - 1);
+    set_code(page, PROTECT_PAGES * PAGE);
+    protect(page + PAGE, (PROTECT_PAGES - 1) * PAGE, PAGE_EXECUTE_READ);
     range = compile_spins(page);
     protect(page, PAGE, PAGE_EXECUTE_READ);
     if (!(waiter = CreateThread(NULL, 0, apc_sleeper, (void *)&done_sleeping, 0, NULL)))
@@ -2805,7 +2865,7 @@ static void cross_process_protect(void)
     {
         before = faults;
         before_guards = guards;
-        /* Drops the compiled code, so every call compiles the page */
+        /* Drops the compiled code, so no call finds it mapped */
         FlushInstructionCache(GetCurrentProcess(), page, PAGE);
         QueryPerformanceCounter(&call_start);
         fn();
@@ -4191,6 +4251,506 @@ static void validated_page_below(void)
     }
 }
 
+static DWORD run_code(const BYTE *fn)
+{
+    ULONG_PTR ax;
+
+    asm volatile("call *%[fn]" : "=a"(ax) : [fn] "r"(fn) : "ecx", "memory", "cc");
+    return ax;
+}
+
+/* e8 for a call, e9 for a jump */
+static void put_branch(BYTE *p, BYTE op, const BYTE *target)
+{
+    LONG rel = target - (p + 5);
+
+    p[0] = op;
+    memcpy(p + 1, &rel, 4);
+}
+
+/* KEPT_INSTS times add $1, %ecx; then mov value, %eax; ret. Returns the mov. */
+static BYTE *put_long_code(BYTE *p, int value)
+{
+    unsigned int i;
+
+    for (i = 0; i < KEPT_INSTS; i++, p += 3) memcpy(p, "\x83\xc1\x01", 3);
+    put_code(p, value);
+    return p;
+}
+
+/* Code whose pages are protected and written again and again, as mods do that
+ * patch a game every frame, mostly with the bytes that are there. FEX keeps
+ * the blocks such a write drops and takes them back when their code is as it
+ * was. Every call must return what was written last, through a call from
+ * another page and in a block with a part on a second page as well, for bytes
+ * that stay, that take turns, that differ in one byte or that are new, and in
+ * memory that was freed and allocated again at the address. */
+static void kept_code(void)
+{
+    static const int values[] = {1, 1, 1, 2, 1, 2, 2, 0x1000001, 1, 3, 4, 5, 6, 1};
+    BYTE *base = new_pages(3 * PAGE, PAGE_READWRITE), *fn = base + 0x100, *caller = base + 2 * PAGE + 0x100;
+    BYTE *jump = base + PAGE - 0x10, *second = base + PAGE + 0x200;
+    int value = 0, second_value = 0;
+    unsigned int i;
+
+    put_code(fn, value);
+    put_branch(jump, 0xe9, second);
+    put_code(second, second_value);
+    put_branch(caller, 0xe8, fn);
+    caller[5] = 0xc3;
+    set_code(base, 3 * PAGE);
+    protect(base, 3 * PAGE, PAGE_EXECUTE_READ);
+    for (i = 0; i < KEPT_ROUNDS; i++)
+    {
+        int next = i % 16 == 15 ? 1000 + i : values[i % (sizeof(values) / sizeof(values[0]))];
+        BYTE *page = i % 3 == 2 ? base + PAGE : base;
+
+        protect(page, PAGE, i % 4 == 1 ? PAGE_READWRITE : PAGE_EXECUTE_READWRITE);
+        /* Every fifth round is a protect without a write */
+        if (i % 5 != 4)
+        {
+            if (page == base) memcpy(fn + 1, &next, 4), value = next;
+            else memcpy(second + 1, &next, 4), second_value = next;
+        }
+        if (i % 4 == 2) set_code(page, PAGE);
+        else protect(page, PAGE, PAGE_EXECUTE_READ);
+        if (run_code(fn) != value) FAIL("round %u: %#lx, wrote %#x", i, run_code(fn), value);
+        if (run_code(caller) != value) FAIL("round %u, called: %#lx, wrote %#x", i, run_code(caller), value);
+        if (run_code(jump) != second_value) FAIL("round %u, second page: %#lx, wrote %#x", i, run_code(jump), second_value);
+    }
+    for (i = 0; i < 50; i++)
+    {
+        if (!VirtualFree(base, 0, MEM_RELEASE)) FAIL("VirtualFree: %lu", GetLastError());
+        if (VirtualAlloc(base, 3 * PAGE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) != base) FAIL("VirtualAlloc: %lu", GetLastError());
+        put_code(fn, values[i % 6]);
+        set_code(base, 3 * PAGE);
+        protect(base, 3 * PAGE, PAGE_EXECUTE_READ);
+        if (run_code(fn) != values[i % 6]) FAIL("allocation %u: %#lx, wrote %#x", i, run_code(fn), values[i % 6]);
+    }
+}
+
+/* Makes the page writable and read-only again until FEX has taken the code on
+ * it back */
+static void keep_code(BYTE *page, const BYTE *fn, int value)
+{
+    int i;
+
+    for (i = 0; i < 4; i++)
+    {
+        protect(page, PAGE, PAGE_EXECUTE_READWRITE);
+        protect(page, PAGE, PAGE_EXECUTE_READ);
+        if (run_code(fn) != value) FAIL("%#lx, wrote %#x", run_code(fn), value);
+    }
+}
+
+enum take { TAKE_GUARD, TAKE_GUARD_RWX, TAKE_EXECUTE, TAKE_ACCESS, TAKE_DECOMMIT, TAKE_DECOMMIT_GUARD, TAKE_FREE };
+
+/* Code that FEX keeps, on a page that is then taken away and given back with the
+ * same bytes: the first page of the block or the second. While the page is gone
+ * a call must fault there, and a guard must be hit by the first fetch, once each
+ * time it is armed. Each way is a case of its own, so that a failure of one
+ * doesn't hide the others. */
+static void take_code(enum take way)
+{
+    BYTE *base = new_pages(2 * PAGE, PAGE_READWRITE), *fn = base + 0x100, *second = base + PAGE + 0x200;
+    BOOL guard = way == TAKE_GUARD || way == TAKE_GUARD_RWX || way == TAKE_DECOMMIT_GUARD;
+    BYTE copy[2 * PAGE], *page, *target;
+    LONG want_faults = 0;
+    DWORD r;
+    int i;
+
+    put_branch(fn, 0xe9, second);
+    put_code(second, 30);
+    set_code(base, 2 * PAGE);
+    protect(base, 2 * PAGE, PAGE_EXECUTE_READ);
+    memcpy(copy, base, 2 * PAGE);
+    for (i = 1; i <= KEPT_TAKEN_ROUNDS; i++)
+    {
+        page = i % 2 ? base + PAGE : base;
+        target = i % 2 ? second : fn;
+        keep_code(page, fn, 30);
+        if (way == TAKE_GUARD) protect(page, PAGE, PAGE_EXECUTE_READ | PAGE_GUARD);
+        else if (way == TAKE_GUARD_RWX) protect(page, PAGE, PAGE_EXECUTE_READWRITE | PAGE_GUARD);
+        else if (way == TAKE_EXECUTE) protect(page, PAGE, PAGE_READWRITE);
+        else if (way == TAKE_ACCESS) protect(page, PAGE, PAGE_NOACCESS);
+        else if (way != TAKE_FREE)
+        {
+            if (!VirtualFree(page, PAGE, MEM_DECOMMIT)) FAIL("VirtualFree: %lu", GetLastError());
+        }
+        else
+        {
+            if (!VirtualFree(base, 0, MEM_RELEASE)) FAIL("VirtualFree: %lu", GetLastError());
+            if (VirtualAlloc(base, 2 * PAGE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) != base) FAIL("VirtualAlloc: %lu", GetLastError());
+            memcpy(base, copy, 2 * PAGE);
+            protect(i % 2 ? base : base + PAGE, PAGE, PAGE_EXECUTE_READ);
+        }
+        if (way != TAKE_GUARD && way != TAKE_GUARD_RWX)
+        {
+            run_code(fn);
+            if (faults != ++want_faults || fault_code != AV || fault_pc != (ULONG_PTR)target)
+                FAIL("round %d, gone: %ld faults, wanted %ld, code %#lx pc %p, wanted %p", i, faults, want_faults, fault_code,
+                     (void *)fault_pc, target);
+            if (way == TAKE_DECOMMIT || way == TAKE_DECOMMIT_GUARD)
+            {
+                if (!VirtualAlloc(page, PAGE, MEM_COMMIT, PAGE_READWRITE)) FAIL("VirtualAlloc: %lu", GetLastError());
+                memcpy(page, copy + (page - base), PAGE);
+            }
+            protect(page, PAGE, guard ? PAGE_EXECUTE_READ | PAGE_GUARD : PAGE_EXECUTE_READ);
+        }
+        r = run_code(fn);
+        if (r != 30 || faults != want_faults) FAIL("round %d, given back: returned %#lx, %ld faults, wanted %ld", i, r, faults, want_faults);
+        if (guards != (guard ? i : 0) || (guard && (guard_info0 != FETCH || guard_info1 != (ULONG_PTR)target)))
+            FAIL("round %d: %ld guard exceptions, wanted %d, [1]=%p, wanted %p", i, guards, guard ? i : 0, (void *)guard_info1, target);
+        if (run_code(fn) != 30 || guards != (guard ? i : 0)) FAIL("round %d, second call: %ld guard exceptions", i, guards);
+    }
+}
+
+static void kept_guard(void) { take_code(TAKE_GUARD); }
+static void kept_guard_rwx(void) { take_code(TAKE_GUARD_RWX); }
+static void kept_noexec(void) { take_code(TAKE_EXECUTE); }
+static void kept_noaccess(void) { take_code(TAKE_ACCESS); }
+static void kept_decommit(void) { take_code(TAKE_DECOMMIT); }
+static void kept_decommit_guard(void) { take_code(TAKE_DECOMMIT_GUARD); }
+static void kept_free(void) { take_code(TAKE_FREE); }
+
+/* Code that FEX keeps in a view of a section, which is then unmapped, and a new
+ * section mapped at its address, with the same bytes or with others. Only one
+ * view of each section exists and its handle is closed, so that FEX traps the
+ * writes to it and doesn't check its code. */
+static void kept_view(void)
+{
+    BYTE *view = NULL, *fn;
+    HANDLE section;
+    int i, value;
+
+    for (i = 1; i <= KEPT_TAKEN_ROUNDS; i++)
+    {
+        /* The value of the round before in every other round */
+        value = 40 + i / 2;
+        if (!(section = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_EXECUTE_READWRITE, 0, VIEW_SIZE, NULL)))
+            FAIL("CreateFileMapping: %lu", GetLastError());
+        fn = MapViewOfFileEx(section, FILE_MAP_READ | FILE_MAP_WRITE | FILE_MAP_EXECUTE, 0, 0, 0, view);
+        if (!fn || (view && fn != view)) FAIL("round %d: MapViewOfFileEx at %p: %p, error %lu", i, view, fn, GetLastError());
+        view = fn;
+        CloseHandle(section);
+        put_code(view + 0x100, value);
+        if (i == 1) set_code(view, VIEW_SIZE);
+        protect(view, PAGE, PAGE_EXECUTE_READ);
+        if (run_code(view + 0x100) != value) FAIL("round %d: %#lx, wrote %#x", i, run_code(view + 0x100), value);
+        keep_code(view, view + 0x100, value);
+        if (!UnmapViewOfFile(view)) FAIL("UnmapViewOfFile: %lu", GetLastError());
+        run_code(view + 0x100);
+        if (faults != i || fault_code != AV || fault_pc != (ULONG_PTR)view + 0x100)
+            FAIL("round %d, unmapped: %ld faults, code %#lx pc %p, wanted %p", i, faults, fault_code, (void *)fault_pc, view + 0x100);
+    }
+}
+
+static volatile LONG taken_stop, taken_calls;
+
+static DWORD WINAPI taken_runner(void *arg)
+{
+    while (!taken_stop)
+    {
+        run_code(arg);
+        InterlockedIncrement(&taken_calls);
+    }
+    return 0;
+}
+
+/* The call that ends third from now began after this was called */
+static void wait_for_calls(void)
+{
+    LONG calls = taken_calls;
+
+    while (taken_calls - calls < 3) SwitchToThread();
+}
+
+/* The same while another thread runs the code: once the page is gone or the
+ * guard is armed, no later call of that thread may run code FEX kept. */
+static void take_code_race(enum take way)
+{
+    BYTE *page = new_pages(PAGE, PAGE_READWRITE), *fn = page + 0x100;
+    LONG before;
+    HANDLE thread;
+    int i;
+
+    put_code(fn, 31);
+    set_code(page, PAGE);
+    protect(page, PAGE, PAGE_EXECUTE_READ);
+    taken_stop = 0;
+    if (!(thread = CreateThread(NULL, 0, taken_runner, fn, 0, NULL))) FAIL("CreateThread: %lu", GetLastError());
+    for (i = 1; i <= KEPT_TAKE_RACE_ROUNDS; i++)
+    {
+        /* Protects only, so FEX takes the code back while the thread runs it */
+        protect(page, PAGE, PAGE_EXECUTE_READWRITE);
+        protect(page, PAGE, PAGE_EXECUTE_READ);
+        if (i % 4 == 0) wait_for_calls();
+        protect(page, PAGE, PAGE_EXECUTE_READWRITE);
+        protect(page, PAGE, PAGE_EXECUTE_READ);
+        if (way == TAKE_GUARD)
+        {
+            protect(page, PAGE, PAGE_EXECUTE_READ | PAGE_GUARD);
+            wait_for_calls();
+            if (guards != i) FAIL("round %d: %ld guard exceptions", i, guards);
+            continue;
+        }
+        protect(page, PAGE, way == TAKE_ACCESS ? PAGE_NOACCESS : PAGE_READWRITE);
+        wait_for_calls();
+        before = faults;
+        wait_for_calls();
+        if (faults == before) FAIL("round %d: the code still runs", i);
+        protect(page, PAGE, PAGE_EXECUTE_READ);
+        wait_for_calls();
+        before = faults;
+        wait_for_calls();
+        if (faults != before) FAIL("round %d: the code faults with its access back", i);
+    }
+    taken_stop = 1;
+    if (WaitForSingleObject(thread, 10000)) FAIL("the thread hangs");
+    CloseHandle(thread);
+}
+
+static void kept_guard_race(void) { take_code_race(TAKE_GUARD); }
+static void kept_noexec_race(void) { take_code_race(TAKE_EXECUTE); }
+static void kept_noaccess_race(void) { take_code_race(TAKE_ACCESS); }
+
+static struct
+{
+    BYTE *fn, *caller;
+    int values[KEPT_WRITES + 1];
+    /* The writes that have started and those that are done */
+    volatile LONG started, done, stop, calls[KEPT_THREADS], bad;
+} kept;
+
+static DWORD WINAPI kept_runner(void *arg)
+{
+    LONG thread = (LONG_PTR)arg, first, last;
+    int got;
+
+    while (!kept.stop)
+    {
+        first = kept.done;
+        MemoryBarrier();
+        got = run_code(thread % 2 ? kept.caller : kept.fn);
+        MemoryBarrier();
+        for (last = kept.started; first <= last && kept.values[first] != got; first++);
+        if (first > last) InterlockedCompareExchange(&kept.bad, got ? got : -1, 0);
+        InterlockedIncrement(&kept.calls[thread]);
+    }
+    return 0;
+}
+
+/* The same with threads that run the code while it is written. A call returns
+ * a value that was there while it ran, so one that starts after a write never
+ * returns what that write replaced. The values take turns, so FEX takes blocks
+ * back while the threads run them, and the writer waits for calls between two
+ * writes now and then, which must all return the last value. */
+static void kept_code_threads(void)
+{
+    BYTE *base = new_pages(2 * PAGE, PAGE_READWRITE);
+    HANDLE threads[KEPT_THREADS];
+    LONG seen[KEPT_THREADS];
+    LONG_PTR i, j;
+
+    /* The immediate is aligned, so a call finds the old or the new one */
+    kept.fn = base + 0x103;
+    kept.caller = base + PAGE + 0x100;
+    for (i = 1; i <= KEPT_WRITES; i++) kept.values[i] = i % 32 == 31 ? 1000 + i : 1 + i / 2 % 3;
+    kept.values[0] = 1;
+    put_code(kept.fn, 1);
+    put_branch(kept.caller, 0xe8, kept.fn);
+    kept.caller[5] = 0xc3;
+    set_code(base, 2 * PAGE);
+    protect(base, 2 * PAGE, PAGE_EXECUTE_READ);
+    for (i = 0; i < KEPT_THREADS; i++)
+        if (!(threads[i] = CreateThread(NULL, 0, kept_runner, (void *)i, 0, NULL))) FAIL("CreateThread: %lu", GetLastError());
+    for (i = 1; i <= KEPT_WRITES && !kept.bad; i++)
+    {
+        protect(base, PAGE, PAGE_EXECUTE_READWRITE);
+        kept.started = i;
+        MemoryBarrier();
+        *(volatile int *)(kept.fn + 1) = kept.values[i];
+        MemoryBarrier();
+        /* Every other write is done once its page is read-only again */
+        if (i % 2) kept.done = i;
+        protect(base, PAGE, PAGE_EXECUTE_READ);
+        kept.done = i;
+        if (run_code(kept.fn) != kept.values[i]) FAIL("write %ld: %#lx, wrote %#x", (long)i, run_code(kept.fn), kept.values[i]);
+        if (i % 16) continue;
+        for (j = 0; j < KEPT_THREADS; j++) seen[j] = kept.calls[j];
+        for (j = 0; j < KEPT_THREADS; j++)
+            while (kept.calls[j] - seen[j] < 3 && !kept.bad) SwitchToThread();
+    }
+    kept.stop = 1;
+    if (WaitForMultipleObjects(KEPT_THREADS, threads, TRUE, 10000)) FAIL("the threads hang");
+    for (i = 0; i < KEPT_THREADS; i++) CloseHandle(threads[i]);
+    if (kept.bad) FAIL("a thread got %#lx, which was not there during its call", kept.bad);
+}
+
+static volatile LONG link_round, link_done;
+
+static DWORD WINAPI link_runner(void *arg)
+{
+    LONG round;
+
+    for (round = 1; round <= LINK_ROUNDS; round++)
+    {
+        while (link_round < round) YieldProcessor();
+        run_code(arg);
+        link_done = round;
+    }
+    return 0;
+}
+
+/* A write to a function while another thread's first call of it, from another
+ * page, compiles it. FEX links the call to the function once the compile is
+ * done. When the write gets in between, that link must not lead to the code
+ * from before it, or later calls miss the write. The write is placed all over
+ * the time a compile takes, and waits for the compile to end, so it often gets
+ * in right after it. */
+static void link_race(void)
+{
+    BYTE *fn = new_pages(4 * PAGE, PAGE_EXECUTE_READWRITE), *caller = new_pages(PAGE, PAGE_EXECUTE_READWRITE), *last;
+    LARGE_INTEGER start;
+    double compile;
+    HANDLE thread;
+    int round;
+
+    last = put_long_code(fn, 0);
+    put_branch(caller, 0xe8, fn);
+    caller[5] = 0xc3;
+    set_code(fn, 4 * PAGE);
+    set_code(caller, PAGE);
+    QueryPerformanceCounter(&start);
+    run_code(caller);
+    compile = seconds_since(start);
+    protect(fn, 4 * PAGE, PAGE_EXECUTE_READWRITE);
+    if (!(thread = CreateThread(NULL, 0, link_runner, caller, 0, NULL))) FAIL("CreateThread: %lu", GetLastError());
+    for (round = 1; round <= LINK_ROUNDS; round++)
+    {
+        QueryPerformanceCounter(&start);
+        link_round = round;
+        while (seconds_since(start) < compile * (round % 16) / 16);
+        protect(last, 6, PAGE_EXECUTE_READWRITE);
+        memcpy(last + 1, &round, 4);
+        while (link_done < round) YieldProcessor();
+        if (run_code(caller) != round) FAIL("round %d: the call returned %ld", round, run_code(caller));
+        /* So that the next call compiles the function again */
+        protect(last, 6, PAGE_EXECUTE_READWRITE);
+        memset(last + 1, 0xff, 4);
+    }
+    if (WaitForSingleObject(thread, 10000)) FAIL("the thread hangs");
+    CloseHandle(thread);
+}
+
+#ifdef __x86_64__
+/* A jump whose target is x64 code in one round and ARM64EC code in the next, at
+ * the same address. The jump's block stays, or is dropped by a protect and
+ * taken back. It must lead to what is there: FEX must not compile ARM64 code as
+ * x64 code. */
+static void ec_target(void)
+{
+    /* The entry thunk: movz w8, #0; ldr x16, .+12; br x16; nop; then the address
+     * of FEX's __os_arm64x_dispatch_ret. The function itself is never run. */
+    static const DWORD thunk[] = {0x52800008, 0x58000070, 0xd61f0200, 0xd503201f};
+    void *(WINAPI *alloc2)(HANDLE, void *, SIZE_T, ULONG, ULONG, MEM_EXTENDED_PARAMETER *, ULONG)
+        = (void *)GetProcAddress(GetModuleHandleA("kernelbase.dll"), "VirtualAlloc2");
+    HMODULE fex = GetModuleHandleA("libarm64ecfex.dll");
+    FARPROC dispatch_ret = GetProcAddress(fex ? fex : GetModuleHandleA("xtajit64.dll"), "RetToEntryThunk");
+    MEM_EXTENDED_PARAMETER ec = {{MemExtendedParameterAttributeFlags}, {MEM_EXTENDED_PARAMETER_EC_CODE}};
+    BYTE *base = new_pages(2 * VIEW_SIZE, PAGE_READWRITE), *jump = base + 0x100, *target = base + VIEW_SIZE, *fn = target + 0x100;
+    DWORD entry;
+    int i;
+
+    if (!alloc2 || !dispatch_ret) FAIL("no VirtualAlloc2 or no RetToEntryThunk");
+    /* So that the target can be allocated on its own */
+    if (!VirtualFree(base, 0, MEM_RELEASE) || VirtualAlloc(base, PAGE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) != base)
+        FAIL("VirtualAlloc: %lu", GetLastError());
+    put_branch(jump, 0xe9, fn);
+    protect(base, PAGE, PAGE_EXECUTE_READ);
+    for (i = 0; i < EC_TARGET_ROUNDS; i++)
+    {
+        if (VirtualAlloc(target, PAGE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE) != target) FAIL("VirtualAlloc: %lu", GetLastError());
+        put_code(fn, i);
+        protect(target, PAGE, PAGE_EXECUTE_READ);
+        keep_code(base, jump, i);
+        if (!VirtualFree(target, 0, MEM_RELEASE)) FAIL("VirtualFree: %lu", GetLastError());
+
+        if (alloc2(NULL, target, PAGE, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE, &ec, 1) != target)
+            FAIL("VirtualAlloc2: %lu", GetLastError());
+        /* The offset of the entry thunk, with bit 0 set, is before the function */
+        memcpy(fn - 4, &(DWORD){0x100 | 1}, 4);
+        memcpy(fn + 0x100, thunk, sizeof(thunk));
+        entry = thunk[0] | (1000 + i) << 5;
+        memcpy(fn + 0x100, &entry, 4);
+        memcpy(fn + 0x100 + sizeof(thunk), &dispatch_ret, 8);
+        protect(target, PAGE, PAGE_EXECUTE_READ);
+        FlushInstructionCache(GetCurrentProcess(), target, PAGE);
+        if (i % 2)
+        {
+            protect(base, PAGE, PAGE_EXECUTE_READWRITE);
+            protect(base, PAGE, PAGE_EXECUTE_READ);
+        }
+        if (run_code(jump) != 1000 + i) FAIL("round %d: %#lx, wanted %#x", i, run_code(jump), 1000 + i);
+        if (!VirtualFree(target, 0, MEM_RELEASE)) FAIL("VirtualFree: %lu", GetLastError());
+    }
+}
+#endif
+
+/* The fastest call of a long function after a protect of its page to prot and
+ * back, in seconds, with a write of new bytes in between or without one */
+static double kept_time(BYTE *fn, BYTE *last, DWORD prot, BOOL write, int rounds)
+{
+    double best = 1e9, elapsed;
+    LARGE_INTEGER start;
+    static int value;
+    int i;
+
+    for (i = 0; i < rounds; i++)
+    {
+        protect(last, 6, prot);
+        if (write) memcpy(last + 1, &(int){++value}, 4);
+        protect(last, 6, PAGE_EXECUTE_READ);
+        QueryPerformanceCounter(&start);
+        if (run_code(fn) != value) FAIL("%#lx, wrote %#x", run_code(fn), value);
+        elapsed = seconds_since(start);
+        /* The first calls after a change compile the function and keep it */
+        if (i >= 3 && elapsed < best) best = elapsed;
+    }
+    return best;
+}
+
+/* A long function whose page is made writable and read-only again every round,
+ * with the same bytes and with new ones. Compiling it each time also for the
+ * same bytes fills FEX's code buffer, and a full buffer drops all code: a game
+ * stops for the time its code takes to compile, over and over. So the same
+ * bytes must be a lot faster than new ones, also when the page can't run
+ * meanwhile, and after a time of new ones, when FEX looks for kept code less
+ * often. Measured on an M5 Max, both
+ * architectures: 0.003 to 0.006 ms against 0.6 ms, under FEX_SMCCHECKS=full
+ * 3.2 ms, a ratio of 150 to 550. A FEX that compiles each time has 0.9 to
+ * 1.1. */
+static void kept_cost(void)
+{
+    BYTE *fn = new_pages(4 * PAGE, PAGE_READWRITE), *last = put_long_code(fn, 0);
+    double same, noexec, changed, again;
+
+    set_code(fn, 4 * PAGE);
+    protect(fn, 4 * PAGE, PAGE_EXECUTE_READ);
+    same = kept_time(fn, last, PAGE_EXECUTE_READWRITE, FALSE, KEPT_COST_ROUNDS);
+    noexec = kept_time(fn, last, PAGE_READWRITE, FALSE, KEPT_COST_ROUNDS);
+    changed = kept_time(fn, last, PAGE_EXECUTE_READWRITE, TRUE, KEPT_COST_ROUNDS);
+    again = kept_time(fn, last, PAGE_EXECUTE_READWRITE, FALSE, 3 * KEPT_COST_ROUNDS);
+    printf("wine-build smoke test: %s ran %d instructions after a protect in %.3f ms, without execute in %.3f ms, after new bytes in %.3f ms, after a protect again in %.3f ms: ratio %.1f\n",
+           ARCH, KEPT_INSTS, same * 1e3, noexec * 1e3, changed * 1e3, again * 1e3, changed / same);
+    if (changed < KEPT_MIN_RATIO * same)
+        FAIL("the same bytes compile again, ratio %.2f, limit %.1f", changed / same, KEPT_MIN_RATIO);
+    if (changed < KEPT_MIN_RATIO * noexec)
+        FAIL("the same bytes compile again after no execute, ratio %.2f, limit %.1f", changed / noexec, KEPT_MIN_RATIO);
+    if (changed < KEPT_MIN_RATIO * again)
+        FAIL("the same bytes compile again after new ones, ratio %.2f, limit %.1f", changed / again, KEPT_MIN_RATIO);
+}
+
 static HANDLE new_section(DWORD prot, DWORD size, const char *name)
 {
     HANDLE section = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, prot, 0, size, name);
@@ -4895,34 +5455,38 @@ static double call_all(BYTE *code, DWORD want)
  * before them: a read of no bytes into a NULL buffer and one into a buffer on
  * the stack. FEX drops the code of the range a read wrote and takes a NULL
  * address to mean all code, as FlushInstructionCache does, so a FEX that treats
- * the first read like any other compiles everything again after each one.
+ * the first read like any other compiles everything again after each one. Each
+ * round has functions of its own: FEX keeps a block compiled after a drop, and
+ * maps it again after the next one in a fraction of the time.
  * Measured like compile_cost: the calls take 0.88 to 1.1 times as long after the
  * reads, 0.03 to 0.12 ms, and 48 to 147 times as long, 4.5 to 27 ms, when the
  * code went. The limit of 10 is 9 times the highest ratio of the one and under a
  * quarter of the lowest of the other. */
 static void read_cost(void)
 {
-    BYTE *code = new_pages(READ_FUNCS * READ_STRIDE, PAGE_READWRITE);
+    const DWORD round_size = READ_FUNCS * READ_STRIDE;
+    BYTE *code = new_pages(READ_COST_ROUNDS * round_size, PAGE_READWRITE), *p;
     double plain = 1e9, after = 1e9, elapsed;
     char path[MAX_PATH], buf[512];
     unsigned int i;
     HANDLE file;
-    DWORD size, want = 0;
+    DWORD size, want[READ_COST_ROUNDS] = {0};
 
-    for (i = 0; i < READ_FUNCS; i++) want += put_adds(code + i * READ_STRIDE, READ_INSTS);
-    protect(code, READ_FUNCS * READ_STRIDE, PAGE_EXECUTE_READ);
-    set_code(code, READ_FUNCS * READ_STRIDE);
+    for (i = 0; i < READ_COST_ROUNDS * READ_FUNCS; i++) want[i / READ_FUNCS] += put_adds(code + i * READ_STRIDE, READ_INSTS);
+    protect(code, READ_COST_ROUNDS * round_size, PAGE_EXECUTE_READ);
+    set_code(code, READ_COST_ROUNDS * round_size);
     if (!GetModuleFileNameA(NULL, path, sizeof(path))) FAIL("GetModuleFileName: %lu", GetLastError());
     file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     if (file == INVALID_HANDLE_VALUE) FAIL("CreateFile: %lu", GetLastError());
 
-    call_all(code, want);
     for (i = 0; i < READ_COST_ROUNDS; i++)
     {
-        if ((elapsed = call_all(code, want)) < plain) plain = elapsed;
+        p = code + i * round_size;
+        call_all(p, want[i]);
+        if ((elapsed = call_all(p, want[i])) < plain) plain = elapsed;
         if (!ReadFile(file, NULL, 0, &size, NULL) || size) FAIL("ReadFile of no bytes: %lu", GetLastError());
         if (!ReadFile(file, buf, sizeof(buf), &size, NULL) || !size) FAIL("ReadFile: %lu", GetLastError());
-        if ((elapsed = call_all(code, want)) < after) after = elapsed;
+        if ((elapsed = call_all(p, want[i])) < after) after = elapsed;
     }
     printf("wine-build smoke test: %s called %d functions in %.3f ms, after two file reads in %.3f ms: ratio %.2f\n",
            ARCH, READ_FUNCS, plain * 1e3, after * 1e3, after / plain);
@@ -5442,7 +6006,8 @@ static void x87_integer_indefinite(void)
  * FEX's ARM64EC frontend once left its GDT uninitialized, so an SS load read
  * heap contents and faulted when they looked like a code segment. Fresh heap
  * memory is zero, so each x86_64 thread then compiles SS_SPRAY blocks of 251
- * bytes, 25 times "mov $-1, %rax" and a ret, each in a new page: with
+ * bytes, 25 times "mov $-1, %rax" and a ret, each in a page of its own that
+ * stays, as FEX can keep the block of one that is freed: with
  * FEX_DISKCACHE=1 FEX copies the code of a block it looks up into a heap buffer
  * of the block's size, which the thread's heap gives back in the size class of
  * the GDT, and the next thread's GDT then got that 0xff without the zeroing. */
@@ -5554,7 +6119,6 @@ static DWORD WINAPI ss_thread(void *arg)
         }
         p[250] = 0xc3;                /* ret */
         ((void (*)(void))p)();
-        if (!VirtualFree(p, 0, MEM_RELEASE)) FAIL("VirtualFree: %lu", GetLastError());
     }
 #endif
     return 0;
@@ -5637,14 +6201,15 @@ static void terminated_heaps(void)
 #define COMPILER_STRIDE 64 /* between the functions on the page of a compiler thread */
 
 static BYTE *compiler_pages;
-static volatile LONG compilers_stop, compiler_calls[COMPILER_THREADS], compiler_errors;
+static volatile LONG compilers_stop, compiler_starts, compiler_calls[COMPILER_THREADS], compiler_errors;
 
-/* Writes new functions into its page and calls them until compilers_stop */
+/* Writes new functions into its page and calls them until compilers_stop. No
+ * thread uses the values of an earlier one on the page, as FEX kept its blocks. */
 static DWORD WINAPI compiler(void *arg)
 {
     const int thread = (ULONG_PTR)arg;
     BYTE *page = compiler_pages + thread * PAGE;
-    int i, value = 0;
+    int i, value = InterlockedIncrement(&compiler_starts) << 20;
 
     while (!compilers_stop)
     {
@@ -5763,7 +6328,8 @@ static void __attribute__((noinline)) scan_read(const volatile BYTE *p)
 }
 
 /* Runs new code all the time in a page run of its own, so that FEX's heap grows
- * and shrinks. It allocates nothing. */
+ * and shrinks. Every block has new bytes, as FEX takes back one it kept. It
+ * allocates nothing. */
 static DWORD WINAPI scan_compiler(void *arg)
 {
     BYTE *code = arg;
@@ -5772,16 +6338,16 @@ static DWORD WINAPI scan_compiler(void *arg)
     while (!scan_stop)
     {
         BYTE *p = code;
-        int i, adds = 100 + value * 977 % 9000;
+        int i, adds = 100 + value * 977 % 9000, add = 1 + value % 100;
 
         *p++ = 0xb8; /* mov eax, value */
         memcpy(p, &value, 4);
         p += 4;
         for (i = 0; i < adds; i++)
         {
-            *p++ = 0x83; /* add eax, 1 */
+            *p++ = 0x83; /* add eax, add */
             *p++ = 0xc0;
-            *p++ = 0x01;
+            *p++ = add;
             if (i % 64 == 63) /* jmp to the next instruction, which ends the block */
             {
                 *p++ = 0xeb;
@@ -5790,7 +6356,7 @@ static DWORD WINAPI scan_compiler(void *arg)
         }
         *p = 0xc3;
         FlushInstructionCache(GetCurrentProcess(), code, SCAN_CODE);
-        if (((int (*)(void))(void *)code)() != value + adds) return 1;
+        if (((int (*)(void))(void *)code)() != value + adds * add) return 1;
         value++;
     }
     return 0;
@@ -5851,15 +6417,20 @@ static void scan_memory(void)
 #ifdef __x86_64__
 #define BUFFER_MIN (16u << 20)
 #define BUFFERS_WANTED 3
+/* The blocks of a function of buffer_compiler, their copies and their size */
+#define BUFFER_BLOCKS 32
+#define BUFFER_COPIES 32
+#define BUFFER_BLOCK_SIZE (5 + 2 * BUFFER_COPIES + 2)
 
 /* Fills FEX's code buffers: rep movsb is 2 bytes here and long in host code. FEX
  * doubles the size of a full buffer up to 128 MB, and replaces a full one of
- * that size by a new one. Each page is a function, and a flush lets FEX compile
- * them all again: a write would trap. */
+ * that size by a new one. Each page is a function, and each pass writes new
+ * bytes into all of its blocks: FEX takes back a block it kept for the old
+ * ones, which fills no buffer. The protect before it untraps the pages. */
 static DWORD WINAPI buffer_compiler(void *arg)
 {
     BYTE *code = arg;
-    int i, func;
+    int i, j, func, pass;
 
     for (func = 0; func < SCAN_CODE / PAGE; func++)
     {
@@ -5870,21 +6441,22 @@ static DWORD WINAPI buffer_compiler(void *arg)
         p += 4;
         *p++ = 0x31; /* xor ecx, ecx: the copies copy nothing */
         *p++ = 0xc9;
-        for (i = 0; i < 1024; i++)
+        for (i = 0; i < BUFFER_BLOCKS; i++, p += BUFFER_BLOCK_SIZE)
         {
-            *p++ = 0xf3; /* rep movsb */
-            *p++ = 0xa4;
-            if (i % 32 == 31) /* jmp to the next instruction, which ends the block */
-            {
-                *p++ = 0xeb;
-                *p++ = 0x00;
-            }
+            p[0] = 0xba; /* mov edx, pass */
+            memset(p + 5, 0xf3, 2 * BUFFER_COPIES); /* rep movsb */
+            for (j = 0; j < BUFFER_COPIES; j++) p[6 + 2 * j] = 0xa4;
+            p[BUFFER_BLOCK_SIZE - 2] = 0xeb; /* jmp to the next instruction, which ends the block */
+            p[BUFFER_BLOCK_SIZE - 1] = 0x00;
         }
         *p = 0xc3;
     }
-    while (!scan_stop)
+    for (pass = 0; !scan_stop; pass++)
     {
-        FlushInstructionCache(GetCurrentProcess(), code, SCAN_CODE);
+        protect(code, SCAN_CODE, PAGE_EXECUTE_READWRITE);
+        for (func = 0; func < SCAN_CODE / PAGE; func++)
+            for (i = 0; i < BUFFER_BLOCKS; i++)
+                memcpy(code + func * PAGE + 7 + i * BUFFER_BLOCK_SIZE + 1, &pass, 4);
         for (func = 0; func < SCAN_CODE / PAGE; func++)
             if (((int (*)(void))(void *)(code + func * PAGE))() != func) return 1;
     }
@@ -6049,6 +6621,24 @@ static const struct
     CASE(inline_smc_rerun),
     CASE(validated_page),
     CASE(validated_page_below),
+    CASE(kept_code),
+    CASE(kept_guard),
+    CASE(kept_guard_rwx),
+    CASE(kept_noexec),
+    CASE(kept_noaccess),
+    CASE(kept_decommit),
+    CASE(kept_decommit_guard),
+    CASE(kept_free),
+    CASE(kept_view),
+    CASE(kept_guard_race),
+    CASE(kept_noexec_race),
+    CASE(kept_noaccess_race),
+    CASE(kept_code_threads),
+    CASE(link_race),
+#ifdef __x86_64__
+    CASE(ec_target),
+#endif
+    CASE(kept_cost),
     CASE(alias_view_rx),
     CASE(alias_view_reserve),
     CASE(alias_view_rwx),
