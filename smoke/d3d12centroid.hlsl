@@ -12,8 +12,8 @@ struct Varyings {
 // It lies inside the target, since Metal cuts a larger one at the edge and runs
 // the pixels on the cut twice. The inputs are the place on the target, times w
 // for the interpolation in perspective. At that place the depth is
-// (2 * x + y) / 32 and 1 / w is (16 + x + 2 * y) / 64. Without precise the
-// dxbc-spirv of vkd3d-proton drops a term of the sums.
+// (2 * x + y) / 32 and 1 / w is (16 + x + 2 * y) / 64. precise keeps the sums as
+// they are written.
 Varyings vs(uint id : SV_VertexID) {
   precise const float2 at = float2(id == 1 ? 8 : 0.5, id == 2 ? 7.5 : 0);
   precise const float w = 64 / (16 + at.x + 2 * at.y);
@@ -35,5 +35,21 @@ float4 ps(Varyings v, uint coverage : SV_Coverage) : SV_Target {
   seen[pixel].input = v.at.xy / v.at.z;
   seen[pixel].evaluated = evaluated.xy / evaluated.z;
   seen[pixel].position = v.position;
+  return 1;
+}
+
+struct SampleVaryings {
+  noperspective sample float3 at : A;
+};
+
+// Stores the place of sample 1 of 4, the only one in the right quarter of a
+// pixel, and nothing in a shader that runs once per pixel, at the center. The
+// input is linear in the window, from the corners' place times w. ps_5_0 only.
+float4 ps_sample(SampleVaryings v) : SV_Target {
+  const float3 w = 64 / float3(16.5, 24, 31.5);
+  const float y = v.at.y / w.z;
+  const float x = 0.5 + 7.5 * (v.at.x - w.x / 2 - y / 15 * (w.z - w.x)) / (8 * w.y - w.x / 2);
+  if (frac(x) > 0.75)
+    seen[uint(y) * 8 + uint(x)].input = float2(x, y);
   return 1;
 }

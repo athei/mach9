@@ -40,8 +40,10 @@
  * true as 1 where Microsoft's writes -1.
  * It draws a triangle that covers some pixels in part, at 1 and 4 samples and
  * with sample masks, with DXBC and with DXIL, and wants a centroid input,
- * EvaluateAttributeCentroid and, with DXIL, a centroid SV_Position at the
- * place WARP has them, and SV_Coverage as an integer.
+ * EvaluateAttributeCentroid and a centroid SV_Position at the place WARP has
+ * them, and SV_Coverage as an integer.
+ * It adds two values that a shader selects under conditions of which at most
+ * one is true, in DXBC.
  * Last it creates a committed texture with D3D12_HEAP_FLAG_SHARED, as games
  * with an embedded browser do, and asks for a shared handle to it, which may
  * succeed or fail with an error code: the winemac driver offers no Win32
@@ -73,6 +75,7 @@
  *                                               31  counts of bits
  *                                               32  DXIL of Mesa's compiler
  *                                               33  centroids and coverage
+ *                                               34  sums of selected values
  *
  * A failure in a frame (recording, presenting, the fence wait, or a pixel
  * read back that is not the clear color) exits with the status of the
@@ -95,6 +98,7 @@
 #include <dxgi1_6.h>
 #include "d3d12bools.comp.h"
 #include "d3d12centroid.h"
+#include "d3d12sums.h"
 #include "dxbc.h"
 
 #if defined(__aarch64__) && !defined(__arm64ec__)
@@ -824,6 +828,78 @@ static void bit_counts(void)
     ID3D12RootSignature_Release(signature);
 }
 
+/* Adds two selected values whose conditions exclude each other. One of them is
+ * 0 when its condition is false, the other is not, and still counts when the
+ * condition of the first is true. dxbc-spirv lost it in shaders that allow
+ * refactoring, which Wine's compiler never does. Every failure exits with 34. */
+static void selected_sums(void)
+{
+    const UINT count = 64, size = count * 8;
+    ID3D12Resource *upload, *stored, *result;
+    D3D12_RANGE range = { 0, size }, none = { 0, 0 };
+    D3D12_ROOT_PARAMETER params[2] = {0};
+    ID3D12RootSignature *signature;
+    ID3D12PipelineState *pipeline;
+    struct { UINT32 n; float x, y, z; } *words;
+    float *sums;
+    HRESULT hr;
+    UINT i, j;
+
+    params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+    params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+    create_compiled_pipeline(sums_dxbc, sizeof(sums_dxbc), params, 2, &signature, &pipeline, 34);
+    upload = create_buffer(D3D12_HEAP_TYPE_UPLOAD, count * sizeof(*words), D3D12_RESOURCE_FLAG_NONE,
+                           D3D12_RESOURCE_STATE_GENERIC_READ, 34);
+    stored = create_buffer(D3D12_HEAP_TYPE_DEFAULT, size, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                           D3D12_RESOURCE_STATE_COMMON, 34);
+    result = create_buffer(D3D12_HEAP_TYPE_READBACK, size, D3D12_RESOURCE_FLAG_NONE,
+                           D3D12_RESOURCE_STATE_COPY_DEST, 34);
+    if (FAILED(hr = ID3D12Resource_Map(upload, 0, &none, (void **)&words)))
+        fail(34, "mapping the upload buffer failed, %#lx", hr);
+    for (i = 0; i < count; i++)
+    {
+        words[i].n = i % 4;
+        words[i].x = 1000.0f + i;
+        words[i].y = 2000.0f + i;
+        words[i].z = 0.5f + i;
+    }
+    ID3D12Resource_Unmap(upload, 0, NULL);
+
+    record(34);
+    ID3D12GraphicsCommandList_SetComputeRootSignature(list, signature);
+    ID3D12GraphicsCommandList_SetPipelineState(list, pipeline);
+    ID3D12GraphicsCommandList_SetComputeRootShaderResourceView(
+        list, 0, ID3D12Resource_GetGPUVirtualAddress(upload));
+    ID3D12GraphicsCommandList_SetComputeRootUnorderedAccessView(
+        list, 1, ID3D12Resource_GetGPUVirtualAddress(stored));
+    ID3D12GraphicsCommandList_Dispatch(list, 1, 1, 1);
+    transition(stored, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    ID3D12GraphicsCommandList_CopyResource(list, result, stored);
+    execute(34);
+
+    if (FAILED(hr = ID3D12Resource_Map(result, 0, &range, (void **)&sums)))
+        fail(34, "mapping the readback buffer failed, %#lx", hr);
+    for (i = 0; i < count; i++)
+    {
+        const float x = 1000.0f + i, y = 2000.0f + i, z = 0.5f + i;
+        const float want[2] = { (i % 4 == 1 ? x : 0) + (i % 4 == 2 ? y : z),
+                                (i % 4 == 1 ? x : z) + (i % 4 == 2 ? y : 0) };
+
+        for (j = 0; j < 2; j++)
+            if (sums[i * 2 + j] != want[j])
+                fail(34, "the %s sum of two selected values is %g, not %g, for case %u",
+                     j ? "second" : "first", sums[i * 2 + j], want[j], i % 4);
+    }
+    ID3D12Resource_Unmap(result, 0, &none);
+    say("sums of selected values are right");
+
+    ID3D12Resource_Release(result);
+    ID3D12Resource_Release(stored);
+    ID3D12Resource_Release(upload);
+    ID3D12PipelineState_Release(pipeline);
+    ID3D12RootSignature_Release(signature);
+}
+
 /* Runs d3d12bools.comp, DXIL of Mesa's compiler as Godot's games ship it, on
  * 1024 words. The compiler leaves the checksum to its caller. Every failure
  * exits with 32. */
@@ -902,7 +978,6 @@ struct code
     const char *name;
     const void *vs, *ps;
     UINT vs_size, ps_size;
-    BOOL position; /* check SV_Position */
 };
 
 /* Draws with <code> on a target of <samples> samples with <mask> and leaves
@@ -998,12 +1073,10 @@ static BOOL is_at(const float *place, float x, float y)
     return is_near(place[0], x, 0.01f) && is_near(place[1], y, 0.01f);
 }
 
-/* Checks the centroids and the coverage. With all samples in the mask, a
- * centroid is at the center of a pixel that is covered whole, and else at its
- * first covered sample. With fewer it is always at the first covered sample
- * that the mask has. The dxil-spirv of vkd3d-proton loses the centroid of
- * SV_Position in DXBC, so its place is checked with DXIL only (#672). Every
- * failure exits with 33. */
+/* Checks the centroids and the coverage, and an input at a sample. With all
+ * samples in the mask, a centroid is at the center of a pixel that is covered
+ * whole, and else at its first covered sample. With fewer it is always at the
+ * first covered sample that the mask has. Every failure exits with 33. */
 static void centroids(void)
 {
     /* The triangle covers the right half of the first column of pixels, up to
@@ -1024,9 +1097,10 @@ static void centroids(void)
     };
     DWORD vs_dxil[ARRAYSIZE(centroid_vs_dxil)], ps_dxil[ARRAYSIZE(centroid_ps_dxil)];
     const struct code codes[] = {
-        { "DXBC", centroid_vs_dxbc, centroid_ps_dxbc, sizeof(centroid_vs_dxbc), sizeof(centroid_ps_dxbc),
-          FALSE },
-        { "DXIL", vs_dxil, ps_dxil, sizeof(vs_dxil), sizeof(ps_dxil), TRUE },
+        { "DXBC", centroid_vs_dxbc, centroid_ps_dxbc, sizeof(centroid_vs_dxbc), sizeof(centroid_ps_dxbc) },
+        { "DXIL", vs_dxil, ps_dxil, sizeof(vs_dxil), sizeof(ps_dxil) },
+        { "DXBC per sample", centroid_vs_dxbc, centroid_ps_sample_dxbc, sizeof(centroid_vs_dxbc),
+          sizeof(centroid_ps_sample_dxbc) },
     };
     struct seen seen[CENTROID_SIDE * CENTROID_SIDE];
     UINT c, r, i;
@@ -1039,34 +1113,38 @@ static void centroids(void)
     for (c = 0; c < ARRAYSIZE(codes); c++)
         for (r = 0; r < ARRAYSIZE(rows); r++)
         {
+            /* ps_sample stores only its input, at sample 1 of 4. */
+            const BOOL per_sample = codes[c].ps == centroid_ps_sample_dxbc;
+
+            if (per_sample && (rows[r].samples != 4 || rows[r].mask != ~0u)) continue;
             draw_centroids(&codes[c], rows[r].samples, rows[r].mask, seen);
             for (i = 0; i < ARRAYSIZE(seen); i++)
             {
                 const UINT x = i % CENTROID_SIDE, y = i / CENTROID_SIDE;
-                const float *place = x ? rows[r].whole : rows[r].part;
+                const float *place = per_sample ? first : x ? rows[r].whole : rows[r].part;
                 const UINT coverage = x ? rows[r].coverage : rows[r].part_coverage;
-                const float *position = codes[c].position ? place : NULL;
                 const float at_x = place ? x + place[0] : 0, at_y = place ? y + place[1] : 0;
                 const float depth = (2 * at_x + at_y) / 32, w = 64 / (16 + at_x + 2 * at_y);
 
                 if (x + y > CENTROID_SIDE - 2) continue; /* on the diagonal or past it */
                 if (place && !is_at(seen[i].input, x + place[0], y + place[1]))
-                    fail(33, "%s: a centroid input of pixel %u, %u is at %g, %g, not %g, %g, with %u samples "
+                    fail(33, "%s: the input of pixel %u, %u is at %g, %g, not %g, %g, with %u samples "
                          "and mask %#x", codes[c].name, x, y, seen[i].input[0], seen[i].input[1],
                          x + place[0], y + place[1], rows[r].samples, rows[r].mask);
+                if (per_sample) continue;
                 if (place && !is_at(seen[i].evaluated, x + place[0], y + place[1]))
                     fail(33, "%s: EvaluateAttributeCentroid of pixel %u, %u is at %g, %g, not %g, %g, with %u "
                          "samples and mask %#x", codes[c].name, x, y, seen[i].evaluated[0],
                          seen[i].evaluated[1], x + place[0], y + place[1], rows[r].samples, rows[r].mask);
-                if (position && !is_at(seen[i].position, x + place[0], y + place[1]))
+                if (place && !is_at(seen[i].position, x + place[0], y + place[1]))
                     fail(33, "%s: a centroid SV_Position of pixel %u, %u is at %g, %g, not %g, %g, with %u "
                          "samples and mask %#x", codes[c].name, x, y, seen[i].position[0],
                          seen[i].position[1], x + place[0], y + place[1], rows[r].samples, rows[r].mask);
-                if (position && !is_near(seen[i].position[2], depth, 0.001f))
+                if (place && !is_near(seen[i].position[2], depth, 0.001f))
                     fail(33, "%s: a centroid SV_Position of pixel %u, %u has z %g, not %g, with %u samples "
                          "and mask %#x", codes[c].name, x, y, seen[i].position[2], depth, rows[r].samples,
                          rows[r].mask);
-                if (position && !is_near(seen[i].position[3], w, 0.001f))
+                if (place && !is_near(seen[i].position[3], w, 0.001f))
                     fail(33, "%s: a centroid SV_Position of pixel %u, %u has w %g, not %g, with %u samples "
                          "and mask %#x", codes[c].name, x, y, seen[i].position[3], w, rows[r].samples,
                          rows[r].mask);
@@ -1787,6 +1865,7 @@ int main(int argc, char **argv)
     bit_counts();
     mesa_dxil();
     centroids();
+    selected_sums();
     shared_texture();
 
     ID3D12Resource_Release(readback);
