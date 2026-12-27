@@ -244,12 +244,32 @@ addresses that faulted before, such as variables in the code section of
 a patch DLL, stays writable from then on, and the code compiled from it
 checks each instruction before it runs it, as all code does under
 `FEX_SMCCHECKS=full`. A protect that makes the page read-only or not
-executable, or a free or unmap of it, ends that. Code in a view of a
-section that another mapping can write is never write-protected and runs
-checked: a write through another view, in this process or another, takes
-no fault on the view FEX compiled from. FEX asks Wine once for the code
-it compiles from a view, and Wine's answer is final until the view is
-unmapped:
+executable, or a free or unmap of it, ends that.
+
+Mods write the same bytes into a game's code every frame, or only make its
+pages writable and read-only again. Each time drops the code of the page.
+FEX's code buffer never reuses the space of dropped code, and a full buffer
+(128 MB) drops all code at once, which stops a game until its code is
+compiled again. So FEX keeps code that it compiled again after a drop, and
+takes it back when the bytes it was compiled from are as they were:
+
+- It keeps the last four versions of the code at an address, for up to 16384
+  addresses, until the code buffer is replaced. One address more drops them
+  all, so a program that changes the pages of more code than that every frame
+  compiles it every frame.
+- Before it takes code back, it checks that the pages can still be executed
+  and carry no guard. If not, the program gets its exception as it would from
+  a compile.
+- Code that gets new bytes every time still compiles every time and fills the
+  buffer. So does code from the disk cache (`FEX_DISKCACHE=1`), code on pages
+  that are not write-protected, code compiled while a debug register or the
+  trap flag is set, and all code of a program that FEX's Mono hacks apply to.
+
+Code in a view of a section that another mapping can write is never
+write-protected and runs checked: a write through another view, in this
+process or another, takes no fault on the view FEX compiled from. FEX asks
+Wine once for the code it compiles from a view, and Wine's answer is final
+until the view is unmapped:
 
 - For a section made from a file, the answer is yes when the file was
   opened for writing, whatever views exist.
