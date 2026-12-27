@@ -33,6 +33,12 @@
  * - "result": the invocations count up a word with a compare-exchange in a loop
  *   and use its result after the loop (#615). Metal's compiler refused the
  *   shader, as its MSL declared the result in the loop.
+ * - "messages": the workgroups do not wait, but pass messages with a group
+ *   barrier that has the memory scope of the device (vkmessages.comp). Metal's
+ *   barrier had the scope of the workgroup, so another one could read a mark and
+ *   then an old message (#652). KosmicKrisp's workaround 18 hid that, and is off
+ *   for these barriers on M5 now. The messages have 64 bits, with which every
+ *   round showed the fault, so the round needs shaderInt64.
  *
  * The GPU writes the arguments of the indirect dispatches right before them.
  *
@@ -44,9 +50,10 @@
  * In "image" to "words view" each workgroup waits for the one before it
  * (vkcoherentimage.comp), and none may have given up: on an M5 Max with macOS
  * 27.3 such a wait took at least 62014 turns with the fault and at most 621
- * without, and the limit is 32768. The shaders give up after a bounded number
- * of turns, some 20 ms on an M5 Max, so a fault fails the check and does not
- * hang the GPU.
+ * without, and the limit is 32768. In "messages" some marks have to be read, and
+ * no message may be older than its mark. The shaders give up after a bounded
+ * number of turns, some 20 ms on an M5 Max, so a fault fails the check and does
+ * not hang the GPU.
  *
  * Prints a line per round. Exits with 2 when a round cannot run (a failed
  * setup, submit or wait) or the watchdog fires, else with 1 when a round has
@@ -54,8 +61,8 @@
  * loader was built with, together with gpucores.m and with the frameworks
  * Foundation, IOKit and Metal.
  *
- * vkcoherent.comp.h, vkbusyqueue.comp.h and vkmeet.comp.h are the SPIR-V of the
- * shader each is named for:
+ * vkcoherent.comp.h, vkbusyqueue.comp.h, vkmeet.comp.h and vkmessages.comp.h are
+ * the SPIR-V of the shader each is named for:
  * glslangValidator -V --target-env vulkan1.3 --vn <name>_comp -o <name>.comp.h <name>.comp
  * vkbusyqueue-numbers.comp.h is vkbusyqueue.comp with -DNUMBERS and the name
  * vkbusyqueue_numbers_comp.
@@ -79,6 +86,7 @@
 #include "vkcoherentimage.comp.h"
 #include "vklock.comp.h"
 #include "vkmeet.comp.h"
+#include "vkmessages.comp.h"
 
 uint32_t gpu_cores(void); /* gpucores.m */
 
@@ -110,6 +118,7 @@ enum
     TICKETS,
     SHARED,
     RESULT,
+    MESSAGES,
     PIPELINES
 };
 
@@ -141,6 +150,7 @@ static const struct
     [TICKETS] = { "tickets", vklock_comp, sizeof(vklock_comp), 1 },
     [SHARED] = { "shared", vklock_comp, sizeof(vklock_comp), 2 },
     [RESULT] = { "result", vklock_comp, sizeof(vklock_comp), 3 },
+    [MESSAGES] = { "messages", vkmessages_comp, sizeof(vkmessages_comp), 0 },
 };
 
 /* How a round starts its workgroups. PREDICATED is a direct dispatch under a condition that holds. */
@@ -164,8 +174,9 @@ static const struct
                { WORDS_VIEW_MODEL, CHAIN },
                { LOCK, CHAIN },    { LOCK, CHAIN },    { TICKETS, CHAIN },
                { TICKETS, CHAIN }, { SHARED, CHAIN },  { SHARED, CHAIN },
-               { RESULT, CHAIN },  { RESULT, CHAIN },  { BUSY, 4096 },   { BUSY, 4096 },
-               { BUSY, 4096 },
+               { RESULT, CHAIN },  { RESULT, CHAIN },
+               { MESSAGES, A_CORE | 2 },
+               { BUSY, 4096 },     { BUSY, 4096 },     { BUSY, 4096 },
                { BUSY, 4096, INDIRECT },
                { BUSY, 4096, INDIRECT },
                { BUSY, 4096, INDIRECT },
@@ -175,6 +186,7 @@ static const struct
 #define FUNCS(X)                                                                                   \
     X(vkEnumeratePhysicalDevices)                                                                  \
     X(vkGetPhysicalDeviceProperties)                                                               \
+    X(vkGetPhysicalDeviceFeatures)                                                                 \
     X(vkGetPhysicalDeviceMemoryProperties)                                                         \
     X(vkGetPhysicalDeviceQueueFamilyProperties)                                                    \
     X(vkCreateDevice)                                                                              \
@@ -256,6 +268,9 @@ enum
     MEET_STOPPED = 384 / 4
 };
 
+/* The words of the first buffer of vkmessages.comp. */
+enum { MARKS_READ, STALE_MESSAGES, MOST_BEHIND };
+
 /* The bindings, buffers but for the image between them. The last is VISITS again. */
 enum { STATE, QUEUE, VISITS, CHAIN_IMAGE, CHAIN_BUFFER, VISITS_VIEW, BINDINGS };
 
@@ -264,6 +279,7 @@ static VkPhysicalDevice physical;
 static VkDevice device;
 static VkQueue queue;
 static uint32_t queue_family;
+static bool has_int64;
 static void *maps[BINDINGS];
 static VkImage image;
 static VkPipelineLayout pipeline_layout;
@@ -307,7 +323,8 @@ static bool create_device(bool robust)
 {
     static const char *const extensions[] = { VK_EXT_ROBUSTNESS_2_EXTENSION_NAME,
                                               VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME };
-    const VkPhysicalDeviceFeatures features = { .robustBufferAccess = VK_TRUE };
+    VkPhysicalDeviceFeatures features = { .robustBufferAccess = robust };
+    VkPhysicalDeviceFeatures supported;
     VkPhysicalDeviceConditionalRenderingFeaturesEXT conditional = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONDITIONAL_RENDERING_FEATURES_EXT,
         .conditionalRendering = VK_TRUE
@@ -333,7 +350,7 @@ static bool create_device(bool robust)
                                 .pQueueCreateInfos = &queue_info,
                                 .enabledExtensionCount = robust ? 2 : 0,
                                 .ppEnabledExtensionNames = extensions,
-                                .pEnabledFeatures = robust ? &features : NULL };
+                                .pEnabledFeatures = &features };
     VkPhysicalDeviceProperties props;
     VkQueueFamilyProperties families[16];
     uint32_t count = 1;
@@ -347,6 +364,8 @@ static bool create_device(bool robust)
     }
     vkGetPhysicalDeviceProperties(physical, &props);
     printf("vkcoherent: device %s, driverVersion %#x\n", props.deviceName, props.driverVersion);
+    vkGetPhysicalDeviceFeatures(physical, &supported);
+    has_int64 = features.shaderInt64 = supported.shaderInt64;
     count = 16;
     vkGetPhysicalDeviceQueueFamilyProperties(physical, &count, families);
     while (queue_family < count && !(families[queue_family].queueFlags & VK_QUEUE_COMPUTE_BIT))
@@ -533,7 +552,7 @@ static bool create_pipelines(bool robust)
     pipeline_info.layout = pipeline_layout;
     for (i = 0; i < PIPELINES; i++)
     {
-        if (is_robust((int)i) != robust) continue;
+        if (is_robust((int)i) != robust || (i == MESSAGES && !has_int64)) continue;
         constants.pData = &kinds[i].constant;
         module_info.codeSize = kinds[i].size;
         module_info.pCode = kinds[i].code;
@@ -607,7 +626,7 @@ static void prepare(int pipeline, uint32_t count, const VkDispatchIndirectComman
         words[GROUP_COUNT] = count;
         words[MEET_LIMIT] = TURN_LIMIT;
     }
-    else
+    else if (pipeline != MESSAGES)
     {
         *(struct state *)maps[STATE] = (struct state){ .filled = 1, .pending = 1 };
     }
@@ -643,6 +662,18 @@ static int check_meeting(uint32_t count, int start)
     printf("vkcoherent: %s%s, %u groups: %s, %u turns, %u groups gave up, %u arrived\n",
            kinds[MEETING].name, starts[start], count, good ? "ok" : "wrong", words[MEET_TURNS],
            words[MEET_STOPPED], words[GROUPS_ARRIVED]);
+    return good ? 0 : 1;
+}
+
+static int check_messages(uint32_t count)
+{
+    const volatile uint32_t *words = maps[STATE];
+    const bool good = words[MARKS_READ] && !words[STALE_MESSAGES];
+
+    printf("vkcoherent: %s, %u groups: %s, %u marks read before the last, %u messages older than "
+           "their mark, at most %u turns\n",
+           kinds[MESSAGES].name, count, good ? "ok" : "wrong", words[MARKS_READ],
+           words[STALE_MESSAGES], words[MOST_BEHIND]);
     return good ? 0 : 1;
 }
 
@@ -717,6 +748,7 @@ static int run_round(int pipeline, uint32_t count, int start)
 
     if (is_tree(pipeline)) return check_tree(pipeline, count, start);
     if (pipeline == MEETING) return check_meeting(count, start);
+    if (pipeline == MESSAGES) return check_messages(count);
     if (pipeline == LOCK || pipeline == TICKETS || pipeline == SHARED || pipeline == RESULT)
     {
         /* VISITS has the locks: the turn, the word and the tickets. TAKEN is the
@@ -796,6 +828,12 @@ int main(int argc, char **argv)
         if (!groups)
         {
             printf("vkcoherent: %s: left out, the system does not tell the GPU's cores\n",
+                   kinds[rounds[i].pipeline].name);
+            continue;
+        }
+        if (!pipelines[rounds[i].pipeline])
+        {
+            printf("vkcoherent: %s: left out, the device has no shaderInt64\n",
                    kinds[rounds[i].pipeline].name);
             continue;
         }

@@ -1,0 +1,73 @@
+#version 460
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+/* Pairs of workgroups pass messages. The even one writes a message, passes a group barrier with the
+ * memory scope of the device and raises the mark. The odd one reads the mark, passes the barrier and
+ * reads the message, which must not be older than the mark. Nobody waits: each does TURNS turns. */
+
+layout(local_size_x = 64) in;
+
+const uint TURNS = 2000;
+
+/* A message and a mark have cache lines of their own. */
+const uint MESSAGE_STRIDE = 32;
+const uint MARK_STRIDE = 32;
+
+layout(set = 0, binding = 0, std430) buffer Result
+{
+    uint marks_read;
+    uint stale;
+    uint most_behind;
+};
+
+layout(set = 0, binding = 1, std430) coherent buffer Messages
+{
+    uint64_t message[];
+};
+
+layout(set = 0, binding = 2, std430) buffer Marks
+{
+    uint mark[];
+};
+
+void pass_barrier()
+{
+    controlBarrier(gl_ScopeWorkgroup, gl_ScopeDevice, gl_StorageSemanticsBuffer,
+                   gl_SemanticsAcquireRelease);
+}
+
+void main()
+{
+    bool writes = (gl_WorkGroupID.x & 1) == 0;
+    uint own = gl_WorkGroupID.x / 2 * gl_WorkGroupSize.x + gl_LocalInvocationIndex;
+    uint seen = 0, wrong = 0, behind = 0;
+
+    for (uint turn = 1; turn <= TURNS; turn++)
+    {
+        if (writes)
+        {
+            message[own * MESSAGE_STRIDE] = uint64_t(turn);
+            pass_barrier();
+            atomicStore(mark[own * MARK_STRIDE], turn, gl_ScopeDevice, 0, 0);
+            pass_barrier();
+        }
+        else
+        {
+            uint raised = atomicLoad(mark[own * MARK_STRIDE], gl_ScopeDevice, 0, 0);
+            pass_barrier();
+            uint got = uint(message[own * MESSAGE_STRIDE]);
+            seen += uint(raised != 0 && raised < TURNS);
+            if (got < raised)
+            {
+                wrong++;
+                behind = max(behind, raised - got);
+            }
+            pass_barrier();
+        }
+    }
+
+    atomicAdd(marks_read, seen);
+    atomicAdd(stale, wrong);
+    atomicMax(most_behind, behind);
+}
