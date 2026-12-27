@@ -1009,14 +1009,12 @@ FEX to a newer tag:
     write has it queue the same work. Queries and protects of another
     process report the protection the program gave such a page
     (`get_page_trap`), so that a protect back to it leaves the page
-    writable. FEX still keeps a page writable for its program when another
-    process makes it read-only after any other protect of the page, as a
-    Wine that reports the trap's protection needs. Only a page with a write
-    trap that an emulated process makes read-only is read-only then, as
-    that protect is queued twice, see the work list. The wow64 and ARM64EC
-    wrappers take the flag out of the program's calls. Either side works
-    without the other, but then system calls that write into such a page
-    fail.
+    writable. FEX relies on that: a page another process makes read-only is
+    read-only for its program. The wow64 and ARM64EC wrappers take the flag
+    out of the program's calls. Either side works without the other, but
+    then system calls that write into such a page fail, and the page is
+    read-only after a patcher in another process puts back the protection
+    it found.
     Recheck that every new helper that lets the kernel write guest memory
     goes through `check_write_access` or a buffer of its own, as `read`
     and `recvmsg` lose the data when they fail with `EFAULT`;

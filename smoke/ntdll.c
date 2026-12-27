@@ -104,9 +104,12 @@
  *              between (aarch64 only). The new code has to run, whatever this
  *              program did to the page before. A native program doesn't tell
  *              FEX that it changes a page, so Wine has to when it lifts a
- *              write trap, or the old code runs again (mach9 #674). The other
- *              program is this one for that architecture, in the same
- *              directory.
+ *              write trap, or the old code runs again (mach9 #674). A page
+ *              this program makes read-only after such calls has to be
+ *              read-only for the other one, whose store has to fault. FEX kept
+ *              it writable, for a Wine that reported the trap's protection.
+ *              The other program is this one for that architecture, in the
+ *              same directory.
  *   other-commit-x86, other-commit-x64  the same after VirtualAllocEx() and
  *              VirtualAlloc2() with MEM_COMMIT on such a page, which has its
  *              memory already and only gets the protection (mach9 #679).
@@ -340,7 +343,7 @@ typedef LONG (WINAPI *write_fn)(HANDLE, void *, const void *, SIZE_T, SIZE_T *);
 
 /* What the other process is told to do, in a section both map. The handles are inherited, so they have
  * the same value there. */
-enum order_type { ORDER_RUN, ORDER_PROTECT, ORDER_RESET, ORDER_GET, ORDER_READ, ORDER_REWRITE, ORDER_CALLS };
+enum order_type { ORDER_RUN, ORDER_PROTECT, ORDER_RESET, ORDER_GET, ORDER_READ, ORDER_REWRITE, ORDER_CALLS, ORDER_STORE };
 
 /* a field that is in the same place for 32-bit and 64-bit programs */
 #define SHARED(type, name) union { type name; UINT64 name##_shared; }
@@ -404,6 +407,35 @@ static DWORD call_own(BYTE *page)
     return 0;
 }
 
+static BYTE *volatile store_page;
+static volatile LONG store_faults;
+
+/* makes the page writable, so that the store that faulted goes through when it runs again */
+static LONG CALLBACK store_fault(EXCEPTION_POINTERS *ptrs)
+{
+    EXCEPTION_RECORD *rec = ptrs->ExceptionRecord;
+    DWORD old;
+
+    if (rec->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || rec->ExceptionInformation[0] != 1 ||
+        (rec->ExceptionInformation[1] & ~(ULONG_PTR)0xfff) != (ULONG_PTR)store_page)
+        return EXCEPTION_CONTINUE_SEARCH;
+    store_faults++;
+    VirtualProtect(store_page, 0x1000, PAGE_EXECUTE_READWRITE, &old);
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+/* how many access violations a store of this program into the page takes */
+static DWORD count_faults(BYTE *page)
+{
+    void *handler = AddVectoredExceptionHandler(TRUE, store_fault);
+
+    store_page = page;
+    store_faults = 0;
+    ((volatile BYTE *)page)[0x800] = 1;
+    RemoveVectoredExceptionHandler(handler);
+    return store_faults;
+}
+
 static void carry_out(struct order *order)
 {
     ULONG page_size;
@@ -434,6 +466,9 @@ static void carry_out(struct order *order)
         break;
     case ORDER_CALLS:
         order->result = call_own(order->addr);
+        break;
+    case ORDER_STORE:
+        order->result = count_faults(order->addr);
         break;
     }
 }
@@ -516,7 +551,7 @@ static DWORD order_other(enum order_type type, BYTE *addr, SIZE_T size, DWORD pr
     other.order->prot = prot;
     SetEvent(other.order->go);
     if (WaitForSingleObject(other.order->done, OTHER_ORDER_MS)) FAIL("the other process does not answer order %d", type);
-    if (type != ORDER_RUN && type != ORDER_READ && type != ORDER_REWRITE && other.order->result)
+    if (type != ORDER_RUN && type != ORDER_READ && type != ORDER_REWRITE && type != ORDER_STORE && other.order->result)
         FAIL("order %d in the other process: error %lu", type, other.order->result);
     return other.order->result;
 }
@@ -950,6 +985,22 @@ static void protect_x86(const char *arch)
     protect_other(page, PAGE_READWRITE);
     protect_other(page, PAGE_EXECUTE_READWRITE);
     check_own_rewrite(__LINE__, page, &value);
+
+    /* a store of the other program, whose code ran after the last change, or not since the one before */
+    for (round = 0; round < 2; round++)
+    {
+        if (order_other(ORDER_STORE, page, 0, 0)) FAIL("round %d: a store into the writable page faults", round);
+        run_other(page, value);
+        if (!round)
+        {
+            protect_other(page, PAGE_EXECUTE_READWRITE);
+            run_other(page, value);
+        }
+        protect_other(page, PAGE_EXECUTE_READ);
+        if (order_other(ORDER_STORE, page, 0, 0) != 1)
+            FAIL("round %d: %lu faults of a store into the read-only page, wanted 1", round, other.order->result);
+        check_own_rewrite(__LINE__, page, &value);
+    }
     end_other();
 }
 
