@@ -1594,6 +1594,7 @@ smoke_test() {
     check_d3dversion_runs "${wine_env[@]}"
     check_reloc_runs "${wine_env[@]}"
     check_menurect_runs "${wine_env[@]}"
+    check_imeopen_runs "${wine_env[@]}"
     check_unixcall_runs "${wine_env[@]}"
     check_unixfault_runs "${wine_env[@]}"
     check_unixload_runs "${wine_env[@]}"
@@ -6096,6 +6097,34 @@ check_menurect_runs() {
             exit 1
         fi
         grep "wine-build smoke test: $arch menu rect:" "$log" | sed 's/^/    /'
+    done
+}
+
+# check_imeopen_runs <env-command>...: build smoke/imeopen.c for each arch of
+# SMOKE_PE_ARCHS and run it in the booted throwaway prefix, and exit with the
+# log unless an input context that becomes active after the driver sent the open
+# status of the macOS input method gets it, and one that the program opens or
+# closes itself after that stays as it is when the same status comes again
+# (mach9 #711). It needs no input method and shows no window. Clean runs took
+# 0.3 to 1.6 seconds, but a start can take over 10, hence the limit of 20.
+check_imeopen_runs() {
+    local arch exe log want
+    for arch in $SMOKE_PE_ARCHS; do
+        exe="$TMP_DIR/imeopen-$arch.exe"
+        log="$TMP_DIR/imeopen-$arch.log"
+        "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/imeopen.c" -limm32
+        time_mark "smoke: imeopen.exe $arch"
+        echo "  Running imeopen.exe for $arch..."
+        run_limited 20 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
+        smoke_check "imeopen.exe for $arch" 20 "$log"
+        want="wine-build smoke test: $arch ime open ok"
+        if ! grep -q "$want" "$log"; then
+            echo "Error: imeopen.exe for $arch did not print '$want'"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+        echo "    $(grep -c "wine-build smoke test: $arch ime open: " "$log") checks passed"
     done
 }
 
