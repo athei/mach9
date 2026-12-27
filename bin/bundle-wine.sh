@@ -2583,7 +2583,8 @@ check_streamout_runs() {
 # program, is destroyed and the process ends (swap-chain-detach), a DXGI
 # factory answers IDXGIFactory7 (factory7), a cube texture whose layer count is
 # no multiple of 6 keeps all its layers (cube-layers), an occlusion query that
-# ends without a draw completes (query-end), and a buffer takes typed views in
+# ends without a draw completes, as do those that a command list leaves open
+# (query-end), and a buffer takes typed views in
 # the formats CheckFormatSupport reports and reads the right elements through
 # them (typed-buffers), and depth and stencil survive copies from and to
 # staging textures (depth-copy), and a Flush returns only once the GPU has

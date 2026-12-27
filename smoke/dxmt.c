@@ -94,7 +94,8 @@
  * - query-end: an occlusion query completes also when the command buffer it
  *   ends in has no draw. One query begins and ends around a draw, the others
  *   have a Flush, a clear or a deferred context in between, each as a count
- *   and as a predicate. GetData must return the draws' pixels within two
+ *   and as a predicate. FinishCommandList ends the queries that are still
+ *   open, also 20 at once. GetData must return the draws' pixels within two
  *   seconds. The case stops at the first query that does not.
  * - typed-buffers: CheckFormatSupport reports BUFFER for the formats Metal
  *   has a texture buffer for, and for R32G32B32, which the shader converter
@@ -2934,6 +2935,60 @@ failed:
     return FALSE;
 }
 
+#define OPEN_QUERIES 20
+
+/* run_open_queries: two command lists of one deferred context, each with that many queries that begin with a draw
+   between them and do not end. The first one counts all draws, the last one its own. */
+static BOOL run_open_queries(ID3D11Device *device, ID3D11DeviceContext *context, ID3D11RenderTargetView *rtv, UINT count)
+{
+    static const D3D11_QUERY_DESC desc = {D3D11_QUERY_OCCLUSION, 0};
+    ID3D11Query *queries[OPEN_QUERIES] = {NULL};
+    ID3D11DeviceContext *deferred = NULL;
+    UINT i, round, wrong = 0;
+    ID3D11CommandList *list;
+    ULONGLONG start;
+    UINT64 got;
+    HRESULT hr;
+
+    hr = ID3D11Device_CreateDeferredContext(device, 0, &deferred);
+    for (i = 0; SUCCEEDED(hr) && i < count; i++)
+        hr = ID3D11Device_CreateQuery(device, &desc, &queries[i]);
+    for (round = 0; SUCCEEDED(hr) && round < 2; round++)
+    {
+        bind_query_draw(deferred, rtv, context);
+        for (i = 0; i < count; i++)
+        {
+            ID3D11DeviceContext_Begin(deferred, (ID3D11Asynchronous *)queries[i]);
+            ID3D11DeviceContext_Draw(deferred, 3, 0);
+        }
+        if (FAILED(hr = ID3D11DeviceContext_FinishCommandList(deferred, FALSE, &list)))
+            break;
+        ID3D11DeviceContext_ExecuteCommandList(context, list, TRUE);
+        ID3D11CommandList_Release(list);
+        start = GetTickCount64();
+        for (i = 0; i < count; i++)
+        {
+            got = 0;
+            while ((hr = ID3D11DeviceContext_GetData(context, (ID3D11Asynchronous *)queries[i], &got, sizeof(got), 0))
+                       == S_FALSE
+                   && GetTickCount64() - start < QUERY_WAIT_MS)
+                Sleep(1);
+            if ((hr != S_OK || got != (count - i) * BIAS_SIZE * BIAS_SIZE) && !wrong++)
+                printf(PREFIX "query-end: open query %u of %u in list %u: %#lx, %llu, expected %u\n", i, count, round,
+                       (unsigned long)hr, (unsigned long long)got, (count - i) * BIAS_SIZE * BIAS_SIZE);
+        }
+    }
+    if (FAILED(hr))
+        printf(PREFIX "query-end: a call with %u open queries failed, %#lx\n", count, (unsigned long)hr);
+    printf(PREFIX "query-end: %u open queries in each of two lists: %u wrong\n", count, wrong);
+    for (i = 0; i < count; i++)
+        if (queries[i])
+            ID3D11Query_Release(queries[i]);
+    if (deferred)
+        ID3D11DeviceContext_Release(deferred);
+    return SUCCEEDED(hr) && !wrong;
+}
+
 static int check_query_end(ID3D11Device *device, ID3D11DeviceContext *context)
 {
     static const struct
@@ -2942,7 +2997,9 @@ static int check_query_end(ID3D11Device *device, ID3D11DeviceContext *context)
         UINT draws;
     } queries[] = {
         {"BdE", 1}, {"BdFE", 1}, {"BcFE", 0}, {"BcFdFE", 1}, {"BdFdFE", 2}, {"BdFcFE", 1}, {"B(d)FE", 1}, {"BdF(c)E", 1},
+        {"(Bd)", 1}, {"(Bdd)", 2},
     };
+    static const UINT open[] = {1, 2, OPEN_QUERIES};
     /* A clockwise triangle over the whole target */
     static const float triangle[3][4] = {
         {-1.0f, 1.0f, 0.0f, 1.0f}, {3.0f, 1.0f, 0.0f, 1.0f}, {-1.0f, -3.0f, 0.0f, 1.0f},
@@ -2983,6 +3040,8 @@ static int check_query_end(ID3D11Device *device, ID3D11DeviceContext *context)
     for (i = 0; i < 2 * ARRAYSIZE(queries) && ok; i++)
         ok = run_query(device, context, rtv, queries[i / 2].steps, queries[i / 2].draws,
                        i % 2 ? D3D11_QUERY_OCCLUSION_PREDICATE : D3D11_QUERY_OCCLUSION);
+    for (i = 0; i < ARRAYSIZE(open) && ok; i++)
+        ok = run_open_queries(device, context, rtv, open[i]);
     printf(PREFIX "query-end check %s\n", ok ? "ok" : "FAILED");
 
     ID3D11DeviceContext_ClearState(context);
