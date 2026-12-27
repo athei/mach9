@@ -39,9 +39,9 @@
  * It runs a compute shader in DXIL of Mesa's compiler, which writes an i1
  * true as 1 where Microsoft's writes -1.
  * It draws a triangle that covers some pixels in part, at 1 and 4 samples and
- * with sample masks, with DXBC and with DXIL, and wants a centroid input and
- * EvaluateAttributeCentroid at the place WARP has them, and SV_Coverage as an
- * integer.
+ * with sample masks, with DXBC and with DXIL, and wants a centroid input,
+ * EvaluateAttributeCentroid and, with DXIL, a centroid SV_Position at the
+ * place WARP has them, and SV_Coverage as an integer.
  * Last it creates a committed texture with D3D12_HEAP_FLAG_SHARED, as games
  * with an embedded browser do, and asks for a shared handle to it, which may
  * succeed or fail with an error code: the winemac driver offers no Win32
@@ -894,7 +894,7 @@ static void mesa_dxil(void)
 struct seen
 {
     UINT32 coverage;
-    float input[2], evaluated[2];
+    float input[2], evaluated[2], position[4];
 };
 
 struct code
@@ -902,6 +902,7 @@ struct code
     const char *name;
     const void *vs, *ps;
     UINT vs_size, ps_size;
+    BOOL position; /* check SV_Position */
 };
 
 /* Draws with <code> on a target of <samples> samples with <mask> and leaves
@@ -987,17 +988,22 @@ static void draw_centroids(const struct code *code, UINT samples, UINT mask, str
     ID3D12RootSignature_Release(signature);
 }
 
+static BOOL is_near(float value, float want, float error)
+{
+    return value > want - error && value < want + error;
+}
+
 static BOOL is_at(const float *place, float x, float y)
 {
-    const float dx = place[0] - x, dy = place[1] - y;
-
-    return dx > -0.01f && dx < 0.01f && dy > -0.01f && dy < 0.01f;
+    return is_near(place[0], x, 0.01f) && is_near(place[1], y, 0.01f);
 }
 
 /* Checks the centroids and the coverage. With all samples in the mask, a
  * centroid is at the center of a pixel that is covered whole, and else at its
  * first covered sample. With fewer it is always at the first covered sample
- * that the mask has. Every failure exits with 33. */
+ * that the mask has. The dxil-spirv of vkd3d-proton loses the centroid of
+ * SV_Position in DXBC, so its place is checked with DXIL only (#672). Every
+ * failure exits with 33. */
 static void centroids(void)
 {
     /* The triangle covers the right half of the first column of pixels, up to
@@ -1018,8 +1024,9 @@ static void centroids(void)
     };
     DWORD vs_dxil[ARRAYSIZE(centroid_vs_dxil)], ps_dxil[ARRAYSIZE(centroid_ps_dxil)];
     const struct code codes[] = {
-        { "DXBC", centroid_vs_dxbc, centroid_ps_dxbc, sizeof(centroid_vs_dxbc), sizeof(centroid_ps_dxbc) },
-        { "DXIL", vs_dxil, ps_dxil, sizeof(vs_dxil), sizeof(ps_dxil) },
+        { "DXBC", centroid_vs_dxbc, centroid_ps_dxbc, sizeof(centroid_vs_dxbc), sizeof(centroid_ps_dxbc),
+          FALSE },
+        { "DXIL", vs_dxil, ps_dxil, sizeof(vs_dxil), sizeof(ps_dxil), TRUE },
     };
     struct seen seen[CENTROID_SIDE * CENTROID_SIDE];
     UINT c, r, i;
@@ -1038,6 +1045,9 @@ static void centroids(void)
                 const UINT x = i % CENTROID_SIDE, y = i / CENTROID_SIDE;
                 const float *place = x ? rows[r].whole : rows[r].part;
                 const UINT coverage = x ? rows[r].coverage : rows[r].part_coverage;
+                const float *position = codes[c].position ? place : NULL;
+                const float at_x = place ? x + place[0] : 0, at_y = place ? y + place[1] : 0;
+                const float depth = (2 * at_x + at_y) / 32, w = 64 / (16 + at_x + 2 * at_y);
 
                 if (x + y > CENTROID_SIDE - 2) continue; /* on the diagonal or past it */
                 if (place && !is_at(seen[i].input, x + place[0], y + place[1]))
@@ -1048,6 +1058,18 @@ static void centroids(void)
                     fail(33, "%s: EvaluateAttributeCentroid of pixel %u, %u is at %g, %g, not %g, %g, with %u "
                          "samples and mask %#x", codes[c].name, x, y, seen[i].evaluated[0],
                          seen[i].evaluated[1], x + place[0], y + place[1], rows[r].samples, rows[r].mask);
+                if (position && !is_at(seen[i].position, x + place[0], y + place[1]))
+                    fail(33, "%s: a centroid SV_Position of pixel %u, %u is at %g, %g, not %g, %g, with %u "
+                         "samples and mask %#x", codes[c].name, x, y, seen[i].position[0],
+                         seen[i].position[1], x + place[0], y + place[1], rows[r].samples, rows[r].mask);
+                if (position && !is_near(seen[i].position[2], depth, 0.001f))
+                    fail(33, "%s: a centroid SV_Position of pixel %u, %u has z %g, not %g, with %u samples "
+                         "and mask %#x", codes[c].name, x, y, seen[i].position[2], depth, rows[r].samples,
+                         rows[r].mask);
+                if (position && !is_near(seen[i].position[3], w, 0.001f))
+                    fail(33, "%s: a centroid SV_Position of pixel %u, %u has w %g, not %g, with %u samples "
+                         "and mask %#x", codes[c].name, x, y, seen[i].position[3], w, rows[r].samples,
+                         rows[r].mask);
                 if (coverage && seen[i].coverage != coverage)
                     fail(33, "%s: SV_Coverage of pixel %u, %u is %#x, not %#x, with %u samples", codes[c].name,
                          x, y, seen[i].coverage, coverage, rows[r].samples);
