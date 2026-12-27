@@ -247,6 +247,11 @@
  * - discard-lock: a pixel shader that discards and then takes a lock in a
  *   loop writes nothing behind the discard at 1 and 4 samples, nor for the
  *   samples that the sample mask excludes.
+ * - resolve-samples: a render pass that loads targets of 8 samples, draws to
+ *   them and is followed by their resolves leaves the right samples: the
+ *   first target, resolved again, has the same texels in each round. Metal
+ *   can store a wrong block of samples if such a pass resolves them itself,
+ *   in 1 to 2 of 1000 rounds, so the case runs up to 8000 in 2.5 seconds.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -7802,6 +7807,216 @@ static int check_discard_lock(ID3D11Device *device, ID3D11DeviceContext *context
     return bad != 0;
 }
 
+/* The shaders of resolve-samples: a triangle over the whole target, and other values in the odd samples than in the even
+   ones, so that the pixel shader runs for each sample
+   float4 vs(uint id : SV_VertexID) : SV_Position { return float4(id == 1 ? 3 : -1, id == 2 ? 3 : -1, 0.7, 1); }
+   struct Out { float4 a : SV_Target0; float4 b : SV_Target1; uint4 c : SV_Target2; float depth : SV_Depth; };
+   Out ps(float4 p : SV_Position, uint sample_index : SV_SampleIndex) {
+     bool odd = sample_index % 2 != 0;
+     float2 u = (odd ? float2(p.y, 0) : float2(0, p.x)) / 80;
+     Out o;
+     o.a = float4(u.x, u.y, u.x * 0.5, u.y * 0.5) * 0.2;
+     o.b = float4(u.y, u.x, u.y, u.x) * 0.2;
+     o.c = uint4(u.x * 9000, u.y * 7000, u.x * 5000, u.y * 8000);
+     o.depth = odd ? 0.6 : 0.2;
+     return o;
+   }
+*/
+static const DWORD resolve_vs_code[] = {
+    0x43425844, 0x70c00ba1, 0xa09ac857, 0xb6040d60, 0xbad9450e, 0x00000001, 0x0000016c, 0x00000003,
+    0x0000002c, 0x00000060, 0x00000094, 0x4e475349, 0x0000002c, 0x00000001, 0x00000008, 0x00000020,
+    0x00000000, 0x00000006, 0x00000001, 0x00000000, 0x00000101, 0x565f5653, 0x65747265, 0x00444978,
+    0x4e47534f, 0x0000002c, 0x00000001, 0x00000008, 0x00000020, 0x00000000, 0x00000001, 0x00000003,
+    0x00000000, 0x0000000f, 0x505f5653, 0x7469736f, 0x006e6f69, 0x58454853, 0x000000d0, 0x00010050,
+    0x00000034, 0x0100086a, 0x04000060, 0x00101012, 0x00000000, 0x00000006, 0x04000067, 0x001020f2,
+    0x00000000, 0x00000001, 0x02000068, 0x00000001, 0x0a000020, 0x00100032, 0x00000000, 0x00101006,
+    0x00000000, 0x00004002, 0x00000001, 0x00000002, 0x00000000, 0x00000000, 0x0f000037, 0x00100032,
+    0x00000000, 0x00100046, 0x00000000, 0x00004002, 0x00000003, 0x00000003, 0x00000000, 0x00000000,
+    0x00004002, 0xffffffff, 0xffffffff, 0x00000000, 0x00000000, 0x0500002b, 0x00102032, 0x00000000,
+    0x00100046, 0x00000000, 0x08000036, 0x001020c2, 0x00000000, 0x00004002, 0x00000000, 0x00000000,
+    0x3f333333, 0x3f800000, 0x0100003e,
+};
+
+static const DWORD resolve_ps_code[] = {
+    0x43425844, 0xee058bfe, 0xaf559062, 0x115eda48, 0xdb724d12, 0x00000001, 0x000002cc, 0x00000003,
+    0x0000002c, 0x00000088, 0x0000010c, 0x4e475349, 0x00000054, 0x00000002, 0x00000008, 0x00000038,
+    0x00000000, 0x00000001, 0x00000003, 0x00000000, 0x0000030f, 0x00000044, 0x00000000, 0x0000000a,
+    0x00000001, 0x00000001, 0x00000101, 0x505f5653, 0x7469736f, 0x006e6f69, 0x535f5653, 0x6c706d61,
+    0x646e4965, 0xab007865, 0x4e47534f, 0x0000007c, 0x00000004, 0x00000008, 0x00000068, 0x00000000,
+    0x00000000, 0x00000003, 0x00000000, 0x0000000f, 0x00000068, 0x00000001, 0x00000000, 0x00000003,
+    0x00000001, 0x0000000f, 0x00000068, 0x00000002, 0x00000000, 0x00000001, 0x00000002, 0x0000000f,
+    0x00000072, 0x00000000, 0x00000000, 0x00000003, 0xffffffff, 0x00000e01, 0x545f5653, 0x65677261,
+    0x56530074, 0x7065445f, 0xab006874, 0x58454853, 0x000001b8, 0x00000050, 0x0000006e, 0x0100086a,
+    0x04002064, 0x00101032, 0x00000000, 0x00000001, 0x04000863, 0x00101012, 0x00000001, 0x0000000a,
+    0x03000065, 0x001020f2, 0x00000000, 0x03000065, 0x001020f2, 0x00000001, 0x03000065, 0x001020f2,
+    0x00000002, 0x02000065, 0x0000c001, 0x02000068, 0x00000003, 0x05000036, 0x00100052, 0x00000000,
+    0x00101556, 0x00000000, 0x08000036, 0x001000a2, 0x00000000, 0x00004002, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x08000036, 0x00100052, 0x00000001, 0x00004002, 0x00000000, 0x00000000,
+    0x00000000, 0x00000000, 0x05000036, 0x001000a2, 0x00000001, 0x00101006, 0x00000000, 0x07000001,
+    0x00100012, 0x00000002, 0x0010100a, 0x00000001, 0x00004001, 0x00000001, 0x09000037, 0x001000f2,
+    0x00000000, 0x00100006, 0x00000002, 0x00100e46, 0x00000000, 0x00100e46, 0x00000001, 0x08000037,
+    0x0000c001, 0x0010000a, 0x00000002, 0x00004001, 0x3f19999a, 0x00004001, 0x3e4ccccd, 0x0a000038,
+    0x001000f2, 0x00000001, 0x00100ee6, 0x00000000, 0x00004002, 0x3b23d70b, 0x3b23d70b, 0x3aa3d70b,
+    0x3aa3d70b, 0x0a000038, 0x001000f2, 0x00000000, 0x00100e46, 0x00000000, 0x00004002, 0x42e10000,
+    0x42af0000, 0x427a0000, 0x42c80000, 0x0500001c, 0x001020f2, 0x00000002, 0x00100e46, 0x00000000,
+    0x05000036, 0x001020f2, 0x00000000, 0x00100e46, 0x00000001, 0x05000036, 0x001020f2, 0x00000001,
+    0x00100116, 0x00000001, 0x0100003e,
+};
+
+/* The targets end within a tile and within a block of 4x4 pixels */
+#define RESOLVE_WIDTH 74
+#define RESOLVE_HEIGHT 63
+#define RESOLVE_BYTES (RESOLVE_WIDTH * 8)
+#define RESOLVE_ROUNDS 8000
+#define RESOLVE_MS 2500
+
+static int check_resolve_samples(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    static const DXGI_FORMAT formats[3] = {DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R8G8B8A8_UNORM,
+                                           DXGI_FORMAT_R32G32B32A32_UINT};
+    static const float clears[3][4] = {{0.05f, 0.08f, 0.1f, 0.06f}, {0.05f, 0.08f, 0.1f, 0.06f}, {6000, 7000, 8000, 9000}};
+    static const D3D11_RECT rects[4] = {{0, 0, 24, 21}, {24, 0, 74, 21}, {0, 21, 24, 63}, {24, 21, 74, 63}};
+    static char texels[3][RESOLVE_HEIGHT][RESOLVE_BYTES];
+    const D3D11_VIEWPORT viewport = {0, 0, RESOLVE_WIDTH, RESOLVE_HEIGHT, 0, 1};
+    const D3D11_RASTERIZER_DESC raster_desc = {.FillMode = D3D11_FILL_SOLID, .CullMode = D3D11_CULL_NONE,
+                                               .DepthClipEnable = TRUE, .ScissorEnable = TRUE, .MultisampleEnable = TRUE};
+    const D3D11_DEPTH_STENCIL_DESC depth_desc = {.DepthEnable = TRUE, .DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL,
+                                                 .DepthFunc = D3D11_COMPARISON_ALWAYS};
+    D3D11_TEXTURE2D_DESC desc = {RESOLVE_WIDTH, RESOLVE_HEIGHT, 1, 1, DXGI_FORMAT_D16_UNORM, {8, 0}, D3D11_USAGE_DEFAULT,
+                                 D3D11_BIND_DEPTH_STENCIL, 0, 0};
+    ID3D11Texture2D *targets[3] = {NULL}, *resolved[3] = {NULL}, *depth = NULL, *staging = NULL;
+    ID3D11DepthStencilState *depth_state = NULL;
+    ID3D11RenderTargetView *rtvs[3] = {NULL};
+    ID3D11RasterizerState *raster = NULL;
+    ID3D11DepthStencilView *dsv = NULL;
+    D3D11_BLEND_DESC blend_desc = {0};
+    D3D11_MAPPED_SUBRESOURCE map;
+    ID3D11VertexShader *vs = NULL;
+    ID3D11BlendState *blend = NULL;
+    ID3D11PixelShader *ps = NULL;
+    UINT i, y, round = 0, bad = 0;
+    BOOL known = FALSE, empty = FALSE;
+    ULONGLONG start;
+    HRESULT hr;
+
+    /* The integer target cannot blend, so its last draw counts */
+    blend_desc.IndependentBlendEnable = TRUE;
+    for (i = 0; i < 3; i++)
+    {
+        const D3D11_RENDER_TARGET_BLEND_DESC add = {i < 2, D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD,
+                                                    D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, 0xf};
+
+        blend_desc.RenderTarget[i] = add;
+    }
+    if (SUCCEEDED(hr = ID3D11Device_CreateVertexShader(device, resolve_vs_code, sizeof(resolve_vs_code), NULL, &vs))
+        && SUCCEEDED(hr = ID3D11Device_CreatePixelShader(device, resolve_ps_code, sizeof(resolve_ps_code), NULL, &ps))
+        && SUCCEEDED(hr = ID3D11Device_CreateBlendState(device, &blend_desc, &blend))
+        && SUCCEEDED(hr = ID3D11Device_CreateRasterizerState(device, &raster_desc, &raster))
+        && SUCCEEDED(hr = ID3D11Device_CreateDepthStencilState(device, &depth_desc, &depth_state))
+        && SUCCEEDED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &depth)))
+        hr = ID3D11Device_CreateDepthStencilView(device, (ID3D11Resource *)depth, NULL, &dsv);
+    for (i = 0; SUCCEEDED(hr) && i < 3; i++)
+    {
+        desc.Format = formats[i];
+        desc.SampleDesc.Count = 8;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+        if (FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &targets[i]))
+            || FAILED(hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)targets[i], NULL, &rtvs[i])))
+            break;
+        /* The last one takes the first target again */
+        desc.Format = formats[i % 2];
+        desc.SampleDesc.Count = 1;
+        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &resolved[i]);
+    }
+    if (SUCCEEDED(hr))
+    {
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.BindFlags = 0;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &staging);
+    }
+    if (SUCCEEDED(hr))
+    {
+        ID3D11DeviceContext_IASetPrimitiveTopology(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ID3D11DeviceContext_VSSetShader(context, vs, NULL, 0);
+        ID3D11DeviceContext_PSSetShader(context, ps, NULL, 0);
+        ID3D11DeviceContext_OMSetBlendState(context, blend, NULL, ~0u);
+        ID3D11DeviceContext_OMSetDepthStencilState(context, depth_state, 0);
+        ID3D11DeviceContext_RSSetState(context, raster);
+        ID3D11DeviceContext_RSSetViewports(context, 1, &viewport);
+        ID3D11DeviceContext_OMSetRenderTargets(context, 3, rtvs, dsv);
+    }
+    for (start = GetTickCount64(); SUCCEEDED(hr) && round < RESOLVE_ROUNDS && GetTickCount64() - start < RESOLVE_MS; round++)
+    {
+        for (i = 0; i < 3; i++)
+            ID3D11DeviceContext_ClearRenderTargetView(context, rtvs[i], clears[i]);
+        ID3D11DeviceContext_ClearDepthStencilView(context, dsv, D3D11_CLEAR_DEPTH, 0.3f, 0);
+        /* So that the draws' pass loads the targets, not clears them */
+        ID3D11DeviceContext_Flush(context);
+        for (i = 0; i < 8; i++)
+        {
+            ID3D11DeviceContext_RSSetScissorRects(context, 1, &rects[i / 2]);
+            ID3D11DeviceContext_Draw(context, 3, 0);
+        }
+        for (i = 0; i < 3; i++)
+            ID3D11DeviceContext_ResolveSubresource(context, (ID3D11Resource *)resolved[i], 0,
+                                                   (ID3D11Resource *)targets[i % 2], 0, formats[i % 2]);
+        ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)staging, (ID3D11Resource *)resolved[2]);
+        if (FAILED(hr = ID3D11DeviceContext_Map(context, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &map)))
+            break;
+        for (y = 0; y < RESOLVE_HEIGHT; y++)
+            memcpy(texels[round % 2][y], (const char *)map.pData + y * map.RowPitch, RESOLVE_BYTES);
+        ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
+        /* What two rounds in a row have is right */
+        if (!known && round && !memcmp(texels[0], texels[1], sizeof(texels[0])))
+        {
+            known = TRUE;
+            memcpy(texels[2], texels[0], sizeof(texels[2]));
+            /* The draws add a gradient to the clear, so no two corners are the same */
+            empty = !memcmp(texels[2][0], &texels[2][RESOLVE_HEIGHT - 1][RESOLVE_BYTES - 8], 8);
+        }
+        if (!known || !memcmp(texels[round % 2], texels[2], sizeof(texels[2])))
+            continue;
+        for (i = 0; !bad && i < RESOLVE_WIDTH * RESOLVE_HEIGHT; i++)
+        {
+            y = i / RESOLVE_WIDTH;
+            if (memcmp(&texels[round % 2][y][i % RESOLVE_WIDTH * 8], &texels[2][y][i % RESOLVE_WIDTH * 8], 8))
+                break;
+        }
+        if (!bad++)
+            printf(PREFIX "resolve-samples: round %u differs, first at %u, %u, after %u ms\n", round, i % RESOLVE_WIDTH,
+                   i / RESOLVE_WIDTH, (UINT)(GetTickCount64() - start));
+    }
+    if (FAILED(hr))
+    {
+        printf(PREFIX "resolve-samples: a call failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    printf(PREFIX "resolve-samples: %u of %u rounds differ%s%s\n", bad, round, known ? "" : ", no two are the same",
+           empty ? ", the draws left nothing" : "");
+    bad += !known || empty;
+    printf(PREFIX "resolve-samples check %s\n", bad ? "FAILED" : "ok");
+    ID3D11DeviceContext_ClearState(context);
+    for (i = 0; i < 3; i++)
+    {
+        ID3D11Texture2D_Release(resolved[i]);
+        ID3D11RenderTargetView_Release(rtvs[i]);
+        ID3D11Texture2D_Release(targets[i]);
+    }
+    ID3D11Texture2D_Release(staging);
+    ID3D11DepthStencilView_Release(dsv);
+    ID3D11Texture2D_Release(depth);
+    ID3D11DepthStencilState_Release(depth_state);
+    ID3D11RasterizerState_Release(raster);
+    ID3D11BlendState_Release(blend);
+    ID3D11PixelShader_Release(ps);
+    ID3D11VertexShader_Release(vs);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
 static const struct
 {
     const char *name;
@@ -7856,6 +8071,7 @@ static const struct
     {"uav-order", check_uav_order},
     {"pass-sharing", check_pass_sharing},
     {"discard-lock", check_discard_lock},
+    {"resolve-samples", check_resolve_samples},
 };
 
 int main(int argc, char **argv)
@@ -7879,7 +8095,7 @@ int main(int argc, char **argv)
                       "|frame-latency|vertical-blank|unset-outputs|quad-derivatives|mip-rounding"
                       "|sampler-bias|packed-inputs|masked-centroid|unbound-uavs"
                       "|sample-counts|resource-clamp|early-stores|uint-clears|clear-view"
-                      "|clamp-above-max|uav-order|pass-sharing|discard-lock\n");
+                      "|clamp-above-max|uav-order|pass-sharing|discard-lock|resolve-samples\n");
         return 4;
     }
 

@@ -2631,8 +2631,10 @@ check_streamout_runs() {
 # all, of an unordered access view (clear-view), a SetResourceMinLOD clamp above
 # a sampler's MaxLOD wins (clamp-above-max), an element of a UAV keeps the store
 # of the last draw (uav-order), draws that build lists of fragments share a
-# render pass (pass-sharing), and a pixel shader that waits for a lock writes
-# nothing behind a discard (discard-lock); smoke/dxmt.c says how.
+# render pass (pass-sharing), a pixel shader that waits for a lock writes
+# nothing behind a discard (discard-lock), and targets of 8 samples keep the
+# right ones when they are resolved behind a pass that loads them
+# (resolve-samples); smoke/dxmt.c says how.
 # Each case is a process of its own, so a case that crashes cannot hide the
 # result of another, and each has to get DXMT's tree from compatdb.so, since
 # Wine's own d3d11 passes them too. DXMT's shader cache is off, so that a
@@ -2652,7 +2654,8 @@ check_streamout_runs() {
 # (dxmt_device.cpp), which the check is not for, so the programs are only built
 # there. A clean run of a case takes about 0.5 seconds with validation as
 # without. On an M5 Max shared-flush takes about 0.5 seconds without and 2.5
-# with validation, flush-wait 0.3 to 0.4 and 0.85. The limits of 5 and 10
+# with validation, flush-wait 0.3 to 0.4 and 0.85. resolve-samples draws for
+# up to 2.5 seconds in both. The limits of 5 and 10
 # seconds leave room for a loaded machine and for winedbg's backtrace of a case
 # that crashes.
 check_dxmt_runs() {
@@ -2665,7 +2668,7 @@ check_dxmt_runs() {
            frame-latency vertical-blank unset-outputs quad-derivatives mip-rounding sampler-bias
            packed-inputs masked-centroid unbound-uavs sample-counts resource-clamp
            early-stores uint-clears clear-view clamp-above-max uav-order pass-sharing
-           discard-lock)
+           discard-lock resolve-samples)
     for arch in x86_64 i686 aarch64; do
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/dxmt-$arch.exe" \
             "$REPO_DIR/smoke/dxmt.c" -ld3d11 -ldxgi
