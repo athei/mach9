@@ -252,6 +252,12 @@
  *   first target, resolved again, has the same texels in each round. Metal
  *   can store a wrong block of samples if such a pass resolves them itself,
  *   in 1 to 2 of 1000 rounds, so the case runs up to 8000 in 2.5 seconds.
+ * - resolve-read: a draw to a target of 4 or 8 samples reads a texture that
+ *   the target is resolved into next, and gets the texels from before the
+ *   resolve, also with another pass of the same target between the two.
+ * - resolve-clear: a texture cleared between a draw and the resolve into it
+ *   has the resolved texels. The clear waits for a slow dispatch, so that it
+ *   comes late in each round if the resolve does not wait for it.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -8017,6 +8023,220 @@ static int check_resolve_samples(ID3D11Device *device, ID3D11DeviceContext *cont
     return bad != 0;
 }
 
+/* The shaders of resolve-read and resolve-clear: a triangle over the whole target; the texel of the opposite pixel plus
+   0.25; 0.5; and a compute shader that is slow and writes a corner of a texture. From this source, with Microsoft's
+   compiler:
+
+   float4 vs(uint id : SV_VertexID) : SV_Position { return float4(id == 2 ? 3 : -1, id == 1 ? 3 : -1, 0.7, 1); }
+   Texture2D<float4> before : register(t0);
+   float4 ps_read(float4 p : SV_Position) : SV_Target { return before.Load(int3(2047 - int2(p.xy), 0)) + 0.25; }
+   float4 ps_half() : SV_Target { return 0.5; }
+   RWTexture2D<float> into : register(u0);
+   [numthreads(8, 8, 1)] void cs_slow(uint3 id : SV_DispatchThreadID) {
+     float value = id.x * 0.01 + id.y * 0.02;
+     [loop] for (uint i = 0; i < 400000; i++) value = frac(value * 1.37 + 0.11);
+     into[id.xy] = value;
+   } */
+static const DWORD destination_vs_code[] = {
+    0x43425844, 0x2a2d6293, 0xe8a4d994, 0x125951c9, 0xca43e39c, 0x00000001, 0x0000016c, 0x00000003,
+    0x0000002c, 0x00000060, 0x00000094, 0x4e475349, 0x0000002c, 0x00000001, 0x00000008, 0x00000020,
+    0x00000000, 0x00000006, 0x00000001, 0x00000000, 0x00000101, 0x565f5653, 0x65747265, 0x00444978,
+    0x4e47534f, 0x0000002c, 0x00000001, 0x00000008, 0x00000020, 0x00000000, 0x00000001, 0x00000003,
+    0x00000000, 0x0000000f, 0x505f5653, 0x7469736f, 0x006e6f69, 0x58454853, 0x000000d0, 0x00010050,
+    0x00000034, 0x0100086a, 0x04000060, 0x00101012, 0x00000000, 0x00000006, 0x04000067, 0x001020f2,
+    0x00000000, 0x00000001, 0x02000068, 0x00000001, 0x0a000020, 0x00100032, 0x00000000, 0x00101006,
+    0x00000000, 0x00004002, 0x00000002, 0x00000001, 0x00000000, 0x00000000, 0x0f000037, 0x00100032,
+    0x00000000, 0x00100046, 0x00000000, 0x00004002, 0x00000003, 0x00000003, 0x00000000, 0x00000000,
+    0x00004002, 0xffffffff, 0xffffffff, 0x00000000, 0x00000000, 0x0500002b, 0x00102032, 0x00000000,
+    0x00100046, 0x00000000, 0x08000036, 0x001020c2, 0x00000000, 0x00004002, 0x00000000, 0x00000000,
+    0x3f333333, 0x3f800000, 0x0100003e,
+};
+static const DWORD destination_read_ps_code[] = {
+    0x43425844, 0xe34ea80c, 0x1efe7d71, 0x7ba54ced, 0x16486b0b, 0x00000001, 0x0000018c, 0x00000003,
+    0x0000002c, 0x00000060, 0x00000094, 0x4e475349, 0x0000002c, 0x00000001, 0x00000008, 0x00000020,
+    0x00000000, 0x00000001, 0x00000003, 0x00000000, 0x0000030f, 0x505f5653, 0x7469736f, 0x006e6f69,
+    0x4e47534f, 0x0000002c, 0x00000001, 0x00000008, 0x00000020, 0x00000000, 0x00000000, 0x00000003,
+    0x00000000, 0x0000000f, 0x545f5653, 0x65677261, 0xabab0074, 0x58454853, 0x000000f0, 0x00000050,
+    0x0000003c, 0x0100086a, 0x04001858, 0x00107000, 0x00000000, 0x00005555, 0x04002064, 0x00101032,
+    0x00000000, 0x00000001, 0x03000065, 0x001020f2, 0x00000000, 0x02000068, 0x00000001, 0x0500001b,
+    0x00100032, 0x00000000, 0x00101046, 0x00000000, 0x0b00001e, 0x00100032, 0x00000000, 0x80100046,
+    0x00000041, 0x00000000, 0x00004002, 0x000007ff, 0x000007ff, 0x00000000, 0x00000000, 0x08000036,
+    0x001000c2, 0x00000000, 0x00004002, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x8900002d,
+    0x800000c2, 0x00155543, 0x001000f2, 0x00000000, 0x00100e46, 0x00000000, 0x00107e46, 0x00000000,
+    0x0a000000, 0x001020f2, 0x00000000, 0x00100e46, 0x00000000, 0x00004002, 0x3e800000, 0x3e800000,
+    0x3e800000, 0x3e800000, 0x0100003e,
+};
+static const DWORD destination_half_ps_code[] = {
+    0x43425844, 0xd2059d44, 0x39d51f64, 0x62c10834, 0x4ed43de8, 0x00000001, 0x000000b4, 0x00000003,
+    0x0000002c, 0x0000003c, 0x00000070, 0x4e475349, 0x00000008, 0x00000000, 0x00000008, 0x4e47534f,
+    0x0000002c, 0x00000001, 0x00000008, 0x00000020, 0x00000000, 0x00000000, 0x00000003, 0x00000000,
+    0x0000000f, 0x545f5653, 0x65677261, 0xabab0074, 0x58454853, 0x0000003c, 0x00000050, 0x0000000f,
+    0x0100086a, 0x03000065, 0x001020f2, 0x00000000, 0x08000036, 0x001020f2, 0x00000000, 0x00004002,
+    0x3f000000, 0x3f000000, 0x3f000000, 0x3f000000, 0x0100003e,
+};
+static const DWORD destination_slow_cs_code[] = {
+    0x43425844, 0x3fc77b7c, 0x8d45d545, 0x1fbf6dd0, 0x53d981ed, 0x00000001, 0x000001ac, 0x00000003,
+    0x0000002c, 0x0000003c, 0x0000004c, 0x4e475349, 0x00000008, 0x00000000, 0x00000008, 0x4e47534f,
+    0x00000008, 0x00000000, 0x00000008, 0x58454853, 0x00000158, 0x00050050, 0x00000056, 0x0100086a,
+    0x0400189c, 0x0011e000, 0x00000000, 0x00005555, 0x0200005f, 0x00020032, 0x02000068, 0x00000001,
+    0x0400009b, 0x00000008, 0x00000008, 0x00000001, 0x04000056, 0x00100032, 0x00000000, 0x00020046,
+    0x0a000038, 0x00100032, 0x00000000, 0x00100046, 0x00000000, 0x00004002, 0x3c23d70a, 0x3ca3d70a,
+    0x00000000, 0x00000000, 0x07000000, 0x00100012, 0x00000000, 0x0010001a, 0x00000000, 0x0010000a,
+    0x00000000, 0x05000036, 0x00100022, 0x00000000, 0x0010000a, 0x00000000, 0x05000036, 0x00100042,
+    0x00000000, 0x00004001, 0x00000000, 0x01000030, 0x07000050, 0x00100082, 0x00000000, 0x0010002a,
+    0x00000000, 0x00004001, 0x00061a80, 0x03040003, 0x0010003a, 0x00000000, 0x09000032, 0x00100082,
+    0x00000000, 0x0010001a, 0x00000000, 0x00004001, 0x3faf5c29, 0x00004001, 0x3de147ae, 0x0500001a,
+    0x00100022, 0x00000000, 0x0010003a, 0x00000000, 0x0700001e, 0x00100042, 0x00000000, 0x0010002a,
+    0x00000000, 0x00004001, 0x00000001, 0x01000016, 0x060000a4, 0x0011e0f2, 0x00000000, 0x00020546,
+    0x00100556, 0x00000000, 0x0100003e,
+};
+
+#define DESTINATION_SIZE 2048
+#define DESTINATION_ROUNDS 3
+
+/* Draws 0.5 to a target of 4 and of 8 samples and resolves it into a texture. For resolve-read the draw reads that texture,
+   without and with another pass of the same target behind it, for resolve-clear the texture is cleared in between. */
+static int resolve_destination(ID3D11Device *device, ID3D11DeviceContext *context, const char *name, BOOL clear)
+{
+    static const float quarter[4] = {0.25f, 0.25f, 0.25f, 0.25f}, other[4] = {0.75f, 0.75f, 0.75f, 0.75f}, zero[4];
+    const D3D11_VIEWPORT viewport = {0, 0, DESTINATION_SIZE, DESTINATION_SIZE, 0, 1}, corner = {0, 0, 8, 8, 0, 1};
+    const DXGI_FORMAT format = DXGI_FORMAT_R16_FLOAT;
+    D3D11_TEXTURE2D_DESC desc = {DESTINATION_SIZE, DESTINATION_SIZE, 1, 1, format, {1, 0}, D3D11_USAGE_DEFAULT,
+                                 D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS, 0, 0};
+    /* Textures of one sample, the first one to resolve to, and the targets */
+    ID3D11Texture2D *textures[3] = {NULL}, *targets[2] = {NULL}, *staging = NULL;
+    ID3D11RenderTargetView *texture_rtv = NULL, *rtvs[2] = {NULL};
+    ID3D11UnorderedAccessView *uav = NULL, *no_uav = NULL;
+    ID3D11ShaderResourceView *srv = NULL, *no_srv = NULL;
+    ID3D11PixelShader *read = NULL, *half = NULL;
+    D3D11_MAPPED_SUBRESOURCE map;
+    ID3D11ComputeShader *cs = NULL;
+    ID3D11VertexShader *vs = NULL;
+    UINT form, round, i, x, y, bad = 0;
+    HRESULT hr;
+
+    if (SUCCEEDED(hr = ID3D11Device_CreateVertexShader(device, destination_vs_code, sizeof(destination_vs_code), NULL, &vs))
+        && SUCCEEDED(hr = ID3D11Device_CreatePixelShader(device, destination_read_ps_code, sizeof(destination_read_ps_code),
+                                                         NULL, &read))
+        && SUCCEEDED(hr = ID3D11Device_CreatePixelShader(device, destination_half_ps_code, sizeof(destination_half_ps_code),
+                                                         NULL, &half))
+        && SUCCEEDED(hr = ID3D11Device_CreateComputeShader(device, destination_slow_cs_code, sizeof(destination_slow_cs_code),
+                                                           NULL, &cs))
+        && SUCCEEDED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &textures[0]))
+        && SUCCEEDED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &textures[1]))
+        && SUCCEEDED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &textures[2]))
+        && SUCCEEDED(hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)textures[0], NULL, &texture_rtv))
+        && SUCCEEDED(hr = ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)textures[0], NULL, &srv)))
+        hr = ID3D11Device_CreateUnorderedAccessView(device, (ID3D11Resource *)textures[0], NULL, &uav);
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    for (i = 0; SUCCEEDED(hr) && i < 2; i++)
+    {
+        desc.SampleDesc.Count = i ? 8 : 4;
+        if (SUCCEEDED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &targets[i])))
+            hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)targets[i], NULL, &rtvs[i]);
+    }
+    if (SUCCEEDED(hr))
+    {
+        desc.SampleDesc.Count = 1;
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.BindFlags = 0;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &staging);
+    }
+    if (SUCCEEDED(hr))
+    {
+        ID3D11DeviceContext_IASetPrimitiveTopology(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ID3D11DeviceContext_VSSetShader(context, vs, NULL, 0);
+        ID3D11DeviceContext_CSSetShader(context, cs, NULL, 0);
+    }
+    for (form = 0; SUCCEEDED(hr) && form < (clear ? 2 : 4); form++)
+    {
+        const UINT samples = form % 2 ? 8 : 4;
+        UINT wrong = 0;
+
+        for (round = 0; SUCCEEDED(hr) && round < DESTINATION_ROUNDS; round++)
+        {
+            ID3D11DeviceContext_ClearRenderTargetView(context, texture_rtv, quarter);
+            ID3D11DeviceContext_ClearRenderTargetView(context, rtvs[form % 2], zero);
+            ID3D11DeviceContext_OMSetRenderTargets(context, 1, &rtvs[form % 2], NULL);
+            ID3D11DeviceContext_RSSetViewports(context, 1, &viewport);
+            ID3D11DeviceContext_PSSetShader(context, clear ? half : read, NULL, 0);
+            if (!clear)
+                ID3D11DeviceContext_PSSetShaderResources(context, 0, 1, &srv);
+            ID3D11DeviceContext_Draw(context, 3, 0);
+            ID3D11DeviceContext_PSSetShaderResources(context, 0, 1, &no_srv);
+            if (clear)
+            {
+                /* The clear waits for the dispatch, so it is late if nothing else makes the resolve wait */
+                ID3D11DeviceContext_CSSetUnorderedAccessViews(context, 0, 1, &uav, NULL);
+                ID3D11DeviceContext_Dispatch(context, 1, 1, 1);
+                ID3D11DeviceContext_CSSetUnorderedAccessViews(context, 0, 1, &no_uav, NULL);
+                ID3D11DeviceContext_ClearRenderTargetView(context, texture_rtv, other);
+            }
+            else if (form >= 2)
+            {
+                /* The copy ends the pass, and the next one does not read the texture */
+                ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)textures[2], (ID3D11Resource *)textures[1]);
+                ID3D11DeviceContext_RSSetViewports(context, 1, &corner);
+                ID3D11DeviceContext_PSSetShader(context, half, NULL, 0);
+                ID3D11DeviceContext_Draw(context, 3, 0);
+            }
+            ID3D11DeviceContext_ResolveSubresource(context, (ID3D11Resource *)textures[0], 0,
+                                                   (ID3D11Resource *)targets[form % 2], 0, format);
+            /* The copy of the texture waits for the resolve only, so a late clear has to be over before it */
+            ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)staging, (ID3D11Resource *)textures[1]);
+            if (FAILED(hr = ID3D11DeviceContext_Map(context, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &map)))
+                break;
+            ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
+            ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)staging, (ID3D11Resource *)textures[0]);
+            if (FAILED(hr = ID3D11DeviceContext_Map(context, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &map)))
+                break;
+            for (y = 0; y < DESTINATION_SIZE; y += 16)
+                for (x = 0; x < DESTINATION_SIZE; x++)
+                    wrong += ((const WORD *)((const char *)map.pData + y * map.RowPitch))[x] != 0x3800; /* 0.5 */
+            ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
+        }
+        printf(PREFIX "%s: %u samples%s: %u of %u texels wrong\n", name, samples, form >= 2 ? ", two passes" : "", wrong,
+               round * DESTINATION_SIZE * DESTINATION_SIZE / 16);
+        bad += wrong;
+    }
+    if (FAILED(hr))
+    {
+        printf(PREFIX "%s: a call failed, %#lx\n", name, (unsigned long)hr);
+        return 3;
+    }
+    printf(PREFIX "%s check %s\n", name, bad ? "FAILED" : "ok");
+    ID3D11DeviceContext_ClearState(context);
+    for (i = 0; i < 2; i++)
+    {
+        ID3D11RenderTargetView_Release(rtvs[i]);
+        ID3D11Texture2D_Release(targets[i]);
+    }
+    for (i = 0; i < 3; i++)
+        ID3D11Texture2D_Release(textures[i]);
+    ID3D11Texture2D_Release(staging);
+    ID3D11UnorderedAccessView_Release(uav);
+    ID3D11ShaderResourceView_Release(srv);
+    ID3D11RenderTargetView_Release(texture_rtv);
+    ID3D11ComputeShader_Release(cs);
+    ID3D11PixelShader_Release(half);
+    ID3D11PixelShader_Release(read);
+    ID3D11VertexShader_Release(vs);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
+static int check_resolve_read(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    return resolve_destination(device, context, "resolve-read", FALSE);
+}
+
+static int check_resolve_clear(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    return resolve_destination(device, context, "resolve-clear", TRUE);
+}
+
 static const struct
 {
     const char *name;
@@ -8072,6 +8292,8 @@ static const struct
     {"pass-sharing", check_pass_sharing},
     {"discard-lock", check_discard_lock},
     {"resolve-samples", check_resolve_samples},
+    {"resolve-read", check_resolve_read},
+    {"resolve-clear", check_resolve_clear},
 };
 
 int main(int argc, char **argv)
@@ -8095,7 +8317,8 @@ int main(int argc, char **argv)
                       "|frame-latency|vertical-blank|unset-outputs|quad-derivatives|mip-rounding"
                       "|sampler-bias|packed-inputs|masked-centroid|unbound-uavs"
                       "|sample-counts|resource-clamp|early-stores|uint-clears|clear-view"
-                      "|clamp-above-max|uav-order|pass-sharing|discard-lock|resolve-samples\n");
+                      "|clamp-above-max|uav-order|pass-sharing|discard-lock|resolve-samples"
+                      "|resolve-read|resolve-clear\n");
         return 4;
     }
 
