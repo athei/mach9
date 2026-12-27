@@ -258,6 +258,8 @@
  * - resolve-clear: a texture cleared between a draw and the resolve into it
  *   has the resolved texels. The clear waits for a slow dispatch, so that it
  *   comes late in each round if the resolve does not wait for it.
+ * - readonly-clear: a clear of depth and stencil, then a pass that has one of
+ *   the two read-only and samples it. The draw gets the cleared values.
  *
  * The lifetime cases watch destruction through a tracker object attached
  * with SetPrivateDataInterface: the object holds the tracker's only
@@ -8238,6 +8240,141 @@ static int check_resolve_clear(ID3D11Device *device, ID3D11DeviceContext *contex
     return resolve_destination(device, context, "resolve-clear", TRUE);
 }
 
+static const DWORD readonly_stencil_ps_code[] = {
+    0x43425844, 0xeb83b570, 0x3afccdbb, 0xa425e849, 0x9e7a2bbe, 0x00000001, 0x000001b4, 0x00000003,
+    0x0000002c, 0x00000060, 0x00000094, 0x4e475349, 0x0000002c, 0x00000001, 0x00000008, 0x00000020,
+    0x00000000, 0x00000001, 0x00000003, 0x00000000, 0x0000030f, 0x505f5653, 0x7469736f, 0x006e6f69,
+    0x4e47534f, 0x0000002c, 0x00000001, 0x00000008, 0x00000020, 0x00000000, 0x00000000, 0x00000003,
+    0x00000000, 0x0000000f, 0x545f5653, 0x65677261, 0xabab0074, 0x58454853, 0x00000118, 0x00000050,
+    0x00000046, 0x0100086a, 0x04001858, 0x00107000, 0x00000000, 0x00004444, 0x04002064, 0x00101032,
+    0x00000000, 0x00000001, 0x03000065, 0x001020f2, 0x00000000, 0x02000068, 0x00000001, 0x0500001b,
+    0x00100032, 0x00000000, 0x00101046, 0x00000000, 0x0b00001e, 0x00100032, 0x00000000, 0x80100046,
+    0x00000041, 0x00000000, 0x00004002, 0x000007ff, 0x000007ff, 0x00000000, 0x00000000, 0x08000036,
+    0x001000c2, 0x00000000, 0x00004002, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x8900002d,
+    0x800000c2, 0x00111103, 0x00100012, 0x00000000, 0x00100e46, 0x00000000, 0x00107e16, 0x00000000,
+    0x05000056, 0x00100012, 0x00000000, 0x0010000a, 0x00000000, 0x0f000032, 0x001020f2, 0x00000000,
+    0x00100006, 0x00000000, 0x00004002, 0x3b800000, 0x3b800000, 0x3b800000, 0x3b800000, 0x00004002,
+    0x3e800000, 0x3e800000, 0x3e800000, 0x3e800000, 0x0100003e,
+};
+
+/* Counts the texels of every 16th row that do not have the bits */
+static HRESULT count_other_texels(ID3D11DeviceContext *context, ID3D11Texture2D *staging, ID3D11Texture2D *texture,
+                                  WORD bits, UINT *count)
+{
+    D3D11_MAPPED_SUBRESOURCE map;
+    UINT x, y;
+    HRESULT hr;
+
+    ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)staging, (ID3D11Resource *)texture);
+    if (FAILED(hr = ID3D11DeviceContext_Map(context, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &map)))
+        return hr;
+    for (y = 0; y < DESTINATION_SIZE; y += 16)
+        for (x = 0; x < DESTINATION_SIZE; x++)
+            *count += ((const WORD *)((const char *)map.pData + y * map.RowPitch))[x] != bits;
+    ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
+    return hr;
+}
+
+static int check_readonly_clear(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    static const char *const planes[2] = {"depth", "stencil"};
+    const D3D11_VIEWPORT viewport = {0, 0, DESTINATION_SIZE, DESTINATION_SIZE, 0, 1};
+    const D3D11_DEPTH_STENCIL_DESC state_desc = {0};
+    D3D11_TEXTURE2D_DESC desc = {DESTINATION_SIZE, DESTINATION_SIZE, 1, 1, DXGI_FORMAT_R32G8X24_TYPELESS, {1, 0},
+                                 D3D11_USAGE_DEFAULT, D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE, 0, 0};
+    D3D11_DEPTH_STENCIL_VIEW_DESC dsv_desc = {.Format = DXGI_FORMAT_D32_FLOAT_S8X24_UINT,
+                                              .ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D};
+    D3D11_SHADER_RESOURCE_VIEW_DESC srv_desc = {.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D, .Texture2D = {0, 1}};
+    ID3D11Texture2D *depth = NULL, *target = NULL, *staging = NULL;
+    ID3D11DepthStencilView *dsv = NULL, *readonly[2] = {NULL};
+    ID3D11ShaderResourceView *srvs[2] = {NULL}, *no_srv = NULL;
+    ID3D11DepthStencilState *state = NULL;
+    ID3D11RenderTargetView *rtv = NULL;
+    ID3D11PixelShader *ps[2] = {NULL};
+    ID3D11VertexShader *vs = NULL;
+    UINT plane, round, bad = 0;
+    HRESULT hr;
+
+    if (SUCCEEDED(hr = ID3D11Device_CreateVertexShader(device, destination_vs_code, sizeof(destination_vs_code), NULL, &vs))
+        && SUCCEEDED(hr = ID3D11Device_CreatePixelShader(device, destination_read_ps_code, sizeof(destination_read_ps_code),
+                                                         NULL, &ps[0]))
+        && SUCCEEDED(hr = ID3D11Device_CreatePixelShader(device, readonly_stencil_ps_code, sizeof(readonly_stencil_ps_code),
+                                                         NULL, &ps[1]))
+        && SUCCEEDED(hr = ID3D11Device_CreateDepthStencilState(device, &state_desc, &state))
+        && SUCCEEDED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &depth)))
+        hr = ID3D11Device_CreateDepthStencilView(device, (ID3D11Resource *)depth, &dsv_desc, &dsv);
+    for (plane = 0; SUCCEEDED(hr) && plane < 2; plane++)
+    {
+        dsv_desc.Flags = plane ? D3D11_DSV_READ_ONLY_STENCIL : D3D11_DSV_READ_ONLY_DEPTH;
+        srv_desc.Format = plane ? DXGI_FORMAT_X32_TYPELESS_G8X24_UINT : DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;
+        if (SUCCEEDED(hr = ID3D11Device_CreateDepthStencilView(device, (ID3D11Resource *)depth, &dsv_desc, &readonly[plane])))
+            hr = ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)depth, &srv_desc, &srvs[plane]);
+    }
+    desc.Format = DXGI_FORMAT_R16_FLOAT;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    if (SUCCEEDED(hr) && SUCCEEDED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &target)))
+        hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)target, NULL, &rtv);
+    if (SUCCEEDED(hr))
+    {
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.BindFlags = 0;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &staging);
+    }
+    if (SUCCEEDED(hr))
+    {
+        ID3D11DeviceContext_IASetPrimitiveTopology(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ID3D11DeviceContext_VSSetShader(context, vs, NULL, 0);
+        ID3D11DeviceContext_RSSetViewports(context, 1, &viewport);
+        ID3D11DeviceContext_OMSetDepthStencilState(context, state, 0);
+    }
+    for (plane = 0; SUCCEEDED(hr) && plane < 2; plane++)
+    {
+        UINT wrong = 0;
+
+        for (round = 0; SUCCEEDED(hr) && round < DESTINATION_ROUNDS; round++)
+        {
+            ID3D11DeviceContext_ClearDepthStencilView(context, dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1, 0xff);
+            /* So that the texture has these values when the next clear comes */
+            ID3D11DeviceContext_Flush(context);
+            ID3D11DeviceContext_ClearDepthStencilView(context, dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 0.25f, 0x40);
+            ID3D11DeviceContext_OMSetRenderTargets(context, 1, &rtv, readonly[plane]);
+            ID3D11DeviceContext_PSSetShader(context, ps[plane], NULL, 0);
+            ID3D11DeviceContext_PSSetShaderResources(context, 0, 1, &srvs[plane]);
+            ID3D11DeviceContext_Draw(context, 3, 0);
+            ID3D11DeviceContext_PSSetShaderResources(context, 0, 1, &no_srv);
+            ID3D11DeviceContext_OMSetRenderTargets(context, 0, NULL, NULL);
+            hr = count_other_texels(context, staging, target, 0x3800 /* 0.5 */, &wrong);
+        }
+        printf(PREFIX "readonly-clear: %s: %u of %u texels wrong\n", planes[plane], wrong,
+               round * DESTINATION_SIZE * DESTINATION_SIZE / 16);
+        bad += wrong;
+    }
+    if (FAILED(hr))
+    {
+        printf(PREFIX "readonly-clear: a call failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    printf(PREFIX "readonly-clear check %s\n", bad ? "FAILED" : "ok");
+    ID3D11DeviceContext_ClearState(context);
+    for (plane = 0; plane < 2; plane++)
+    {
+        ID3D11ShaderResourceView_Release(srvs[plane]);
+        ID3D11DepthStencilView_Release(readonly[plane]);
+        ID3D11PixelShader_Release(ps[plane]);
+    }
+    ID3D11Texture2D_Release(staging);
+    ID3D11RenderTargetView_Release(rtv);
+    ID3D11Texture2D_Release(target);
+    ID3D11DepthStencilView_Release(dsv);
+    ID3D11Texture2D_Release(depth);
+    ID3D11DepthStencilState_Release(state);
+    ID3D11VertexShader_Release(vs);
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
 static const struct
 {
     const char *name;
@@ -8295,6 +8432,7 @@ static const struct
     {"resolve-samples", check_resolve_samples},
     {"resolve-read", check_resolve_read},
     {"resolve-clear", check_resolve_clear},
+    {"readonly-clear", check_readonly_clear},
 };
 
 int main(int argc, char **argv)
@@ -8319,7 +8457,7 @@ int main(int argc, char **argv)
                       "|sampler-bias|packed-inputs|masked-centroid|unbound-uavs"
                       "|sample-counts|resource-clamp|early-stores|uint-clears|clear-view"
                       "|clamp-above-max|uav-order|pass-sharing|discard-lock|resolve-samples"
-                      "|resolve-read|resolve-clear\n");
+                      "|resolve-read|resolve-clear|readonly-clear\n");
         return 4;
     }
 

@@ -2644,8 +2644,9 @@ check_streamout_runs() {
 # render pass (pass-sharing), a pixel shader that waits for a lock writes
 # nothing behind a discard (discard-lock), targets of 8 samples keep the
 # right ones when they are resolved behind a pass that loads them
-# (resolve-samples), and a resolve comes after a draw that reads the texture it
-# writes (resolve-read) and after a clear of it (resolve-clear); smoke/dxmt.c
+# (resolve-samples), a resolve comes after a draw that reads the texture it
+# writes (resolve-read) and after a clear of it (resolve-clear), and a draw
+# samples read-only depth and stencil as cleared (readonly-clear); smoke/dxmt.c
 # says how.
 # Each case is a process of its own, so a case that crashes cannot hide the
 # result of another, and each has to get DXMT's tree from compatdb.so, since
@@ -2680,7 +2681,7 @@ check_dxmt_runs() {
            frame-latency vertical-blank unset-outputs quad-derivatives mip-rounding sampler-bias
            packed-inputs masked-centroid unbound-uavs sample-counts resource-clamp
            early-stores uint-clears clear-view clamp-above-max uav-order pass-sharing
-           discard-lock resolve-samples resolve-read resolve-clear)
+           discard-lock resolve-samples resolve-read resolve-clear readonly-clear)
     for arch in x86_64 i686 aarch64; do
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/dxmt-$arch.exe" \
             "$REPO_DIR/smoke/dxmt.c" -ld3d11 -ldxgi
