@@ -546,3 +546,12 @@ exclude = [
     "dEQP-VK.robustness.image_robustness.*.rgen_compute",
     "dEQP-VK.robustness.image_robustness.*.comp_compute", # no queue family with compute and without graphics
 ]
+
+# Render passes that load multisampled attachments, resolve some of them and
+# leave them to the next pass. Metal can store wrong samples of attachments with
+# 8 samples then (#621), which random_160 of the d16 cases noticed about once in
+# 40 runs. smoke/vkmsstore.c repeats such passes and notices it in seconds.
+[[group]]
+name = "multi-renderpass"
+issues = [621]
+cases = ["dEQP-VK.pipeline.monolithic.multisample.misc.dynamic_rendering.multi_renderpass.*"]
