@@ -6127,8 +6127,9 @@ static DWORD WINAPI ss_thread(void *arg)
 /* GetSystemInfo must report as many processors as its active processor mask
  * has bits: Dyson Sphere Program overflows its stack when they differ
  * (FEX-Emu/FEX#6228). kernelbase returns MaximumProcessors as
- * dwNumberOfProcessors, and FEX's processor information hook sets that field
- * from the core count of its emulated CPUID leaf 1. */
+ * dwNumberOfProcessors. Wine fills it in with the count of the process, which
+ * WINENCPU can limit, and FEX's processor information hook must leave it alone:
+ * the core count of its emulated CPUID leaf 1 is that of the session. */
 static void processor_count(void)
 {
     SYSTEM_INFO info;

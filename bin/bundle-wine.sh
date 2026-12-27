@@ -1305,15 +1305,15 @@ check_default_trees() {
 # native, x86_64 and i386 programs run, the last two under FEX.
 # Every run has a time limit, since an emulator problem tends to show as a
 # hang rather than an error. The caller's WINE_COMPATDB, WINE_COMPATDB_FILE,
-# WINE_COMPATDB_APP_PID, WINE_D3D_CONFIG and WINEDLLOVERRIDES and every
-# WINEMSYNC*, FEX_*, VK_*, VKD3D_*, DXMT_*, MULLION_*, MESA_*, MTL_*, METAL_*
-# and GST_* variable are dropped so that the built-in rules and the defaults
-# of Wine, FEX, the Vulkan loader, vkd3d-proton, DXMT, Mullion, KosmicKrisp,
-# Metal and GStreamer decide; only vkd3d-proton's pipeline cache is moved
-# into the prefix, check_fex_runs sets FEX_SMCCHECKS=full on one run per
-# arch, FEX_DISKCACHE=1 on two others and both on a third,
-# check_streamout_runs and check_dxmt_runs turn off the shader cache of DXMT
-# or Mullion for their runs and turn on Metal shader validation,
+# WINE_COMPATDB_APP_PID, WINE_D3D_CONFIG, WINEDLLOVERRIDES and WINENCPU and
+# every WINEMSYNC*, FEX_*, VK_*, VKD3D_*, DXMT_*, MULLION_*, MESA_*, MTL_*,
+# METAL_* and GST_* variable are dropped so that the built-in rules and the
+# defaults of Wine, FEX, the Vulkan loader, vkd3d-proton, DXMT, Mullion,
+# KosmicKrisp, Metal and GStreamer decide; only vkd3d-proton's pipeline cache
+# is moved into the prefix, check_fex_runs sets FEX_SMCCHECKS=full on one run
+# per arch, FEX_DISKCACHE=1 on two others, both on a third and WINENCPU=2 on a
+# fourth, check_streamout_runs and check_dxmt_runs turn off the shader cache of
+# DXMT or Mullion for their runs and turn on Metal shader validation,
 # check_dxmt_runs for a second run of each case, check_storeorder_runs
 # turns off DXMT's shader cache, check_child_env_runs exports
 # FEX_X87REDUCEDPRECISION=0 on one run per arch, and
@@ -1327,7 +1327,7 @@ check_default_trees() {
 smoke_test() {
     local version log arch cc exe marker markers var dlls impl
     local wine_env=(env -u WINE_COMPATDB -u WINE_COMPATDB_FILE -u WINE_COMPATDB_APP_PID
-                    -u WINE_D3D_CONFIG -u WINEDLLOVERRIDES)
+                    -u WINE_D3D_CONFIG -u WINEDLLOVERRIDES -u WINENCPU)
     for var in $(compgen -e | grep -E '^(WINEMSYNC|FEX_|VK_|VKD3D_|DXMT_|MULLION_|MESA_|MTL_|METAL_|GST_)'); do
         wine_env+=(-u "$var")
     done
@@ -5383,17 +5383,19 @@ check_wmadec_runs() {
 # it in the booted throwaway prefix (run_fex), in FEX's default mode, with
 # FEX_SMCCHECKS=full, under which FEX tracks writes to code another way, with
 # FEX_X87REDUCEDPRECISION=0, which overrides compatdb's built-in rule for reduced
-# precision x87, and with FEX_DISKCACHE=1 its cases of pages that go away while
-# code runs and of writes, also from another process, and protects that race a
-# compile, as a hit reads the code a compile reads and loads a block instead,
-# and the cache must not keep a block under code or a protection that changed
-# while it compiled, once alone and once with FEX_SMCCHECKS=full, whose checks
-# read the code once more and must not leave the cache a block that drops
-# itself on every hit. These runs also take ss_selectors, whose x86_64 threads
-# fill the heap through the cache's copies of their code before the next
-# thread's GDT is allocated from it. The disk cache goes into the prefix, a new
-# one for each of the two runs. Then the two architectures share one disk cache
-# (check_fex_disk_cache_shared).
+# precision x87, with WINENCPU=2 its case of the processor count, in a session
+# that started without it, as one that starts with it passes also when FEX
+# reports the session's count, and with FEX_DISKCACHE=1 its cases of pages that
+# go away while code runs and of writes, also from another process, and
+# protects that race a compile, as a hit reads the code a compile reads and
+# loads a block instead, and the cache must not keep a block under code or a
+# protection that changed while it compiled, once alone and once with
+# FEX_SMCCHECKS=full, whose checks read the code once more and must not leave
+# the cache a block that drops itself on every hit. The disk cache runs also
+# take ss_selectors, whose x86_64 threads fill the heap through the cache's
+# copies of their code before the next thread's GDT is allocated from it. The
+# disk cache goes into the prefix, a new one for each of the two runs. Then the
+# two architectures share one disk cache (check_fex_disk_cache_shared).
 # <env-command> drops the caller's FEX_* variables, so each run gets the mode it
 # names and only that run has it. A hang is how these cases usually fail, so the
 # limits are lower than the 120 seconds of the other runs. The first three modes
@@ -5412,6 +5414,7 @@ check_fex_runs() {
         run_fex "$arch" "default mode" 90 "$@"
         run_fex "$arch" FEX_SMCCHECKS=full 90 "$@" FEX_SMCCHECKS=full
         run_fex "$arch" "full precision x87" 90 "$@" FEX_X87REDUCEDPRECISION=0
+        run_fex "$arch" WINENCPU=2 16 "$@" WINENCPU=2 -- processor_count
         rm -rf "$TMP_DIR"/prefix/drive_c/users/*/AppData/Local/fex-emu/DiskCache
         run_fex "$arch" FEX_DISKCACHE=1 16 "$@" FEX_DISKCACHE=1 \
             -- cross_process_protect decommit_race rwx_write_race cross_process_write_race rx_to_rwx_race \
