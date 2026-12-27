@@ -337,8 +337,12 @@ fn parse_rule(
         }
         return Ok(None);
     }
-    // Wine's own programs have no version resource to pin.
-    if rule.is_unfingerprinted() && !builtin::is_wine_program(rule.exe().as_str()) {
+    // Wine's own programs and a few games have no company or product to pin.
+    let exe = rule.exe().as_str();
+    if rule.is_unfingerprinted()
+        && !builtin::is_wine_program(exe)
+        && !builtin::is_unversioned_game(exe)
+    {
         let fingerprints: Vec<&str> = Key::ALL
             .iter()
             .filter(|key| key.kind() == KeyKind::Matcher && !matches!(key, Key::Exe | Key::Arch))

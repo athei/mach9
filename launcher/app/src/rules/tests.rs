@@ -800,8 +800,9 @@ fn an_arch_alone_does_not_pin_a_rule() {
 
 /// Wine's own programs have no version resource, so a rule for one, such
 /// as one that keeps wineboot from installing Wine Mono, has nothing to pin.
+/// The same goes for a game without a company or product name.
 #[test]
-fn a_rule_for_a_wine_program_gets_no_pin_warning() {
+fn a_rule_for_a_program_without_a_version_gets_no_pin_warning() {
     let rules = parsed(
         &[
             block(
@@ -811,6 +812,7 @@ fn a_rule_for_a_wine_program_gets_no_pin_warning() {
                     list(Key::DllOverrides, &["mscoree="]),
                 ],
             ),
+            block("game", &[exe_line("GTA_SA.exe")]),
             block("bare", &[exe_line("wineboot.exe")]),
         ]
         .concat(),
@@ -818,7 +820,7 @@ fn a_rule_for_a_wine_program_gets_no_pin_warning() {
     .unwrap();
     assert_eq!(rules.warnings.len(), 1, "{:?}", rules.warnings);
     assert!(rules.warnings[0].contains("`bare` matches every program called wineboot.exe"));
-    assert_eq!(rules.rules.len(), 2);
+    assert_eq!(rules.rules.len(), 3);
 }
 
 #[test]

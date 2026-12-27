@@ -460,8 +460,9 @@
 //! changes it. [`builtin::programs`] each name an executable and pin its
 //! version resource, or name a Steam app id, so none of them catches an
 //! unrelated program of the same name; a test enforces this. A rule for
-//! one of Wine's own programs, which have no version resource, may name the
-//! executable alone ([`builtin::WINE_PROGRAMS`]).
+//! one of Wine's own programs, which have no version resource, or for a game
+//! without a company or product name may name the executable alone
+//! ([`builtin::WINE_PROGRAMS`], [`builtin::UNVERSIONED_GAMES`]).
 //!
 //! # Recipes
 //!

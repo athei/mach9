@@ -536,9 +536,10 @@ fn only_the_cef_helpers_and_superposition_set_env() -> TestResult {
 fn every_builtin_rule_has_an_exe_and_none_matches_a_bare_basename() -> TestResult {
     // A rule naming an executable must also pin its version resource, or
     // it would catch every program of that name; a rule for a Steam app id
-    // names no file and counts as pinned. The exception is a rule for one
+    // names no file and counts as pinned. The exceptions are a rule for one
     // of Wine's own programs, which have no version resource to pin
-    // (`WINE_PROGRAMS`); it must name the executable alone. The `*` rules
+    // (`WINE_PROGRAMS`), and for a game without a company or product name
+    // (`UNVERSIONED_GAMES`); they must name the executable alone. The `*` rules
     // are a different case: they are meant for every process, and several
     // of them are not duplicates of each other.
     let table = Table::builtin();
@@ -565,8 +566,8 @@ fn every_builtin_rule_has_an_exe_and_none_matches_a_bare_basename() -> TestResul
         }
         assert_eq!(
             rule.is_unfingerprinted(),
-            is_wine_program(rule.exe.as_str()),
-            "{} matches on its executable alone, or is a Wine program with a pin",
+            is_wine_program(rule.exe.as_str()) || is_unversioned_game(rule.exe.as_str()),
+            "{} matches on its executable alone, or needs no pin and has one",
             rule.matchers()
         );
     }
@@ -576,6 +577,8 @@ fn every_builtin_rule_has_an_exe_and_none_matches_a_bare_basename() -> TestResul
         assert!(is_wine_program(&program.to_ascii_uppercase()), "{program}");
     }
     assert!(!is_wine_program("wineboot.exe"));
+    assert!(is_unversioned_game("GTA_SA.exe"));
+    assert!(!is_unversioned_game("GTAIV.exe"));
     assert!(table.sources().iter().all(|s| *s == Source::BuiltIn));
     assert_eq!(table.duplicate_matchers(), []);
     Ok(())
@@ -2165,6 +2168,35 @@ fn age_of_empires_ii_hd_is_dpi_unaware_and_nothing_else_changes() {
         ..aoe2_hd_version()
     };
     assert_eq!(table.resolve("AoK HD.exe", &other, None), plain());
+}
+
+#[test]
+fn gta_san_andreas_keeps_wines_no_execute_and_nothing_else_changes() {
+    // The game has no company or product name, so its file name alone
+    // selects the rule, in any case; every other setting stays the wildcards'.
+    let table = Table::builtin();
+    let mut expected = plain();
+    set_by(
+        &mut expected,
+        Scalar::ForceNx,
+        ScalarValue::Bool(false),
+        &Origin::BuiltInFor("gta_sa.exe".into()),
+    );
+    for exe in ["gta_sa.exe", "GTA_SA.EXE"] {
+        assert_eq!(
+            table.resolve(exe, &VersionInfo::default(), None),
+            expected,
+            "{exe}"
+        );
+    }
+    // Programs with a similar name keep the default.
+    for exe in ["gta_sa_launcher.exe", "sa.exe", "GTAIV.exe"] {
+        assert_eq!(
+            table.resolve(exe, &VersionInfo::default(), None),
+            plain(),
+            "{exe}"
+        );
+    }
 }
 
 /// The version resource of Dungeon Siege II's `DungeonSiege2.exe`, as

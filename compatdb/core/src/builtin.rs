@@ -9,12 +9,13 @@
 //! version fingerprint, or names a Steam app id, so none of them can catch an
 //! unrelated program that happens to share a file name. Only a rule for one
 //! of Wine's own programs ([`WINE_PROGRAMS`]), which Wine builds without a
-//! version resource, may name the executable alone. The [`defaults`] name no
-//! executable and match every process on purpose: each is a default that a
-//! built-in rule for one program, or any `WINE_COMPATDB` rule that sets the
-//! same key, overrides. A rule for one program folds after a `*` rule from
-//! `WINE_COMPATDB`, so its fix survives launch-wide settings; a
-//! `WINE_COMPATDB` rule for that program changes it (see
+//! version resource, or for a game that has no company or product name in
+//! its own ([`UNVERSIONED_GAMES`]), may name the executable alone. The
+//! [`defaults`] name no executable and match every process on purpose: each
+//! is a default that a built-in rule for one program, or any `WINE_COMPATDB`
+//! rule that sets the same key, overrides. A rule for one program folds after
+//! a `*` rule from `WINE_COMPATDB`, so its fix survives launch-wide settings;
+//! a `WINE_COMPATDB` rule for that program changes it (see
 //! [`Table::resolve`]).
 
 use std::fmt;
@@ -74,6 +75,21 @@ pub fn is_wine_program(exe: &str) -> bool {
         .any(|program| program.eq_ignore_ascii_case(exe))
 }
 
+/// The executables of games that a built-in rule names without a fingerprint,
+/// because they carry no company or product name. Each name has to be one that
+/// no other program is likely to have.
+pub const UNVERSIONED_GAMES: &[&str] = &["gta_sa.exe"];
+
+/// Whether `exe` is one of [`UNVERSIONED_GAMES`], compared
+/// ASCII-case-insensitively as an `exe` matches. A launcher need not ask for a
+/// fingerprint on a rule for one of them.
+#[must_use]
+pub fn is_unversioned_game(exe: &str) -> bool {
+    UNVERSIONED_GAMES
+        .iter()
+        .any(|game| game.eq_ignore_ascii_case(exe))
+}
+
 /// The rules for one program each, which beat the [`defaults`] for it.
 #[must_use]
 pub fn programs() -> Vec<Rule> {
@@ -83,6 +99,7 @@ pub fn programs() -> Vec<Rule> {
         bitwarden_arm64(),
         webview2_arm64(),
         webview2_no_software_dcomp(),
+        gta_san_andreas(),
         gta_iv(),
         gta_v_enhanced(),
         nostale(),
@@ -644,6 +661,25 @@ pub fn age_of_empires_ii_hd() -> Rule {
         exe: Exe::literal("AoK HD.exe"),
         company: Some(Fingerprint::literal("Microsoft Corporation")),
         dpi_aware: Setting::Set(false),
+        ..Rule::default()
+    }
+}
+
+/// No forced no-execute for Grand Theft Auto: San Andreas (2004).
+///
+/// Mods for this game run code in memory that is not executable, as CLEO's
+/// autosave script does at the end of a mission. With [`force_nx`] the game
+/// crashes there; the reporter played about 40 missions without a crash with
+/// `force_nx = false`, Wine's behaviour. The executable is not marked as
+/// compatible with no-execute.
+///
+/// It has no company or product name, so the rule names it alone
+/// ([`UNVERSIONED_GAMES`]).
+#[must_use]
+pub fn gta_san_andreas() -> Rule {
+    Rule {
+        exe: Exe::literal("gta_sa.exe"),
+        force_nx: Setting::Set(false),
         ..Rule::default()
     }
 }
