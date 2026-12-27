@@ -7953,7 +7953,8 @@ static int check_resolve_samples(ID3D11Device *device, ID3D11DeviceContext *cont
         ID3D11DeviceContext_RSSetViewports(context, 1, &viewport);
         ID3D11DeviceContext_OMSetRenderTargets(context, 3, rtvs, dsv);
     }
-    for (start = GetTickCount64(); SUCCEEDED(hr) && round < RESOLVE_ROUNDS && GetTickCount64() - start < RESOLVE_MS; round++)
+    for (start = GetTickCount64(); SUCCEEDED(hr) && round < RESOLVE_ROUNDS
+         && (round < 2 || GetTickCount64() - start < RESOLVE_MS); round++)
     {
         for (i = 0; i < 3; i++)
             ID3D11DeviceContext_ClearRenderTargetView(context, rtvs[i], clears[i]);
