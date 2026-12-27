@@ -227,7 +227,14 @@
  *   in the UNORM, SNORM, FLOAT, UINT and SINT formats. The bytes of a copy
  *   are compared. A clear of one mip of one array slice leaves the others.
  *   Unordered access costs no texture its lossless compression, whose
- *   metadata the texture's size shows.
+ *   metadata the texture's size shows. Raw and structured buffers store
+ *   the first value in each word.
+ * - clear-view: ClearView of an unordered access view clears all of it
+ *   without rectangles, else only what is in one of them. The formats and
+ *   views are 2D and array textures, one mip of one slice, and typed, raw and
+ *   structured buffers, whose views start behind the first element. An
+ *   integer format takes the color's integers within its range. A 3D texture,
+ *   which ClearView does not support, stays as it was.
  * - clamp-above-max: a SetResourceMinLOD clamp above the sampler's MaxLOD is
  *   the mip that all six sample functions read and CalculateLevelOfDetail
  *   returns, with linear and point mip filters, from 2D and cube textures and
@@ -256,6 +263,7 @@
 #include <string.h>
 #include <windows.h>
 #include <initguid.h>
+#include <math.h>
 #include <d3d11_4.h>
 #include <dxgi1_6.h>
 #include "dxbc.h"
@@ -7022,7 +7030,21 @@ static int check_clamp_above_max(ID3D11Device *device, ID3D11DeviceContext *cont
 #define CLEAR_TEXELS (CLEAR_SIZE * CLEAR_SIZE * CLEAR_LAYERS)
 
 /* CLEAR_SLICE clears the second mip of the second of three slices */
-enum clear_kind { CLEAR_2D, CLEAR_ARRAY, CLEAR_SLICE, CLEAR_3D, CLEAR_BUFFER, CLEAR_KINDS };
+enum clear_kind
+{
+    CLEAR_2D,
+    CLEAR_ARRAY,
+    CLEAR_SLICE,
+    CLEAR_3D,
+    CLEAR_BUFFER,
+    CLEAR_RAW,
+    CLEAR_STRUCTURED,
+    CLEAR_KINDS
+};
+
+static const char *const clear_kinds[CLEAR_KINDS] = {
+    "2D", "2D array", "one mip and slice", "3D", "typed buffer", "raw buffer", "structured buffer",
+};
 
 struct clear_format
 {
@@ -7046,6 +7068,12 @@ static UINT pack_texel(const struct clear_format *format, const UINT *values, BY
     return at / 8;
 }
 
+/* The elements at each end of a buffer that its view leaves out. A raw view starts at a multiple of 16 bytes */
+static UINT clear_margin(enum clear_kind kind)
+{
+    return kind == CLEAR_BUFFER ? 1 : 4;
+}
+
 static HRESULT create_cleared(ID3D11Device *device, enum clear_kind kind, DXGI_FORMAT format, UINT texel_size,
                               BOOL staging, ID3D11Resource **resource)
 {
@@ -7055,22 +7083,78 @@ static HRESULT create_cleared(ID3D11Device *device, enum clear_kind kind, DXGI_F
                                         kind == CLEAR_SLICE ? 3 : kind == CLEAR_ARRAY ? CLEAR_LAYERS : 1, format,
                                         {1, 0}, usage, bind, cpu, 0};
     const D3D11_TEXTURE3D_DESC volume = {CLEAR_SIZE, CLEAR_SIZE, CLEAR_LAYERS, 1, format, usage, bind, cpu, 0};
+    D3D11_BUFFER_DESC buffer = {CLEAR_TEXELS * texel_size, usage, bind, cpu, 0, 0};
 
-    if (kind == CLEAR_BUFFER)
-        return create_buffer(device, CLEAR_TEXELS * texel_size, usage, bind, cpu, (ID3D11Buffer **)resource);
+    if (kind == CLEAR_RAW && !staging)
+        buffer.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+    if (kind == CLEAR_STRUCTURED && !staging)
+    {
+        buffer.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+        buffer.StructureByteStride = texel_size;
+    }
+    if (kind >= CLEAR_BUFFER)
+        return ID3D11Device_CreateBuffer(device, &buffer, NULL, (ID3D11Buffer **)resource);
     if (kind == CLEAR_3D)
         return ID3D11Device_CreateTexture3D(device, &volume, NULL, (ID3D11Texture3D **)resource);
     return ID3D11Device_CreateTexture2D(device, &image, NULL, (ID3D11Texture2D **)resource);
 }
 
-/* The texels of the copy that are not the wanted one, or not 0 where the view does not reach: in the first and the
-   last one of a buffer and in the other mips and slices of CLEAR_SLICE */
+static HRESULT create_cleared_view(ID3D11Device *device, enum clear_kind kind, DXGI_FORMAT format,
+                                   ID3D11Resource *resource, ID3D11UnorderedAccessView **uav)
+{
+    D3D11_UNORDERED_ACCESS_VIEW_DESC desc = {.Format = format, .ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2DARRAY};
+
+    switch (kind)
+    {
+    case CLEAR_2D:
+        desc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
+        break;
+    case CLEAR_ARRAY:
+        desc.Texture2DArray.ArraySize = CLEAR_LAYERS;
+        break;
+    case CLEAR_SLICE:
+        desc.Texture2DArray = (D3D11_TEX2D_ARRAY_UAV){1, 1, 1};
+        break;
+    case CLEAR_3D:
+        desc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE3D;
+        desc.Texture3D.WSize = CLEAR_LAYERS;
+        break;
+    default:
+        desc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+        desc.Buffer.FirstElement = clear_margin(kind);
+        desc.Buffer.NumElements = CLEAR_TEXELS - 2 * clear_margin(kind);
+        if (kind == CLEAR_RAW)
+        {
+            desc.Format = DXGI_FORMAT_R32_TYPELESS;
+            desc.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
+        }
+        else if (kind == CLEAR_STRUCTURED)
+            desc.Format = DXGI_FORMAT_UNKNOWN;
+        break;
+    }
+    return ID3D11Device_CreateUnorderedAccessView(device, resource, &desc, uav);
+}
+
+/* Whether a clear of the rectangles, or of the whole view without any, reaches a texel of the view */
+static BOOL is_cleared(const D3D11_RECT *rects, UINT count, LONG x, LONG y)
+{
+    UINT i;
+
+    for (i = 0; i < count; i++)
+        if (rects[i].left <= x && x < rects[i].right && rects[i].top <= y && y < rects[i].bottom)
+            return TRUE;
+    return !count;
+}
+
+/* The texels of the copy that are not the wanted one, or not 0 where the clear does not reach: outside of the
+   rectangles, at both ends of a buffer and in the other mips and slices of CLEAR_SLICE */
 static HRESULT count_wrong_texels(ID3D11DeviceContext *context, enum clear_kind kind, ID3D11Resource *copy,
-                                  const BYTE *want, UINT texel_size, UINT *wrong, BYTE *first)
+                                  const D3D11_RECT *rects, UINT count, const BYTE *want, UINT texel_size, UINT *wrong,
+                                  BYTE *first)
 {
     static const BYTE zero[16];
     const UINT subresources = kind == CLEAR_SLICE ? 6 : kind == CLEAR_ARRAY ? CLEAR_LAYERS : 1;
-    const UINT depth = kind == CLEAR_3D || kind == CLEAR_BUFFER ? CLEAR_LAYERS : 1;
+    const UINT depth = kind == CLEAR_3D || kind >= CLEAR_BUFFER ? CLEAR_LAYERS : 1, margin = clear_margin(kind);
     D3D11_MAPPED_SUBRESOURCE map;
     UINT i, x, y, z, sub;
     HRESULT hr;
@@ -7085,20 +7169,37 @@ static HRESULT count_wrong_texels(ID3D11DeviceContext *context, enum clear_kind 
         for (i = 0; i < depth * size * size; i++)
         {
             const BYTE *got = (const BYTE *)map.pData + i * texel_size;
-            const BOOL outside = (kind == CLEAR_BUFFER && (!i || i == CLEAR_TEXELS - 1)) || (kind == CLEAR_SLICE && sub != 3);
-            const BYTE *right = outside ? zero : want;
+            BOOL reached;
 
             x = i % size;
             y = i / size % size;
             z = i / (size * size);
-            if (kind != CLEAR_BUFFER)
+            if (kind >= CLEAR_BUFFER)
+                reached = i >= margin && i < CLEAR_TEXELS - margin && is_cleared(rects, count, i - margin, 0);
+            else
+            {
                 got = (const BYTE *)map.pData + z * map.DepthPitch + y * map.RowPitch + x * texel_size;
-            if (memcmp(got, right, texel_size) && !(*wrong)++)
+                reached = (kind != CLEAR_SLICE || sub == 3) && is_cleared(rects, count, x, y);
+            }
+            if (memcmp(got, reached ? want : zero, texel_size) && !(*wrong)++)
                 memcpy(first, got, texel_size);
         }
         ID3D11DeviceContext_Unmap(context, copy, sub);
     }
     return S_OK;
+}
+
+static void print_wrong_texels(UINT wrong, const BYTE *first, const BYTE *want, UINT texel_size)
+{
+    UINT i;
+
+    printf("%u texels wrong, bytes", wrong);
+    for (i = 0; i < texel_size; i++)
+        printf(" %02x", first[i]);
+    printf(", want");
+    for (i = 0; i < texel_size; i++)
+        printf(" %02x", want[i]);
+    printf("\n");
 }
 
 /* How much the memory of the device grows with an image of the format, without and with unordered access. DXMT allocates
@@ -7134,7 +7235,6 @@ static HRESULT measure_images(ID3D11Device *device, IDXGIAdapter3 *adapter, DXGI
 
 static int check_uint_clears(ID3D11Device *device, ID3D11DeviceContext *context)
 {
-    static const char *const kinds[CLEAR_KINDS] = {"2D", "2D array", "one mip and slice", "3D", "buffer"};
     /* No NaN in any float format, and no lowest value of an SNORM one, which has a second representation */
     static const UINT values[2][4] = {{0x11, 0x22, 0x33, 0x44}, {0x12345a9b, 0x9abc9c5d, 0x0def6e17, 0x76543a7a}};
     static const struct clear_format formats[] = {
@@ -7207,7 +7307,6 @@ static int check_uint_clears(ID3D11Device *device, ID3D11DeviceContext *context)
     {
         for (k = 0; SUCCEEDED(hr) && k < CLEAR_KINDS; k++)
         {
-            D3D11_UNORDERED_ACCESS_VIEW_DESC desc = {.Format = formats[i].format};
             ID3D11Resource *resource = NULL, *copy = NULL;
             ID3D11UnorderedAccessView *uav = NULL;
             BYTE want[16], first[16] = {0};
@@ -7215,25 +7314,13 @@ static int check_uint_clears(ID3D11Device *device, ID3D11DeviceContext *context)
             /* Has no typed buffers, see typed-buffers */
             if (k == CLEAR_BUFFER && formats[i].format == DXGI_FORMAT_B8G8R8A8_UNORM)
                 continue;
-            desc.ViewDimension = k == CLEAR_2D      ? D3D11_UAV_DIMENSION_TEXTURE2D
-                                 : k == CLEAR_3D    ? D3D11_UAV_DIMENSION_TEXTURE3D
-                                 : k == CLEAR_BUFFER ? D3D11_UAV_DIMENSION_BUFFER
-                                                     : D3D11_UAV_DIMENSION_TEXTURE2DARRAY;
-            if (k == CLEAR_ARRAY)
-                desc.Texture2DArray.ArraySize = CLEAR_LAYERS;
-            else if (k == CLEAR_SLICE)
-                desc.Texture2DArray = (D3D11_TEX2D_ARRAY_UAV){1, 1, 1};
-            else if (k == CLEAR_3D)
-                desc.Texture3D.WSize = CLEAR_LAYERS;
-            else if (k == CLEAR_BUFFER)
-            {
-                desc.Buffer.FirstElement = 1;
-                desc.Buffer.NumElements = CLEAR_TEXELS - 2;
-            }
+            /* Have no format and store words */
+            if (k > CLEAR_BUFFER && formats[i].format != DXGI_FORMAT_R32_SINT)
+                continue;
             texel_size = pack_texel(&formats[i], values[0], want);
             if (SUCCEEDED(hr = create_cleared(device, k, formats[i].format, texel_size, FALSE, &resource))
                 && SUCCEEDED(hr = create_cleared(device, k, formats[i].format, texel_size, TRUE, &copy)))
-                hr = ID3D11Device_CreateUnorderedAccessView(device, resource, &desc, &uav);
+                hr = create_cleared_view(device, k, formats[i].format, resource, &uav);
             for (v = 0; SUCCEEDED(hr) && v < 2; v++, checked++)
             {
                 static const UINT zeros[4];
@@ -7242,21 +7329,16 @@ static int check_uint_clears(ID3D11Device *device, ID3D11DeviceContext *context)
                 ID3D11DeviceContext_ClearUnorderedAccessViewUint(context, uav, zeros);
                 ID3D11DeviceContext_ClearUnorderedAccessViewUint(context, uav, values[v]);
                 ID3D11DeviceContext_CopyResource(context, copy, resource);
-                hr = count_wrong_texels(context, k, copy, want, texel_size, &wrong, first);
+                hr = count_wrong_texels(context, k, copy, NULL, 0, want, texel_size, &wrong, first);
                 if (FAILED(hr) || !wrong)
                     continue;
                 bad++;
-                printf(PREFIX "uint-clears: format %u, %s, %s values: %u texels wrong, bytes", formats[i].format, kinds[k],
-                       v ? "wide" : "small", wrong);
-                for (wrong = 0; wrong < texel_size; wrong++)
-                    printf(" %02x", first[wrong]);
-                printf(", want");
-                for (wrong = 0; wrong < texel_size; wrong++)
-                    printf(" %02x", want[wrong]);
-                printf("\n");
+                printf(PREFIX "uint-clears: format %u, %s, %s values: ", formats[i].format, clear_kinds[k],
+                       v ? "wide" : "small");
+                print_wrong_texels(wrong, first, want, texel_size);
             }
             if (FAILED(hr))
-                printf(PREFIX "uint-clears: format %u, %s\n", formats[i].format, kinds[k]);
+                printf(PREFIX "uint-clears: format %u, %s\n", formats[i].format, clear_kinds[k]);
             if (uav)
                 ID3D11UnorderedAccessView_Release(uav);
             if (copy)
@@ -7272,6 +7354,85 @@ static int check_uint_clears(ID3D11Device *device, ID3D11DeviceContext *context)
     }
     printf(PREFIX "uint-clears: %u of %u checks wrong\n", bad, checked + (UINT)ARRAYSIZE(formats) - 1);
     printf(PREFIX "uint-clears check %s\n", bad ? "FAILED" : "ok");
+    ID3D11DeviceContext_Release(context);
+    ID3D11Device_Release(device);
+    return bad != 0;
+}
+
+static int check_clear_view(ID3D11Device *device, ID3D11DeviceContext *context)
+{
+    /* Inside, over two edges, up to the last texel of the mip of CLEAR_SLICE, and one that ends before it starts */
+    static const D3D11_RECT areas[] = {{1, 1, 3, 2}, {-5, 2, 2, 100}, {2, 0, 2, 4}, {4, 3, 2, 4}};
+    static const D3D11_RECT ranges[] = {{3, 0, 9, 1}, {-5, 0, 1, 1}, {100, 0, 1000, 1}, {20, 0, 20, 1}, {40, 0, 30, 1}};
+    static const struct
+    {
+        struct clear_format format;
+        float color[4];
+        UINT want[4];
+    } clears[] = {
+        {{DXGI_FORMAT_R8G8B8A8_UNORM, {8, 8, 8, 8}, FALSE}, {1.0f, 0.2f, -1.0f, 2.0f}, {255, 51, 0, 255}},
+        {{DXGI_FORMAT_R8G8B8A8_UINT, {8, 8, 8, 8}, FALSE}, {17.0f, 235.99f, 300.0f, -5.0f}, {17, 235, 255, 0}},
+        {{DXGI_FORMAT_R8G8B8A8_SINT, {8, 8, 8, 8}, FALSE}, {-5.0f, 100.75f, 300.0f, -300.0f}, {-5, 100, 127, -128}},
+        {{DXGI_FORMAT_R32G32B32A32_UINT, {32, 32, 32, 32}, FALSE}, {NAN, INFINITY, 16777216.0f, 1.0f},
+         {0, 0xffffffff, 0x1000000, 1}},
+        {{DXGI_FORMAT_R32_SINT, {32}, FALSE}, {-3e9f}, {0x80000000}},
+        {{DXGI_FORMAT_R32_FLOAT, {32}, FALSE}, {1.5f, 2.0f, 3.0f, 4.0f}, {0x3fc00000}},
+    };
+    UINT i, k, round, wrong, texel_size, checked = 0, bad = 0;
+    ID3D11DeviceContext1 *context1 = NULL;
+    HRESULT hr;
+
+    hr = ID3D11DeviceContext_QueryInterface(context, &IID_ID3D11DeviceContext1, (void **)&context1);
+    for (i = 0; SUCCEEDED(hr) && i < ARRAYSIZE(clears) * CLEAR_KINDS; i++)
+    {
+        const struct clear_format *format = &clears[i / CLEAR_KINDS].format;
+        ID3D11Resource *resource = NULL, *copy = NULL;
+        ID3D11UnorderedAccessView *uav = NULL;
+        BYTE want[16], first[16] = {0};
+
+        k = i % CLEAR_KINDS;
+        /* Have no format and store the bits of the first component */
+        if (k > CLEAR_BUFFER && format->format != DXGI_FORMAT_R32_FLOAT)
+            continue;
+        texel_size = pack_texel(format, clears[i / CLEAR_KINDS].want, want);
+        if (k == CLEAR_3D)
+            memset(want, 0, sizeof(want));
+        if (SUCCEEDED(hr = create_cleared(device, k, format->format, texel_size, FALSE, &resource))
+            && SUCCEEDED(hr = create_cleared(device, k, format->format, texel_size, TRUE, &copy)))
+            hr = create_cleared_view(device, k, format->format, resource, &uav);
+        for (round = 0; SUCCEEDED(hr) && round < 2; round++, checked++)
+        {
+            const D3D11_RECT *rects = !round ? NULL : k >= CLEAR_BUFFER ? ranges : areas;
+            const UINT count = !round ? 0 : k >= CLEAR_BUFFER ? ARRAYSIZE(ranges) : ARRAYSIZE(areas);
+            static const UINT zeros[4];
+
+            ID3D11DeviceContext_ClearUnorderedAccessViewUint(context, uav, zeros);
+            ID3D11DeviceContext1_ClearView(context1, (ID3D11View *)uav, clears[i / CLEAR_KINDS].color, rects, count);
+            ID3D11DeviceContext_CopyResource(context, copy, resource);
+            hr = count_wrong_texels(context, k, copy, rects, count, want, texel_size, &wrong, first);
+            if (FAILED(hr) || !wrong)
+                continue;
+            bad++;
+            printf(PREFIX "clear-view: format %u, %s, %u rectangles: ", format->format, clear_kinds[k], count);
+            print_wrong_texels(wrong, first, want, texel_size);
+        }
+        if (FAILED(hr))
+            printf(PREFIX "clear-view: format %u, %s\n", format->format, clear_kinds[k]);
+        if (uav)
+            ID3D11UnorderedAccessView_Release(uav);
+        if (copy)
+            ID3D11Resource_Release(copy);
+        if (resource)
+            ID3D11Resource_Release(resource);
+    }
+    if (FAILED(hr))
+    {
+        printf(PREFIX "clear-view: a call failed, %#lx\n", (unsigned long)hr);
+        return 3;
+    }
+    printf(PREFIX "clear-view: %u of %u checks wrong\n", bad, checked);
+    printf(PREFIX "clear-view check %s\n", bad ? "FAILED" : "ok");
+    ID3D11DeviceContext1_Release(context1);
     ID3D11DeviceContext_Release(context);
     ID3D11Device_Release(device);
     return bad != 0;
@@ -7689,6 +7850,7 @@ static const struct
     {"resource-clamp", check_resource_clamp},
     {"early-stores", check_early_stores},
     {"uint-clears", check_uint_clears},
+    {"clear-view", check_clear_view},
     {"clamp-above-max", check_clamp_above_max},
     {"uav-order", check_uav_order},
     {"pass-sharing", check_pass_sharing},
@@ -7715,8 +7877,8 @@ int main(int argc, char **argv)
                       "|staging-copies|srgb-copies|display-modes|failed-resize|held-buffer"
                       "|frame-latency|vertical-blank|unset-outputs|quad-derivatives|mip-rounding"
                       "|sampler-bias|packed-inputs|masked-centroid|unbound-uavs"
-                      "|sample-counts|resource-clamp|early-stores|uint-clears|clamp-above-max"
-                      "|uav-order|pass-sharing|discard-lock\n");
+                      "|sample-counts|resource-clamp|early-stores|uint-clears|clear-view"
+                      "|clamp-above-max|uav-order|pass-sharing|discard-lock\n");
         return 4;
     }
 
