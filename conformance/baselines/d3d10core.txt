@@ -1,11 +1,11 @@
 # Conformance baseline of d3d10core_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record d3d10core`: do not edit.
-# wine: wine-12.0-rc3-177-gb849ae3b222
-# component: dxmt=c98b08cb5d405aaf2ed049728e2f665728bc1ae3
-# component: fex=bad26c8bf3fa950cb862ea8fb9e35324182b0222
-# component: mesa=cd66aa6bb7a9cfbf00c83a5a950324c47d648d59
-# component: mullion=319351326bb1c22680084eff0dad849e5eb745d5
-# component: vkd3d-proton=20ad9f8a32126abf8f68349aa8b1da09f1f0aa9f
+# wine: wine-12.0-rc3-214-gbd19e4c5a00
+# component: dxmt=fc8ef7bbcca1bed4ca4a522978c34dac6cb4e661
+# component: fex=539790db1d46dbff0d56124e8832b922e3b5d3ae
+# component: mesa=01862b4fffb38188e96752e3ab6bc3f44db996a9
+# component: mullion=8314ef3a1b2031610fe3db58b6938d2f05dd62ec
+# component: vkd3d-proton=21dd101488088b4faf8688ed9cebc046b2625dc5
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 
 [i386-windows d3d10core]
@@ -73,7 +73,7 @@ test_layered_rtv_mismatch fail failed=1 sites=1 todo_succeeded=0 skipped=0
 test_line_antialiasing_blending ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_multiple_render_targets ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_multiple_viewports fail failed=2 sites=2 todo_succeeded=0 skipped=0
-test_multisample_resolve fail failed=4 sites=1 todo_succeeded=0 skipped=0
+test_multisample_resolve ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_null_sampler ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_occlusion_query fail failed=4 sites=4 todo_succeeded=2 skipped=0
 test_pipeline_statistics_query fail failed=17 sites=17 todo_succeeded=0 skipped=0
@@ -188,7 +188,7 @@ test_layered_rtv_mismatch fail failed=1 sites=1 todo_succeeded=0 skipped=0
 test_line_antialiasing_blending ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_multiple_render_targets ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_multiple_viewports fail failed=2 sites=2 todo_succeeded=0 skipped=0
-test_multisample_resolve fail failed=4 sites=1 todo_succeeded=0 skipped=0
+test_multisample_resolve ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_null_sampler ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_occlusion_query fail failed=4 sites=4 todo_succeeded=2 skipped=0
 test_pipeline_statistics_query fail failed=17 sites=17 todo_succeeded=0 skipped=0

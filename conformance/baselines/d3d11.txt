@@ -1,11 +1,11 @@
 # Conformance baseline of d3d11_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record d3d11`: do not edit.
-# wine: wine-12.0-rc3-192-ge548db804c7
-# component: dxmt=cdac19b29b9ff76039059e479f849e388815ea16
-# component: fex=5bf7e0a40d99636ddd40bc5fa86a28cb549b70a8
-# component: mesa=dc63e08b04601ee9ef9b8f62a268ded0e1091d99
+# wine: wine-12.0-rc3-214-gbd19e4c5a00
+# component: dxmt=fc8ef7bbcca1bed4ca4a522978c34dac6cb4e661
+# component: fex=539790db1d46dbff0d56124e8832b922e3b5d3ae
+# component: mesa=01862b4fffb38188e96752e3ab6bc3f44db996a9
 # component: mullion=8314ef3a1b2031610fe3db58b6938d2f05dd62ec
-# component: vkd3d-proton=20ad9f8a32126abf8f68349aa8b1da09f1f0aa9f
+# component: vkd3d-proton=21dd101488088b4faf8688ed9cebc046b2625dc5
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 
 [i386-windows d3d11]
@@ -108,7 +108,7 @@ test_line_antialiasing_blending ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_logic_op fail failed=2 sites=2 todo_succeeded=0 skipped=0
 test_multiple_render_targets ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_multiple_viewports fail failed=2 sites=2 todo_succeeded=0 skipped=0
-test_multisample_resolve fail failed=8 sites=1 todo_succeeded=0 skipped=0
+test_multisample_resolve ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_negative_viewports fail failed=2 sites=2 todo_succeeded=4 skipped=0
 test_null_sampler ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_nv12 ok failed=0 sites=0 todo_succeeded=0 skipped=1
@@ -279,7 +279,7 @@ test_line_antialiasing_blending ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_logic_op fail failed=2 sites=2 todo_succeeded=0 skipped=0
 test_multiple_render_targets ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_multiple_viewports fail failed=2 sites=2 todo_succeeded=0 skipped=0
-test_multisample_resolve fail failed=8 sites=1 todo_succeeded=0 skipped=0
+test_multisample_resolve ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_negative_viewports fail failed=2 sites=2 todo_succeeded=4 skipped=0
 test_null_sampler ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_nv12 ok failed=0 sites=0 todo_succeeded=0 skipped=1
