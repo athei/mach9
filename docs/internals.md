@@ -2318,15 +2318,16 @@ On a Mac without a Metal 4 GPU, such as a hosted CI runner, the checks
 that need a KosmicKrisp device or Zink change or are left out, and so are
 the stream output and `dxmt.exe` runs on both Metal trees, which are for
 the path for Apple GPUs, the runs of `storeorder.exe` on the GPU, and the
-`otherwindow.exe` and `sharedres.exe` runs, except the GDI runs of
-`otherwindow.exe`. So are the checks that
+`otherwindow.exe`, `clientview.exe` and `sharedres.exe` runs, except the
+GDI runs of `otherwindow.exe`. So are the checks that
 need Apple's accelerated OpenGL on a Mac without it
 ([`smoke/metal4.m`](../smoke/metal4.m),
 [`smoke/opengl.m`](../smoke/opengl.m)). The step says which, also for
 the OpenGL runs of [`smoke/otherwindow.c`](../smoke/otherwindow.c) on
 Zink and on Apple's OpenGL. Without the Screen Recording permission of
-the app that runs the step, those runs cannot capture the window, and the
-step says that it did not check the colors, and without the
+the app that runs the step, those runs and the ones of
+[`smoke/clientview.c`](../smoke/clientview.c) cannot capture the window,
+and the step says that it did not check the colors, and without the
 Accessibility permission it leaves out the programs that need posted
 input, [`smoke/sizing.c`](../smoke/sizing.c),
 [`smoke/rawmotion.c`](../smoke/rawmotion.c) and

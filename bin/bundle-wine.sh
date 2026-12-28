@@ -1575,6 +1575,7 @@ smoke_test() {
     check_dxmt_runs "${wine_env[@]}"
     check_nvdriver_runs "${wine_env[@]}"
     check_otherwindow_runs "${wine_env[@]}"
+    check_clientview_runs "${wine_env[@]}"
     check_sharedres_runs "${wine_env[@]}"
     echo "  The order of a thread's texture stores on DXMT..."
     check_storeorder_runs "${wine_env[@]}"
@@ -3045,6 +3046,62 @@ check_otherwindow_runs() {
         grep "wine-build smoke test: $arch " "$log" | sed 's/^/    /'
     done
     run_otherwindow_parent d3d11 default "$@"
+}
+
+# check_clientview_runs <env-command>...: build smoke/clientview.c for aarch64
+# and run its cases in the booted throwaway prefix through smoke/wincapture.c,
+# which check_otherwindow_runs built. The program presents to a window and draws
+# into it with GDI, and the capture has to show the one of the two pictures the
+# case is about (check_window_halves): the frame while a swapchain is there, also
+# when no other frame comes, with a GDI child window above it, and what GDI drew
+# before the first frame, once the swapchain is gone, or with
+# UpdateLayeredWindow. winemac used to hide the view of a Vulkan swapchain at
+# each GDI flush, so a blinking caret made the window flash (mach9 #714). Vulkan
+# runs every case, and mtld3d, DXMT, vkd3d-proton and wined3d on Vulkan the two
+# that a change for one of them can break in the others. The architecture does
+# not matter: the code is on the unix side. Left out without a Metal 4 GPU. A
+# clean run takes about 2 seconds; the limit of 20 leaves room for a loaded
+# machine.
+check_clientview_runs() {
+    local exe="$TMP_DIR/clientview.exe" headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    local run name rule what log quit api case
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping clientview.exe: it needs a Metal 4 GPU."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/clientview.c; bin/build-mesa.sh installs them"
+        smoke_stop
+        exit 1
+    fi
+    "$MINGW_DIR/bin/aarch64-w64-mingw32-clang" -O2 -I "$headers" -o "$exe" "$REPO_DIR/smoke/clientview.c" \
+        -ld3d9 -ld3d11 -ldxgi -lgdi32
+    for run in "vulkan idle" "vulkan replaced" "vulkan reopened" "vulkan child" "vulkan first" "vulkan destroyed" \
+               "vulkan again" "vulkan retired" "vulkan covered" "vulkan device" "vulkan surface" "vulkan layered" \
+               "d3d9 idle" "d3d9 destroyed" "d3d11 idle" "d3d11 destroyed" "d3d12 idle" "d3d12 destroyed" \
+               "d3d9 idle wined3d" "d3d9 destroyed wined3d"; do
+        read -r api case name <<<"$run"
+        rule=()
+        if [ "$name" = wined3d ]; then
+            rule=(WINE_COMPATDB="exe=clientview.exe;d3d9=wined3d;wined3d=vulkan")
+        fi
+        what="clientview.exe $api $case${name:+ ($name on Vulkan)}"
+        log="$TMP_DIR/clientview-$api-$case${name:+-$name}.log"
+        quit="${log%.log}.quit"
+        rm -f "$quit"
+        time_mark "smoke: $what"
+        echo "  Running $what..."
+        run_limited 20 "$log" "$TMP_DIR/wincapture" "${log%.log}.png" "$quit" \
+            "$@" "${rule[@]+"${rule[@]}"}" "$WINE_DIR/bin/wine" "$exe" "$api" "$case" "Z:${quit//\//\\}"
+        smoke_check "$what" 20 "$log"
+        if ! grep -q "wine-build smoke test: aarch64 clientview $api $case ok" "$log"; then
+            echo "Error: $what did not print 'clientview $api $case ok'"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+        check_window_halves "$what" "$log"
+    done
 }
 
 # check_sharedres_runs <env-command>...: build smoke/sharedres.c for

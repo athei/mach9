@@ -1,6 +1,6 @@
 /* The host program bundle-wine.sh builds to capture the window of a Wine
  * program by its window number, for the opengl and gdi cases of
- * smoke/otherwindow.c and for smoke/colorkey.c:
+ * smoke/otherwindow.c, for smoke/colorkey.c and for smoke/clientview.c:
  *
  *   wincapture <png> <quit file> <command>...
  *
