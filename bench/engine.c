@@ -9,7 +9,8 @@
  *               close the section and run the code from an executable view.
  *               Long functions make up most of it, as a compile whose time
  *               grows faster than the code shows there (compile_cost in
- *               smoke/fex.c).
+ *               smoke/fex.c). The code is new in every run, since FEX keeps
+ *               the translation of code that comes back unchanged.
  *   coldstart   start a large program (coldstart.c) that runs each of its
  *               functions once, and wait for its end.
  *   exceptions  raised exceptions and read faults that a vectored handler
@@ -134,21 +135,17 @@ static DWORD put_function(BYTE *p, unsigned int insts, BYTE key)
 static double loader(void)
 {
     static BYTE packed[CODE_SIZE];
-    static DWORD want;
     const BYTE key = 0x5a;
     double start, elapsed;
     HANDLE section;
     BYTE *rw, *rx, *p;
-    DWORD sum = 0;
+    DWORD sum = 0, want = 0;
     unsigned int i;
 
-    if (!want)
-    {
-        for (i = 0, p = packed; i < LONG_FUNCS; i++, p += LONG_INSTS * INST_SIZE)
-            want += put_function(p, LONG_INSTS, key);
-        for (i = 0; i < SHORT_FUNCS; i++, p += SHORT_INSTS * INST_SIZE)
-            want += put_function(p, SHORT_INSTS, key);
-    }
+    for (i = 0, p = packed; i < LONG_FUNCS; i++, p += LONG_INSTS * INST_SIZE)
+        want += put_function(p, LONG_INSTS, key);
+    for (i = 0; i < SHORT_FUNCS; i++, p += SHORT_INSTS * INST_SIZE)
+        want += put_function(p, SHORT_INSTS, key);
 
     start = now_ms();
     if (!(section = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_EXECUTE_READWRITE, 0, CODE_SIZE, NULL)))
