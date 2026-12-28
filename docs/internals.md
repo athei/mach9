@@ -118,7 +118,8 @@ scripts also run alone.
 - A script builds nothing when its directory is complete and has the
   `KEY` it would write now (`skip_current_dist`); `--clean` deletes the
   directory. DXMT and Mullion also build whenever the Wine source has
-  uncommitted changes.
+  uncommitted changes. A build tree copied from another build root is
+  refused (`check_copied_trees`); copy only the staged directories.
 - `--print-key` prints that `KEY` and exits; the release workflow keys
   its caches on it ([other caches](maintenance.md#other-caches)).
 - `WINE_BUILD_CCACHE`, the absolute path of a ccache, runs the compilers

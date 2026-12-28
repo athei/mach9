@@ -174,7 +174,7 @@ claim_tree "$DXMT_DIST" dxmt-dist "$CLEAN"
 # those changes move, so a dist built against one is never taken as
 # current; the build is then incremental.
 case "$WINE_COMMIT" in
-    *-dirty) ;;
+    *-dirty) check_copied_trees ;;
     *) skip_current_dist "$DXMT_DIST" DXMT "$DXMT_WANT" dxmt_key ;;
 esac
 

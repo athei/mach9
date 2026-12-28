@@ -498,7 +498,9 @@ has_entries() {
 # <dir> is missing, empty but for a .DS_Store (has_entries), or marked as
 # that same tree. A directory with no marker is also taken when its parent
 # is BUILD_TOP or another tree: the default places of trees made before there
-# were markers. A git checkout never is.
+# were markers. A git checkout never is. check_copied_trees reads the trees
+# from CLAIMED_TREES.
+CLAIMED_TREES=()
 claim_tree() {
     local dir="$1" mark="$2" found parent
     if [ -z "$dir" ]; then
@@ -524,6 +526,39 @@ claim_tree() {
     fi
     mkdir -p "$dir"
     echo "$mark" > "$dir/$TREE_MARKER"
+    CLAIMED_TREES+=("$dir")
+}
+
+# check_copied_trees: exit when a claimed tree holds CMake or meson build
+# trees that were configured at another path, and name them. Such a copy keeps
+# the paths of the original, and building in it installs into the original's
+# directories.
+check_copied_trees() {
+    local dir file tree recorded copies=""
+    for dir in ${CLAIMED_TREES[@]+"${CLAIMED_TREES[@]}"}; do
+        for file in "$dir"/*/CMakeCache.txt "$dir"/*/meson-info/meson-info.json; do
+            [ -f "$file" ] || continue
+            case "$file" in
+                *.txt)
+                    tree=$(dirname "$file")
+                    recorded=$(sed -n 's/^CMAKE_CACHEFILE_DIR:INTERNAL=//p' "$file")
+                    ;;
+                *)
+                    tree=$(dirname "$(dirname "$file")")
+                    recorded=$(plutil -extract directories.build raw -o - "$file" 2>/dev/null) || recorded=""
+                    ;;
+            esac
+            if [ -n "$recorded" ] && [ ! "$recorded" -ef "$tree" ]; then
+                copies+="    $tree (a copy of $recorded)"$'\n'
+            fi
+        done
+    done
+    if [ -n "$copies" ]; then
+        echo "Error: these build trees are copies, and building in them would write to the originals."
+        echo "Remove them and run the script again:"
+        printf '%s' "$copies"
+        exit 1
+    fi
 }
 
 # macho_minos <file>: print the minos of the Mach-O <file>, of its newest
@@ -859,13 +894,17 @@ print_dist_key() {
 # when <dir> holds a complete dist from <commit>, the commit the ref names
 # now (its COMMIT), whose KEY is the one <key-function> gives for <commit>.
 # An empty <commit>, a ref that did not resolve, never matches: the script
-# then fetches the ref and builds.
+# then fetches the ref and builds, in trees that check_copied_trees accepts.
 skip_current_dist() {
     local key
-    [ -n "$3" ] && [ -f "$1/COMMIT" ] || return 0
+    if [ -z "$3" ] || [ ! -f "$1/COMMIT" ]; then
+        check_copied_trees
+        return 0
+    fi
     key=$("$4" "$3")
     if [ "$(cat "$1/COMMIT")" != "$3" ] || [ "$(cat "$1/KEY" 2>/dev/null)" != "$key" ]; then
         echo "==> $2: $1 is not $3 with the KEY it would get now; building"
+        check_copied_trees
         return 0
     fi
     echo "==> $2 $3 is staged in $1 with the KEY it would get now; not building it"

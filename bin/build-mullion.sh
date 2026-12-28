@@ -143,7 +143,7 @@ claim_tree "$MULLION_DIST" mullion-dist "$CLEAN"
 # As in build-dxmt.sh: a dist built against a Wine source with uncommitted
 # changes is never taken as current.
 case "$WINE_COMMIT" in
-    *-dirty) ;;
+    *-dirty) check_copied_trees ;;
     *) skip_current_dist "$MULLION_DIST" Mullion "$MULLION_WANT" mullion_key ;;
 esac
 
