@@ -1,0 +1,15 @@
+# Windows build 26100.34034
+# 64-bit Windows
+control ud2: 0xc000001d at +0, eip +0, flags 0
+control int3: 0x80000003 at +0, eip +0, flags 0, parameters 0
+control hlt: 0xc0000096 at +0, eip +0, flags 0
+int 00 to 02: 0xc0000005 at +0, eip +0, flags 0, parameters 0, 0xffffffff
+int 03: 0x80000003 at +1, eip +1, flags 0, parameters 0
+int 04: 0xc0000095 at +1, eip +2, flags 0
+int 05 to 28: 0xc0000005 at +0, eip +0, flags 0, parameters 0, 0xffffffff
+int 29: left out, it ends the process
+int 2a to 2b: 0xc0000005 at +0, eip +0, flags 0, parameters 0, 0xffffffff
+int 2c: 0xc0000420 at +0, eip +0, flags 0
+int 2d: 0x80000003 at +3, eip +2, flags 0, parameters 0xffff
+int 2e: 0xc000001d at +0, eip +0, flags 0
+int 2f to ff: 0xc0000005 at +0, eip +0, flags 0, parameters 0, 0xffffffff
