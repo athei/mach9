@@ -208,6 +208,7 @@ cases = [
     "dEQP-VK.pipeline.monolithic.multisample.min_sample_shading*",
     "dEQP-VK.pipeline.monolithic.multisample.z_export.*",
     "dEQP-VK.pipeline.monolithic.multisample.sample_mask*",
+    "dEQP-VK.fragment_operations.early_fragment.*",
 ]
 
 # Multisampled color attachments resolved by the render pass, which
