@@ -1,11 +1,11 @@
 # Conformance baseline of ws2_32_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record ws2_32`: do not edit.
-# wine: wine-12.0-rc3-212-g0882417fb44
-# component: dxmt=ad4dd3b203916681a406773e3f63f0ad4b1d93bd
-# component: fex=539790db1d46dbff0d56124e8832b922e3b5d3ae
-# component: mesa=322d0bea6f46fa23627551f8bebcb03943256aec
-# component: mullion=8314ef3a1b2031610fe3db58b6938d2f05dd62ec
-# component: vkd3d-proton=21dd101488088b4faf8688ed9cebc046b2625dc5
+# wine: wine-12.0-rc3-233-g6de300c5ae9
+# component: dxmt=fc8ef7bbcca1bed4ca4a522978c34dac6cb4e661
+# component: fex=2a729da73207256abbee71f91546d91692bd7572
+# component: mesa=01862b4fffb38188e96752e3ab6bc3f44db996a9
+# component: mullion=144255a701fc59490a1b952dbe33ddd8a46be4f1
+# component: vkd3d-proton=31fd82c8a2f1ec3c47052d4309e6453cb3f4a751
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 
 [i386-windows afd]
@@ -17,7 +17,7 @@ test_get_events ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_get_events_reset ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_getsockname ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_open_device ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_poll fail failed=9 sites=5 todo_succeeded=0 skipped=0
+test_poll ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_poll_completion_port ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_poll_exclusive ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_poll_reset fail failed=1 sites=1 todo_succeeded=0 skipped=0
@@ -34,7 +34,7 @@ test_UDP ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSADuplicateSocket ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSAEnumNetworkEvents ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSAGetOverlappedResult ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_WSAPoll fail failed=5 sites=5 todo_succeeded=4 skipped=0
+test_WSAPoll ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSARecv ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSASendMsg ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSASendTo ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -56,20 +56,20 @@ test_connect_after_failure ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_connect_completion_port ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_connect_time ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_connect_to_closing_peer ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_connect_udp fail failed=3 sites=3 todo_succeeded=0 skipped=0
+test_connect_udp ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_connecting_io ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_empty_recv ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_errors ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_events fail failed=17 sites=6 todo_succeeded=3 skipped=0
+test_events ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_extendedSocketOptions ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_fionbio ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_fionread_siocatmark fail failed=4 sites=4 todo_succeeded=4 skipped=0
+test_fionread_siocatmark fail failed=3 sites=3 todo_succeeded=4 skipped=0
 test_get_extension_func ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_get_interface_list ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_getpeername ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_getsockname ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_icmp ok failed=0 sites=0 todo_succeeded=0 skipped=1
-test_icmpv6 ok failed=0 sites=0 todo_succeeded=0 skipped=1
+test_icmp ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_icmpv6 ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_iocp ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_ip_pktinfo ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_ipv4_cmsg fail failed=11 sites=11 todo_succeeded=0 skipped=0
@@ -79,7 +79,7 @@ test_keepalive_vals ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_listen ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_nonblocking_async_recv ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_reuseaddr fail failed=10 sites=5 todo_succeeded=16 skipped=0
-test_select fail failed=2 sites=2 todo_succeeded=2 skipped=0
+test_select ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_select_after_WSAEventSelect ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_select_failed_connect ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_send ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -100,6 +100,7 @@ test_timeout ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_udp_reset_options ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_unconnected_io ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_unsupported_ioctls ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_urgent_data ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_valid_handle ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_write_watch ok failed=0 sites=0 todo_succeeded=0 skipped=0
 
@@ -112,7 +113,7 @@ test_get_events ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_get_events_reset ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_getsockname ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_open_device ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_poll fail failed=9 sites=5 todo_succeeded=0 skipped=0
+test_poll ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_poll_completion_port ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_poll_exclusive ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_poll_reset fail failed=1 sites=1 todo_succeeded=0 skipped=0
@@ -129,7 +130,7 @@ test_UDP ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSADuplicateSocket ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSAEnumNetworkEvents ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSAGetOverlappedResult ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_WSAPoll fail failed=5 sites=5 todo_succeeded=4 skipped=0
+test_WSAPoll ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSARecv ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSASendMsg ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSASendTo ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -151,20 +152,20 @@ test_connect_after_failure ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_connect_completion_port ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_connect_time ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_connect_to_closing_peer ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_connect_udp fail failed=3 sites=3 todo_succeeded=0 skipped=0
+test_connect_udp ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_connecting_io ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_empty_recv ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_errors ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_events fail failed=17 sites=6 todo_succeeded=3 skipped=0
+test_events ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_extendedSocketOptions ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_fionbio ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_fionread_siocatmark fail failed=4 sites=4 todo_succeeded=4 skipped=0
+test_fionread_siocatmark fail failed=3 sites=3 todo_succeeded=4 skipped=0
 test_get_extension_func ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_get_interface_list ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_getpeername ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_getsockname ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_icmp ok failed=0 sites=0 todo_succeeded=0 skipped=1
-test_icmpv6 ok failed=0 sites=0 todo_succeeded=0 skipped=1
+test_icmp ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_icmpv6 ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_iocp ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_ip_pktinfo ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_ipv4_cmsg fail failed=11 sites=11 todo_succeeded=0 skipped=0
@@ -174,7 +175,7 @@ test_keepalive_vals ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_listen ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_nonblocking_async_recv ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_reuseaddr fail failed=10 sites=5 todo_succeeded=16 skipped=0
-test_select fail failed=2 sites=2 todo_succeeded=2 skipped=0
+test_select ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_select_after_WSAEventSelect ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_select_failed_connect ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_send fail failed=1 sites=1 todo_succeeded=0 skipped=0
@@ -195,6 +196,7 @@ test_timeout ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_udp_reset_options ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_unconnected_io ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_unsupported_ioctls ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_urgent_data ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_valid_handle ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_write_watch ok failed=0 sites=0 todo_succeeded=0 skipped=0
 
@@ -207,7 +209,7 @@ test_get_events ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_get_events_reset ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_getsockname ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_open_device ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_poll fail failed=9 sites=5 todo_succeeded=0 skipped=0
+test_poll ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_poll_completion_port ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_poll_exclusive ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_poll_reset fail failed=1 sites=1 todo_succeeded=0 skipped=0
@@ -224,7 +226,7 @@ test_UDP ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSADuplicateSocket ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSAEnumNetworkEvents ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSAGetOverlappedResult ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_WSAPoll fail failed=5 sites=5 todo_succeeded=4 skipped=0
+test_WSAPoll ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSARecv ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSASendMsg ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_WSASendTo ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -246,20 +248,20 @@ test_connect_after_failure ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_connect_completion_port ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_connect_time ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_connect_to_closing_peer ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_connect_udp fail failed=3 sites=3 todo_succeeded=0 skipped=0
+test_connect_udp ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_connecting_io ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_empty_recv ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_errors ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_events fail failed=17 sites=6 todo_succeeded=3 skipped=0
+test_events ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_extendedSocketOptions ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_fionbio ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_fionread_siocatmark fail failed=4 sites=4 todo_succeeded=4 skipped=0
+test_fionread_siocatmark fail failed=3 sites=3 todo_succeeded=4 skipped=0
 test_get_extension_func ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_get_interface_list ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_getpeername ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_getsockname ok failed=0 sites=0 todo_succeeded=0 skipped=0
-test_icmp ok failed=0 sites=0 todo_succeeded=0 skipped=1
-test_icmpv6 ok failed=0 sites=0 todo_succeeded=0 skipped=1
+test_icmp ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_icmpv6 ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_iocp ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_ip_pktinfo ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_ipv4_cmsg fail failed=11 sites=11 todo_succeeded=0 skipped=0
@@ -269,7 +271,7 @@ test_keepalive_vals ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_listen ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_nonblocking_async_recv ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_reuseaddr fail failed=10 sites=5 todo_succeeded=16 skipped=0
-test_select fail failed=2 sites=2 todo_succeeded=2 skipped=0
+test_select ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_select_after_WSAEventSelect ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_select_failed_connect ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_send fail failed=1 sites=1 todo_succeeded=0 skipped=0
@@ -290,5 +292,6 @@ test_timeout ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_udp_reset_options ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_unconnected_io ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_unsupported_ioctls ok failed=0 sites=0 todo_succeeded=0 skipped=0
+test_urgent_data ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_valid_handle ok failed=0 sites=0 todo_succeeded=0 skipped=0
 test_write_watch ok failed=0 sites=0 todo_succeeded=0 skipped=0

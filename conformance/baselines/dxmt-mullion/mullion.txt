@@ -1,13 +1,13 @@
 # Conformance baseline of mullion_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record --dxgi dxmt-mullion mullion`: do not edit.
 # dxgi: dxmt-mullion
-# wine: wine-12.0-rc3-185-g5f1357d9069
-# component: dxmt=5c511d862e41056eceb0b83150c37e444b778ddd
-# component: fex=3864e67caf03dd9d23d9acb45832fb2d7ff06d3e
-# component: mesa=dc63e08b04601ee9ef9b8f62a268ded0e1091d99
-# component: mullion=8314ef3a1b2031610fe3db58b6938d2f05dd62ec
-# component: mullion-tests=8314ef3a1b2031610fe3db58b6938d2f05dd62ec
-# component: vkd3d-proton=20ad9f8a32126abf8f68349aa8b1da09f1f0aa9f
+# wine: wine-12.0-rc3-233-g6de300c5ae9
+# component: dxmt=fc8ef7bbcca1bed4ca4a522978c34dac6cb4e661
+# component: fex=2a729da73207256abbee71f91546d91692bd7572
+# component: mesa=01862b4fffb38188e96752e3ab6bc3f44db996a9
+# component: mullion=144255a701fc59490a1b952dbe33ddd8a46be4f1
+# component: mullion-tests=144255a701fc59490a1b952dbe33ddd8a46be4f1
+# component: vkd3d-proton=31fd82c8a2f1ec3c47052d4309e6453cb3f4a751
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 
 [aarch64-windows native]
@@ -45,8 +45,11 @@ d3d12_assembly_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_atomic64_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_atomic64_fallback_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_atomic64_forms_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_atomic64_order_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_atomic64_parts_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_atomic64_pixels_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_atomic64_samples_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_atomic64_screen_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_atomic64_split_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_atomic_store_order_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_atomic_store_order_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -84,6 +87,7 @@ d3d12_bytecode_length_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_cached_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_cached_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_capture ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_capture_keys ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_capture_release ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_castable_formats_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_castable_formats_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -199,6 +203,8 @@ d3d12_early_stores_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_early_stores_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_embedded_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_embedded_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_exchange_loops_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_exchange_loops_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_feature_queries_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_feature_queries_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_features_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -246,6 +252,8 @@ d3d12_geometry_limit_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_geometry_limit_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_geometry_oversize_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_geometry_oversize_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_group_barrier_waits_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_group_barrier_waits_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_groupleader_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_groupleader_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_groupshared_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -262,6 +270,8 @@ d3d12_heap_rebind_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_heap_rebind_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_heap_release_in_flight_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_heap_release_in_flight_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_hidden_exchanges_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_hidden_exchanges_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_ia_patches_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_ia_patches_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_idle_residency_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -325,6 +335,10 @@ d3d12_load_order_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_load_order_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_loader_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_loader_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_lock_release_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_lock_release_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_lock_release_texture_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_lock_release_texture_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_logic_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_logic_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_lossy_textures ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -377,6 +391,8 @@ d3d12_om_order_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_om_order_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_operations_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_operations_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_own_reads_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_own_reads_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_packed_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_partial_clears_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_parts_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -513,6 +529,8 @@ d3d12_residency_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_residency_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_resolve_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_resolve_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_resolve_samples_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_resolve_samples_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_resource_interfaces_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_resource_interfaces_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_resource_map_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -802,8 +820,11 @@ d3d12_assembly_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_atomic64_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_atomic64_fallback_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_atomic64_forms_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_atomic64_order_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_atomic64_parts_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_atomic64_pixels_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_atomic64_samples_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_atomic64_screen_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_atomic64_split_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_atomic_store_order_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_atomic_store_order_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -841,6 +862,7 @@ d3d12_bytecode_length_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_cached_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_cached_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_capture ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_capture_keys ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_capture_release ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_castable_formats_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_castable_formats_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -956,6 +978,8 @@ d3d12_early_stores_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_early_stores_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_embedded_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_embedded_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_exchange_loops_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_exchange_loops_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_feature_queries_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_feature_queries_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_features_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -1003,6 +1027,8 @@ d3d12_geometry_limit_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_geometry_limit_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_geometry_oversize_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_geometry_oversize_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_group_barrier_waits_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_group_barrier_waits_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_groupleader_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_groupleader_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_groupshared_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -1019,6 +1045,8 @@ d3d12_heap_rebind_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_heap_rebind_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_heap_release_in_flight_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_heap_release_in_flight_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_hidden_exchanges_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_hidden_exchanges_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_ia_patches_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_ia_patches_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_idle_residency_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -1082,6 +1110,10 @@ d3d12_load_order_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_load_order_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_loader_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_loader_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_lock_release_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_lock_release_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_lock_release_texture_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_lock_release_texture_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_logic_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_logic_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_lossy_textures ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -1134,6 +1166,8 @@ d3d12_om_order_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_om_order_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_operations_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_operations_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_own_reads_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_own_reads_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_packed_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_partial_clears_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_parts_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -1270,6 +1304,8 @@ d3d12_residency_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_residency_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_resolve_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_resolve_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_resolve_samples_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_resolve_samples_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_resource_interfaces_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_resource_interfaces_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_resource_map_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
