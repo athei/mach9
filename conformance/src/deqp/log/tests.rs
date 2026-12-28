@@ -38,3 +38,20 @@ fn a_result_line_without_a_case_is_ignored() {
     assert_eq!(output.results.len(), 0);
     assert_eq!(output.unfinished, None);
 }
+
+#[test]
+fn a_pass_behind_a_text_of_the_case_is_a_warning() {
+    let text = "Test case 'dEQP-VK.a.one'..\nRendered color image is not correct  Pass \
+                (Success)\n\nTest case 'dEQP-VK.a.two'..\nMESA:  Passed (x)\nno image  Fail \
+                (expected  Pass (x))\n\nTest case 'dEQP-VK.a.three'..\n  wrong image  Pass (x)\n";
+    let output = parse(text);
+    assert_eq!(
+        output.results,
+        [
+            (String::from("dEQP-VK.a.one"), Status::Warn),
+            (String::from("dEQP-VK.a.two"), Status::Fail),
+            (String::from("dEQP-VK.a.three"), Status::Warn),
+        ]
+    );
+    assert_eq!(output.unfinished, None);
+}

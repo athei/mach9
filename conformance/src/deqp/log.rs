@@ -10,9 +10,11 @@
 //! ```
 //!
 //! The input is its stdout and stderr merged by lines, so the driver's and
-//! the loader's lines can come between the two; a line counts as the result
-//! only when it starts with two spaces and a result name deqp knows,
-//! followed by ` (`.
+//! the loader's lines can come between the two. A line counts as the result
+//! only when it has two spaces and a result name deqp knows, followed by
+//! ` (`. They are not always at its start: a case can print a text without a
+//! line break before its result. Some report a wrong image only that way and
+//! pass, so a pass behind a text counts as a warning.
 
 use crate::deqp::expected::Status;
 
@@ -52,11 +54,22 @@ pub fn parse(text: &str) -> Output {
     }
 }
 
-/// The status of a result line, `  <Result> (<description>)`.
+/// The status of a result line, `  <Result> (<description>)`. Behind a text
+/// of the case, a pass is [`Status::Warn`].
 fn result_line(line: &str) -> Option<Status> {
-    let rest = line.strip_prefix("  ")?;
-    let (name, _) = rest.split_once(" (")?;
-    Status::from_deqp(name)
+    let (at, status) = line
+        .split("  ")
+        .enumerate()
+        .skip(1)
+        .find_map(|(at, part)| {
+            let (name, _) = part.split_once(" (")?;
+            Some((at, Status::from_deqp(name)?))
+        })?;
+    let alone = at == 1 && line.starts_with("  ");
+    if status == Status::Pass && !alone {
+        return Some(Status::Warn);
+    }
+    Some(status)
 }
 
 #[cfg(test)]
