@@ -1614,35 +1614,41 @@ static CONTEXT interrupt_context;
 /* In front of handler. Goes on behind the INT. */
 static LONG CALLBACK interrupt_handler(EXCEPTION_POINTERS *e)
 {
-    if ((BYTE *)(ULONG_PTR)CTX_PC(e->ContextRecord) != interrupt_at) return EXCEPTION_CONTINUE_SEARCH;
+    if ((ULONG_PTR)CTX_PC(e->ContextRecord) - (ULONG_PTR)interrupt_at > 2) return EXCEPTION_CONTINUE_SEARCH;
     interrupt_faults++;
     interrupt_record = *e->ExceptionRecord;
     interrupt_context = *e->ContextRecord;
-    CTX_PC(e->ContextRecord) += 2;
+    CTX_PC(e->ContextRecord) = (ULONG_PTR)interrupt_at + 2;
     return EXCEPTION_CONTINUE_EXECUTION;
 }
 
 /* Interrupts that programs may not raise are an access violation at an unknown
- * address. INT 2Eh makes a system call in 64-bit code only, and is an illegal
- * instruction in 32-bit code. Wine's 32-bit ntdll does get into FEX by an INT
- * 2Eh, in a page of FEX's own, and FEX ran any other one forever. The handler
- * must see the registers at the instruction, and the code must go on when it
- * steps over it. The second call of each round starts at the INT, so that its
- * block has the bytes of FEX's, by which the disk cache finds it. */
+ * address. In 32-bit code INT 4 is an overflow, reported behind the
+ * instruction, and INT 2Eh an illegal instruction, where 64-bit code makes a
+ * system call. windows/results/interrupts32.txt has the values of Windows.
+ * Wine's 32-bit ntdll does get into FEX by an INT 2Eh, in a page of FEX's own,
+ * and FEX ran any other one forever. The handler must see the registers at the
+ * instruction, and the code must go on behind it. The second call of each round
+ * starts at the INT: with FEX_DISKCACHE=1 its block is the one of FEX's page
+ * when the program can't write to the code either, as the cache finds code
+ * outside of images by its bytes and by whether it is writable. */
 static void software_interrupts(void)
 {
     static const struct
     {
         BYTE number;
         DWORD code;
+        unsigned int address, pc; /* from the INT */
     } tests[] =
     {
 #ifdef __i386__
-        {0x2e, UD},
+        {0x04, EXCEPTION_INT_OVERFLOW, 1, 2},
+        {0x2e, UD, 0, 0},
 #endif
-        {0x80, AV},
-        {0xff, AV},
+        {0x80, AV, 0, 0},
+        {0xff, AV, 0, 0},
     };
+    static const DWORD protections[] = {PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_READ};
     /* mov eax, 0xfff; xor ecx, ecx; int number; add eax, 1; ret */
     static const BYTE code[] = {0xb8, 0xff, 0x0f, 0x00, 0x00, 0x31, 0xc9, 0xcd, 0x00, 0x05, 0x01, 0x00, 0x00, 0x00, 0xc3};
     BYTE *page = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
@@ -1650,25 +1656,34 @@ static void software_interrupts(void)
     EXCEPTION_RECORD *r = &interrupt_record;
     CONTEXT *c = &interrupt_context;
     unsigned int i, round, number, params;
+    DWORD prot;
     int got;
 
     interrupt_at = page + 7;
-    for (i = 0; i < ARRAYSIZE(tests); i++)
+    for (i = 0; i < ARRAYSIZE(tests) * ARRAYSIZE(protections); i++)
     {
-        number = tests[i].number;
-        params = tests[i].code == AV ? 2 : 0;
+        const unsigned int test = i / ARRAYSIZE(protections);
+
+        prot = protections[i % ARRAYSIZE(protections)];
+        number = tests[test].number;
+        params = tests[test].code == AV ? 2 : 0;
+        protect(page, PAGE, PAGE_EXECUTE_READWRITE);
         memcpy(page, code, sizeof(code));
         page[8] = number;
+        protect(page, PAGE, prot);
         FlushInstructionCache(GetCurrentProcess(), page, PAGE);
         interrupt_faults = 0;
         for (round = 0; round < 100; round++)
         {
             got = ((int (*)(void))(void *)page)();
-            if (interrupt_faults != (LONG)(2 * round + 1) || r->ExceptionCode != tests[i].code
-                    || r->ExceptionAddress != interrupt_at || r->NumberParameters != params)
-                FAIL("int %#x, round %u: %ld exceptions, %#lx at %p with %lu parameters, wanted %#lx at %p with %u", number,
-                     round, interrupt_faults, r->ExceptionCode, r->ExceptionAddress, r->NumberParameters, tests[i].code,
-                     interrupt_at, params);
+            if (interrupt_faults != (LONG)(2 * round + 1) || r->ExceptionCode != tests[test].code
+                    || r->ExceptionAddress != interrupt_at + tests[test].address || r->NumberParameters != params)
+                FAIL("int %#x, protection %#lx, round %u: %ld exceptions, %#lx at %p with %lu parameters, wanted %#lx at %p with %u",
+                     number, prot, round, interrupt_faults, r->ExceptionCode, r->ExceptionAddress, r->NumberParameters,
+                     tests[test].code, interrupt_at + tests[test].address, params);
+            if ((BYTE *)(ULONG_PTR)CTX_PC(c) != interrupt_at + tests[test].pc)
+                FAIL("int %#x, protection %#lx: pc %p, wanted %p", number, prot, (void *)(ULONG_PTR)CTX_PC(c),
+                     interrupt_at + tests[test].pc);
             if (params && (r->ExceptionInformation[0] || r->ExceptionInformation[1] != ~(ULONG_PTR)0))
                 FAIL("int %#x: [0]=%p [1]=%p, wanted 0 and -1", number, (void *)r->ExceptionInformation[0],
                      (void *)r->ExceptionInformation[1]);
