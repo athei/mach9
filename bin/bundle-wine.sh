@@ -1499,6 +1499,7 @@ smoke_test() {
     fi
     check_c_drive_elsewhere "${wine_env[@]}"
     check_service_repair "${wine_env[@]}"
+    check_wineboot_services "${wine_env[@]}"
 
     # A program that crashes would otherwise wait in winedbg's crash dialog
     # until the time limit, and look like a hang. Without the dialog winedbg
@@ -6109,7 +6110,7 @@ check_menurect_runs() {
 # status of the macOS input method gets it, and one that the program opens or
 # closes itself after that stays as it is when the same status comes again
 # (mach9 #711). It needs no input method and shows no window. Clean runs took
-# 0.3 to 1.6 seconds, but a start can take over 10, hence the limit of 20.
+# 0.3 to 1.6 seconds, and the limit is that of check_menurect_runs.
 check_imeopen_runs() {
     local arch exe log want
     for arch in $SMOKE_PE_ARCHS; do
@@ -6118,8 +6119,8 @@ check_imeopen_runs() {
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/imeopen.c" -limm32
         time_mark "smoke: imeopen.exe $arch"
         echo "  Running imeopen.exe for $arch..."
-        run_limited 20 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
-        smoke_check "imeopen.exe for $arch" 20 "$log"
+        run_limited 9 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
+        smoke_check "imeopen.exe for $arch" 9 "$log"
         want="wine-build smoke test: $arch ime open ok"
         if ! grep -q "$want" "$log"; then
             echo "Error: imeopen.exe for $arch did not print '$want'"
@@ -7798,6 +7799,27 @@ check_service_repair() {
     WINEPREFIX="$prefix" "$WINE_DIR/bin/wineserver" -k 2>/dev/null || true
     if grep -qF "has been updated" "$log"; then
         echo "Error: the second start of the repaired prefix updated it again:"
+        cat "$log"
+        smoke_stop
+        exit 1
+    fi
+}
+
+# check_wineboot_services <env-command>...: run `wineboot -i` as the first
+# program of a session, in the prefix of check_c_drive_elsewhere, and exit
+# unless the session gets one services.exe. ntdll runs `wineboot --init` before
+# that program, and a second services.exe makes the start of a service wait 10
+# seconds. compatdb.so names every process it loads into in the log.
+check_wineboot_services() {
+    local prefix="$TMP_DIR/c-drive-prefix" log="$TMP_DIR/wineboot-services.log" count
+    time_mark "smoke: wineboot -i"
+    echo "  Running wineboot -i as the first program of a session..."
+    run_limited 120 "$log" "$@" WINEPREFIX="$prefix" "$WINE_DIR/bin/wine" wineboot -i
+    smoke_check "wineboot -i" 120 "$log"
+    WINEPREFIX="$prefix" "$WINE_DIR/bin/wineserver" -k 2>/dev/null || true
+    count="$(grep -c "^compatdb: services\.exe " "$log" || true)"
+    if [ "$count" -ne 1 ]; then
+        echo "Error: a session that starts with wineboot -i must get one services.exe, not $count:"
         cat "$log"
         smoke_stop
         exit 1
