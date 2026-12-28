@@ -2,16 +2,17 @@
  * FEX, in its default mode, with FEX_SMCCHECKS=full and with full precision
  * x87, and with FEX_DISKCACHE=1, alone and with FEX_SMCCHECKS=full, for
  * decommit_race, cross_process_protect, rwx_write_race,
- * cross_process_write_race, rx_to_rwx_race and ss_selectors, and with
- * FEX_DISKCACHE=1 for invalid_opcode, for x86_64 and then i686 on one cache,
- * which both architectures must share. Its cases run code in reserved memory
- * and on guard pages, writes to compiled pages, instructions FEX cannot decode
- * or fetch whole, pages taken away or changed while code runs from them, also
- * by another process, which starts this program again as its child, a write to
- * a page while it compiles, also from another process, a page made writable
- * while it compiles, memory syscalls with their out-params on a compiled page,
- * queries of one and writes into one from this process and from a child, code
- * and protections a child changes, other syscalls and reads of files, pipes and
+ * cross_process_write_race, rx_to_rwx_race, ss_selectors and
+ * software_interrupts, and with FEX_DISKCACHE=1 for invalid_opcode, for x86_64
+ * and then i686 on one cache, which both architectures must share. Its cases run
+ * code in reserved memory and on guard pages, writes to compiled pages,
+ * instructions FEX cannot decode or fetch whole, software interrupts that
+ * programs may not raise, pages taken away or changed while code runs from
+ * them, also by another process, which starts this program again as its child,
+ * a write to a page while it compiles, also from another process, a page made
+ * writable while it compiles, memory syscalls with their out-params on a
+ * compiled page, queries of one and writes into one from this process and from a
+ * child, code and protections a child changes, other syscalls and reads of files, pipes and
  * sockets that write their buffer on a compiled page, stores into a page that
  * another thread takes execute from, locked operations over a cache line
  * boundary, also on operands that fault, in the stack's guard pages or whose
@@ -1602,6 +1603,83 @@ static void invalid_opcode(void)
     fn();
     check_fault(UD, page + 5, 0, NULL);
     if (fault_cx != 1) FAIL("cx %p, wanted 1", (void *)fault_cx);
+}
+
+/* What the handler of software_interrupts saw. interrupt_at is the INT. */
+static BYTE *volatile interrupt_at;
+static volatile LONG interrupt_faults;
+static EXCEPTION_RECORD interrupt_record;
+static CONTEXT interrupt_context;
+
+/* In front of handler. Goes on behind the INT. */
+static LONG CALLBACK interrupt_handler(EXCEPTION_POINTERS *e)
+{
+    if ((BYTE *)(ULONG_PTR)CTX_PC(e->ContextRecord) != interrupt_at) return EXCEPTION_CONTINUE_SEARCH;
+    interrupt_faults++;
+    interrupt_record = *e->ExceptionRecord;
+    interrupt_context = *e->ContextRecord;
+    CTX_PC(e->ContextRecord) += 2;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+/* Interrupts that programs may not raise are an access violation at an unknown
+ * address. INT 2Eh makes a system call in 64-bit code only, and is an illegal
+ * instruction in 32-bit code. Wine's 32-bit ntdll does get into FEX by an INT
+ * 2Eh, in a page of FEX's own, and FEX ran any other one forever. The handler
+ * must see the registers at the instruction, and the code must go on when it
+ * steps over it. The second call of each round starts at the INT, so that its
+ * block has the bytes of FEX's, by which the disk cache finds it. */
+static void software_interrupts(void)
+{
+    static const struct
+    {
+        BYTE number;
+        DWORD code;
+    } tests[] =
+    {
+#ifdef __i386__
+        {0x2e, UD},
+#endif
+        {0x80, AV},
+        {0xff, AV},
+    };
+    /* mov eax, 0xfff; xor ecx, ecx; int number; add eax, 1; ret */
+    static const BYTE code[] = {0xb8, 0xff, 0x0f, 0x00, 0x00, 0x31, 0xc9, 0xcd, 0x00, 0x05, 0x01, 0x00, 0x00, 0x00, 0xc3};
+    BYTE *page = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
+    void *veh = AddVectoredExceptionHandler(1, interrupt_handler);
+    EXCEPTION_RECORD *r = &interrupt_record;
+    CONTEXT *c = &interrupt_context;
+    unsigned int i, round, number, params;
+    int got;
+
+    interrupt_at = page + 7;
+    for (i = 0; i < ARRAYSIZE(tests); i++)
+    {
+        number = tests[i].number;
+        params = tests[i].code == AV ? 2 : 0;
+        memcpy(page, code, sizeof(code));
+        page[8] = number;
+        FlushInstructionCache(GetCurrentProcess(), page, PAGE);
+        interrupt_faults = 0;
+        for (round = 0; round < 100; round++)
+        {
+            got = ((int (*)(void))(void *)page)();
+            if (interrupt_faults != (LONG)(2 * round + 1) || r->ExceptionCode != tests[i].code
+                    || r->ExceptionAddress != interrupt_at || r->NumberParameters != params)
+                FAIL("int %#x, round %u: %ld exceptions, %#lx at %p with %lu parameters, wanted %#lx at %p with %u", number,
+                     round, interrupt_faults, r->ExceptionCode, r->ExceptionAddress, r->NumberParameters, tests[i].code,
+                     interrupt_at, params);
+            if (params && (r->ExceptionInformation[0] || r->ExceptionInformation[1] != ~(ULONG_PTR)0))
+                FAIL("int %#x: [0]=%p [1]=%p, wanted 0 and -1", number, (void *)r->ExceptionInformation[0],
+                     (void *)r->ExceptionInformation[1]);
+            /* ZF and PF of the xor, without CF, SF and OF */
+            if (CTX_CX(c) || (c->EFlags & 0x8c5) != 0x44)
+                FAIL("int %#x: cx %p, flags %#lx at the instruction", number, (void *)(ULONG_PTR)CTX_CX(c), c->EFlags);
+            if (got != 0x1000) FAIL("int %#x: returned %#x, wanted 0x1000", number, got);
+            ((void (*)(void))(void *)(page + 7))();
+        }
+    }
+    RemoveVectoredExceptionHandler(veh);
 }
 
 /* A test ah, imm8 that ends the first of two pages, with its immediate on the
@@ -6584,6 +6662,7 @@ static const struct
 } cases[] =
 {
     CASE(invalid_opcode),
+    CASE(software_interrupts),
     CASE(split_noaccess),
     CASE(split_decommitted),
     CASE(split_private),

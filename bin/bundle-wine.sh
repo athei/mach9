@@ -5419,8 +5419,10 @@ check_wmadec_runs() {
 # FEX_SMCCHECKS=full, whose checks read the code once more and must not leave
 # the cache a block that drops itself on every hit. The disk cache runs also
 # take ss_selectors, whose x86_64 threads fill the heap through the cache's
-# copies of their code before the next thread's GDT is allocated from it. The
-# disk cache goes into the prefix, a new one for each of the two runs. Then the
+# copies of their code before the next thread's GDT is allocated from it, and
+# software_interrupts, whose INT 2Eh has the bytes of the one in FEX's own page
+# for system calls, by which the cache finds code outside of images. The disk
+# cache goes into the prefix, a new one for each of the two runs. Then the
 # two architectures share one disk cache (check_fex_disk_cache_shared).
 # <env-command> drops the caller's FEX_* variables, so each run gets the mode it
 # names and only that run has it. A hang is how these cases usually fail, so the
@@ -5444,12 +5446,12 @@ check_fex_runs() {
         rm -rf "$TMP_DIR"/prefix/drive_c/users/*/AppData/Local/fex-emu/DiskCache
         run_fex "$arch" FEX_DISKCACHE=1 16 "$@" FEX_DISKCACHE=1 \
             -- cross_process_protect decommit_race rwx_write_race cross_process_write_race rx_to_rwx_race \
-            ss_selectors
+            ss_selectors software_interrupts
         check_fex_disk_cache "$arch"
         rm -rf "$TMP_DIR"/prefix/drive_c/users/*/AppData/Local/fex-emu/DiskCache
         run_fex "$arch" "FEX_SMCCHECKS=full FEX_DISKCACHE=1" 40 "$@" FEX_SMCCHECKS=full FEX_DISKCACHE=1 \
             -- cross_process_protect decommit_race rwx_write_race cross_process_write_race rx_to_rwx_race \
-            ss_selectors
+            ss_selectors software_interrupts
         check_fex_disk_cache "$arch"
     done
     check_fex_disk_cache_shared "$@"
