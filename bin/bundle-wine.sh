@@ -5754,10 +5754,11 @@ check_terminate_runs() {
 # exceptions, and on both exceptions in and below code without unwind data
 # (smoke/ntdll.c says how). The aarch64 program also changes pages of the other
 # two, so all are built first. A failed case prints why and ends the program.
-# It waits only for its own threads and for the processes it starts, and
-# 10 clean runs for each arch took 0.3 to 0.6 seconds. A block that is copied on
-# every step adds half a second, and up to 2 on a busy Mac, so the limit of 5
-# seconds lets such a run print its ratio too.
+# It waits only for its own threads and for the processes it starts. A clean run
+# takes 0.3 to 0.6 seconds, for aarch64 1.6, since it starts the other two
+# programs again for each case, and GitHub's runners took more than 5 for that. A
+# block that is copied on every step adds half a second, and up to 2 on a busy
+# Mac, so the limit of 15 seconds lets such a run print its ratio too.
 check_ntdll_runs() {
     local arch exe log want last
     for arch in $SMOKE_PE_ARCHS; do
@@ -5768,9 +5769,9 @@ check_ntdll_runs() {
         log="$TMP_DIR/ntdll-$arch.log"
         time_mark "smoke: ntdll.exe $arch"
         echo "  Running ntdll.exe for $arch..."
-        run_limited 5 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
+        run_limited 15 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
         last=$(grep "wine-build smoke test: $arch case " "$log" | tail -n 1 | tr -d '\r' | sed 's/.* case //')
-        smoke_check "ntdll.exe for $arch, in case '$last'," 5 "$log"
+        smoke_check "ntdll.exe for $arch, in case '$last'," 15 "$log"
         want="wine-build smoke test: $arch ntdll cases passed"
         if ! grep -q "$want" "$log"; then
             echo "Error: ntdll.exe for $arch did not print '$want'"
