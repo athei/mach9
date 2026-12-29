@@ -18,9 +18,10 @@
  * small fragment shaders and then SETS with large ones, whose MSL text, and
  * that of its statistics variant, is about 144 KiB, without a pipeline
  * cache, as vkd3d-proton creates them. The growth of malloc_zone_statistics'
- * size_in_use over all zones, the large set's less the small set's, over the
- * same difference of the log's growth, is how many bytes the large pipelines
- * keep per byte of their extra text; at MAX_RATIO or more the check fails.
+ * size_in_use over all zones once a set is compiled, the large set's less the
+ * small set's, over the same difference of the log's growth, is how many
+ * bytes the large pipelines keep per byte of their extra text; at MAX_RATIO
+ * or more the check fails.
  * The vertex shader of both is that of smoke/vkslowfs.vert. The fragment
  * shaders are built here as SPIR-V: a hash of the pixel of LARGE_STEPS or
  * SMALL_STEPS steps, written to an R32_UINT target. Each pipeline of a set
@@ -53,8 +54,9 @@
  * cache: N pipelines, each with a fragment shader of its own of COUNT_STEPS
  * steps, created into an empty cache, then the cache's data, then N again
  * from a second cache made from that data. It prints the time spent in
- * vkCreateGraphicsPipelines, the growth of the heap and of the physical
- * footprint over each half, the size of the data and the warm half's cache
+ * vkCreateGraphicsPipelines and the time from then until all pipelines are
+ * compiled, the growth of the heap and of the physical footprint over each
+ * half with them compiled, the size of the data and the warm half's cache
  * hits, and exits with 1 when a pipeline could not be created or a warm one
  * was no cache hit, else 2 when it could not run, 0 otherwise. The device
  * has pipelineStatisticsQuery only with stats. The shaders differ from run
@@ -423,7 +425,8 @@ static bool create_module(const uint32_t *code, size_t size, VkShaderModule *mod
     return ok(vkCreateShaderModule(device, &info, NULL, module), "vkCreateShaderModule");
 }
 
-static bool create_objects(void)
+/* With stats, for a device with pipelineStatisticsQuery, the query pool too. */
+static bool create_objects(bool stats)
 {
     VkCommandPoolCreateInfo pool_info = { .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
                                           .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
@@ -474,7 +477,8 @@ static bool create_objects(void)
     cmd_info.commandPool = command_pool;
     if (!ok(vkAllocateCommandBuffers(device, &cmd_info, &cmd), "vkAllocateCommandBuffers") ||
         !ok(vkCreateFence(device, &fence_info, NULL, &fence), "vkCreateFence") ||
-        !ok(vkCreateQueryPool(device, &query_info, NULL, &queries), "vkCreateQueryPool") ||
+        (stats &&
+         !ok(vkCreateQueryPool(device, &query_info, NULL, &queries), "vkCreateQueryPool")) ||
         !ok(vkCreateImage(device, &image_info, NULL, &target), "vkCreateImage"))
         return false;
     vkGetImageMemoryRequirements(device, target, &req);
@@ -674,8 +678,53 @@ static bool create_own(uint32_t steps, uint32_t multiplier, VkPipeline *pipeline
     return created;
 }
 
+/* Records a draw of the whole target with pipeline. */
+static void record_draw(VkPipeline pipeline)
+{
+    VkRenderingAttachmentInfo color = { .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
+                                        .imageView = target_view,
+                                        .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
+                                        .storeOp = VK_ATTACHMENT_STORE_OP_STORE };
+    VkRenderingInfo rendering = { .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+                                  .renderArea = { { 0, 0 }, { SIZE, SIZE } },
+                                  .layerCount = 1,
+                                  .colorAttachmentCount = 1,
+                                  .pColorAttachments = &color };
+    VkViewport viewport = { 0.0f, 0.0f, SIZE, SIZE, 0.0f, 1.0f };
+    VkRect2D scissor = { { 0, 0 }, { SIZE, SIZE } };
+
+    vkCmdBeginRendering(cmd, &rendering);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdSetScissor(cmd, 0, 1, &scissor);
+    vkCmdDraw(cmd, 3, 1, 0, 0);
+    vkCmdEndRendering(cmd);
+}
+
+/* Waits until count pipelines are compiled. KosmicKrisp compiles them after
+ * vkCreateGraphicsPipelines has returned, and the texts of the compiles that
+ * run are on the heap uncompressed, which no pipeline keeps. Vulkan has no call
+ * that waits for them, but KosmicKrisp needs the compiled pipeline to record
+ * a draw. The draws are never submitted. */
+static bool finish_compiles(const VkPipeline *pipelines, uint32_t count)
+{
+    VkCommandBufferBeginInfo begin = { .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+    uint32_t i;
+
+    for (i = 0; i < count; i++)
+    {
+        if (!ok(vkResetCommandBuffer(cmd, 0), "vkResetCommandBuffer") ||
+            !ok(vkBeginCommandBuffer(cmd, &begin), "vkBeginCommandBuffer"))
+            return false;
+        record_draw(pipelines[i]);
+        if (!ok(vkEndCommandBuffer(cmd), "vkEndCommandBuffer")) return false;
+    }
+    return ok(vkResetCommandBuffer(cmd, 0), "vkResetCommandBuffer");
+}
+
 /* Creates SETS pipelines with fragment shaders of steps steps and returns the
- * growth of the heap and of the log. */
+ * growth of the heap, once they are compiled, and of the log. */
 static bool create_set(uint32_t steps, VkPipeline *pipelines, int64_t *heap, uint64_t *log)
 {
     uint64_t log_start, log_end;
@@ -686,6 +735,7 @@ static bool create_set(uint32_t steps, VkPipeline *pipelines, int64_t *heap, uin
     heap_start = heap_in_use();
     for (i = 0; i < SETS; i++)
         if (!create_own(steps, HASH_MULTIPLIER + 2 * (i + 1), &pipelines[i])) return false;
+    if (!finish_compiles(pipelines, SETS)) return false;
     *heap = (int64_t)(heap_in_use() - heap_start);
     if (!log_size(&log_end)) return false;
     *log = log_end - log_start;
@@ -744,23 +794,11 @@ static int draw(VkPipeline pipeline, bool query, const char *what)
     VkDependencyInfo after_copy = { .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
                                     .bufferMemoryBarrierCount = 1,
                                     .pBufferMemoryBarriers = &to_host };
-    VkRenderingAttachmentInfo color = { .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
-                                        .imageView = target_view,
-                                        .imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                                        .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-                                        .storeOp = VK_ATTACHMENT_STORE_OP_STORE };
-    VkRenderingInfo rendering = { .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
-                                  .renderArea = { { 0, 0 }, { SIZE, SIZE } },
-                                  .layerCount = 1,
-                                  .colorAttachmentCount = 1,
-                                  .pColorAttachments = &color };
     VkBufferImageCopy region = { .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
                                  .imageExtent = { SIZE, SIZE, 1 } };
     VkSubmitInfo submit = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
                             .commandBufferCount = 1,
                             .pCommandBuffers = &cmd };
-    VkViewport viewport = { 0.0f, 0.0f, SIZE, SIZE, 0.0f, 1.0f };
-    VkRect2D scissor = { { 0, 0 }, { SIZE, SIZE } };
     const uint64_t pixels = (uint64_t)SIZE * SIZE;
     uint32_t wrong = 0, x, y;
     uint64_t count = 0;
@@ -773,12 +811,7 @@ static int draw(VkPipeline pipeline, bool query, const char *what)
         return -1;
     vkCmdPipelineBarrier2(cmd, &before);
     if (query) vkCmdBeginQuery(cmd, queries, 0, 0);
-    vkCmdBeginRendering(cmd, &rendering);
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-    vkCmdSetViewport(cmd, 0, 1, &viewport);
-    vkCmdSetScissor(cmd, 0, 1, &scissor);
-    vkCmdDraw(cmd, 3, 1, 0, 0);
-    vkCmdEndRendering(cmd);
+    record_draw(pipeline);
     if (query) vkCmdEndQuery(cmd, queries, 0);
     vkCmdPipelineBarrier2(cmd, &after_draw);
     vkCmdCopyImageToBuffer(cmd, target, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback, 1, &region);
@@ -920,23 +953,25 @@ static int create_count(uint32_t count, uint32_t seed, VkPipelineCache cache,
     return 0;
 }
 
-static void print_half(const char *what, uint32_t count, uint64_t ns, uint64_t heap_start,
-                       uint64_t footprint_start)
+static bool print_half(const char *what, uint32_t count, const VkPipeline *pipelines, uint64_t ns,
+                       uint64_t heap_start, uint64_t footprint_start)
 {
+    uint64_t start = now_ns(), wait_ns;
+
+    if (!finish_compiles(pipelines, count)) return false;
+    wait_ns = now_ns() - start;
     printf("vkmsltext: count: %s: %.1f ms in vkCreateGraphicsPipelines, %.3f ms per pipeline, "
-           "heap %+lld KiB, physical footprint %+lld KiB\n",
-           what, ns / 1e6, ns / 1e6 / count,
+           "%.1f ms more until all were compiled, heap %+lld KiB, physical footprint %+lld KiB\n",
+           what, ns / 1e6, ns / 1e6 / count, wait_ns / 1e6,
            ((long long)heap_in_use() - (long long)heap_start) / 1024,
            ((long long)footprint() - (long long)footprint_start) / 1024);
+    return true;
 }
 
 /* The count mode: see the comment at the top. */
 static int run_count(uint32_t count, bool stats)
 {
     VkPipelineCacheCreateInfo cache_info = { .sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO };
-    VkPipelineLayoutCreateInfo layout_info = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO
-    };
     uint32_t seed = (uint32_t)time(NULL) ^ ((uint32_t)getpid() << 16), hits = 0, i;
     uint64_t heap_start, footprint_start, ns = 0;
     VkPipelineCache first, second;
@@ -945,11 +980,7 @@ static int run_count(uint32_t count, bool stats)
     void *data;
     int result;
 
-    if (!create_device(stats) ||
-        !ok(vkCreatePipelineLayout(device, &layout_info, NULL, &pipeline_layout),
-            "vkCreatePipelineLayout") ||
-        !create_module(vkslowfs_vert, sizeof(vkslowfs_vert), &vert_module))
-        return 2;
+    if (!create_device(stats) || !create_objects(stats)) return 2;
     if (!(pipelines = calloc(count, sizeof(*pipelines))))
     {
         printf("vkmsltext: out of memory for %u pipelines\n", count);
@@ -965,7 +996,8 @@ static int run_count(uint32_t count, bool stats)
         return 2;
     if ((result = create_count(count, seed, first, pipelines, &ns, &hits)))
         return result;
-    print_half("into an empty cache", count, ns, heap_start, footprint_start);
+    if (!print_half("into an empty cache", count, pipelines, ns, heap_start, footprint_start))
+        return 2;
     if (!ok(vkGetPipelineCacheData(device, first, &size, NULL), "vkGetPipelineCacheData"))
         return 2;
     if (!(data = malloc(size)))
@@ -991,7 +1023,8 @@ static int run_count(uint32_t count, bool stats)
         return 2;
     if ((result = create_count(count, seed, second, pipelines, &ns, &hits)))
         return result;
-    print_half("from the cache data", count, ns, heap_start, footprint_start);
+    if (!print_half("from the cache data", count, pipelines, ns, heap_start, footprint_start))
+        return 2;
     free(data);
     printf("vkmsltext: count: %u of %u pipelines from the cache data were cache hits: %s\n",
            hits, count, hits == count ? "ok" : "FAIL");
@@ -1071,9 +1104,10 @@ int main(int argc, char **argv)
     }
     /* One pipeline of each kind first, so that what the first pipelines of a
      * device allocate once is not counted. */
-    if (!create_device(true) || !create_objects() ||
+    if (!create_device(true) || !create_objects(true) ||
         !create_pipeline(small_module, VK_NULL_HANDLE, NULL, &warm_small) ||
         !create_pipeline(large_module, VK_NULL_HANDLE, NULL, &warm_large) ||
+        !finish_compiles(&warm_small, 1) || !finish_compiles(&warm_large, 1) ||
         !create_set(SMALL_STEPS, small, &small_heap, &small_log) ||
         !log_size(&large_start) || !create_set(LARGE_STEPS, large, &large_heap, &large_log))
     {
