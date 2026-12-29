@@ -2640,9 +2640,10 @@ check_streamout_runs() {
 # with forced early tests keeps its stores on a multisampled target
 # (early-stores), ClearUnorderedAccessViewUint writes the bits it is given in
 # every format (uint-clears), ClearView clears the rectangles it is given, or
-# all, of an unordered access view (clear-view), a SetResourceMinLOD clamp above
-# a sampler's MaxLOD wins (clamp-above-max), an element of a UAV keeps the store
-# of the last draw (uav-order), draws that build lists of fragments share a
+# all, of an unordered access view (clear-view), a LOD clamp of a texture or of
+# the shader above a sampler's MaxLOD wins (clamp-above-max), an element of a
+# UAV keeps the store of the last draw (uav-order), draws that build lists of
+# fragments share a
 # render pass (pass-sharing), a pixel shader that waits for a lock writes
 # nothing behind a discard (discard-lock), targets of 8 samples keep the
 # right ones when they are resolved behind a pass that loads them
