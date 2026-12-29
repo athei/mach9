@@ -36,7 +36,8 @@
  * take beside code and calls take after file reads,
  * a fault in a mov from a memory offset, window-proc callbacks between fetch
  * faults FEX runs again, stores into the code's own page from a block that
- * spills and suspends of a thread in such a block, IRETs to code selectors past
+ * spills and suspends of a thread in such a block, contexts of a thread that is
+ * suspended where a block starts, IRETs to code selectors past
  * the end of their table, which must raise #GP, x87 operations that must leave
  * the callee-saved registers alone, x87 integer stores of NaN and out of range
  * values, for i686 an errno write by 64-bit code before a syscall and a fault,
@@ -5874,6 +5875,148 @@ static void suspend_depth(void)
              (long long)(depths[0] - depths[1]));
 }
 
+/* Pieces of code that a thread goes round in while this one suspends it. Only
+ * indirect jumps, calls and returns lead from one to the next, so FEX can stop
+ * the thread nowhere but at the entry point of a block. There ecx has the number
+ * of the piece, and ST(0) or MM0, and YMM0 have the values for that number,
+ * which the thread's context must show with the address of the piece. The pieces
+ * check them too, as the context lacks the upper half of YMM0. Each loads the
+ * values for the next one while FEX has them in host registers, and then from
+ * memory: that load can fault, so FEX records where the values are. Two pieces
+ * are one block of FEX with two entry points, the second behind a call of ret.
+ * edx has ring_data. */
+#define RING_PIECES 8
+#define RING_ROUNDS 300
+#define RING_MAX_ROUNDS 20000
+
+static struct
+{
+    DWORD ymm[RING_PIECES][8];    /*   0 */
+    ULONGLONG mm[RING_PIECES];    /* 256 */
+    int st[RING_PIECES];          /* 320 */
+    volatile LONG stop;           /* 352 */
+    volatile LONG count;          /* 356 */
+    volatile LONG bad;            /* 360 */
+} __attribute__((aligned(32))) ring_data;
+
+#ifdef __x86_64__
+#define RING_POINTER ".quad "
+#define RING_ADDRESS(label) "lea " label "(%rip), %rax\n\t"
+#else
+#define RING_POINTER ".long "
+#define RING_ADDRESS(label) "mov $" label ", %eax\n\t"
+#endif
+#define RING_AT(offset) #offset "(" VECTOR_REG("dx") ")"
+#define RING_X87_CHECK(n) "fildl " RING_AT(320+4*n) "\n\tfucomip %st(1), %st\n\tjne 7b\n\tjp 7b\n\t"
+#define RING_X87_LOAD(n) "fildl " RING_AT(320+4*n) "\n\tfstp %st(1)\n\t"
+#define RING_MMX_CHECK(n) "movq %mm0, %mm1\n\tpcmpeqd " RING_AT(256+8*n) ", %mm1\n\tpmovmskb %mm1, %eax\n\tcmp $0xff, %eax\n\tjne 7b\n\t"
+#define RING_MMX_LOAD(n) "movq " RING_AT(256+8*n) ", %mm0\n\t"
+#define RING_PIECE(name, n, next, check, load)                                                              \
+    #name "_" #n ":\n\tcmp $" #n ", %ecx\n\tjne 7b\n\t" check(n)                                            \
+    "vxorps " RING_AT(32*n) ", %ymm0, %ymm1\n\tvptest %ymm1, %ymm1\n\tjnz 7b\n\t"                           \
+    load(next) "vmovups " RING_AT(32*next) ", %ymm0\n\tmov $" #next ", %ecx\n\tmov " RING_AT(356) ", %eax\n\t"
+#define RING_PAIR(name, n, second, next, to, check, load)                                                   \
+    RING_PIECE(name, n, second, check, load) RING_ADDRESS(#name "_ret") "call *" VECTOR_REG("ax") "\n"       \
+    RING_PIECE(name, second, next, check, load) RING_ADDRESS(#name "_" to) "jmp *" VECTOR_REG("ax") "\n"
+#define RING(name, begin, end, check, load)                                                                 \
+    asm(".text\n" #name ":\n\t" begin load(0) "vmovups (" VECTOR_REG("dx") "), %ymm0\n\txor %ecx, %ecx\n"   \
+        #name "_round:\n\tincl " RING_AT(356) "\n\tcmpl $0, " RING_AT(352) "\n\tjne 8f\n\t"                 \
+        RING_ADDRESS(#name "_0") "jmp *" VECTOR_REG("ax") "\n"                                              \
+        "7:\n\tmovl $1, " RING_AT(360) "\n8:\n\t" end "\n\tvzeroupper\n" #name "_ret:\n\tret\n"             \
+        RING_PAIR(name, 0, 1, 2, "2", check, load) RING_PAIR(name, 2, 3, 4, "4", check, load)               \
+        RING_PAIR(name, 4, 5, 6, "6", check, load) RING_PAIR(name, 6, 7, 0, "round", check, load)           \
+        ".data\n\t.balign 8\n" #name "_pieces:\n\t" RING_POINTER #name "_0, " #name "_1, " #name "_2, "     \
+        #name "_3, " #name "_4, " #name "_5, " #name "_6, " #name "_7\n.text\n");                           \
+    extern const BYTE name[] asm(#name), name##_round[] asm(#name "_round"), name##_ret[] asm(#name "_ret"); \
+    extern const BYTE *const name##_pieces[] asm(#name "_pieces")
+
+RING(ring_x87, "fldz\n\t", "fstp %st(0)", RING_X87_CHECK, RING_X87_LOAD);
+RING(ring_mmx, "", "emms", RING_MMX_CHECK, RING_MMX_LOAD);
+
+static DWORD WINAPI ring_thread(void *code)
+{
+    ULONG_PTR ax, cx;
+
+    asm volatile("call *%[fn]" : "=a"(ax), "=c"(cx) : [fn] "0"(code), "d"(&ring_data) : "memory", "cc", "xmm0", "xmm1");
+    return 0;
+}
+
+static void ring_suspend(const char *what, const BYTE *code, const BYTE *round, const BYTE *ret,
+                         const BYTE *const *pieces, BOOL mmx)
+{
+    int seen[RING_PIECES + 1] = {0}, missing = RING_PIECES + 1, i, j;
+    HANDLE thread;
+
+    ring_data.stop = ring_data.count = ring_data.bad = 0;
+    if (!(thread = CreateThread(NULL, 0, ring_thread, (void *)code, 0, NULL))) FAIL("CreateThread: %lu", GetLastError());
+    /* All of it is compiled then */
+    while (ring_data.count < 100 && !ring_data.bad) Sleep(1);
+    for (i = 0; i < RING_ROUNDS || (missing && i < RING_MAX_ROUNDS); i++)
+    {
+        CONTEXT __attribute__((aligned(16))) c;
+        const BYTE *pc, *st, *xmm;
+        long double number;
+        LONG count;
+        ULONG_PTR n;
+
+        spin(rand() % 64);
+        if (SuspendThread(thread) == ~0u) FAIL("SuspendThread: %lu", GetLastError());
+        memset(&c, 0, sizeof(c));
+        c.ContextFlags = CONTEXT_FULL | CONTEXT_FLOATING_POINT;
+#ifdef __i386__
+        c.ContextFlags |= CONTEXT_EXTENDED_REGISTERS;
+        xmm = c.ExtendedRegisters + 160;
+#else
+        xmm = (const BYTE *)c.FltSave.XmmRegisters;
+#endif
+        if (!GetThreadContext(thread, &c)) FAIL("GetThreadContext: %lu", GetLastError());
+        if (ring_data.bad) FAIL("%s: other values in a piece after %d suspends", what, i);
+        pc = (const BYTE *)(ULONG_PTR)CTX_PC(&c);
+        n = CTX_CX(&c);
+        if (n >= RING_PIECES || (pc != pieces[n] && !(pc == round && !n) && !(pc == ret && n % 2)))
+        {
+            for (j = 0; j < RING_PIECES && pieces[j] != pc; j++);
+            FAIL("%s, suspend %d: address %p, which is piece %d of %d, with the values of piece %d", what, i, pc, j,
+                 RING_PIECES, (int)n);
+        }
+        st = (const BYTE *)&x87_registers(&c)->FloatRegisters[0];
+        number = ring_data.st[n];
+        if (mmx ? memcmp(st, &ring_data.mm[n], 8) : memcmp(st, &number, 10))
+            FAIL("%s, suspend %d, piece %d: %s is %04x %016llx", what, i, (int)n, mmx ? "MM0" : "ST(0)", *(const WORD *)(st + 8),
+                 *(const ULONGLONG *)st);
+        if (memcmp(xmm, ring_data.ymm[n], 16))
+            FAIL("%s, suspend %d, piece %d: XMM0 is %016llx %016llx", what, i, (int)n, *(const ULONGLONG *)(xmm + 8),
+                 *(const ULONGLONG *)xmm);
+        j = pc == ret ? RING_PIECES : (int)n;
+        if (!seen[j]++) missing--;
+        count = ring_data.count;
+        if (ResumeThread(thread) == ~0u) FAIL("ResumeThread: %lu", GetLastError());
+        /* On from there, until the values were through all pieces */
+        while (ring_data.count < count + 2 && !ring_data.bad) YieldProcessor();
+    }
+    ring_data.stop = 1;
+    WaitForSingleObject(thread, INFINITE);
+    CloseHandle(thread);
+    if (ring_data.bad) FAIL("%s: other values in a piece after %d suspends", what, i);
+    for (j = 0; j <= RING_PIECES; j++)
+        if (!seen[j]) FAIL("%s: no suspend of %d stopped at %s %d", what, i, j < RING_PIECES ? "piece" : "the ret, which is", j);
+}
+
+static void suspend_entry(void)
+{
+    int i, j;
+
+    if (!vector_init()) return;
+    for (i = 0; i < RING_PIECES; i++)
+    {
+        for (j = 0; j < 8; j++) ring_data.ymm[i][j] = 0x01010101 * (0x10 * i + j + 1);
+        ring_data.mm[i] = 0x0102030405060700ull * (i + 1) + i;
+        ring_data.st[i] = 1000 * i + 3;
+    }
+    ring_suspend("x87", ring_x87, ring_x87_round, ring_x87_ret, ring_x87_pieces, FALSE);
+    ring_suspend("MMX", ring_mmx, ring_mmx_round, ring_mmx_ret, ring_mmx_pieces, TRUE);
+}
+
 /* An access violation in a mov from a memory offset after an inc: the handler
  * must get the mov's address, not the inc's */
 static void fault_rip_moffs(void)
@@ -6928,6 +7071,7 @@ static const struct
     CASE(read_cost),
     CASE(inline_smc_depth),
     CASE(suspend_depth),
+    CASE(suspend_entry),
     CASE(fault_rip_moffs),
     CASE(iret_cs_past_gdt),
     CASE(iret_cs_no_ldt),
