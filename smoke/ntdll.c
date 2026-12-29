@@ -195,6 +195,9 @@
  *              (mach9 #728). The code runs at an address where macOS took the
  *              low half, 24, for its own getuid(), and at one without a macOS
  *              call.
+ *   globalroot  the program's own file, opened through GLOBALROOT, the link to
+ *              the root of the object namespace, and through \GLOBAL??. ntdll
+ *              took GLOBALROOT for a DOS device (mach9 #729).
  *
  * An i686 program reaches no native code through its pointers, except that of
  * the unix call dispatcher. Its ntdll has no work list functions, and wow64
@@ -2393,6 +2396,40 @@ static void linux_uname(void)
     VirtualFree(mem, 0, MEM_RELEASE);
 }
 
+static void globalroot(void)
+{
+    static const WCHAR *prefixes[] = { L"\\\\.\\GLOBALROOT\\??\\", L"\\\\?\\GLOBALROOT\\??\\", L"\\GLOBAL??\\" };
+    LONG (WINAPI *open_file)(HANDLE *, ACCESS_MASK, void *, void *, ULONG, ULONG) = ntdll_proc("NtOpenFile");
+    struct unicode_string name;
+    struct { ULONG len; HANDLE root; void *name; ULONG attr; void *sd, *qos; } attr = { sizeof(attr), 0, &name, 0x40 };
+    WCHAR path[MAX_PATH + 32];
+    ULONG_PTR io[2];
+    DWORD size, len;
+    HANDLE file;
+    char data[2];
+    int i;
+
+    for (i = 0; i < 3; i++)
+    {
+        len = lstrlenW(lstrcpyW(path, prefixes[i]));
+        size = GetModuleFileNameW(NULL, path + len, MAX_PATH);
+        if (!size || size == MAX_PATH) FAIL("no path of the program, error %lu", GetLastError());
+        if (i < 2) file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        else
+        {
+            name.buffer = path;
+            name.length = name.max_length = (len + size) * sizeof(WCHAR);
+            /* FILE_SYNCHRONOUS_IO_NONALERT */
+            SetLastError(open_file(&file, GENERIC_READ | SYNCHRONIZE, &attr, io, FILE_SHARE_READ, 0x20));
+            if (GetLastError()) file = INVALID_HANDLE_VALUE;
+        }
+        if (file == INVALID_HANDLE_VALUE) FAIL("%ls does not open, error %#lx", path, GetLastError());
+        if (!ReadFile(file, data, 2, &size, NULL) || size != 2 || memcmp(data, "MZ", 2))
+            FAIL("%ls is not the program", path);
+        CloseHandle(file);
+    }
+}
+
 static const struct
 {
     const char *name;
@@ -2425,6 +2462,7 @@ static const struct
 #endif
     { "bad-watch-granularity", bad_watch_granularity },
     { "linux-uname", linux_uname },
+    { "globalroot", globalroot },
 #ifndef __i386__
     { "bad-watch-count", bad_watch_count },
     { "bad-watch-pages", bad_watch_pages },
