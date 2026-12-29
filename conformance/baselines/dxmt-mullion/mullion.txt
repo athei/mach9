@@ -1,12 +1,12 @@
 # Conformance baseline of mullion_test.exe, one line per test.
 # Written by `cargo run -p conformance -- record --dxgi dxmt-mullion mullion`: do not edit.
 # dxgi: dxmt-mullion
-# wine: wine-12.0-rc3-239-gbae9a4db5d8
+# wine: wine-12.0-rc3-240-gc8d00efb0e1
 # component: dxmt=f2a04de4c2d0be8357a648097257e59c658b5a5b
 # component: fex=76c130ef8839b2be71f5a303a333b0c7d2dc40c6
-# component: mesa=a96578363833b819a61d1d8ae9eee14e4b9f3011
-# component: mullion=80074124b6411d6d6919dfa4bc305411e513c0c0
-# component: mullion-tests=80074124b6411d6d6919dfa4bc305411e513c0c0
+# component: mesa=d0d1f9689c6190c8e7e99877b49edb46cfaf5c27
+# component: mullion=2388be594ab5cded833188983fc100f445b50701
+# component: mullion-tests=2388be594ab5cded833188983fc100f445b50701
 # component: vkd3d-proton=31fd82c8a2f1ec3c47052d4309e6453cb3f4a751
 # component: vulkan-loader=664d675319b3b59671709f9af46563ac65a51e6b
 
@@ -724,6 +724,8 @@ d3d12_tiled_formats_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_tilemap_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_tilemap_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_tiling_untiled_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_timestamp_order_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_timestamp_order_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_timestamp_queues_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_timestamp_queues_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_timestamps_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
@@ -1508,6 +1510,8 @@ d3d12_tiled_formats_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_tilemap_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_tilemap_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_tiling_untiled_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_timestamp_order_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
+d3d12_timestamp_order_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_timestamp_queues_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_timestamp_queues_dxil ok failed=0 sites=0 todo_succeeded=0 skipped=0
 d3d12_timestamps_dxbc ok failed=0 sites=0 todo_succeeded=0 skipped=0
