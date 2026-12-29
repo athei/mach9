@@ -22,6 +22,10 @@
  * cannot tell, since without a clip it returns the virtual screen, which in
  * the emulated 640x480 mode is the same (0,0)-(640,480).
  *
+ * With more than one monitor win32u clips to a fullscreen window only when the
+ * GrabFullscreen setting is on, which is off by default. The program then
+ * prints how many there are and leaves out the checks of that clip.
+ *
  * Under that clip, and again under a ClipCursor to the mode, the program sets
  * the cursor past the top left and the bottom right corner, where the server
  * holds it on the last raw pixel inside the clip, and GetCursorPos has to read
@@ -58,6 +62,9 @@
 #endif
 
 #define PREFIX "wine-build smoke test: " ARCH " "
+
+/* whether win32u clips the cursor to a fullscreen window by itself */
+static BOOL auto_clip;
 
 static void fail(const char *what)
 {
@@ -159,8 +166,11 @@ static void check_half_pixel_mode(HWND hwnd, const DEVMODEA *desktop)
     SetRect(&want, 0, 0, mode.dmPelsWidth, mode.dmPelsHeight);
     GetWindowRect(hwnd, &rect);
     check_rect("half pixel mode, window rect", &rect, &want);
-    GetClipCursor(&rect);
-    check_rect("half pixel mode, GetClipCursor", &rect, &want);
+    if (auto_clip)
+    {
+        GetClipCursor(&rect);
+        check_rect("half pixel mode, GetClipCursor", &rect, &want);
+    }
     SetRect(&want, 100, 100, 300, 200);
     if (!ClipCursor(&want)) fail("ClipCursor failed");
     GetClipCursor(&rect);
@@ -187,6 +197,8 @@ int main(int argc, char **argv)
     if (argc != 2) fail("usage: modeclip.exe <settle-ms>");
     settle = strtoul(argv[1], NULL, 10);
     if (!EnumDisplaySettingsA(NULL, ENUM_CURRENT_SETTINGS, &desktop)) fail("EnumDisplaySettings failed");
+    auto_clip = GetSystemMetrics(SM_CMONITORS) == 1;
+    if (!auto_clip) printf(PREFIX "mode clip: %d monitors, no auto clip\n", GetSystemMetrics(SM_CMONITORS));
 
     wc.lpfnWndProc = DefWindowProcA;
     wc.hInstance = GetModuleHandleA(NULL);
@@ -216,7 +228,7 @@ int main(int argc, char **argv)
     GetClipCursor(&clip);
     printf(PREFIX "mode clip: foreground %d, GetClipCursor (%ld,%ld)-(%ld,%ld)\n",
            GetForegroundWindow() == hwnd, clip.left, clip.top, clip.right, clip.bottom);
-    check_cursor("auto clip", 640, 480);
+    if (auto_clip) check_cursor("auto clip", 640, 480);
     SetRect(&clip, 0, 0, 640, 480);
     if (!ClipCursor(&clip)) fail("ClipCursor failed");
     check_cursor("ClipCursor", 640, 480);

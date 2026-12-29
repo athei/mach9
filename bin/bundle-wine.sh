@@ -7026,7 +7026,9 @@ registrymode_stop() {
 # the cursor to a rect between the program's "mode set" and "mode clip:
 # foreground" lines, before the program sets a clip of its own: win32u has to
 # clip the cursor to a fullscreen foreground window after a display mode
-# change without a button press (smoke/modeclip.c says how). The program
+# change without a button press (smoke/modeclip.c says how). It does that
+# only on a Mac with one monitor, so with more this check is left out and the
+# step says so. The program
 # itself fails unless GetCursorPos reads a cursor held at the clip's edges
 # inside the clip and reads back each pixel SetCursorPos set, and, in a mode
 # whose edges fall on half a raw pixel when the display lists one (1728x1080
@@ -7060,14 +7062,17 @@ check_modeclip_runs() {
             smoke_stop
             exit 1
         fi
-        if ! sed -n "$range" "$log" | grep -q 'macdrv_ClipCursor (-*[0-9]'; then
+        if grep -E '^wine-build smoke test: aarch64 mode clip: [0-9]+ monitors, no auto clip' "$log" \
+            | sed 's/^wine-build smoke test: aarch64 mode clip: /    /' | grep .; then
+            :
+        elif ! sed -n "$range" "$log" | grep -q 'macdrv_ClipCursor (-*[0-9]'; then
             echo "Error: after the display mode change of modeclip.exe $settle, the Mac driver"
             echo "did not clip the cursor to a rect"
             cat "$log"
             smoke_stop
             exit 1
         fi
-        sed -n "$range" "$log" | grep -m1 'macdrv_ClipCursor (-*[0-9]' \
+        sed -n "$range" "$log" | { grep -m1 'macdrv_ClipCursor (-*[0-9]' || true; } \
             | sed 's/^[0-9a-f]*:trace:cursor:/    /'
         # the half pixel part's mode, or why it was skipped
         grep -E '^wine-build smoke test: aarch64 mode clip: (half pixel mode [0-9]+x[0-9]+ on|no mode of)' "$log" \
