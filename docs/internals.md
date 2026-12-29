@@ -1245,6 +1245,7 @@ runner, Direct3D 11 and 12 on WARP, Microsoft's software renderer.
 | [`centroid.cpp`](../windows/centroid.cpp) | Where an input or `SV_Position` at the centroid is taken, by sample count, sample mask, forced sample count (also without a target), conservative rasterization and shading rate, and which place `SV_Position`'s z and w belong to, also in a shader that runs per sample |
 | [`interrupts32.cpp`](../windows/interrupts32.cpp) | What each `INT n` of a 32-bit program does: the exception with its parameters, or the registers that come back. `build.sh` compiles programs whose name ends in 32 for i686 |
 | [`lod.cpp`](../windows/lod.cpp) | What a sampler's bias and clamps do to each kind of read, and `CalculateLevelOfDetail` without a texture |
+| [`lodclamp.cpp`](../windows/lodclamp.cpp) | What a sample reads with a LOD clamp above the sampler's `MaxLOD` or after the view's last mip: the clamp that the shader passes, and that of `SetResourceMinLOD` |
 | [`minlod.cpp`](../windows/minlod.cpp) | What `SetResourceMinLOD` does to each kind of read, on a texture with and without `D3D11_RESOURCE_MISC_RESOURCE_CLAMP` |
 | [`resolve.cpp`](../windows/resolve.cpp) | How `ResolveSubresource` averages when it names another format, UNORM or UNORM_SRGB, than the render target view |
 | [`sockets.cpp`](../windows/sockets.cpp) | TCP sockets after a refused connect, before any connect, during one and after a retry, two listeners on one address, and boolean options |

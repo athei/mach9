@@ -1,0 +1,169 @@
+# Windows build 26100.34034
+# d3dcompiler_47.dll build 26100.34029
+# adapter Microsoft Basic Render Driver, vendor 0x1414, device 0x8c, software yes
+# D3D11 feature level 0xb100, output-merger logic operations 1
+# d3d11.dll build 26100.33648
+# d3d10warp.dll build 26100.33648
+# tiled resources tier 2
+
+control: LOD 0, MinLOD 0, MaxLOD 1000, clamp of the shader 0, of the resource 0, mips 0 to 5
+  with the shader's clamp: Sample 1, its alpha 1, SampleBias 1, SampleGrad 1, SampleCmp 1 | max 1, empty set 1
+  without it: Sample 1 | expected 1, CalculateLevelOfDetail 0
+
+control: LOD 2, MinLOD 0, MaxLOD 1000, clamp of the shader 0, of the resource 0, mips 0 to 5
+  with the shader's clamp: Sample 3, its alpha 1, SampleBias 3, SampleGrad 3, SampleCmp 3 | max 3, empty set 3
+  without it: Sample 3 | expected 3, CalculateLevelOfDetail 2
+
+control: LOD 2, MinLOD 0, MaxLOD 1.25, clamp of the shader 0, of the resource 0, mips 0 to 5
+  with the shader's clamp: Sample 2.25, its alpha 1, SampleBias 2.25, SampleGrad 2.25, SampleCmp 2.25 | max 2.25, empty set 2.25
+  without it: Sample 2.25 | expected 2.25, CalculateLevelOfDetail 1.25
+
+control: LOD 0, MinLOD 0, MaxLOD 1000, clamp of the shader 3.25, of the resource 0, mips 0 to 5
+  with the shader's clamp: Sample 4.25, its alpha 1, SampleBias 4.25, SampleGrad 4.25, SampleCmp 4.25 | max 4.25, empty set 4.25
+  without it: Sample 1 | expected 1, CalculateLevelOfDetail 0
+
+control: LOD 0, MinLOD 0, MaxLOD 1000, clamp of the shader 0, of the resource 3.25, mips 0 to 5
+  with the shader's clamp: Sample 4.25, its alpha 1, SampleBias 4.25, SampleGrad 4.25, SampleCmp 4.25 | max 4.25, empty set 4.25
+  without it: Sample 4.25 | expected 4.25, CalculateLevelOfDetail 3.25
+
+LOD 0, MinLOD 0, MaxLOD 1.25, clamp of the shader 3.25, of the resource 0, mips 0 to 5
+  with the shader's clamp: Sample 4.25, its alpha 1, SampleBias 4.25, SampleGrad 4.25, SampleCmp 4.25 | max 4.25, empty set 0
+  without it: Sample 1 | expected 1, CalculateLevelOfDetail 0
+
+LOD 2, MinLOD 0, MaxLOD 1.25, clamp of the shader 3.25, of the resource 0, mips 0 to 5
+  with the shader's clamp: Sample 4.25, its alpha 1, SampleBias 4.25, SampleGrad 4.25, SampleCmp 4.25 | max 4.25, empty set 0
+  without it: Sample 2.25 | expected 2.25, CalculateLevelOfDetail 1.25
+
+LOD 4, MinLOD 0, MaxLOD 1.25, clamp of the shader 3.25, of the resource 0, mips 0 to 5
+  with the shader's clamp: Sample 4.25, its alpha 1, SampleBias 4.25, SampleGrad 4.25, SampleCmp 4.25 | max 4.25, empty set 0
+  without it: Sample 2.25 | expected 2.25, CalculateLevelOfDetail 1.25
+
+LOD 0, MinLOD 0, MaxLOD 1.25, clamp of the shader 2, of the resource 0, mips 0 to 5
+  with the shader's clamp: Sample 3, its alpha 1, SampleBias 3, SampleGrad 3, SampleCmp 3 | max 3, empty set 0
+  without it: Sample 1 | expected 1, CalculateLevelOfDetail 0
+
+LOD 0, MinLOD 0, MaxLOD 0, clamp of the shader 1, of the resource 0, mips 0 to 5
+  with the shader's clamp: Sample 2, its alpha 1, SampleBias 2, SampleGrad 2, SampleCmp 2 | max 2, empty set 0
+  without it: Sample 1 | expected 1, CalculateLevelOfDetail 0
+
+LOD 0, MinLOD 1, MaxLOD 2, clamp of the shader 3.25, of the resource 0, mips 0 to 5
+  with the shader's clamp: Sample 4.25, its alpha 1, SampleBias 4.25, SampleGrad 4.25, SampleCmp 4.25 | max 4.25, empty set 0
+  without it: Sample 2 | expected 2, CalculateLevelOfDetail 1
+
+LOD 0, MinLOD 0, MaxLOD 1.25, clamp of the shader 1.25, of the resource 0, mips 0 to 5
+  with the shader's clamp: Sample 2.25, its alpha 1, SampleBias 2.25, SampleGrad 2.25, SampleCmp 2.25 | max 2.25, empty set 2.25
+  without it: Sample 1 | expected 1, CalculateLevelOfDetail 0
+
+LOD 0, MinLOD 0, MaxLOD 1.25, clamp of the shader 3.25, of the resource 0, mips 0 to 5, mip point
+  with the shader's clamp: Sample 4, its alpha 1, SampleBias 4, SampleGrad 4, SampleCmp 4 | max 4, empty set 0
+  without it: Sample 1 | expected 1, CalculateLevelOfDetail 0
+
+LOD 0, MinLOD 0, MaxLOD 1.25, clamp of the shader 2.5, of the resource 0, mips 0 to 5, mip point
+  with the shader's clamp: Sample 4, its alpha 1, SampleBias 4, SampleGrad 4, SampleCmp 4 | max 4, empty set 0
+  without it: Sample 1 | expected 1, CalculateLevelOfDetail 0
+
+LOD 0, MinLOD 0, MaxLOD 1.25, clamp of the shader 0, of the resource 3.25, mips 0 to 5
+  with the shader's clamp: Sample 4.25, its alpha 1, SampleBias 4.25, SampleGrad 4.25, SampleCmp 4.25 | max 4.25, empty set 4.25
+  without it: Sample 4.25 | expected 4.25, CalculateLevelOfDetail 3.25
+
+LOD 2, MinLOD 0, MaxLOD 1.25, clamp of the shader 0, of the resource 3.25, mips 0 to 5
+  with the shader's clamp: Sample 4.25, its alpha 1, SampleBias 4.25, SampleGrad 4.25, SampleCmp 4.25 | max 4.25, empty set 4.25
+  without it: Sample 4.25 | expected 4.25, CalculateLevelOfDetail 3.25
+
+LOD 4, MinLOD 0, MaxLOD 1.25, clamp of the shader 0, of the resource 3.25, mips 0 to 5
+  with the shader's clamp: Sample 4.25, its alpha 1, SampleBias 4.25, SampleGrad 4.25, SampleCmp 4.25 | max 4.25, empty set 4.25
+  without it: Sample 4.25 | expected 4.25, CalculateLevelOfDetail 3.25
+
+LOD 0, MinLOD 0, MaxLOD 1.25, clamp of the shader 0, of the resource 2, mips 0 to 5
+  with the shader's clamp: Sample 3, its alpha 1, SampleBias 3, SampleGrad 3, SampleCmp 3 | max 3, empty set 3
+  without it: Sample 3 | expected 3, CalculateLevelOfDetail 2
+
+LOD 0, MinLOD 0, MaxLOD 0, clamp of the shader 0, of the resource 1, mips 0 to 5
+  with the shader's clamp: Sample 2, its alpha 1, SampleBias 2, SampleGrad 2, SampleCmp 2 | max 2, empty set 2
+  without it: Sample 2 | expected 2, CalculateLevelOfDetail 1
+
+LOD 0, MinLOD 1, MaxLOD 2, clamp of the shader 0, of the resource 3.25, mips 0 to 5
+  with the shader's clamp: Sample 4.25, its alpha 1, SampleBias 4.25, SampleGrad 4.25, SampleCmp 4.25 | max 4.25, empty set 4.25
+  without it: Sample 4.25 | expected 4.25, CalculateLevelOfDetail 3.25
+
+LOD 0, MinLOD 0, MaxLOD 1.25, clamp of the shader 0, of the resource 1.25, mips 0 to 5
+  with the shader's clamp: Sample 2.25, its alpha 1, SampleBias 2.25, SampleGrad 2.25, SampleCmp 2.25 | max 2.25, empty set 2.25
+  without it: Sample 2.25 | expected 2.25, CalculateLevelOfDetail 1.25
+
+LOD 0, MinLOD 0, MaxLOD 1.25, clamp of the shader 0, of the resource 3.25, mips 0 to 5, mip point
+  with the shader's clamp: Sample 4, its alpha 1, SampleBias 4, SampleGrad 4, SampleCmp 4 | max 4, empty set 4
+  without it: Sample 4 | expected 4, CalculateLevelOfDetail 3
+
+LOD 0, MinLOD 0, MaxLOD 1.25, clamp of the shader 0, of the resource 2.5, mips 0 to 5, mip point
+  with the shader's clamp: Sample 4, its alpha 1, SampleBias 4, SampleGrad 4, SampleCmp 4 | max 4, empty set 4
+  without it: Sample 4 | expected 4, CalculateLevelOfDetail 3
+
+LOD 0, MinLOD 0, MaxLOD 1.25, clamp of the shader 3.25, of the resource 2.5, mips 0 to 5
+  with the shader's clamp: Sample 4.25, its alpha 1, SampleBias 4.25, SampleGrad 4.25, SampleCmp 4.25 | max 4.25, empty set 0
+  without it: Sample 3.5 | expected 3.5, CalculateLevelOfDetail 2.5
+
+LOD 0, MinLOD 0, MaxLOD 1.25, clamp of the shader 2.5, of the resource 3.25, mips 0 to 5
+  with the shader's clamp: Sample 4.25, its alpha 1, SampleBias 4.25, SampleGrad 4.25, SampleCmp 4.25 | max 4.25, empty set 0
+  without it: Sample 4.25 | expected 4.25, CalculateLevelOfDetail 3.25
+
+LOD 0, MinLOD 3, MaxLOD 1, clamp of the shader 0, of the resource 0, mips 0 to 5
+  with the shader's clamp: Sample 4, its alpha 1, SampleBias 4, SampleGrad 4, SampleCmp 4 | max 4, empty set 4
+  without it: Sample 4 | expected 4, CalculateLevelOfDetail 3
+
+LOD 0, MinLOD 3, MaxLOD 1, clamp of the shader 2, of the resource 0, mips 0 to 5
+  with the shader's clamp: Sample 4, its alpha 1, SampleBias 4, SampleGrad 4, SampleCmp 4 | max 4, empty set 4
+  without it: Sample 4 | expected 4, CalculateLevelOfDetail 3
+
+LOD 0, MinLOD 3, MaxLOD 1, clamp of the shader 4, of the resource 0, mips 0 to 5
+  with the shader's clamp: Sample 5, its alpha 1, SampleBias 5, SampleGrad 5, SampleCmp 5 | max 5, empty set 0
+  without it: Sample 4 | expected 4, CalculateLevelOfDetail 3
+
+LOD 0, MinLOD 0, MaxLOD 1000, clamp of the shader 5, of the resource 0, mips 0 to 5
+  with the shader's clamp: Sample 6, its alpha 1, SampleBias 6, SampleGrad 6, SampleCmp 6 | max 6, empty set 6
+  without it: Sample 1 | expected 1, CalculateLevelOfDetail 0
+
+LOD 0, MinLOD 0, MaxLOD 1000, clamp of the shader 5.25, of the resource 0, mips 0 to 5
+  with the shader's clamp: Sample 6, its alpha 1, SampleBias 6, SampleGrad 6, SampleCmp 6 | max 6, empty set 0
+  without it: Sample 1 | expected 1, CalculateLevelOfDetail 0
+
+LOD 0, MinLOD 0, MaxLOD 1000, clamp of the shader 7, of the resource 0, mips 0 to 5
+  with the shader's clamp: Sample 6, its alpha 1, SampleBias 6, SampleGrad 6, SampleCmp 6 | max 6, empty set 0
+  without it: Sample 1 | expected 1, CalculateLevelOfDetail 0
+
+LOD 0, MinLOD 0, MaxLOD 1.25, clamp of the shader 5.25, of the resource 0, mips 0 to 5
+  with the shader's clamp: Sample 6, its alpha 1, SampleBias 6, SampleGrad 6, SampleCmp 6 | max 6, empty set 0
+  without it: Sample 1 | expected 1, CalculateLevelOfDetail 0
+
+LOD 0, MinLOD 0, MaxLOD 1000, clamp of the shader 0, of the resource 5, mips 0 to 5
+  with the shader's clamp: Sample 6, its alpha 1, SampleBias 6, SampleGrad 6, SampleCmp 6 | max 6, empty set 6
+  without it: Sample 6 | expected 6, CalculateLevelOfDetail 5
+
+LOD 0, MinLOD 0, MaxLOD 1000, clamp of the shader 0, of the resource 5.25, mips 0 to 5
+  with the shader's clamp: Sample 0, its alpha 0, SampleBias 0, SampleGrad 0, SampleCmp 0 | max 0, empty set 0
+  without it: Sample 0 | expected 0, CalculateLevelOfDetail 0
+
+LOD 0, MinLOD 0, MaxLOD 1000, clamp of the shader 0, of the resource 7, mips 0 to 5
+  with the shader's clamp: Sample 0, its alpha 0, SampleBias 0, SampleGrad 0, SampleCmp 0 | max 0, empty set 0
+  without it: Sample 0 | expected 0, CalculateLevelOfDetail 0
+
+LOD 0, MinLOD 0, MaxLOD 1.25, clamp of the shader 0, of the resource 5.25, mips 0 to 5
+  with the shader's clamp: Sample 0, its alpha 0, SampleBias 0, SampleGrad 0, SampleCmp 0 | max 0, empty set 0
+  without it: Sample 0 | expected 0, CalculateLevelOfDetail 0
+
+LOD 0, MinLOD 0, MaxLOD 1.25, clamp of the shader 1.5, of the resource 0, mips 1 to 3
+  with the shader's clamp: Sample 3.5, its alpha 1, SampleBias 3.5, SampleGrad 3.5, SampleCmp 3.5 | max 3.5, empty set 0
+  without it: Sample 2 | expected 2, CalculateLevelOfDetail 0
+
+LOD 0, MinLOD 0, MaxLOD 1000, clamp of the shader 2.25, of the resource 0, mips 1 to 3
+  with the shader's clamp: Sample 4, its alpha 1, SampleBias 4, SampleGrad 4, SampleCmp 4 | max 4, empty set 0
+  without it: Sample 2 | expected 2, CalculateLevelOfDetail 0
+
+LOD 0, MinLOD 0, MaxLOD 1.25, clamp of the shader 0, of the resource 2.5, mips 1 to 3
+  with the shader's clamp: Sample 3.5, its alpha 1, SampleBias 3.5, SampleGrad 3.5, SampleCmp 3.5 | max 3.5, empty set 3.5
+  without it: Sample 3.5 | expected 3.5, CalculateLevelOfDetail 1.5
+
+LOD 0, MinLOD 0, MaxLOD 1000, clamp of the shader 0, of the resource 3.25, mips 1 to 3
+  with the shader's clamp: Sample 0, its alpha 0, SampleBias 0, SampleGrad 0, SampleCmp 0 | max 0, empty set 0
+  without it: Sample 0 | expected 0, CalculateLevelOfDetail 0
+
+controls failed: 0
