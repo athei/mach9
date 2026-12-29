@@ -1428,6 +1428,7 @@ smoke_test() {
     check_vksplit_host
     check_vkstatsfs_host
     check_vkmsltext_host
+    check_vkminmax_host
     check_vkhidden_host
     check_vkhang_host
     check_vkbind_host
@@ -4551,6 +4552,51 @@ check_vkmsltext_host() {
     fi
     cat "$log"
     grep -sE '^MESA[^ ]*: (error|warning):' "$TMP_DIR/vkmsltext-msl.log" || true
+    exit 1
+}
+
+# check_vkminmax_host: build smoke/vkminmax.c for the host and run it on the
+# bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c, with MESA_KK_DEBUG=emulate_minmax,msl and MESA_LOG_FILE
+# added: KosmicKrisp then emulates samplers with a min or max reduction, as it
+# has to before Apple family 10, and writes each MSL text it makes into a file
+# the program measures. Exit unless a sample takes at most 2 KB of that text,
+# and samplers with a min and a max, which another thread creates after the
+# pipelines, read the right values in a dispatch and a draw of a command
+# buffer that is submitted again. The emulation took 17 KB in each sample, and
+# Metal 17 seconds for a shader with 208 of them (#725). The program's
+# 5-second watchdog ends a hang before the limit. Skipped like
+# check_vkalias_host on a Mac without a Metal 4 GPU.
+check_vkminmax_host() {
+    local log="$TMP_DIR/vkminmax.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host check of min and max samplers: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vkminmax.c; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkminmax" "$REPO_DIR/smoke/vkminmax.c"
+    echo "  Running the host check of min and max samplers on lib/external/libvulkan.1.dylib..."
+    run_limited 6 "$log" "${HOST_ENV[@]}" \
+        MESA_KK_DEBUG=emulate_minmax,msl MESA_LOG_FILE="$TMP_DIR/vkminmax-msl.log" \
+        "$TMP_DIR/vkminmax" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vkminmax.c did not exit within 6 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: a sampler read another average, minimum or maximum than that of its texels with the emulation of the bundle's KosmicKrisp"
+    elif [ "$RUN_STATUS" -eq 3 ]; then
+        echo "Error: the bundle's KosmicKrisp writes too much MSL text for a sample that may have a min or max sampler: $(grep ' bytes of MSL text per sample' "$log")"
+    elif [ "$RUN_STATUS" -ne 0 ]; then
+        echo "Error: smoke/vkminmax.c could not run on the bundle's KosmicKrisp, a driver without the emulation, a missing feature, a failed setup, submit or wait or its watchdog included (status $RUN_STATUS)"
+    else
+        echo "    KosmicKrisp: emulated min and max samplers read the right values, at $(sed -n 's/^vkminmax: \([0-9]* bytes of MSL text per sample\).*/\1/p' "$log")"
+        return 0
+    fi
+    cat "$log"
+    grep -sE '^MESA[^ ]*: (error|warning):' "$TMP_DIR/vkminmax-msl.log" || true
     exit 1
 }
 

@@ -1,0 +1,54 @@
+#version 450
+/* smoke/vkminmax.c: a sample of each kind of texture, all at the same point
+ * between texels, and with MORE set MORE_SAMPLES of one kind on top. Made
+ * into vkminmax.comp.h with:
+ *   glslangValidator -V --target-env vulkan1.3 --vn vkminmax_comp -o smoke/vkminmax.comp.h smoke/vkminmax.comp */
+layout(constant_id = 0) const bool MORE = false;
+
+layout(set = 0, binding = 0) uniform sampler2D plane;
+layout(set = 0, binding = 1) uniform sampler2DArray layers;
+layout(set = 0, binding = 2) uniform sampler3D volume;
+layout(set = 0, binding = 3) uniform samplerCube cube;
+layout(set = 0, binding = 4) buffer Output
+{
+    float values[7];
+    vec4 more;
+    float between[3];
+    float beside[3];
+};
+/* Each even row: a NaN, an infinity or a negative infinity, then ones */
+layout(set = 0, binding = 5) uniform sampler2D specials;
+
+#define MORE1 sum += textureLod(plane, sum.xy, sum.z);
+#define MORE4 MORE1 MORE1 MORE1 MORE1
+#define MORE16 MORE4 MORE4 MORE4 MORE4
+
+void main()
+{
+    const vec2 at = vec2(0.3, 0.6);
+
+    values[0] = textureLod(plane, at, 0.0).x;
+    values[1] = textureLod(plane, at, 0.5).x;
+    values[2] = textureLodOffset(plane, at, 0.0, ivec2(2, -1)).x;
+    values[3] = textureGrad(plane, at, vec2(1.5 / 8.0, 0.0), vec2(0.0, 0.1)).x;
+    values[4] = textureLod(layers, vec3(at, 2.0), 0.0).x;
+    values[5] = textureLod(volume, vec3(at, 0.4), 0.0).x;
+    /* The point at on the +Z face */
+    values[6] = textureLod(cube, vec3(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 1.0), 0.0).x;
+
+    for (int i = 0; i < 3; ++i)
+    {
+        const float y = (float(i) * 2.0 + 0.5) / 8.0;
+
+        between[i] = textureLod(specials, vec2(1.0 / 8.0, y), 0.0).x;
+        beside[i] = textureLod(specials, vec2(1.5 / 8.0, y), 0.0).x;
+    }
+
+    if (MORE)
+    {
+        vec4 sum = vec4(values[0]);
+
+        MORE16 MORE16
+        more = sum;
+    }
+}
