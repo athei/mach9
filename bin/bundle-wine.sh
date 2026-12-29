@@ -2629,13 +2629,14 @@ check_streamout_runs() {
 # latency it cannot have (frame-latency), WaitForVBlank waits for refreshes
 # (vertical-blank), an output a pixel shader does not write is 0
 # (unset-outputs), derivatives of inputs are right in a quad some pixels of
-# which have returned (quad-derivatives), a LOD halfway between two mips reads
-# the upper one (mip-rounding), the bias of a sampler applies to gradients and
-# LOD queries (sampler-bias), inputs that share a register are evaluated apart
+# which have returned (quad-derivatives) and so are the LODs of samples
+# (quad-samples), a LOD halfway between two mips reads the upper one
+# (mip-rounding), the bias of a sampler applies to gradients and LOD queries
+# (sampler-bias), inputs that share a register are evaluated apart
 # (packed-inputs), a centroid of a pixel covered in part or whole is at a
-# sample of the sample mask (masked-centroid), a write to a slot without a
-# view changes no buffer (unbound-uavs), a pixel shader writes for the samples
-# of the sample mask and a query counts forced samples (sample-counts), shaders
+# sample of the sample mask (masked-centroid), a write to a slot without a view
+# changes no buffer (unbound-uavs), a pixel shader writes for the samples of
+# the sample mask and a query counts forced samples (sample-counts), shaders
 # read no mip that SetResourceMinLOD takes off (resource-clamp), a pixel shader
 # with forced early tests keeps its stores on a multisampled target
 # (early-stores), ClearUnorderedAccessViewUint writes the bits it is given in
@@ -2643,17 +2644,15 @@ check_streamout_runs() {
 # all, of an unordered access view (clear-view), a LOD clamp of a texture or of
 # the shader above a sampler's MaxLOD wins (clamp-above-max), an element of a
 # UAV keeps the store of the last draw (uav-order), draws that build lists of
-# fragments share a
-# render pass (pass-sharing), a pixel shader that waits for a lock writes
-# nothing behind a discard and gets the lock (discard-lock), targets of 8
-# samples keep the
-# right ones when they are resolved behind a pass that loads them
-# (resolve-samples), a resolve comes after a draw that reads the texture it
-# writes (resolve-read) and after a clear of it (resolve-clear), a draw samples
-# read-only depth and stencil as cleared (readonly-clear) and a texture from
-# before the next draw writes it (sampled-store), SV_Position is that of the
-# sample (sample-position), and a resolve averages in the format it names
-# (resolve-format); smoke/dxmt.c says how.
+# fragments share a render pass (pass-sharing), a pixel shader that waits for a
+# lock writes nothing behind a discard and gets the lock (discard-lock),
+# targets of 8 samples keep the right ones when they are resolved behind a pass
+# that loads them (resolve-samples), a resolve comes after a draw that reads
+# the texture it writes (resolve-read) and after a clear of it (resolve-clear),
+# a draw samples read-only depth and stencil as cleared (readonly-clear) and a
+# texture from before the next draw writes it (sampled-store), SV_Position is
+# that of the sample (sample-position), and a resolve averages in the format it
+# names (resolve-format); smoke/dxmt.c says how.
 # Each case is a process of its own, so a case that crashes cannot hide the
 # result of another, and each has to get DXMT's tree from compatdb.so, since
 # Wine's own d3d11 passes them too. DXMT's shader cache is off, so that a
@@ -2684,7 +2683,7 @@ check_dxmt_runs() {
            typed-buffers depth-copy shared-flush flush-wait initial-data view-hazard
            list-discard textures scissors fence-events depth-toggle atomic-bounds uav-usage
            data-pitch staging-copies srgb-copies display-modes failed-resize held-buffer
-           frame-latency vertical-blank unset-outputs quad-derivatives mip-rounding sampler-bias
+           frame-latency vertical-blank unset-outputs quad-derivatives quad-samples mip-rounding sampler-bias
            packed-inputs masked-centroid unbound-uavs sample-counts resource-clamp
            early-stores uint-clears clear-view clamp-above-max uav-order pass-sharing
            discard-lock resolve-samples resolve-read resolve-clear readonly-clear
