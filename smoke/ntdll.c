@@ -188,11 +188,18 @@
  *              handler never got past such a function (mach9 #681). On x86_64
  *              the unwinder finds the caller on the stack, and the caller's
  *              handler has to run.
+ *   linux-uname  ARM64 code of the program, called as a unix call, that makes
+ *              Linux system calls with "svc #0". ntdll has to answer uname()
+ *              with the strings below, which stay the same in every version,
+ *              and other numbers with -ENOSYS. The process died of SIGSYS
+ *              (mach9 #728). The code runs at an address where macOS took the
+ *              low half, 24, for its own getuid(), and at one without a macOS
+ *              call.
  *
- * An i686 program reaches no native code through its pointers, its ntdll has
- * no work list functions, and wow64 passes ntdll pointers of its own for all
- * results but the page size of a write watch. The cases that need these are
- * not built there.
+ * An i686 program reaches no native code through its pointers, except that of
+ * the unix call dispatcher. Its ntdll has no work list functions, and wow64
+ * passes ntdll pointers of its own for all results but the page size of a write
+ * watch. The cases that need these are not built there.
  *
  * The cases run in order, or just those named on the command line. Each
  * prints its name first. A failed case prints why and ends the process with
@@ -2333,6 +2340,59 @@ static void work_list(void)
 }
 #endif
 
+static void linux_uname(void)
+{
+    static const DWORD code[] =
+    {
+        0xaa0003e9, /* mov x9, x0 */
+        0xf9400128, /* ldr x8, [x9] */
+        0xf9400520, /* ldr x0, [x9, #8] */
+        0xd4000001, /* svc #0 */
+        0xf9000920, /* str x0, [x9, #16] */
+        0x52800000, /* mov w0, #0 */
+        0xd65f03c0, /* ret */
+    };
+    static const char want[6][65] =
+    {
+        "Linux", "localhost", "6.12.0", "#1 SMP PREEMPT_DYNAMIC Sun Nov 17 22:15:08 UTC 2024", "aarch64", "(none)"
+    };
+    LONG (WINAPI **unix_call)(ULONG64, unsigned int, void *) = ntdll_proc("__wine_unix_call_dispatcher");
+    struct { ULONG64 number, arg; LONG64 ret; } params;
+    char names[6][65], *mem = NULL;
+    ULONG64 funcs[2];
+    ULONG_PTR addr;
+    unsigned int i, j;
+
+    /* bit 31 of the address has to be clear, else macOS sees no call of its own in it */
+    for (addr = 0x10000000; !mem && addr < 0x70000000; addr += 0x1000000)
+        mem = VirtualAlloc((void *)addr, 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+    if (!mem) FAIL("no memory for the code, error %lu", GetLastError());
+    for (i = 0; i < 2; i++)
+    {
+        char *func = mem + (i ? 0x1000 : 24);
+
+        memcpy(func, code, sizeof(code));
+        FlushInstructionCache(GetCurrentProcess(), func, sizeof(code));
+        funcs[i] = (ULONG_PTR)func;
+    }
+    for (i = 0; i < 2; i++)
+    {
+        memset(names, 0xcc, sizeof(names));
+        params.number = 160;
+        params.arg = (ULONG_PTR)names;
+        params.ret = 1;
+        (*unix_call)((ULONG_PTR)funcs, i, &params);
+        if (params.ret) FAIL("uname() of code %u returned %ld", i, (LONG)params.ret);
+        for (j = 0; j < 6; j++)
+            if (memcmp(names[j], want[j], sizeof(want[j])))
+                FAIL("string %u of code %u is '%.64s', wanted '%s'", j, i, names[j], want[j]);
+        params.number = 172;
+        (*unix_call)((ULONG_PTR)funcs, i, &params);
+        if (params.ret != -38) FAIL("getpid() of code %u returned %ld, wanted -38", i, (LONG)params.ret);
+    }
+    VirtualFree(mem, 0, MEM_RELEASE);
+}
+
 static const struct
 {
     const char *name;
@@ -2364,6 +2424,7 @@ static const struct
     { "other-full-x64", other_full_x64 },
 #endif
     { "bad-watch-granularity", bad_watch_granularity },
+    { "linux-uname", linux_uname },
 #ifndef __i386__
     { "bad-watch-count", bad_watch_count },
     { "bad-watch-pages", bad_watch_pages },

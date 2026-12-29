@@ -5809,9 +5809,10 @@ check_terminate_runs() {
 # pointer that is not accessible, which must leave the memory calls of other
 # threads working, and on aarch64 code running while its page is made writable
 # and back, and on x86_64 new code while writes to executable memory raise
-# exceptions, and on both exceptions in and below code without unwind data
-# (smoke/ntdll.c says how). The aarch64 program also changes pages of the other
-# two, so all are built first. A failed case prints why and ends the program.
+# exceptions, and on both exceptions in and below code without unwind data, and
+# on every arch Linux system calls of native code of the program (smoke/ntdll.c
+# says how). The aarch64 program also changes pages of the other two, so all are
+# built first. A failed case prints why and ends the program.
 # It waits only for its own threads and for the processes it starts. A clean run
 # takes 0.3 to 0.6 seconds, for aarch64 1.6, since it starts the other two
 # programs again for each case, and GitHub's runners took more than 5 for that. A
