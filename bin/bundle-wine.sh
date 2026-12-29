@@ -2645,7 +2645,8 @@ check_streamout_runs() {
 # UAV keeps the store of the last draw (uav-order), draws that build lists of
 # fragments share a
 # render pass (pass-sharing), a pixel shader that waits for a lock writes
-# nothing behind a discard (discard-lock), targets of 8 samples keep the
+# nothing behind a discard and gets the lock (discard-lock), targets of 8
+# samples keep the
 # right ones when they are resolved behind a pass that loads them
 # (resolve-samples), a resolve comes after a draw that reads the texture it
 # writes (resolve-read) and after a clear of it (resolve-clear), a draw samples
