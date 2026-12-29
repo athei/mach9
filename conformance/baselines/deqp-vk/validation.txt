@@ -28,6 +28,9 @@ dEQP-VK.renderpasses.dynamic_rendering.primary_cmd_buff.basic.* Undefined-Value-
 dEQP-VK.renderpasses.dynamic_rendering.primary_cmd_buff.*unused_attachments* Undefined-Value-ShaderOutputNotConsumed-DynamicRendering  # the pass lacks an attachment the fragment shader writes, which the cases test
 dEQP-VK.renderpasses.dynamic_rendering.*.unused_attachments.bad_formats.* VUID-VkGraphicsPipelineCreateInfo-renderPass-06585  # names D24S8 without asking whether the device has it (chooseAltDSFormat)
 dEQP-VK.renderpasses.dynamic_rendering.*.unused_attachments.bad_formats.* VUID-VkGraphicsPipelineCreateInfo-renderPass-06586  # the same for stencil
+dEQP-VK.reconvergence.*.compute.* VUID-VkPipelineShaderStageCreateInfo-pNext-02755  # requires a subgroup size without asking requiredSubgroupSizeStages for compute (createComputePipeline)
+dEQP-VK.memory.requirements.*.image.sparse_tiling_optimal VUID-vkGetPhysicalDeviceSparseImageFormatProperties-samples-01094  # asks for the sparse properties of a sample count the format lacks, after the format query refused the image (isImageSupported)
+dEQP-VK.memory.requirements.*.image.sparse_aliased_tiling_optimal VUID-vkGetPhysicalDeviceSparseImageFormatProperties-samples-01094  # the same with VK_IMAGE_CREATE_SPARSE_ALIASED_BIT
 # The compute queue (_cq) cases chain
 # VkPhysicalDevicePortabilitySubsetFeaturesKHR into the device they share
 # (initDeviceCapabilities in vktQueryPoolStatisticsTests.cpp), which a
