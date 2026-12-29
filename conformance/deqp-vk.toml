@@ -452,6 +452,32 @@ cases = [
     "dEQP-VK.pipeline.monolithic.sampler.view_type.*.format.r8g8b8a8_unorm.mipmap.*",
 ]
 
+# Samplers with a min or max reduction, and every other way to sample a float
+# texture, with the emulation of the reduction that GPUs before Apple family 10
+# need (#725). The cases' devices enable samplerFilterMinmax, so each sample of
+# the group is in a branch beside a call of the emulation, and the *_reduce
+# cases take the call. Those with another red component than the image's end
+# NotSupported and are left out. smoke/vkminmax.c checks the samplers of
+# another thread and of a command buffer submitted again.
+[[group]]
+name = "sampler-minmax"
+issues = [725]
+fraction = 3
+kk_debug = "emulate_minmax"
+cases = [
+    "dEQP-VK.pipeline.monolithic.sampler.view_type.*_reduce.comp_r*.average",
+    "dEQP-VK.pipeline.monolithic.sampler.view_type.*_reduce.comp_r*.min",
+    "dEQP-VK.pipeline.monolithic.sampler.view_type.*_reduce.comp_r*.max",
+    "dEQP-VK.texture.filtering.*",
+    "dEQP-VK.texture.mipmap.*",
+    "dEQP-VK.texture.explicit_lod.*",
+    "dEQP-VK.glsl.texture_functions.texture*",
+    "dEQP-VK.sparse_resources.shader_intrinsics.*sample*",
+]
+exclude = [
+    "dEQP-VK.texture.*_compute", # no queue family with compute and without graphics
+]
+
 # Subgroup scans in compute shaders on 32-bit integers, a scalar or a vector
 # (#170). KosmicKrisp runs the add and mul ones with Metal's own prefix
 # functions; min, max, and, or and xor, which Metal does not have, stay a tree

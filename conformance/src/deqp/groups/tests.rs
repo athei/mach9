@@ -60,6 +60,7 @@ fn the_committed_groups_parse_and_name_their_issues() {
             "sparse-block-shape",
             "reconvergence",
             "mip-selection",
+            "sampler-minmax",
             "subgroup-scans",
             "unused-attachments",
             "depth-bias",
