@@ -214,8 +214,9 @@
  *   covered sample in the sample mask, and in no other one. Without a target,
  *   or with a forced sample count, it does so whatever the mask, and without
  *   one an occlusion query counts the forced samples, also over passes of
- *   different counts. WARP uses the mask without a target if no count is
- *   forced, against D3D11.3 3.5.6.4.
+ *   different counts and those of a command list that runs inside it. WARP
+ *   uses the mask without a target if no count is forced, against D3D11.3
+ *   3.5.6.4.
  * - resource-clamp: SetResourceMinLOD, which counts from the first mip of
  *   the texture, applies to Sample, SampleLevel, Gather and Load through
  *   views of all mips, of the later ones and of the first ones.
@@ -6470,9 +6471,10 @@ static const DWORD half_vs_code[] = {
 
 /* Draws a triangle with count_ps_code into a target with the samples, or without a target, and counts it in an occlusion
    query. The triangle ends far outside of the pixels but in the viewport, since Metal runs the pixel shader twice in a
-   pixel that lies in both parts of a clipped one. A second draw has the forced count "then", if that is not 0. */
+   pixel that lies in both parts of a clipped one. A second draw has the forced count "then", if that is not 0. With
+   "in_list" the draws are in a command list, which the immediate context executes in its query. */
 static HRESULT count_samples(ID3D11Device *device, ID3D11DeviceContext *context, UINT samples, UINT forced, UINT then,
-                             UINT mask, UINT counts[COUNTS], UINT64 *counted)
+                             UINT mask, BOOL in_list, UINT counts[COUNTS], UINT64 *counted)
 {
     D3D11_TEXTURE2D_DESC desc = {COUNTS_SIZE, COUNTS_SIZE, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {samples, 0},
                                  D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
@@ -6489,7 +6491,9 @@ static HRESULT count_samples(ID3D11Device *device, ID3D11DeviceContext *context,
     ID3D11Texture2D *target = NULL;
     ID3D11VertexShader *vs = NULL;
     ID3D11PixelShader *ps = NULL;
+    ID3D11DeviceContext *draws = context;
     ID3D11Device1 *device1 = NULL;
+    ID3D11CommandList *list;
     ID3D11Query *query = NULL;
     D3D11_MAPPED_SUBRESOURCE map;
     ULONGLONG start;
@@ -6509,21 +6513,31 @@ static HRESULT count_samples(ID3D11Device *device, ID3D11DeviceContext *context,
         && (FAILED(hr = ID3D11Device_CreateTexture2D(device, &desc, NULL, &target))
             || FAILED(hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)target, NULL, &rtv))))
         return hr;
-    ID3D11DeviceContext_RSSetState(context, (ID3D11RasterizerState *)raster);
-    ID3D11DeviceContext_RSSetViewports(context, 1, &viewport);
-    ID3D11DeviceContext_RSSetScissorRects(context, 1, &scissor);
-    ID3D11DeviceContext_IASetPrimitiveTopology(context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    ID3D11DeviceContext_VSSetShader(context, vs, NULL, 0);
-    ID3D11DeviceContext_PSSetShader(context, ps, NULL, 0);
-    ID3D11DeviceContext_OMSetBlendState(context, NULL, NULL, mask);
-    ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews(context, samples != 0, &rtv, NULL, 1, 1, &uav, NULL);
+    if (in_list && FAILED(hr = ID3D11Device_CreateDeferredContext(device, 0, &draws)))
+        return hr;
     ID3D11DeviceContext_Begin(context, (ID3D11Asynchronous *)query);
-    ID3D11DeviceContext_Draw(context, 3, 0);
+    ID3D11DeviceContext_RSSetState(draws, (ID3D11RasterizerState *)raster);
+    ID3D11DeviceContext_RSSetViewports(draws, 1, &viewport);
+    ID3D11DeviceContext_RSSetScissorRects(draws, 1, &scissor);
+    ID3D11DeviceContext_IASetPrimitiveTopology(draws, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11DeviceContext_VSSetShader(draws, vs, NULL, 0);
+    ID3D11DeviceContext_PSSetShader(draws, ps, NULL, 0);
+    ID3D11DeviceContext_OMSetBlendState(draws, NULL, NULL, mask);
+    ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews(draws, samples != 0, &rtv, NULL, 1, 1, &uav, NULL);
+    ID3D11DeviceContext_Draw(draws, 3, 0);
     if (then)
     {
-        ID3D11DeviceContext_RSSetState(context, (ID3D11RasterizerState *)second);
-        ID3D11DeviceContext_Draw(context, 3, 0);
+        ID3D11DeviceContext_RSSetState(draws, (ID3D11RasterizerState *)second);
+        ID3D11DeviceContext_Draw(draws, 3, 0);
         ID3D11RasterizerState1_Release(second);
+    }
+    if (in_list)
+    {
+        if (FAILED(hr = ID3D11DeviceContext_FinishCommandList(draws, FALSE, &list)))
+            return hr;
+        ID3D11DeviceContext_ExecuteCommandList(context, list, FALSE);
+        ID3D11CommandList_Release(list);
+        ID3D11DeviceContext_Release(draws);
     }
     ID3D11DeviceContext_End(context, (ID3D11Asynchronous *)query);
     ID3D11DeviceContext_ClearState(context);
@@ -6562,11 +6576,14 @@ static int check_sample_counts(ID3D11Device *device, ID3D11DeviceContext *contex
     static const struct
     {
         UINT samples, forced, then, mask, first, others, counted;
+        BOOL in_list;
     } rows[] = {
         {4, 0, 0, ~0u, 1, 1, 0}, {4, 0, 0, 0x8, 1, 1, 0}, {4, 0, 0, 0x4, 0, 1, 0}, {4, 0, 0, 0x10, 0, 0, 0},
         {1, 4, 0, 0x2, 1, 1, 0}, {0, 0, 0, 0x2, 1, 1, 4 * 4},
         {0, 4, 0, ~0u, 1, 1, 4 * (2 + 3 * 4)}, {0, 8, 0, ~0u, 1, 1, 4 * (4 + 3 * 8)},
         {0, 4, 0, 0x10, 1, 1, 4 * (2 + 3 * 4)}, {0, 4, 8, ~0u, 2, 2, 4 * (2 + 3 * 4) + 4 * (4 + 3 * 8)},
+        {0, 4, 0, ~0u, 1, 1, 4 * (2 + 3 * 4), TRUE},
+        {0, 4, 8, ~0u, 2, 2, 4 * (2 + 3 * 4) + 4 * (4 + 3 * 8), TRUE},
     };
     UINT counts[COUNTS], i, j, bad = 0;
     UINT64 counted;
@@ -6577,7 +6594,7 @@ static int check_sample_counts(ID3D11Device *device, ID3D11DeviceContext *contex
         UINT wrong = 0;
 
         if (FAILED(hr = count_samples(device, context, rows[i].samples, rows[i].forced, rows[i].then, rows[i].mask,
-                                      counts, &counted)))
+                                      rows[i].in_list, counts, &counted)))
         {
             printf(PREFIX "sample-counts: a call failed, %#lx\n", (unsigned long)hr);
             return 3;
@@ -6586,10 +6603,10 @@ static int check_sample_counts(ID3D11Device *device, ID3D11DeviceContext *contex
             wrong += counts[j] != (j % COUNTS_SIZE ? rows[i].others : rows[i].first);
         if (wrong || (!rows[i].samples && counted != rows[i].counted))
         {
-            printf(PREFIX "sample-counts: %u samples, %u forced, then %u, mask %#x: %u of %u pixels wrong, runs %u and"
-                          " %u, want %u and %u, counted %llu, want %u\n", rows[i].samples, rows[i].forced, rows[i].then,
-                   rows[i].mask, wrong, COUNTS, counts[0], counts[1], rows[i].first, rows[i].others,
-                   (unsigned long long)counted, rows[i].counted);
+            printf(PREFIX "sample-counts: %u samples, %u forced, then %u, mask %#x%s: %u of %u pixels wrong, runs %u"
+                          " and %u, want %u and %u, counted %llu, want %u\n", rows[i].samples, rows[i].forced,
+                   rows[i].then, rows[i].mask, rows[i].in_list ? ", in a list" : "", wrong, COUNTS, counts[0], counts[1],
+                   rows[i].first, rows[i].others, (unsigned long long)counted, rows[i].counted);
             bad++;
         }
     }
