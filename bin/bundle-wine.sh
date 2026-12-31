@@ -1608,6 +1608,7 @@ smoke_test() {
     check_desktopmode_runs "${wine_env[@]}"
     check_modeset_runs "${wine_env[@]}"
     check_registrymode_runs "${wine_env[@]}"
+    check_sourcelink_runs "${wine_env[@]}"
     check_modeclip_runs "${wine_env[@]}"
     check_colorkey_run "${wine_env[@]}"
     check_layers_runs "${wine_env[@]}"
@@ -7180,6 +7181,39 @@ check_modeclip_runs() {
         grep -E '^wine-build smoke test: aarch64 mode clip: (half pixel mode [0-9]+x[0-9]+ on|no mode of)' "$log" \
             | sed 's/^wine-build smoke test: aarch64 mode clip: /    /'
     done
+    smoke_stop
+}
+
+# check_sourcelink_runs <env-command>...: build smoke/sourcelink.c for aarch64,
+# run it in the booted throwaway prefix and exit with the log unless it prints
+# "source link: done": once the registry link of display source 0 leads to the
+# key of another display and the source has the position it had beside that
+# display, writing the sources again has to put both right, and the monitors
+# have to stay as they were. A reset also has to drop the mode of a display
+# that is not attached (smoke/sourcelink.c says more). The program needs
+# emulate_modeset, whose built-in rule is on, and with it the host's display
+# mode stays as it is. The architecture does not matter: the code is on the
+# unix side. The session is ended before and after the run. The program starts
+# itself three more times and changes the emulated mode several times: 15 runs,
+# each with the wineserver and explorer.exe started for it, took 2.0 to 2.6
+# seconds on a current Mac. A hosted runner takes up to 4 times as long, and
+# the limit of 32 seconds is three times that.
+check_sourcelink_runs() {
+    local exe="$TMP_DIR/sourcelink-aarch64.exe" log="$TMP_DIR/sourcelink.log"
+    "$MINGW_DIR/bin/aarch64-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/sourcelink.c" -ladvapi32 -luser32
+    smoke_stop
+    time_mark "smoke: sourcelink.exe"
+    echo "  Running sourcelink.exe..."
+    run_limited 32 "$log" "$@" "$WINE_DIR/bin/wine" "$exe"
+    smoke_check "sourcelink.exe" 32 "$log"
+    if ! grep -qF "wine-build smoke test: aarch64 source link: done" "$log"; then
+        echo "Error: sourcelink.exe did not print 'source link: done'"
+        cat "$log"
+        smoke_stop
+        exit 1
+    fi
+    grep "^wine-build smoke test: aarch64 source link: monitors " "$log" \
+        | sed 's/^wine-build smoke test: aarch64 source link: /    /'
     smoke_stop
 }
 
