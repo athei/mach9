@@ -5860,14 +5860,17 @@ check_terminate_runs() {
 # and back, and on x86_64 new code while writes to executable memory raise
 # exceptions, and on both exceptions in and below code without unwind data, and
 # on every arch Linux system calls of native code of the program, and its own
-# file opened through GLOBALROOT (smoke/ntdll.c says how). The aarch64 program
-# also changes pages of the other two, so all are built first. A failed case
-# prints why and ends the program.
+# file opened through GLOBALROOT, and the performance counter across threads, with
+# bad pointers, and on aarch64 against the one of the other two programs, and on
+# x86_64 whether ntdll reads the CPU's counter for it (smoke/ntdll.c says how).
+# The aarch64 program also changes pages of the other two, so all are built
+# first. A failed case prints why and ends the program.
 # It waits only for its own threads and for the processes it starts. A clean run
-# takes 0.3 to 0.6 seconds, for aarch64 1.6, since it starts the other two
-# programs again for each case, and GitHub's runners took more than 5 for that. A
-# block that is copied on every step adds half a second, and up to 2 on a busy
-# Mac, so the limit of 15 seconds lets such a run print its ratio too.
+# takes 0.4 to 0.8 seconds, for aarch64 2.1 to 2.8, since it starts the other two
+# programs again for each case. GitHub's runners take three to four times as long,
+# up to about 11. A block that is copied on every step adds half a second, and up
+# to 2 on a busy Mac, so the limit of 15 seconds lets such a run print its ratio
+# too.
 check_ntdll_runs() {
     local arch exe log want last
     for arch in $SMOKE_PE_ARCHS; do
@@ -5888,7 +5891,7 @@ check_ntdll_runs() {
             smoke_stop
             exit 1
         fi
-        grep -e "$want" -e "grew a native block" "$log" | tr -d '\r' | sed 's/^/    /'
+        grep -e "$want" -e "grew a native block" -e "reads the clock" "$log" | tr -d '\r' | sed 's/^/    /'
     done
 }
 

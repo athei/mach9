@@ -735,6 +735,22 @@ setting; the bundle step checks the `force_nx`, `opengl`,
   test looks for ([runtime](internals.md#runtime)).
 - The loader checks for its entitlement and re-execs itself with 4K pages
   ([loader app](internals.md#loader-app)).
+- In x86_64 programs, ntdll reads the CPU's counter for
+  `NtQueryPerformanceCounter` instead of making a system call. It uses the
+  system call when a check at process start finds that the counter and
+  macOS's clock differ; `WINEDEBUG=+seh` says which of the two it uses, and
+  `smoke/ntdll.c` checks it. It also uses it depending on two fields of
+  macOS's commpage, whose addresses are fixed but not documented:
+
+  | Address | xnu's name | System call when |
+  |---------|------------|------------------|
+  | `0xfffffc091`, a byte | `_COMM_PAGE_CONT_HWCLOCK` | 0: the clock is not the counter, as in a virtual machine |
+  | `0xfffffc0a8`, 8 bytes | `_COMM_PAGE_CONT_HW_TIMEBASE` | not 0: the Mac hibernated, which stops the counter |
+
+  With each new major macOS, check in
+  `lldb --batch -o "disassemble -n mach_continuous_time" /usr/bin/true`
+  that the function still branches on the byte and, when it is not 0, adds
+  the 8 bytes to the counter it reads.
 - `include/wine/test.h` has `winetest_selected()`, which reads `WT_LIST`,
   `WT_ONLY` and `WT_SKIP` and prints the `wt-list` and `wt-run` lines the
   [conformance runner](internals.md#conformance-runner) reads. The

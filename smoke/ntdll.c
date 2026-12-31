@@ -198,6 +198,28 @@
  *   globalroot  the program's own file, opened through GLOBALROOT, the link to
  *              the root of the object namespace, and through \GLOBAL??. ntdll
  *              took GLOBALROOT for a DOS device (mach9 #729).
+ *   clock-order  CLOCK_THREADS threads that read NtQueryPerformanceCounter(),
+ *              CLOCK_READS times each, and pass the newest value on in memory.
+ *              None may get a value below one that was passed on before it
+ *              asked. x86_64 programs read the CPU's counter for it instead of
+ *              making a system call (mach9 #736).
+ *   clock-agree-x86, clock-agree-x64  the same between this program, whose
+ *              values are the system call's, and an i686 or x86_64 one
+ *              (aarch64 only). A value may be one unit of 100 ns below: the
+ *              CPU's counter and the one macOS reads can differ by that. A
+ *              clock that is ahead or behind by more, and by more than the time
+ *              a value takes from one program to the other, fails.
+ *   clock-pointers  NtQueryPerformanceCounter() with result pointers that are
+ *              NULL, not accessible, read-only, not aligned, half on a page
+ *              without access, and on a guard page. It has to give the status
+ *              of the system call.
+ *   clock-counter  whether ntdll reads the CPU's counter instead of making the
+ *              system call (x86_64 only). It has to where macOS's own clock is
+ *              the counter, which macOS says in the page it maps into every
+ *              process: not in a virtual machine, and not after a hibernation.
+ *              ntdll then stores the result itself, so an exception handler of
+ *              the program sees the fault of a bad pointer, which it does not
+ *              when the system call stores it.
  *
  * An i686 program reaches no native code through its pointers, except that of
  * the unix call dispatcher. Its ntdll has no work list functions, and wow64
@@ -229,6 +251,7 @@
 #define STATUS_NO_LDT ((LONG)0xc0000117)
 #define STATUS_ACCESS_VIOLATION_ ((LONG)0xc0000005)
 #define STATUS_PARTIAL_COPY_ ((LONG)0x8000000d)
+#define STATUS_GUARD_PAGE_VIOLATION_ ((LONG)0x80000001)
 /* What WriteProcessMemory() adds to the protection when it makes a page writable and when it puts the
  * protection back. llvm-mingw's winnt.h lacks the second. */
 #ifndef PAGE_ENCLAVE_NO_CHANGE
@@ -265,6 +288,9 @@
 #define GROW_MANY 128
 #define GROW_ROUNDS 5
 #define GROW_MAX_RATIO 12.0
+#define CLOCK_THREADS 4
+#define CLOCK_READS 100000
+#define CLOCK_RATE 10000000
 
 static const char *current = "startup";
 
@@ -369,7 +395,7 @@ typedef LONG (WINAPI *write_fn)(HANDLE, void *, const void *, SIZE_T, SIZE_T *);
 /* What the other process is told to do, in a section both map. The handles are inherited, so they have
  * the same value there. */
 enum order_type { ORDER_RUN, ORDER_PROTECT, ORDER_RESET, ORDER_GET, ORDER_READ, ORDER_REWRITE, ORDER_CALLS, ORDER_STORE,
-                  ORDER_MAP, ORDER_ALLOC };
+                  ORDER_MAP, ORDER_ALLOC, ORDER_CLOCK };
 
 /* a field that is in the same place for 32-bit and 64-bit programs */
 #define SHARED(type, name) union { type name; UINT64 name##_shared; }
@@ -382,6 +408,7 @@ struct order
     SHARED(BYTE *, addr);
     SHARED(SIZE_T, size);
     SHARED(HANDLE, section);
+    volatile LONG64 clock;    /* the newest value of the clock-agree cases */
     enum order_type type;
     DWORD prot;
     int value;                /* of the code to put there */
@@ -463,6 +490,25 @@ static DWORD count_faults(BYTE *page)
     return store_faults;
 }
 
+/* Reads the clock and passes the newest value on in *newest. Returns by how much a value was below one
+ * that was there before the read, in units of 100 ns, when that is more than <slack>, or 0. */
+static DWORD read_clock(volatile LONG64 *newest, int slack)
+{
+    LONG (WINAPI *query)(LARGE_INTEGER *, LARGE_INTEGER *) = ntdll_proc("NtQueryPerformanceCounter");
+    LARGE_INTEGER now;
+    LONG64 before;
+    int i;
+
+    for (i = 0; i < CLOCK_READS; i++)
+    {
+        before = InterlockedCompareExchange64(newest, 0, 0);
+        if (query(&now, NULL)) return ~0u;
+        if (now.QuadPart < before - slack) return min(before - now.QuadPart, ~0u);
+        InterlockedCompareExchange64(newest, now.QuadPart, before);
+    }
+    return 0;
+}
+
 static void carry_out(struct order *order)
 {
     ULONG page_size;
@@ -500,6 +546,9 @@ static void carry_out(struct order *order)
     case ORDER_MAP:
         if (MapViewOfFileEx(order->section, FILE_MAP_READ | FILE_MAP_EXECUTE, 0, 0, 0, order->addr) != order->addr)
             order->result = GetLastError();
+        break;
+    case ORDER_CLOCK:
+        order->result = read_clock(&order->clock, 1);
         break;
     case ORDER_ALLOC:
         if (VirtualAlloc(order->addr, order->size, MEM_RESERVE | MEM_COMMIT, order->prot) != order->addr)
@@ -2430,6 +2479,153 @@ static void globalroot(void)
     }
 }
 
+static DWORD WINAPI clock_thread(void *newest)
+{
+    return read_clock(newest, 0);
+}
+
+static void clock_order(void)
+{
+    static LONG64 newest;
+    HANDLE threads[CLOCK_THREADS];
+    DWORD back;
+    int i;
+
+    for (i = 0; i < CLOCK_THREADS; i++)
+        if (!(threads[i] = CreateThread(NULL, 0, clock_thread, &newest, 0, NULL)))
+            FAIL("CreateThread: error %lu", GetLastError());
+    WaitForMultipleObjects(CLOCK_THREADS, threads, TRUE, INFINITE);
+    for (i = 0; i < CLOCK_THREADS; i++)
+    {
+        if (!GetExitCodeThread(threads[i], &back) || back)
+            FAIL("thread %d read a value %lu below one from another thread", i, back);
+        CloseHandle(threads[i]);
+    }
+}
+
+#if defined(__aarch64__) && !defined(__arm64ec__)
+static void clock_agree(const char *arch)
+{
+    HANDLE waits[2];
+    ULONGLONG start;
+    DWORD back, wait;
+
+    start_x86(arch);
+    waits[0] = other.order->done;
+    waits[1] = other.process;
+    other.order->type = ORDER_CLOCK;
+    SetEvent(other.order->go);
+    start = GetTickCount64();
+    do
+    {
+        if ((back = read_clock(&other.order->clock, 1)))
+            FAIL("a value of the system call is %lu below one from the %s program", back, arch);
+        if ((wait = WaitForMultipleObjects(2, waits, FALSE, 0)) == WAIT_OBJECT_0 + 1)
+            FAIL("the %s program has ended", arch);
+        if (wait == WAIT_TIMEOUT && GetTickCount64() - start > OTHER_ORDER_MS)
+            FAIL("the %s program does not end its reads", arch);
+    } while (wait != WAIT_OBJECT_0);
+    if (other.order->result)
+        FAIL("a value of the %s program is %lu below one from the system call", arch, other.order->result);
+    end_other();
+}
+
+static void clock_agree_x86(void)
+{
+    clock_agree("i686");
+}
+
+static void clock_agree_x64(void)
+{
+    clock_agree("x86_64");
+}
+#endif
+
+static void clock_pointers(void)
+{
+    LONG (WINAPI *query)(LARGE_INTEGER *, LARGE_INTEGER *) = ntdll_proc("NtQueryPerformanceCounter");
+    LARGE_INTEGER counter = { 0 }, end, rate = { 0 }, *none, *odd, *half, *guard;
+    BYTE *pages = VirtualAlloc(NULL, 0x3000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    DWORD old;
+    LONG status;
+    int i;
+
+    if (!pages) FAIL("VirtualAlloc: error %lu", GetLastError());
+    odd = (LARGE_INTEGER *)(pages + 1);
+    half = (LARGE_INTEGER *)(pages + 0x1000 - 4);
+    none = (LARGE_INTEGER *)(pages + 0x1000);
+    guard = (LARGE_INTEGER *)(pages + 0x2000);
+
+#define CHECK_QUERY(counter, rate, want) do { \
+        if ((status = query(counter, rate)) != (want)) \
+            FAIL("query(" #counter ", " #rate "), pass %d: status %#lx, wanted %#lx", i, status, (LONG)(want)); \
+    } while (0)
+
+    for (i = 0; i < 2; i++)
+    {
+        if (!VirtualProtect(none, 0x1000, i ? PAGE_READONLY : PAGE_NOACCESS, &old))
+            FAIL("VirtualProtect: error %lu", GetLastError());
+        CHECK_QUERY(NULL, NULL, STATUS_ACCESS_VIOLATION_);
+        CHECK_QUERY(NULL, &rate, STATUS_ACCESS_VIOLATION_);
+        CHECK_QUERY(none, NULL, STATUS_ACCESS_VIOLATION_);
+        CHECK_QUERY(none, &rate, STATUS_ACCESS_VIOLATION_);
+        CHECK_QUERY(half, NULL, STATUS_ACCESS_VIOLATION_);
+        CHECK_QUERY(&counter, none, STATUS_ACCESS_VIOLATION_);
+        CHECK_QUERY(&counter, half, STATUS_ACCESS_VIOLATION_);
+        CHECK_QUERY(&counter, (LARGE_INTEGER *)8, STATUS_ACCESS_VIOLATION_);
+        CHECK_QUERY(&counter, NULL, 0);
+        CHECK_QUERY(odd, &rate, 0);
+        CHECK_QUERY(&end, odd + 1, 0);
+        if (odd->QuadPart < counter.QuadPart || odd->QuadPart > end.QuadPart)
+            FAIL("the value at an odd address is not between those around it");
+        if (rate.QuadPart != CLOCK_RATE || odd[1].QuadPart != CLOCK_RATE)
+            FAIL("the frequency is %lu and %lu, wanted %d", rate.LowPart, odd[1].LowPart, CLOCK_RATE);
+
+        if (!VirtualProtect(guard, 0x1000, PAGE_READWRITE | PAGE_GUARD, &old))
+            FAIL("VirtualProtect: error %lu", GetLastError());
+        if (i) CHECK_QUERY(&counter, guard, STATUS_GUARD_PAGE_VIOLATION_);
+        else CHECK_QUERY(guard, NULL, STATUS_GUARD_PAGE_VIOLATION_);
+        CHECK_QUERY(guard, guard + 1, 0);
+    }
+#undef CHECK_QUERY
+    VirtualFree(pages, 0, MEM_RELEASE);
+}
+
+#ifdef __x86_64__
+static BYTE *clock_page;
+static LONG clock_faults;
+
+static LONG CALLBACK clock_fault(EXCEPTION_POINTERS *ptrs)
+{
+    EXCEPTION_RECORD *rec = ptrs->ExceptionRecord;
+
+    if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && rec->ExceptionInformation[1] == (ULONG_PTR)clock_page)
+        clock_faults++;
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static void clock_counter(void)
+{
+    /* xnu's _COMM_PAGE_CONT_HWCLOCK and _COMM_PAGE_CONT_HW_TIMEBASE */
+    const volatile BYTE *is_continuous = (const BYTE *)0xfffffc091;
+    const volatile ULONGLONG *offset = (const ULONGLONG *)0xfffffc0a8;
+    LONG (WINAPI *query)(LARGE_INTEGER *, LARGE_INTEGER *) = ntdll_proc("NtQueryPerformanceCounter");
+    LONG want = *is_continuous && !*offset;
+    void *handler = AddVectoredExceptionHandler(1, clock_fault);
+
+    if (!(clock_page = VirtualAlloc(NULL, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_NOACCESS)))
+        FAIL("VirtualAlloc: error %lu", GetLastError());
+    query((LARGE_INTEGER *)clock_page, NULL);
+    RemoveVectoredExceptionHandler(handler);
+    VirtualFree(clock_page, 0, MEM_RELEASE);
+    if (clock_faults != want)
+        FAIL("ntdll %s the counter, macOS's clock is %sthe counter", clock_faults ? "reads" : "does not read",
+             want ? "" : "not ");
+    printf("wine-build smoke test: %s reads the clock %s\n", ARCH,
+           want ? "from the counter" : "with a system call, as macOS's clock is not the counter");
+}
+#endif
+
 static const struct
 {
     const char *name;
@@ -2459,7 +2655,11 @@ static const struct
     { "other-unmap-x64", other_unmap_x64 },
     { "other-full-x86", other_full_x86 },
     { "other-full-x64", other_full_x64 },
+    { "clock-agree-x86", clock_agree_x86 },
+    { "clock-agree-x64", clock_agree_x64 },
 #endif
+    { "clock-order", clock_order },
+    { "clock-pointers", clock_pointers },
     { "bad-watch-granularity", bad_watch_granularity },
     { "linux-uname", linux_uname },
     { "globalroot", globalroot },
@@ -2476,6 +2676,7 @@ static const struct
     { "bad-dirty", bad_dirty },
 #ifdef __x86_64__
     { "own-code", own_code },
+    { "clock-counter", clock_counter },
     { "no-unwind", no_unwind },
 #endif
     { "own-write", own_write },
