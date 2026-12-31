@@ -43,7 +43,8 @@
  * suspended where a block starts, IRETs to code selectors past
  * the end of their table, which must raise #GP, far jumps, also with selectors
  * that must raise it, a fault after a return into a block with more than 1 MB of
- * ARM64 code, x87 operations that must leave
+ * ARM64 code, functions whose IR is too large for one block, x87 operations that
+ * must leave
  * the callee-saved registers alone, x87 integer stores of NaN and out of range
  * values, for i686 an errno write by 64-bit code before a syscall and a fault,
  * loads of SS, on x86_64 also through IRETQ, with the selectors of Windows' GDT,
@@ -5147,17 +5148,18 @@ static void put_load(BYTE *p, const void *addr)
 
 /* A call returns into the end of a function so long that FEX's code for it takes
  * more than 1 MB, where a load faults: FAR_INSTS times fnsave, about 146 ARM64
- * instructions each. FEX puts up to 5000 instructions into a block, but of these
- * no more than about 2600 fit into the buffer of its IR. Nothing here can tell
- * the size of the block: 2200 give 1.2 MB, so once FEX needs less than 120
- * instructions for an fnsave, as with full precision x87, this passes without
- * testing anything, and needs another instruction.
+ * instructions each. FEX puts up to 5000 instructions into a block, but ends it
+ * after 2227 of these, for their IR, and after 2041 with FEX_SMCCHECKS=full.
+ * Nothing here can tell the size of the block: 1900 give 1.06 MB, so once FEX
+ * needs less than 138 instructions for an fnsave, as with full precision x87,
+ * this passes without testing anything, and needs another instruction. The same
+ * goes once FEX ends a block before the load.
  * The return is an entry point of the block and takes the address of the
  * block's start, by which FEX finds the guest's pc for the fault. FEX got a
  * wrong address there, as it made it for another place of the code in its page.
  * Then the same in another thread, for which the load changes during the call,
  * so that FEX reads the address out of the entry point. */
-#define FAR_INSTS 2200
+#define FAR_INSTS 1900
 static void far_block(void)
 {
     BYTE *code = new_pages(FAR_INSTS * 6 + PAGE, PAGE_EXECUTE_READWRITE), *inner = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
@@ -5200,6 +5202,70 @@ static void far_block(void)
     if (WaitForSingleObject(thread, 10000)) FAIL("the thread hangs");
     CloseHandle(thread);
     check_fault(AV, load, 0, bad + PAGE);
+    asm volatile("fninit\nfldcw %0" : : "m"(control));
+}
+
+/* Functions with 2700 fnsave, each of which needs about 3.2 KB of IR. FEX's
+ * buffer had room for 8 MB, and FEX wrote past its end and crashed. FEX has to
+ * end the block earlier, which it does at 7 MB, and go on behind it: each round
+ * of the function adds one to eax. In the second function each round also calls,
+ * so that it has many entry points, and in the third it jumps over a trap. Once
+ * an fnsave needs less than 2.7 KB, as with full precision x87, this passes
+ * without testing anything. */
+static void long_ir(void)
+{
+    static const int rounds[] = {900, 900, 675}, saves[] = {3, 3, 4};
+    BYTE *code = new_pages(8 * PAGE, PAGE_READWRITE), *inner = new_pages(PAGE, PAGE_READWRITE);
+    BYTE *state = new_pages(PAGE, PAGE_READWRITE);
+    unsigned short control;
+    unsigned int kind;
+    int i, j;
+
+    inner[0] = 0xc3;
+    protect(inner, PAGE, PAGE_EXECUTE_READ);
+    asm volatile("fnstcw %0" : "=m"(control));
+    for (kind = 0; kind < sizeof(rounds) / sizeof(rounds[0]); kind++)
+    {
+        BYTE *p = code;
+        DWORD got;
+
+        protect(code, 8 * PAGE, PAGE_READWRITE);
+        /* xor %eax, %eax */
+        memcpy(p, "\x31\xc0", 2);
+        p += 2;
+        for (i = 0; i < rounds[kind]; i++)
+        {
+            for (j = 0; j < saves[kind]; j++, p += 6)
+            {
+                LONG disp = sizeof(void *) == 4 ? (LONG)(ULONG_PTR)state : (LONG)(state - (p + 6));
+
+                memcpy(p, "\xdd\x35", 2);
+                memcpy(p + 2, &disp, 4);
+            }
+            if (kind == 1)
+            {
+                put_branch(p, 0xe8, inner);
+                p += 5;
+            }
+            /* add $1, %eax, which leaves the carry clear */
+            memcpy(p, "\x83\xc0\x01", 3);
+            p += 3;
+            if (kind == 2)
+            {
+                /* jnc over the ud2; ud2 */
+                memcpy(p, "\x73\x02\x0f\x0b", 4);
+                p += 4;
+            }
+        }
+        *p++ = 0xc3;
+        if (p > code + 8 * PAGE) FAIL("the code has %#lx bytes", (unsigned long)(p - code));
+        protect(code, 8 * PAGE, PAGE_EXECUTE_READ);
+        set_code(code, 8 * PAGE);
+        for (i = 0; i < 2; i++)
+            if ((got = run_code(code)) != rounds[kind] || faults)
+                FAIL("function %u: got %lu, wanted %d, %ld faults, code %#lx at %p", kind, got, rounds[kind], faults,
+                     fault_code, (void *)fault_pc);
+    }
     asm volatile("fninit\nfldcw %0" : : "m"(control));
 }
 
@@ -7409,6 +7475,7 @@ static const struct
     CASE(link_race),
     CASE(return_changed),
     CASE(far_block),
+    CASE(long_ir),
 #ifdef __x86_64__
     CASE(ec_target),
 #endif
