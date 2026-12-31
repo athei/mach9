@@ -1319,13 +1319,13 @@ check_default_trees() {
 # defaults of Wine, FEX, the Vulkan loader, vkd3d-proton, DXMT, Mullion,
 # KosmicKrisp, Metal and GStreamer decide; only vkd3d-proton's pipeline cache
 # is moved into the prefix, check_fex_runs sets FEX_SMCCHECKS=full on one run
-# per arch, FEX_DISKCACHE=1 on two others, both on a third and WINENCPU=2 on a
-# fourth, check_streamout_runs and check_dxmt_runs turn off the shader cache of
-# DXMT or Mullion for their runs and turn on Metal shader validation,
-# check_dxmt_runs for a second run of each case, check_storeorder_runs
-# turns off DXMT's shader cache, check_child_env_runs exports
-# FEX_X87REDUCEDPRECISION=0 on one run per arch, and
-# check_linger_runs sets WINE_COMPATDB_APP_PID on one run.
+# per arch, FEX_DISKCACHE=1 on two others, both on a third, WINENCPU=2 on a
+# fourth and FEX_DISABLEL2CACHE=0 on a fifth, check_streamout_runs and
+# check_dxmt_runs turn off the shader cache of DXMT or Mullion for their runs
+# and turn on Metal shader validation, check_dxmt_runs for a second run of each
+# case, check_storeorder_runs turns off DXMT's shader cache,
+# check_child_env_runs exports FEX_X87REDUCEDPRECISION=0 on one run per arch,
+# and check_linger_runs sets WINE_COMPATDB_APP_PID on one run.
 # check_modeset_runs and one leg of check_registrymode_runs set a
 # WINE_COMPATDB rule that turns emulate_modeset off for every process.
 # The checks that need a Vulkan device change on a Mac without a Metal 4 GPU
@@ -5567,11 +5567,14 @@ check_wmadec_runs() {
 # FEX_X87REDUCEDPRECISION=0, which overrides compatdb's built-in rule for reduced
 # precision x87, with WINENCPU=2 its case of the processor count, in a session
 # that started without it, as one that starts with it passes also when FEX
-# reports the session's count, and with FEX_DISKCACHE=1 its cases of pages that
-# go away while code runs and of writes, also from another process, and
-# protects that race a compile, as a hit reads the code a compile reads and
-# loads a block instead, and the cache must not keep a block under code or a
-# protection that changed while it compiled, once alone and once with
+# reports the session's count, with FEX_DISABLEL2CACHE=0, which is off by
+# default, its case of threads that call code while it changes, five times, as a
+# thread that found a block there kept the old one for good in 29 of 40 runs, and with
+# FEX_DISKCACHE=1 its cases of pages that go away while code runs and of
+# writes, also from another process, and protects that race a compile, as a hit
+# reads the code a compile reads and loads a block instead, and the cache must
+# not keep a block under code or a protection that changed while it compiled,
+# once alone and once with
 # FEX_SMCCHECKS=full, whose checks read the code once more and must not leave
 # the cache a block that drops itself on every hit. The disk cache runs also
 # take ss_selectors, whose x86_64 threads fill the heap through the cache's
@@ -5600,6 +5603,9 @@ check_fex_runs() {
         run_fex "$arch" FEX_SMCCHECKS=full 90 "$@" FEX_SMCCHECKS=full
         run_fex "$arch" "full precision x87" 90 "$@" FEX_X87REDUCEDPRECISION=0
         run_fex "$arch" WINENCPU=2 16 "$@" WINENCPU=2 -- processor_count
+        for _ in 1 2 3 4 5; do
+            run_fex "$arch" FEX_DISABLEL2CACHE=0 30 "$@" FEX_DISABLEL2CACHE=0 -- kept_code_threads
+        done
         rm -rf "$TMP_DIR"/prefix/drive_c/users/*/AppData/Local/fex-emu/DiskCache
         run_fex "$arch" FEX_DISKCACHE=1 16 "$@" FEX_DISKCACHE=1 \
             -- cross_process_protect decommit_race rwx_write_race cross_process_write_race rx_to_rwx_race \
