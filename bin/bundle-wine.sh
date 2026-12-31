@@ -1585,6 +1585,7 @@ smoke_test() {
     check_wmadec_runs "${wine_env[@]}"
     check_fex_runs "${wine_env[@]}"
     check_exceptflags_runs "${wine_env[@]}"
+    check_emureturn_runs "${wine_env[@]}"
     check_attach_runs "${wine_env[@]}"
     check_terminate_runs "${wine_env[@]}"
     check_ntdll_runs "${wine_env[@]}"
@@ -5773,6 +5774,33 @@ check_exceptflags_runs() {
         fi
         grep "$want" "$log" | sed 's/^/    /'
     done
+}
+
+# check_emureturn_runs <env-command>...: build smoke/emureturn.c for x86_64 and
+# run it in the booted throwaway prefix, and exit with the log unless system
+# calls returned to x64 code with the right registers, also while other threads
+# suspend, redirect or terminate the thread, and with the results of Windows on
+# a stack that can't be written (smoke/emureturn.c says how). It suspends
+# threads for 3 seconds, on a busy machine for up to 20, and then passes also
+# when a part of that did not come, which it says. A clean run took up to 6
+# seconds on a current Mac.
+# The program gives up on each thing it waits for after 5 or 10 seconds. A run
+# in which every stack that can't be written hangs took 35 seconds, and a hosted
+# runner takes up to 5 times as long.
+check_emureturn_runs() {
+    local log="$TMP_DIR/emureturn.log" want="wine-build smoke test: x86_64 emureturn cases passed"
+    "$MINGW_DIR/bin/x86_64-w64-mingw32-clang" -O2 -o "$TMP_DIR/emureturn.exe" "$REPO_DIR/smoke/emureturn.c"
+    time_mark "smoke: emureturn.exe"
+    echo "  Running emureturn.exe..."
+    run_limited 180 "$log" "$@" "$WINE_DIR/bin/wine" "$TMP_DIR/emureturn.exe"
+    smoke_check "emureturn.exe" 180 "$log"
+    if ! grep -q "$want" "$log"; then
+        echo "Error: emureturn.exe did not print '$want'"
+        cat "$log"
+        smoke_stop
+        exit 1
+    fi
+    grep -e "$want" -e "emureturn suspended threads" -e "emureturn: no " "$log" | tr -d '\r' | sed 's/^/    /'
 }
 
 # check_attach_runs <env-command>...: build smoke/attach.c for aarch64, i686
