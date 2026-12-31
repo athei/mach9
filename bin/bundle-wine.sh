@@ -5911,7 +5911,8 @@ check_terminate_runs() {
 # on every arch Linux system calls of native code of the program, and its own
 # file opened through GLOBALROOT, and the performance counter across threads, with
 # bad pointers, and on aarch64 against the one of the other two programs, and on
-# x86_64 whether ntdll reads the CPU's counter for it (smoke/ntdll.c says how).
+# x86_64 whether ntdll reads the CPU's counter for it, and on aarch64 and i686 a
+# thread that sets its own context from a bad pointer (smoke/ntdll.c says how).
 # The aarch64 program also changes pages of the other two, so all are built
 # first. A failed case prints why and ends the program.
 # It waits only for its own threads and for the processes it starts. A clean run

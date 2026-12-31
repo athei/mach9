@@ -176,6 +176,13 @@
  *              (mach9 #663). bad-working-set makes the end of the array
  *              read-only during the call, which first clears and then sorts it,
  *              and tries again when that came too late.
+ *   bad-context  SetThreadContext() of a thread on itself, from a context whose
+ *              last part is on a page without access (not on x86_64, whose
+ *              context the program's side of ntdll reads). It has to fail with
+ *              ERROR_NOACCESS, and SuspendThread() and GetThreadContext() on
+ *              the thread have to work after it, within SUSPEND_MS. ntdll puts
+ *              off the signals that suspend a thread in the middle of the call,
+ *              and a fault there would leave them put off (mach9 #737).
  *   own-code   a function that runs for the first time while writes to
  *              executable memory raise exceptions (x86_64 only). The x86
  *              emulator writes the code it compiles for it, which is no
@@ -267,6 +274,7 @@
 #define OTHER_PAGES 3
 #define WATCH_PAGES 6
 #define ALLOC_MS 1000
+#define SUSPEND_MS 5000
 /* The argument that makes the program the process of no-unwind, the exception it raises, and its time */
 #define NO_UNWIND_ARG "no-unwind-process"
 #define NO_UNWIND_CODE 0xe0000681
@@ -1712,6 +1720,61 @@ static void bad_dirty(void)
 }
 #endif
 
+#ifndef __x86_64__
+static volatile LONG context_done;
+
+static DWORD WINAPI set_bad_context(void *arg)
+{
+    DWORD error = SetThreadContext(GetCurrentThread(), arg) ? 0 : GetLastError();
+
+    context_done = 1;
+    while (context_done != 2) YieldProcessor();
+    return error;
+}
+
+static DWORD WINAPI read_context(void *thread)
+{
+    CONTEXT context = { .ContextFlags = CONTEXT_CONTROL };
+    BOOL ret;
+
+    if (SuspendThread(thread) == ~0u) return 0;
+    ret = GetThreadContext(thread, &context);
+    ResumeThread(thread);
+    return ret;
+}
+
+static void bad_context(void)
+{
+#ifdef __i386__
+    const DWORD flags = CONTEXT_EXTENDED_REGISTERS, readable = offsetof(CONTEXT, ExtendedRegisters[256]);
+#else
+    const DWORD flags = CONTEXT_FLOATING_POINT, readable = offsetof(CONTEXT, Fpcr);
+#endif
+    BYTE *pages = VirtualAlloc(NULL, 0x20000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    CONTEXT *context = (CONTEXT *)(pages + 0x10000 - readable);
+    HANDLE thread, reader;
+    DWORD old, ret = 0;
+
+    if (!pages) FAIL("VirtualAlloc: error %lu", GetLastError());
+    context->ContextFlags = flags;
+    if (!VirtualProtect(pages + 0x10000, 0x10000, PAGE_NOACCESS, &old)) FAIL("VirtualProtect: error %lu", GetLastError());
+    if (!(thread = CreateThread(NULL, 0, set_bad_context, context, 0, NULL))) FAIL("CreateThread: error %lu", GetLastError());
+    while (!context_done) Sleep(1);
+    if (!(reader = CreateThread(NULL, 0, read_context, thread, 0, NULL))) FAIL("CreateThread: error %lu", GetLastError());
+    if (WaitForSingleObject(reader, SUSPEND_MS)) FAIL("the thread can't be suspended after the call");
+    GetExitCodeThread(reader, &ret);
+    if (!ret) FAIL("GetThreadContext of the thread failed");
+    context_done = 2;
+    WaitForSingleObject(thread, INFINITE);
+    GetExitCodeThread(thread, &ret);
+    if (ret != ERROR_NOACCESS) FAIL("SetThreadContext: error %lu, wanted %lu", ret, (DWORD)ERROR_NOACCESS);
+    CloseHandle(reader);
+    CloseHandle(thread);
+    VirtualFree(pages, 0, MEM_RELEASE);
+}
+
+#endif
+
 #ifdef __x86_64__
 static __attribute__((noinline)) int new_code(int value)
 {
@@ -2686,6 +2749,9 @@ static const struct
     { "bad-watch-granularity", bad_watch_granularity },
     { "linux-uname", linux_uname },
     { "globalroot", globalroot },
+#ifndef __x86_64__
+    { "bad-context", bad_context },
+#endif
 #ifndef __i386__
     { "bad-watch-count", bad_watch_count },
     { "bad-watch-pages", bad_watch_pages },
