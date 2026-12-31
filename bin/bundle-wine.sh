@@ -1594,6 +1594,7 @@ smoke_test() {
     check_clrhost_runs "${wine_env[@]}"
     check_native_dotnet_kept "${wine_env[@]}"
     check_regdlls_runs "${wine_env[@]}"
+    check_netshim_runs "${wine_env[@]}"
     check_d3dkmtprio_runs "${wine_env[@]}"
     check_d3dversion_runs "${wine_env[@]}"
     check_reloc_runs "${wine_env[@]}"
@@ -6138,6 +6139,38 @@ check_regdlls_runs() {
             fi
         done
         grep "wine-build smoke test: $arch registration:" "$log" | sed 's/^/    /'
+    done
+}
+
+# check_netshim_runs <env-command>...: build smoke/netshim.c as a program and
+# as its stand-in for Microsoft's mscoree.dll, run each of its cases in the
+# booted throwaway prefix, and exit with the log unless mscorwks.dll calls no
+# function of that DLL that would call it again, gets a program for .NET
+# Framework 2.0 to run on version 4 when that is there, and still passes its
+# calls on to Wine's mscoree.dll (smoke/netshim.c says how). Only the 32-bit
+# part of Wine Mono's support package has a mscorwks.dll. There are no waits;
+# clean runs took at most 0.14 seconds.
+check_netshim_runs() {
+    local dir="$TMP_DIR/netshim" case log want cc="$MINGW_DIR/bin/i686-w64-mingw32-clang"
+    mkdir "$dir"
+    "$cc" -O2 -o "$dir/netshim.exe" "$REPO_DIR/smoke/netshim.c"
+    "$cc" -O2 -shared -DNETSHIM_DLL -o "$dir/mscoree.dll" "$REPO_DIR/smoke/netshim.c" -Wl,--kill-at
+    for case in four none wine; do
+        # The wine case must not find the stand-in.
+        [ "$case" != wine ] || rm "$dir/mscoree.dll"
+        log="$TMP_DIR/netshim-$case.log"
+        time_mark "smoke: netshim.exe $case"
+        echo "  Running netshim.exe $case..."
+        run_limited 3 "$log" "$@" "$WINE_DIR/bin/wine" "$dir/netshim.exe" "$case"
+        smoke_check "netshim.exe $case" 3 "$log"
+        want="wine-build smoke test: i686 net shim $case ok"
+        if ! grep -q "$want" "$log"; then
+            echo "Error: netshim.exe $case did not print '$want'"
+            cat "$log"
+            smoke_stop
+            exit 1
+        fi
+        echo "    $want"
     done
 }
 
