@@ -57,10 +57,31 @@
  *   counted per sample with one sample  the sample mask has one sample: the count is
  *             that of the pixels that cover it, which the case before finds
  *   counted per sample with the others  the rest of the runs without a mask
- *   position per sample  FragCoord has x, y, z and 1 / w at the sample (#672)
+ *   per sample with one sample, per sample with the others  the same for the runs
+ *             that write memory: a sample outside the mask has none
+ *   wait per sample with one sample, subgroups with the others  the loops of wait
+ *             per sample and the threads of subgroups with such a mask
+ *   wait with one sample  the loops of wait per sample without the sample: a run
+ *             for each pixel that covers the one in the mask
+ *   outside the mask at 1 sample  the mask leaves out the target's only sample: no
+ *             run writes memory, and the query counts none
+ *   color with a mask, color with a mask and a discard  a sample keeps the color of
+ *             the target if it has no run, because of the mask or a discard. The
+ *             runs of the others store to their texel (#713).
+ *   early color with a mask, early color with a mask and a discard  the same with
+ *             forced early fragment tests
+ *   early color with a mask and a coverage  the same samples get the color if the
+ *             shader returns a coverage of all of them. It writes no memory.
+ *   early color with a mask and a cull distance  the same runs if the vertex shader
+ *             writes one, for which KosmicKrisp discards. The shader does not.
+ *   position per sample, position per sample behind depth  FragCoord has x, y, z
+ *             and 1 / w at the sample (#672), and the query counts all runs of a
+ *             shader with forced early tests (#701)
+ *   counted at sample rate, counted at sample rate behind depth  the same runs of a
+ *             shader without writes, whose pipeline asks for a run per sample
  *
- * Without the sample no pixel may have more than one run (#576). In all of them
- * at least MIN_RUNS runs have to come, so an empty draw fails. The
+ * Without the sample no pixel may have more than one run (#576). In all but
+ * "outside the mask" at least MIN_RUNS runs have to come, so an empty draw fails. The
  * loops give up after a bounded number of turns, so a fault fails the check and
  * does not hang the GPU. The atomic64 cases have no loop, but KosmicKrisp does
  * their atomics under a lock: one that is never released ends at the wait for
@@ -77,6 +98,7 @@
 #include <dlfcn.h>
 #include <signal.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -86,9 +108,15 @@
 #include "vksamplewrites-atomic64.frag.h"
 #include "vksamplewrites-counted-writes.frag.h"
 #include "vksamplewrites-counted.frag.h"
+#include "vksamplewrites-culls.vert.h"
+#include "vksamplewrites-masked-covers.frag.h"
+#include "vksamplewrites-masked-early.frag.h"
+#include "vksamplewrites-masked-plain.frag.h"
+#include "vksamplewrites-masked.frag.h"
 #include "vksamplewrites-position.frag.h"
 #include "vksamplewrites-samples.frag.h"
 #include "vksamplewrites-subgroups.frag.h"
+#include "vksamplewrites-waits.frag.h"
 #include "vksamplewrites.frag.h"
 #include "vksamplewrites.vert.h"
 
@@ -104,7 +132,8 @@
 /* KIND of the shaders */
 enum { STORE, COHERENT, DISCARD, DEMOTED, EXCHANGE, VIEW, RETRY, RETRY_BUFFER, QUIET, WAIT };
 
-enum { PIXELS, SAMPLES, ATOMIC64, ATOMIC64_SAMPLES, SUBGROUPS, COUNTED, COUNTED_WRITES, POSITION, SHADERS };
+enum { PIXELS, SAMPLES, ATOMIC64, ATOMIC64_SAMPLES, SUBGROUPS, COUNTED, COUNTED_WRITES, POSITION, WAITS,
+       MASKED, MASKED_EARLY, MASKED_PLAIN, MASKED_COVERS, SHADERS };
 
 static const struct
 {
@@ -115,6 +144,8 @@ static const struct
     bool robust;  /* storage buffers with robustBufferAccess2 */
     bool depth;   /* a depth test against DEPTH */
     bool blended;
+    bool shaded;  /* sample shading */
+    bool culls;   /* a cull distance */
     VkSampleMask mask; /* or 0 for no mask */
 } cases[] = {
     { "store", PIXELS, STORE, 4, false, false },
@@ -153,7 +184,23 @@ static const struct
     { "counted with one sample", PIXELS, STORE, 4, true, .mask = ONE },
     { "counted per sample with one sample", SAMPLES, QUIET, 4, true, .mask = ONE },
     { "counted per sample with the others", SAMPLES, QUIET, 4, true, .mask = ALL & ~ONE },
-    { "position per sample", POSITION, 0, 4, false, false },
+    { "per sample with one sample", SAMPLES, STORE, 4, false, .mask = ONE },
+    { "per sample with the others", SAMPLES, STORE, 4, false, .mask = ALL & ~ONE },
+    { "wait per sample with one sample", SAMPLES, WAIT, 4, false, .mask = ONE },
+    { "subgroups with the others", SUBGROUPS, 0, 4, false, .mask = ALL & ~ONE },
+    { "wait with one sample", WAITS, WAIT, 4, false, .mask = ONE },
+    { "outside the mask at 1 sample", PIXELS, STORE, 1, true, .mask = ONE },
+    { "color with a mask", MASKED, STORE, 4, false, .mask = ALL & ~ONE },
+    { "color with a mask and a discard", MASKED, DISCARD, 4, false, .mask = ALL & ~ONE },
+    { "early color with a mask", MASKED_EARLY, STORE, 4, false, .mask = ALL & ~ONE },
+    { "early color with a mask and a cull distance", MASKED_PLAIN, STORE, 4, false, .culls = true,
+      .mask = ALL & ~ONE },
+    { "early color with a mask and a coverage", MASKED_COVERS, QUIET, 4, false, .mask = ALL & ~ONE },
+    { "early color with a mask and a discard", MASKED_EARLY, DISCARD, 4, false, .mask = ALL & ~ONE },
+    { "position per sample", POSITION, 0, 4, true, false },
+    { "position per sample behind depth", POSITION, 0, 4, true, .depth = true },
+    { "counted at sample rate", COUNTED, 0, 4, true, .shaded = true },
+    { "counted at sample rate behind depth", COUNTED, 0, 4, true, .depth = true, .shaded = true },
 };
 #define CASES (sizeof(cases) / sizeof(cases[0]))
 
@@ -199,6 +246,7 @@ static const struct
     X(vkCmdBindDescriptorSets)                                                                     \
     X(vkCmdBindPipeline)                                                                           \
     X(vkCmdClearColorImage)                                                                        \
+    X(vkCmdCopyImageToBuffer)                                                                      \
     X(vkCmdDraw)                                                                                   \
     X(vkCmdEndRendering)                                                                           \
     X(vkCmdPipelineBarrier)
@@ -214,6 +262,9 @@ struct state
     uint32_t threads[4];
     uint64_t added, swapped;
     uint32_t swaps, found[SIDE * SIDE * 4];
+    /* Not of the shaders: the resolved color and the texels of the color cases */
+    uint8_t color[SIDE * SIDE][4];
+    uint32_t texels[SIDE * SIDE];
 };
 
 struct image
@@ -228,7 +279,8 @@ static VkDevice device;
 static VkQueue queue;
 static uint32_t queue_family;
 static struct image targets[9], texels; /* a target by its samples */
-static struct image color_target, depth_target; /* of the counted shaders, 4 samples */
+static struct image color_target, depth_target; /* 4 samples */
+static struct image resolved;                   /* of the color cases */
 static VkBuffer buffer;
 static struct state *state;
 static VkPipelineLayout pipeline_layout;
@@ -284,6 +336,7 @@ static bool create_device(void)
     VkPhysicalDeviceFeatures2 use = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
                                       .pNext = &use12,
                                       .features = { .sampleRateShading = VK_TRUE,
+                                                    .shaderCullDistance = VK_TRUE,
                                                     .pipelineStatisticsQuery = VK_TRUE,
                                                     .shaderInt64 = VK_TRUE,
                                                     .fragmentStoresAndAtomics = VK_TRUE } };
@@ -311,6 +364,7 @@ static bool create_device(void)
     printf("vksamplewrites: device %s, driverVersion %#x\n", props.deviceName, props.driverVersion);
     vkGetPhysicalDeviceFeatures2(physical, &has);
     if (!has.features.sampleRateShading || !has.features.fragmentStoresAndAtomics ||
+        !has.features.shaderCullDistance ||
         !has.features.pipelineStatisticsQuery ||
         !has.features.shaderInt64 || !has12.shaderBufferInt64Atomics ||
         !has13.shaderDemoteToHelperInvocation || !has13.dynamicRendering)
@@ -340,7 +394,8 @@ static bool create_state(void)
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     VkBufferCreateInfo info = { .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
                                 .size = sizeof(*state),
-                                .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                         VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                 .sharingMode = VK_SHARING_MODE_EXCLUSIVE };
     VkMemoryAllocateInfo alloc = { .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
     VkPhysicalDeviceMemoryProperties types;
@@ -466,10 +521,18 @@ static bool create_module(const uint32_t *code, size_t size, VkShaderModule *mod
     return ok(vkCreateShaderModule(device, &info, NULL, module), "vkCreateShaderModule");
 }
 
+/* Whether case <i> reads back the color. */
+static bool reads_color(uint32_t i)
+{
+    return cases[i].shader == MASKED || cases[i].shader == MASKED_EARLY ||
+           cases[i].shader == MASKED_PLAIN || cases[i].shader == MASKED_COVERS;
+}
+
 /* Whether the shader of case <i> writes a color, not a number. */
 static bool has_color(uint32_t i)
 {
-    return cases[i].shader == COUNTED || cases[i].shader == COUNTED_WRITES || cases[i].shader == POSITION;
+    return cases[i].shader == COUNTED || cases[i].shader == COUNTED_WRITES ||
+           cases[i].shader == POSITION || reads_color(i);
 }
 
 /* Creates the module of COUNTED_WRITES with FragCoord decorated Centroid, which
@@ -539,7 +602,8 @@ static bool create_pipelines(void)
         .lineWidth = 1.0f
     };
     VkPipelineMultisampleStateCreateInfo multisample = {
-        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+        .minSampleShading = 1.0f
     };
     const VkPipelineDepthStencilStateCreateInfo depth = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
@@ -573,9 +637,10 @@ static bool create_pipelines(void)
                                           .pMultisampleState = &multisample,
                                           .pColorBlendState = &blend,
                                           .layout = pipeline_layout };
-    VkShaderModule shaders[SHADERS];
+    VkShaderModule shaders[SHADERS], vertex[2]; /* the second with a cull distance */
 
-    if (!create_module(vksamplewrites_vert, sizeof(vksamplewrites_vert), &stages[0].module) ||
+    if (!create_module(vksamplewrites_vert, sizeof(vksamplewrites_vert), &vertex[0]) ||
+        !create_module(vksamplewrites_culls_vert, sizeof(vksamplewrites_culls_vert), &vertex[1]) ||
         !create_module(vksamplewrites_frag, sizeof(vksamplewrites_frag), &shaders[PIXELS]) ||
         !create_module(vksamplewrites_samples_frag, sizeof(vksamplewrites_samples_frag),
                        &shaders[SAMPLES]) ||
@@ -589,6 +654,15 @@ static bool create_pipelines(void)
                        &shaders[COUNTED]) ||
         !create_module(vksamplewrites_position_frag, sizeof(vksamplewrites_position_frag),
                        &shaders[POSITION]) ||
+        !create_module(vksamplewrites_waits_frag, sizeof(vksamplewrites_waits_frag), &shaders[WAITS]) ||
+        !create_module(vksamplewrites_masked_frag, sizeof(vksamplewrites_masked_frag),
+                       &shaders[MASKED]) ||
+        !create_module(vksamplewrites_masked_early_frag, sizeof(vksamplewrites_masked_early_frag),
+                       &shaders[MASKED_EARLY]) ||
+        !create_module(vksamplewrites_masked_plain_frag, sizeof(vksamplewrites_masked_plain_frag),
+                       &shaders[MASKED_PLAIN]) ||
+        !create_module(vksamplewrites_masked_covers_frag, sizeof(vksamplewrites_masked_covers_frag),
+                       &shaders[MASKED_COVERS]) ||
         !create_centroid_module(&shaders[COUNTED_WRITES]))
         return false;
     stages[1].pSpecializationInfo = &constants;
@@ -597,6 +671,8 @@ static bool create_pipelines(void)
         kind = cases[i].kind;
         multisample.rasterizationSamples = cases[i].samples;
         multisample.pSampleMask = cases[i].mask ? &cases[i].mask : NULL;
+        multisample.sampleShadingEnable = cases[i].shaded;
+        stages[0].module = vertex[cases[i].culls];
         stages[1].module = shaders[cases[i].shader];
         rendering.pNext = cases[i].robust ? &robustness : NULL;
         rendering.depthAttachmentFormat = cases[i].depth ? VK_FORMAT_D32_SFLOAT : VK_FORMAT_UNDEFINED;
@@ -655,6 +731,24 @@ static void barrier(VkImage image, VkImageAspectFlags aspect, VkImageLayout from
     vkCmdPipelineBarrier(cmd, before, after, 0, 0, NULL, 0, NULL, 1, &info);
 }
 
+/* Copies the resolved color and the texels to the State buffer. */
+static void read_color(void)
+{
+    VkBufferImageCopy copy = { .bufferOffset = offsetof(struct state, color),
+                               .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+                               .imageExtent = { SIDE, SIDE, 1 } };
+
+    barrier(resolved.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL,
+            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+    barrier(texels.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_GENERAL,
+            VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+    vkCmdCopyImageToBuffer(cmd, resolved.image, VK_IMAGE_LAYOUT_GENERAL, buffer, 1, &copy);
+    copy.bufferOffset = offsetof(struct state, texels);
+    vkCmdCopyImageToBuffer(cmd, texels.image, VK_IMAGE_LAYOUT_GENERAL, buffer, 1, &copy);
+}
+
 static bool draw(uint32_t i)
 {
     const struct image *target = has_color(i) ? &color_target : &targets[cases[i].samples];
@@ -684,9 +778,20 @@ static bool draw(uint32_t i)
                             .commandBufferCount = 1,
                             .pCommandBuffers = &cmd };
 
+    if (reads_color(i))
+    {
+        color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+        color.resolveImageView = resolved.view;
+        color.resolveImageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        color.clearValue.color.float32[1] = 1.0f; /* green, as in vksamplewrites-masked.frag */
+    }
     if (!ok(vkResetFences(device, 1, &fence), "vkResetFences") ||
         !ok(vkBeginCommandBuffer(cmd, &begin), "vkBeginCommandBuffer"))
         return false;
+    if (reads_color(i))
+        barrier(resolved.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
     barrier(texels.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
             VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT,
             VK_ACCESS_TRANSFER_WRITE_BIT);
@@ -712,6 +817,7 @@ static bool draw(uint32_t i)
     vkCmdDraw(cmd, 3, 1, 0, 0);
     vkCmdEndRendering(cmd);
     if (cases[i].counted) vkCmdEndQuery(cmd, queries, 0);
+    if (reads_color(i)) read_color();
     return ok(vkEndCommandBuffer(cmd), "vkEndCommandBuffer") &&
            ok(vkQueueSubmit(queue, 1, &submit, fence), "vkQueueSubmit") &&
            ok(vkWaitForFences(device, 1, &fence, VK_TRUE, WAIT_NS), "vkWaitForFences");
@@ -738,15 +844,42 @@ static bool grouped(uint32_t runs)
     return threads[0] == runs && threads[1] == runs && threads[2] == runs && !state->votes;
 }
 
+/* Whether each run gave its sample the color and, with <stored>, stored to its
+ * texel, and nothing else did. */
+static bool colored(bool stored)
+{
+    uint32_t i, more = 0, less = 0, lost = 0, stores = 0;
+
+    for (i = 0; i < SIDE * SIDE; i++)
+    {
+        const uint32_t samples = (state->color[i][0] * 4u + 127) / 255; /* that are red */
+
+        more += samples > state->runs[i];
+        less += samples < state->runs[i];
+        lost += state->color[i][1] != 255;
+        stores += state->texels[i] != (stored && state->runs[i] ? 1 : 5); /* 5 is the clear */
+    }
+    printf("vksamplewrites:   %u pixels with the color of more samples than runs, %u of less, "
+           "%u without the clear's, %u with a wrong texel\n", more, less, lost, stores);
+    return !more && !less && !lost && !stores;
+}
+
 static int run_case(uint32_t n)
 {
     static uint32_t sample_runs; /* at 4 samples */
     static uint32_t one_runs;    /* of the pixels that cover the sample of ONE */
     static uint32_t depth_runs;  /* of the pixels that DEPTH does not hide whole */
+    static uint32_t rate_runs;   /* of the last case with POSITION */
+    static uint32_t left_runs;   /* of the last color case, in the pixels the next one leaves */
+    static uint32_t color_runs[SIDE * SIDE]; /* of the last color case that counts them */
     const uint32_t kind = cases[n].kind, shader = cases[n].shader;
-    const bool per_pixel = shader == PIXELS || shader == ATOMIC64 || shader == COUNTED_WRITES;
-    const bool discards = shader == PIXELS && (kind == DISCARD || kind == DEMOTED);
-    uint32_t i, runs = 0, twice = 0, discarded = 0;
+    const bool per_pixel = shader == PIXELS || shader == ATOMIC64 || shader == COUNTED_WRITES ||
+                           shader == WAITS;
+    const bool masked = (shader == SAMPLES || shader == SUBGROUPS || shader == WAITS || reads_color(n)) &&
+                        cases[n].mask;
+    const bool outside = cases[n].samples == 1 && cases[n].mask == ONE;
+    const bool discards = (shader == PIXELS || reads_color(n)) && (kind == DISCARD || kind == DEMOTED);
+    uint32_t i, runs = 0, twice = 0, discarded = 0, in_mask;
     uint64_t count = 0;
     bool good;
 
@@ -757,6 +890,10 @@ static int run_case(uint32_t n)
                                                       sizeof(count), VK_QUERY_RESULT_64_BIT),
                                 "vkGetQueryPoolResults"))
         return 2;
+    if (reads_color(n) && kind == QUIET) /* it cannot count its own */
+        memcpy(state->runs, color_runs, sizeof(color_runs));
+    else if (reads_color(n))
+        memcpy(color_runs, state->runs, sizeof(color_runs));
     for (i = 0; i < SIDE * SIDE; i++)
     {
         runs += state->runs[i];
@@ -765,13 +902,23 @@ static int run_case(uint32_t n)
     }
     if (shader == SAMPLES && kind == EXCHANGE) sample_runs = runs;
     if (shader == COUNTED_WRITES) depth_runs = runs;
-    if (shader == PIXELS && cases[n].mask == ONE) one_runs = runs;
-    if (kind == QUIET) runs = sample_runs; /* it cannot count its own */
-    if (kind == QUIET && cases[n].mask) runs = cases[n].mask == ONE ? one_runs : runs - one_runs;
-    if (shader == COUNTED) runs = depth_runs;
-    good = runs >= MIN_RUNS && !twice && !discarded && !state->old && !state->gave_up;
+    if (shader == PIXELS && cases[n].mask == ONE && !outside) one_runs = runs;
+    in_mask = cases[n].mask == ONE ? one_runs : sample_runs - one_runs;
+    if (reads_color(n) && discards) in_mask = left_runs;
+    if (reads_color(n))
+        for (i = left_runs = 0; i < SIDE * SIDE; i++) left_runs += i % SIDE % 3 ? state->runs[i] : 0;
+    if (kind == QUIET) runs = masked ? in_mask : sample_runs; /* it cannot count its own */
+    if (shader == POSITION) rate_runs = runs;
+    if (shader == COUNTED) runs = !cases[n].shaded ? depth_runs : cases[n].depth ? rate_runs : sample_runs;
+    good = (outside ? !runs : runs >= MIN_RUNS) && !twice && !discarded && !state->old && !state->gave_up;
     if (shader == ATOMIC64 || shader == ATOMIC64_SAMPLES) good = counted(runs) && good;
     if (shader == SUBGROUPS) good = grouped(runs) && good;
+    if (reads_color(n)) good = colored(kind != QUIET) && good;
+    if (masked && runs != in_mask)
+    {
+        printf("vksamplewrites:   %u runs, not the %u of the samples in the mask\n", runs, in_mask);
+        good = false;
+    }
     if (kind == RETRY || kind == RETRY_BUFFER || kind == WAIT)
     {
         printf("vksamplewrites:   %u runs beside a pixel with other samples\n", state->pairs);
@@ -846,10 +993,13 @@ int main(int argc, char **argv)
         !create_image(&targets[8], VK_FORMAT_R32_UINT, 8, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ||
         !create_image(&color_target, VK_FORMAT_R8G8B8A8_UNORM, 4,
                       VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ||
+        !create_image(&resolved, VK_FORMAT_R8G8B8A8_UNORM, 1,
+                      VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT) ||
         !create_image(&depth_target, VK_FORMAT_D32_SFLOAT, 4,
                       VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) ||
         !create_image(&texels, VK_FORMAT_R32_UINT, 1,
-                      VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
+                      VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                          VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
         !create_set() || !create_pipelines() || !create_commands())
         return 2;
     for (i = 0; i < CASES; i++)

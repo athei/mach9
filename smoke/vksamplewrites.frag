@@ -4,12 +4,14 @@
 // The fragment shaders of smoke/vksamplewrites.c, which says what each case
 // checks. With SAMPLES the shader uses the sample and runs once for each. With
 // ATOMIC64 it does 64-bit atomics on two words, with SUBGROUPS subgroup
-// operations. The headers are the SPIR-V:
+// operations. With WAITS it has the loops of WAIT without the sample. The headers
+// are the SPIR-V:
 // glslangValidator -V --target-env vulkan1.3 --vn vksamplewrites_frag -o vksamplewrites.frag.h vksamplewrites.frag
 // glslangValidator -V --target-env vulkan1.3 -DSAMPLES --vn vksamplewrites_samples_frag -o vksamplewrites-samples.frag.h vksamplewrites.frag
 // glslangValidator -V --target-env vulkan1.3 -DATOMIC64 --vn vksamplewrites_atomic64_frag -o vksamplewrites-atomic64.frag.h vksamplewrites.frag
 // glslangValidator -V --target-env vulkan1.3 -DATOMIC64 -DSAMPLES --vn vksamplewrites_atomic64_samples_frag -o vksamplewrites-atomic64-samples.frag.h vksamplewrites.frag
 // glslangValidator -V --target-env vulkan1.3 -DSUBGROUPS --vn vksamplewrites_subgroups_frag -o vksamplewrites-subgroups.frag.h vksamplewrites.frag
+// glslangValidator -V --target-env vulkan1.3 -DWAITS --vn vksamplewrites_waits_frag -o vksamplewrites-waits.frag.h vksamplewrites.frag
 #ifdef ATOMIC64
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
 #extension GL_EXT_shader_atomic_int64 : require
@@ -86,9 +88,9 @@ void main()
         check_turns(turns);
         color += found;
     }
-#ifdef SAMPLES
-    // Not in the shader without the sample: KosmicKrisp runs one that may wait
-    // for its own write once for each sample, for the other kinds too.
+#if defined(SAMPLES) || defined(WAITS)
+    // Not in the shader of the other kinds without the sample: KosmicKrisp runs
+    // one that may wait for its own write once for each sample, for all kinds.
     if (KIND == WAIT)
     {
         // The texel has 5: each loop ends in the first or second turn.
