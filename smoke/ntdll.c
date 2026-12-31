@@ -106,8 +106,10 @@
  *              FEX that it changes a page, so Wine has to when it lifts a
  *              write trap, or the old code runs again (mach9 #674). A page
  *              this program makes read-only after such calls has to be
- *              read-only for the other one, whose store has to fault. FEX kept
- *              it writable, for a Wine that reported the trap's protection.
+ *              read-only for the other one, whose store has to fault, also when
+ *              FEX has no write trap on it because the other one stored into it
+ *              last. FEX kept it writable, for a Wine that reported the trap's
+ *              protection, and wasn't told without a trap.
  *              The other program is this one for that architecture, in the
  *              same directory.
  *   other-commit-x86, other-commit-x64  the same after VirtualAllocEx() and
@@ -1085,6 +1087,17 @@ static void protect_x86(const char *arch)
             FAIL("round %d: %lu faults of a store into the read-only page, wanted 1", round, other.order->result);
         check_own_rewrite(__LINE__, page, &value);
     }
+
+    /* the other program's last access is a store, for which FEX lifted its trap, so it only knows the page as writable */
+    for (round = 0; round < 2; round++)
+    {
+        if (order_other(ORDER_STORE, page, 0, 0)) FAIL("round %d: a store into the writable page faults", round);
+        protect_other(page, round ? PAGE_READONLY : PAGE_EXECUTE_READ);
+        if (order_other(ORDER_STORE, page, 0, 0) != 1)
+            FAIL("round %d: %lu faults of a store into the page made read-only without a trap, wanted 1", round,
+                 other.order->result);
+        check_own_rewrite(__LINE__, page, &value);
+    }
     end_other();
 }
 
@@ -1119,6 +1132,16 @@ static void commit_x86(const char *arch)
             run_other(page, value);
         }
         commit_other(page, PAGE_EXECUTE_READWRITE, i / 2);
+        check_own_rewrite(__LINE__, page, &value);
+    }
+    /* made read-only when the other program's last access was a store, as in protect_x86() */
+    for (i = 0; i < 2; i++)
+    {
+        if (order_other(ORDER_STORE, page, 0, 0)) FAIL("round %d: a store into the writable page faults", i);
+        commit_other(page, PAGE_EXECUTE_READ, i);
+        if (order_other(ORDER_STORE, page, 0, 0) != 1)
+            FAIL("round %d: %lu faults of a store into the page made read-only without a trap, wanted 1", i,
+                 other.order->result);
         check_own_rewrite(__LINE__, page, &value);
     }
     end_other();

@@ -1047,7 +1047,13 @@ FEX to a newer tag:
     and protects run in the process they change, whose ntdll queues them
     (`virtual_enter_foreign_call`) when the range has committed pages
     that are executable and not writable, as pages with a write trap
-    are: FEX can have compiled code from those. The calls of an emulated
+    are: FEX can have compiled code from those. An allocation or protect
+    that takes write or execute access away, or adds a guard, is queued
+    for executable pages that are writable too. FEX keeps a page in its
+    `RWXIntervals` after a store made it lift the trap, and would make
+    the page writable again at the next store that faults. A free of
+    pages that are all writable is not queued, as ntdll:wow64 checks for
+    a native caller. The calls of an emulated
     process on such a range are queued there once more. An unmap by any
     other process queues nothing, as ntdll:wow64 checks. The process
     remembers the last view with such pages (`remember_unmapped_code`),
