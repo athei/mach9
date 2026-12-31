@@ -26,7 +26,9 @@
  * that compiles before it, code whose pages are protected and written over and
  * over, mostly with the same bytes, also while threads run it or link to it, or
  * are taken away and given back with the same bytes, in a view of a section too,
- * and the time a call takes after that, returns into a function that another
+ * and the time a call takes after that, calls of NULL in new threads and after
+ * code was dropped,
+ * returns into a function that another
  * thread changed during the call, a jump whose target becomes ARM64EC
  * code, code in a view of a section that the program, or a child, rewrites
  * through another view, with and without flushes of the instruction cache, also
@@ -136,6 +138,10 @@
 #define EC_TARGET_ROUNDS 20
 #define KEPT_COST_ROUNDS 20
 #define KEPT_MIN_RATIO 3.0
+/* null_call: the threads, the rounds of each, and the alignment of its code */
+#define NULL_CALL_THREADS 5
+#define NULL_CALL_ROUNDS 5
+#define NULL_CALL_ALIGN 0x800000
 /* trapped_read_many: the trapped pages, more than the 408 entries of the list */
 #define TRAPPED_MANY 600
 /* cross_process_smc_threads: the flushes, fewer than the list has entries, of
@@ -4724,6 +4730,60 @@ static void kept_code_threads(void)
     if (kept.bad) FAIL("a thread got %#lx, which was not there during its call", kept.bad);
 }
 
+static DWORD WINAPI null_caller(void *arg)
+{
+    BYTE *page = arg;
+    int i;
+
+    for (i = 0; i < NULL_CALL_ROUNDS; i++)
+    {
+        /* The first call finds the lookup cache as the thread got it */
+        if (i)
+        {
+            put_code(page, i);
+            put_code(page + 16, 1000 + i);
+            protect(page, PAGE, PAGE_EXECUTE_READ);
+            set_code(page, PAGE);
+            if (run_code(page) != i) FAIL("round %d: the function returned %#lx", i, run_code(page));
+            protect(page, PAGE, PAGE_READWRITE);
+        }
+        faults = 0;
+        set_code(NULL, 1);
+        run_code(NULL);
+        check_fault(AV, NULL, FETCH, NULL);
+        if (!i) continue;
+        faults = 0;
+        protect(page, PAGE, PAGE_EXECUTE_READ);
+        set_code(page, PAGE);
+        if (run_code(page + 16) != 1000 + i) FAIL("round %d: the function above returned %#lx", i, run_code(page + 16));
+        protect(page, PAGE, PAGE_READWRITE);
+    }
+    return 0;
+}
+
+/* Calls NULL, which must fault, as the first thing in a new thread and after a
+ * function was dropped that has the same place in FEX's lookup cache as address
+ * 0, at any size of the cache, as the low 23 bits of its address are clear. An
+ * entry without a block must not look like one of address 0. The function 16
+ * bytes above, whose address the cache may leave in that place, must return its
+ * own value. */
+static void null_call(void)
+{
+    BYTE *base = VirtualAlloc(NULL, 2 * NULL_CALL_ALIGN, MEM_RESERVE, PAGE_READWRITE), *page;
+    HANDLE thread;
+    int i;
+
+    if (!base) FAIL("VirtualAlloc: %lu", GetLastError());
+    page = (BYTE *)(((ULONG_PTR)base + NULL_CALL_ALIGN - 1) & -(ULONG_PTR)NULL_CALL_ALIGN);
+    if (!VirtualAlloc(page, PAGE, MEM_COMMIT, PAGE_READWRITE)) FAIL("VirtualAlloc: %lu", GetLastError());
+    for (i = 0; i < NULL_CALL_THREADS; i++)
+    {
+        if (!(thread = CreateThread(NULL, 0, null_caller, page, 0, NULL))) FAIL("CreateThread: %lu", GetLastError());
+        if (WaitForSingleObject(thread, 10000)) FAIL("thread %d hangs", i);
+        CloseHandle(thread);
+    }
+}
+
 static volatile LONG link_round, link_done;
 
 static DWORD WINAPI link_runner(void *arg)
@@ -7180,6 +7240,7 @@ static const struct
     CASE(kept_noexec_race),
     CASE(kept_noaccess_race),
     CASE(kept_code_threads),
+    CASE(null_call),
     CASE(link_race),
     CASE(return_changed),
     CASE(far_block),
