@@ -3820,11 +3820,13 @@ check_vkmsaspectcopy_host() {
 # bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
 # smoke/vkalias.c. Exit unless render passes that load, store and resolve
 # attachments of 8 samples store the right samples, which Metal does not always
-# do (#621). A second run is under Metal's API validation, which does not take
-# every store action for a pass that a barrier splits. Each run draws for 4
-# seconds, as the fault hits only some rounds; the program's 8-second watchdog
-# ends a hang before the limit. Skipped like check_vkalias_host on a Mac without
-# a Metal 4 GPU.
+# do (#621), also when the driver goes on with a pass that clears them in
+# another encoder (#689). A second run is under Metal's API validation, which
+# does not take every store action for a pass that a barrier splits. Each run
+# draws for about 5 seconds, as the fault hits only some rounds, and up to four
+# times as long beside other work on the GPU; the program's 40-second watchdog
+# ends a hang before the limit. Skipped like
+# check_vkalias_host on a Mac without a Metal 4 GPU.
 check_vkmsstore_host() {
     local log="$TMP_DIR/vkmsstore.log"
     local validation_log="$TMP_DIR/vkmsstore-validation.log"
@@ -3839,16 +3841,16 @@ check_vkmsstore_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkmsstore" "$REPO_DIR/smoke/vkmsstore.c"
     echo "  Running the host multisampled store check on lib/external/libvulkan.1.dylib..."
-    run_limited 12 "$log" "${HOST_ENV[@]}" \
+    run_limited 45 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vkmsstore" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
-        echo "Error: smoke/vkmsstore.c did not exit within 12 seconds"
+        echo "Error: smoke/vkmsstore.c did not exit within 45 seconds"
     elif [ "$RUN_STATUS" -eq 1 ]; then
         echo "Error: a render pass on the bundle's KosmicKrisp stored wrong samples of an attachment that it resolves (smoke/vkmsstore.c)"
     elif [ "$RUN_STATUS" -ne 0 ]; then
         echo "Error: smoke/vkmsstore.c could not run a case on the bundle's KosmicKrisp, a failed setup, submit or wait, too few rounds or its watchdog included (status $RUN_STATUS)"
     else
-        run_limited 12 "$validation_log" "${HOST_ENV[@]}" MTL_DEBUG_LAYER=1 \
+        run_limited 45 "$validation_log" "${HOST_ENV[@]}" MTL_DEBUG_LAYER=1 \
             "$TMP_DIR/vkmsstore" "$EXT_DIR/libvulkan.1.dylib"
         if [ "$RUN_STATUS" -ne 0 ]; then
             log=$validation_log

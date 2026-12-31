@@ -4,12 +4,12 @@
  * loads such attachments, draws to them and resolves some of them now and then
  * stores a block of 4x4 pixels wrong where the image ends within a tile, and
  * only what reads the samples later shows it. KosmicKrisp resolves them with a
- * shader instead (KK_WORKAROUND_29).
+ * shader instead (KK_WORKAROUND_29), unless its Metal pass loads nothing.
  *
  * Every case draws the same to the same images over and over, for a fixed
- * time and at least MIN_ROUNDS, and compares the resolved texels with those of
- * the round before. Every attachment is cleared in a pass of its own first: a
- * pass that clears its attachments itself does not show the fault. The fault
+ * time and at least a number of rounds, and compares the resolved texels with those of
+ * the round before. A pass that clears its attachments itself does not show the
+ * fault, so the first two cases clear them in passes of their own. The fault
  * hits a few of a thousand rounds. The cases:
  *
  *   load   a pass stores and resolves its attachments, and one without draws
@@ -17,6 +17,11 @@
  *   split  a barrier inside a pass that resolves its attachments and does not
  *          store them, for which KosmicKrisp ends the encoder, so it has to
  *          store them and load them again
+ *   cleared  a pass that clears its attachments and draws after a barrier, and
+ *          again after another one. KosmicKrisp ends the encoder at each, so
+ *          only the first encoder loads nothing. The second stores what the
+ *          third loads.
+ *   suspended  the same, but each part suspends the pass and the next resumes it
  *
  * Exits 0 if all rounds of every case give the same texels, 1 if not, and 2 if
  * a case could not run or did not get through enough rounds in time.
@@ -46,13 +51,16 @@
 #define RESOLVED 2
 #define DEPTH_FORMAT VK_FORMAT_D16_UNORM
 #define DEPTH COLORS
-#define CASE_MS 2000.0
-/* The fault first showed after 240 rounds on average, and after 1194 at the latest. */
+#define CASE_MS 1000.0
+/* In the first two cases the fault first showed after 240 rounds on average, and
+ * after 1194 at the latest. It is rarer in the others: 7 and 4 of 8000 rounds. */
 #define MIN_ROUNDS 2000
+#define MIN_ROUNDS_CLEARED 4000
 #define WAIT_NS 3000000000ull
-/* Above both cases and one wait, so work that does not end is reported as such.
- * It also ends a run that does not get to MIN_ROUNDS. */
-#define WATCHDOG_SECONDS 8
+/* Above all cases, also beside other work on the GPU, and one wait, so work that
+ * does not end is reported as such. It also ends a run that does not get to its
+ * rounds. */
+#define WATCHDOG_SECONDS 40
 
 #define FUNCS(X)                                                                                   \
     X(vkEnumeratePhysicalDevices)                                                                  \
@@ -99,11 +107,15 @@ struct test
 {
     const char *name;
     bool split;
+    bool clears; /* the pass clears its attachments, and has three parts */
+    bool suspends;
 };
 
 static const struct test tests[] = {
     { .name = "load" },
     { .name = "split", .split = true },
+    { .name = "cleared", .clears = true },
+    { .name = "suspended", .clears = true, .suspends = true },
 };
 
 /* The first RESOLVED colors have a single-sample image to resolve to. */
@@ -487,9 +499,10 @@ static VkRenderingAttachmentInfo attachment(uint32_t i, VkAttachmentLoadOp load,
 }
 
 static void begin_rendering(uint32_t count, const VkRenderingAttachmentInfo *colors,
-                            const VkRenderingAttachmentInfo *depth)
+                            const VkRenderingAttachmentInfo *depth, VkRenderingFlags flags)
 {
     VkRenderingInfo info = { .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
+                             .flags = flags,
                              .renderArea = { { 0, 0 }, { WIDTH, HEIGHT } },
                              .layerCount = 1,
                              .colorAttachmentCount = count,
@@ -509,29 +522,30 @@ static void clear_targets(void)
         VkRenderingAttachmentInfo target =
             attachment(i, VK_ATTACHMENT_LOAD_OP_CLEAR, VK_ATTACHMENT_STORE_OP_STORE);
 
-        begin_rendering(i == DEPTH ? 0 : 1, &target, i == DEPTH ? &target : NULL);
+        begin_rendering(i == DEPTH ? 0 : 1, &target, i == DEPTH ? &target : NULL, 0);
         vkCmdEndRendering(cmd);
     }
     wait_for_all();
 }
 
-/* Begins a pass that loads the first <count> colors and resolves those with an
- * image for it, and that loads the depth if it has all of the colors. */
-static void begin_pass(uint32_t count, VkAttachmentStoreOp store)
+/* Begins a pass with the first <count> colors that resolves those with an image
+ * for it, and that has the depth if it has all of the colors. */
+static void begin_pass(uint32_t count, VkAttachmentLoadOp load, VkAttachmentStoreOp store,
+                       VkRenderingFlags flags)
 {
     VkRenderingAttachmentInfo colors[COLORS];
-    VkRenderingAttachmentInfo depth = attachment(DEPTH, VK_ATTACHMENT_LOAD_OP_LOAD, store);
+    VkRenderingAttachmentInfo depth = attachment(DEPTH, load, store);
     uint32_t i;
 
     for (i = 0; i < count; i++)
     {
-        colors[i] = attachment(i, VK_ATTACHMENT_LOAD_OP_LOAD, store);
+        colors[i] = attachment(i, load, store);
         if (i >= RESOLVED) continue;
         colors[i].resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
         colors[i].resolveImageView = resolved[i].view;
         colors[i].resolveImageLayout = VK_IMAGE_LAYOUT_GENERAL;
     }
-    begin_rendering(count, colors, count == COLORS ? &depth : NULL);
+    begin_rendering(count, colors, count == COLORS ? &depth : NULL, flags);
 }
 
 /* Two draws in each of four rectangles */
@@ -565,6 +579,28 @@ static void split_pass(void)
                          &barrier, 0, NULL, 0, NULL);
 }
 
+/* Clears in the first part of a pass and draws in the other two. */
+static void draw_in_parts(bool suspends)
+{
+    const VkAttachmentLoadOp load = VK_ATTACHMENT_LOAD_OP_CLEAR;
+    const VkAttachmentStoreOp store = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+    uint32_t part;
+
+    begin_pass(COLORS, load, store, suspends ? VK_RENDERING_SUSPENDING_BIT : 0);
+    for (part = 1; part < 3; part++)
+    {
+        if (suspends)
+        {
+            vkCmdEndRendering(cmd);
+            begin_pass(COLORS, load, store,
+                       VK_RENDERING_RESUMING_BIT | (part < 2 ? VK_RENDERING_SUSPENDING_BIT : 0));
+        }
+        else
+            split_pass();
+        draw();
+    }
+}
+
 static void read_back(void)
 {
     uint32_t i;
@@ -591,16 +627,22 @@ static bool run_round(const struct test *t)
         !ok(vkBeginCommandBuffer(cmd, &begin), "vkBeginCommandBuffer"))
         return false;
     to_general();
-    clear_targets();
-    begin_pass(COLORS, t->split ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE);
-    draw();
-    if (t->split)
-        split_pass();
+    if (t->clears)
+        draw_in_parts(t->suspends);
     else
     {
-        vkCmdEndRendering(cmd);
-        wait_for_all();
-        begin_pass(1, VK_ATTACHMENT_STORE_OP_DONT_CARE);
+        clear_targets();
+        begin_pass(COLORS, VK_ATTACHMENT_LOAD_OP_LOAD,
+                   t->split ? VK_ATTACHMENT_STORE_OP_DONT_CARE : VK_ATTACHMENT_STORE_OP_STORE, 0);
+        draw();
+        if (t->split)
+            split_pass();
+        else
+        {
+            vkCmdEndRendering(cmd);
+            wait_for_all();
+            begin_pass(1, VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_DONT_CARE, 0);
+        }
     }
     vkCmdEndRendering(cmd);
     wait_for_all();
@@ -643,6 +685,7 @@ static bool same(const struct test *t, uint32_t round, const struct texels *got,
 static bool run(const struct test *t, uint32_t *failed)
 {
     static struct texels last;
+    const uint32_t min_rounds = t->clears ? MIN_ROUNDS_CLEARED : MIN_ROUNDS;
     double end = now_ms() + CASE_MS;
     uint32_t rounds = 0, different = 0;
 
@@ -654,7 +697,7 @@ static bool run(const struct test *t, uint32_t *failed)
         if (rounds++ && !same(t, rounds, shared, &last)) different++;
         memcpy(&last, shared, sizeof(last));
         rounds_done = (sig_atomic_t)rounds;
-    } while (!different && (rounds < MIN_ROUNDS || now_ms() < end));
+    } while (!different && (rounds < min_rounds || now_ms() < end));
     if (different)
         *failed += 1;
     else
