@@ -4,6 +4,7 @@ mod config;
 mod dock;
 mod dpi;
 mod launch;
+mod leftovers;
 mod registry;
 mod retina;
 mod rules;
@@ -32,6 +33,12 @@ fn main() -> ExitCode {
         // wine. First, ahead of everything that could touch AppKit or Launch
         // Services, and with no error dialog: it writes only to the log.
         launch::run_pump(nix::unistd::Pid::from_raw(wine));
+        // Last: the pump keeps the app listed as running for as long as it
+        // stays, like the helpers this ends.
+        match bundle::resources_dir().and_then(|resources| bundle::bundle_id(&resources)) {
+            Ok(id) => leftovers::end_after_game(&id, launch::pump_got_sigterm),
+            Err(e) => leftovers::log_line(&format!("macOS helpers of the game may be left: {e}")),
+        }
         return ExitCode::SUCCESS;
     }
     match run(args) {
@@ -65,6 +72,8 @@ fn run(args: cli::Args) -> io::Result<()> {
     // Before the config is read, so config failures reach the log too.
     let log_fd = maybe_redirect_stdio(&support)?;
     init_logger();
+
+    leftovers::end_at_start(&bundle_id);
 
     // Ahead of every dialog, update check and exec into wine, so the first
     // launch with a new plug-in does it whatever it was started for.

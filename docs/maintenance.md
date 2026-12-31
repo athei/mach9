@@ -183,9 +183,16 @@ built before, which runs under Rosetta.
   runs.
 - [`launcher.yml`](../.github/workflows/launcher.yml) checks the
   formatting and lints and tests the launcher crates on macOS in minutes,
-  and runs `test-appcast.sh`, `test-make-dmg.sh` and
-  `test-codesign-bundle.sh`; its header says when it runs. A change to the
+  and runs `test-appcast.sh`, `test-make-dmg.sh`, `test-codesign-bundle.sh`
+  and `test-leftovers.sh`; its header says when it runs. A change to the
   launcher on `main` also runs `release.yml`, which assembles the app.
+  [`test-leftovers.sh`](../launcher/scripts/test-leftovers.sh) checks that
+  no macOS helper of an ended game stays. Its parts with a helper that macOS
+  really leaves behind need the engine and a Metal 4 GPU, so they run
+  locally only: `launcher/scripts/test-leftovers.sh --engine dist/wine`,
+  after a change to
+  [`leftovers.rs`](../launcher/app/src/leftovers.rs) or to the log pump, and
+  on a new macOS.
 - [`conformance.yml`](../.github/workflows/conformance.yml) checks the
   formatting and lints, tests and builds the rustdoc of the `conformance`
   crate on macOS; its header says when it runs. The graphics tests

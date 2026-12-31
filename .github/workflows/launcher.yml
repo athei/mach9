@@ -5,7 +5,8 @@ name: Launcher
 # launcher, its Dock tile plug-in and their shared code, then the release
 # scripts appcast.sh, make-release.sh, make-dmg.sh and codesign-bundle.sh
 # notarize (launcher/scripts/test-appcast.sh, test-make-dmg.sh and
-# test-codesign-bundle.sh).
+# test-codesign-bundle.sh), then what the launcher leaves behind after a
+# game (test-leftovers.sh).
 # It runs on a change to them, to compatdb-core, which the launcher builds
 # on, or to the workspace files,
 # so a change to the launcher alone does not start the Wine build of
@@ -116,3 +117,11 @@ jobs:
       # create always fails.
       - name: Test codesign-bundle.sh notarize
         run: launcher/scripts/test-codesign-bundle.sh
+
+      # The launcher in a stand-in app, started through Launch Services, with
+      # a stand-in for wine: nothing of a game stays when it has ended. The
+      # parts that need the engine and its GPU are skipped, and so is all of
+      # it on a runner without a login session; each skip is a warning of the
+      # run.
+      - name: Test what a game leaves behind
+        run: launcher/scripts/test-leftovers.sh

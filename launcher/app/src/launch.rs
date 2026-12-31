@@ -8,7 +8,7 @@ use std::{
         unix::ffi::OsStrExt,
     },
     path::Path,
-    sync::atomic::{AtomicI32, Ordering},
+    sync::atomic::{AtomicBool, AtomicI32, Ordering},
 };
 
 use nix::{
@@ -38,6 +38,9 @@ static SIGTERM_KILLS: AtomicI32 = AtomicI32::new(0);
 
 /// The log the pump's SIGTERM handler reports the kill in.
 static SIGTERM_LOG: AtomicI32 = AtomicI32::new(-1);
+
+/// Whether the pump's SIGTERM handler has run.
+static SIGTERM_SEEN: AtomicBool = AtomicBool::new(false);
 
 /// What the pump's SIGTERM handler writes to the log before it kills wine.
 /// It starts with a newline, since it can come in the middle of a line of
@@ -119,8 +122,9 @@ pub fn exec_via_pty(
 
     // Wine gets the slave as fds 0, 1 and 2 and nothing else of the pty or
     // the log: the master and the slave's own fd from openpty are not
-    // close-on-exec. The child is not waited for: it ends shortly after
-    // wine, its parent from here on, has exited, and launchd reaps it. Wine
+    // close-on-exec. The child is not waited for: it ends once wine, its
+    // parent from here on, has exited and the session is over (see
+    // `leftovers.rs` for how long that can take), and launchd reaps it. Wine
     // here is the app's main process (APP_PID_VAR, set by wine_env), so it
     // exits only once no other Wine user process runs: a game a game's own
     // launcher started in it keeps it, and so the app and the pump.
@@ -205,6 +209,11 @@ pub fn run_pump(wine: Pid) {
     wait_for_wine(wine);
 }
 
+/// Whether the pump has got SIGTERM, before or after wine exited.
+pub fn pump_got_sigterm() -> bool {
+    SIGTERM_SEEN.load(Ordering::Relaxed)
+}
+
 fn build_argv(wine_bin: &Path, exe_arg: &str, arguments: &[String]) -> io::Result<Vec<CString>> {
     let mut argv = Vec::with_capacity(arguments.len() + 2);
     argv.push(
@@ -232,9 +241,9 @@ fn argv_refs(argv: &[CString]) -> Vec<&CStr> {
 /// that wine left behind and the system gave to another process is never
 /// hit. SIGKILL rather than SIGTERM, since wine is the game and the user asked
 /// for it to stop. The pump goes on after the handler returns: it sees that
-/// wine has exited, copies what is left in the pty into the log and ends as
-/// it does after any session. The handler makes only async-signal-safe
-/// calls.
+/// wine has exited, copies what is left in the pty into the log, ends the
+/// helpers the game left (`leftovers.rs`), for which it takes less time after
+/// a SIGTERM, and exits. The handler makes only async-signal-safe calls.
 fn kill_wine_on_sigterm(wine: Pid, log_fd: RawFd) -> bool {
     SIGTERM_KILLS.store(wine.as_raw(), Ordering::Relaxed);
     SIGTERM_LOG.store(log_fd, Ordering::Relaxed);
@@ -264,6 +273,7 @@ fn wait_for_wine(wine: Pid) {
 
 /// The SIGTERM handler [`kill_wine_on_sigterm`] installs.
 extern "C" fn on_sigterm(_: libc::c_int) {
+    SIGTERM_SEEN.store(true, Ordering::Relaxed);
     let wine = SIGTERM_KILLS.load(Ordering::Relaxed);
     // The pump reads errno after an interrupted call, which this signal can
     // be the reason for.
