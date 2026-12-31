@@ -1593,6 +1593,7 @@ smoke_test() {
     check_vcruntime_runs "${wine_env[@]}"
     check_clrhost_runs "${wine_env[@]}"
     check_native_dotnet_kept "${wine_env[@]}"
+    check_regdlls_runs "${wine_env[@]}"
     check_d3dkmtprio_runs "${wine_env[@]}"
     check_d3dversion_runs "${wine_env[@]}"
     check_reloc_runs "${wine_env[@]}"
@@ -6042,6 +6043,59 @@ check_native_dotnet_kept() {
         smoke_stop
         exit 1
     fi
+}
+
+# check_regdlls_runs <env-command>...: register the DLLs built from
+# smoke/regdlls.c with an INF file and rundll32.exe in the booted throwaway
+# prefix, the way wineboot runs wine.inf when it creates or updates a prefix,
+# and exit with the log unless
+# - the DLL that stands in for Microsoft's mscoree.dll gets S_OK from the
+#   mscorwks.dll of each runtime of Wine Mono's support package, and the
+#   process ends when that DLL passes CorExitProcess on to it; the package
+#   has 32-bit ones only, so this part is for i686, and
+# - the DLL after one that crashes is registered too, in the 32-bit and in
+#   the native rundll32.exe.
+# Where either fails, the first start of a new bundle in an old prefix can
+# wait for a crash dialog. There are no waits; clean runs took 0.24 to 1.43
+# seconds on an M5 Max that ran up to three other test runs and a build
+# beside them. The limit of 8 is more than five times the slowest.
+check_regdlls_runs() {
+    local arch part dir parts sys log want name
+    for arch in i686 aarch64; do
+        dir="$TMP_DIR/prefix/drive_c/regdlls-$arch"
+        log="$TMP_DIR/regdlls-$arch.log"
+        parts="CRASH LAST"
+        sys=system32
+        if [ "$arch" = i686 ]; then
+            parts="SHIM $parts"
+            sys=syswow64
+        fi
+        mkdir "$dir"
+        # shellcheck disable=SC2016 # $CHICAGO$ is the signature, not a variable
+        printf '[Version]\r\nSignature="$CHICAGO$"\r\n[Install]\r\nRegisterDlls=Dlls\r\n[Dlls]\r\n' >"$dir/regdlls.inf"
+        for part in $parts; do
+            name="$part.dll"
+            [ "$part" != SHIM ] || name=mscoree.dll
+            "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -shared "-DREGDLLS_$part" -o "$dir/$name" \
+                "$REPO_DIR/smoke/regdlls.c" -Wl,--kill-at
+            printf '01,,%s,1\r\n' "$name" >>"$dir/regdlls.inf"
+        done
+        time_mark "smoke: regdlls.inf $arch"
+        echo "  Registering the DLLs of regdlls.inf for $arch..."
+        run_limited 8 "$log" "$@" "$WINE_DIR/bin/wine" "C:\\windows\\$sys\\rundll32.exe" \
+            setupapi,InstallHinfSection Install 128 "C:\\regdlls-$arch\\regdlls.inf"
+        smoke_check "the registration of regdlls.inf for $arch" 8 "$log"
+        for want in "runtimes ok" "CorExitProcess" "after a crash ok"; do
+            [ "$arch" = i686 ] || [ "$want" = "after a crash ok" ] || continue
+            if ! grep -q "wine-build smoke test: $arch registration: $want" "$log"; then
+                echo "Error: the registration of regdlls.inf for $arch did not print '$want'"
+                cat "$log"
+                smoke_stop
+                exit 1
+            fi
+        done
+        grep "wine-build smoke test: $arch registration:" "$log" | sed 's/^/    /'
+    done
 }
 
 # check_d3dkmtprio_runs <env-command>...: build smoke/d3dkmtprio.c for each
