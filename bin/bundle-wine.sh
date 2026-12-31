@@ -2586,7 +2586,8 @@ check_streamout_runs() {
 # aarch64 and run each of its cases in the booted throwaway prefix on DXMT, and
 # exit unless every case passes: DXMT's CreateInputLayout and
 # CreateGeometryShaderWithStreamOutput refuse bytecode whose header states more
-# than the length passed (bytecode), SwapDeviceContextState keeps the installed
+# than the length passed and CreatePixelShader a shader that reads
+# SV_InnerCoverage (bytecode), SwapDeviceContextState keeps the installed
 # state it swaps in again (swap-state), a deferred context released after its
 # device keeps the device until it is destroyed itself (deferred), draws on a
 # D24 target get Direct3D's constant depth bias with and without a pixel shader
@@ -2643,40 +2644,42 @@ check_streamout_runs() {
 # (early-stores), ClearUnorderedAccessViewUint writes the bits it is given in
 # every format (uint-clears), ClearView clears the rectangles it is given, or
 # all, of an unordered access view (clear-view), a LOD clamp of a texture or of
-# the shader above a sampler's MaxLOD wins (clamp-above-max), an element of a
-# UAV keeps the store of the last draw (uav-order), draws that build lists of
-# fragments share a render pass (pass-sharing), a pixel shader that waits for a
-# lock writes nothing behind a discard and gets the lock (discard-lock),
-# targets of 8 samples keep the right ones when they are resolved behind a pass
-# that loads them (resolve-samples), a resolve comes after a draw that reads
-# the texture it writes (resolve-read) and after a clear of it (resolve-clear),
-# a draw samples read-only depth and stencil as cleared (readonly-clear) and a
-# texture from before the next draw writes it (sampled-store), SV_Position is
-# that of the sample (sample-position), and a resolve averages in the format it
-# names (resolve-format); smoke/dxmt.c says how.
+# the shader above a sampler's MaxLOD wins (clamp-above-max), a texture of one
+# channel reads 0, 0 and 1 beside its red, also if the shader compares it
+# (compared-color), and 0 in all without a view or a mip (compared-nothing), an
+# element of a UAV keeps the store of the last draw (uav-order), draws that
+# build lists of fragments share a render pass (pass-sharing), a pixel shader
+# that waits for a lock writes nothing behind a discard and gets the lock
+# (discard-lock), targets of 8 samples keep the right ones when they are
+# resolved behind a pass that loads them (resolve-samples), a resolve comes
+# after a draw that reads the texture it writes (resolve-read) and after a
+# clear of it (resolve-clear), a draw samples read-only depth and stencil as
+# cleared (readonly-clear) and a texture from before the next draw writes it
+# (sampled-store), SV_Position is that of the sample (sample-position), and a
+# resolve averages in the format it names (resolve-format); smoke/dxmt.c says
+# how.
 # Each case is a process of its own, so a case that crashes cannot hide the
 # result of another, and each has to get DXMT's tree from compatdb.so, since
 # Wine's own d3d11 passes them too. DXMT's shader cache is off, so that a
 # shader variant an earlier build compiled and cached, such as the depth bias
 # of a converted pixel shader, cannot stand in for the one under test. Each but
-# packed-inputs and resource-clamp runs again with Metal's API and shader
-# validation. The API
-# validation aborts the program on a call Metal does not allow, such as a view
-# in another pixel format of a texture made without the usage for it, which can
-# work without it. Shader validation is on as in check_streamout_runs: a load
-# outside a buffer, such as patches whose indices are read at the other width,
-# need not change the pixels a case reads back. DXMT logs each such report of
-# the validation as a failed frame ("Frame <n>: "), which fails the check, and
-# Metal's "Metal GPU Validation Enabled" and "Metal API Validation Enabled"
-# lines have to show that both were on. On a Mac without a Metal 4 GPU
-# (METAL4=0, see metal4_probe) DXMT takes its experimental path for other GPUs
-# (dxmt_device.cpp), which the check is not for, so the programs are only built
-# there. A clean run of a case takes about 0.5 seconds with validation as
-# without. On an M5 Max shared-flush takes about 0.5 seconds without and 2.5
-# with validation, flush-wait 0.3 to 0.4 and 0.85. resolve-samples draws for
-# up to 2.5 seconds in both. The limits of 5 and 10
-# seconds leave room for a loaded machine and for winedbg's backtrace of a case
-# that crashes.
+# packed-inputs, resource-clamp and compared-nothing runs again with Metal's
+# API and shader validation. The API validation aborts the program on a call
+# Metal does not allow, such as a view in another pixel format of a texture
+# made without the usage for it, which can work without it. Shader validation
+# is on as in check_streamout_runs: a load outside a buffer, such as patches
+# whose indices are read at the other width, need not change the pixels a case
+# reads back. DXMT logs each such report of the validation as a failed frame
+# ("Frame <n>: "), which fails the check, and Metal's "Metal GPU Validation
+# Enabled" and "Metal API Validation Enabled" lines have to show that both were
+# on. On a Mac without a Metal 4 GPU (METAL4=0, see metal4_probe) DXMT takes
+# its experimental path for other GPUs (dxmt_device.cpp), which the check is
+# not for, so the programs are only built there. A clean run of a case takes
+# about 0.5 seconds with validation as without. On an M5 Max shared-flush takes
+# about 0.5 seconds without and 2.5 with validation, flush-wait 0.3 to 0.4 and
+# 0.85. resolve-samples draws for up to 2.5 seconds in both. The limits of 5
+# and 10 seconds leave room for a loaded machine and for winedbg's backtrace of
+# a case that crashes.
 check_dxmt_runs() {
     local arch exe log name cases
     cases=(bytecode swap-state deferred depth-bias geometry-index tessellation-index
@@ -2686,8 +2689,8 @@ check_dxmt_runs() {
            data-pitch staging-copies srgb-copies display-modes failed-resize held-buffer
            frame-latency vertical-blank unset-outputs quad-derivatives quad-samples mip-rounding sampler-bias
            packed-inputs masked-centroid unbound-uavs sample-counts resource-clamp
-           early-stores uint-clears clear-view clamp-above-max uav-order pass-sharing
-           discard-lock resolve-samples resolve-read resolve-clear readonly-clear
+           early-stores uint-clears clear-view clamp-above-max compared-color compared-nothing
+           uav-order pass-sharing discard-lock resolve-samples resolve-read resolve-clear readonly-clear
            sampled-store sample-position resolve-format)
     for arch in x86_64 i686 aarch64; do
         "$MINGW_DIR/bin/$arch-w64-mingw32-clang" -O2 -o "$TMP_DIR/dxmt-$arch.exe" \
@@ -2714,9 +2717,9 @@ check_dxmt_runs() {
             # Its vertex outputs have two components each, and the validation
             # reports the two that they leave undefined
             [ "$name" != packed-inputs ] || continue
-            # A view whose mips are all clamped off reads through a null
-            # texture, which the validation reports
-            [ "$name" != resource-clamp ] || continue
+            # No view, or one whose mips are all clamped off, reads through a
+            # null texture, which the validation reports
+            case "$name" in resource-clamp|compared-nothing) continue ;; esac
             log="$TMP_DIR/dxmt-$arch-$name-validation.log"
             echo "  Running dxmt.exe $name for $arch with Metal's validation..."
             run_limited 10 "$log" "$@" "${DXGI_RULE[@]}" MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 DXMT_SHADER_CACHE=0 \
