@@ -26,7 +26,8 @@
  * that compiles before it, code whose pages are protected and written over and
  * over, mostly with the same bytes, also while threads run it or link to it, or
  * are taken away and given back with the same bytes, in a view of a section too,
- * and the time a call takes after that, calls of NULL in new threads and after
+ * and the time a call takes after that, more functions than FEX's lookup cache
+ * has entries, some of them written over, calls of NULL in new threads and after
  * code was dropped,
  * returns into a function that another
  * thread changed during the call, a jump whose target becomes ARM64EC
@@ -55,10 +56,11 @@
  *
  * The cases run in order in one process, or just those named on the command
  * line; trapped_write_other, cross_process_smc, cross_process_smc_wait,
- * cross_process_smc_threads, cross_process_rx, cross_process_restore,
- * cross_process_restore_twice, cross_process_protect, cross_process_write_race,
- * alias_view_child, alias_view_child_writer, alias_view_child_ended, scan_memory
- * and code_buffer_scan also run the program as a child. Each prints its name
+ * cross_process_smc_threads, cross_process_smc_suspend, cross_process_rx,
+ * cross_process_restore, cross_process_restore_twice, cross_process_protect,
+ * cross_process_write_race, alias_view_child, alias_view_child_writer,
+ * alias_view_child_ended, scan_memory and code_buffer_scan also run the program
+ * as a child. Each prints its name
  * first. A failed case prints why and ends the process with 1; the usual failure
  * is a hang, and the last line then names the case. There is no watchdog thread,
  * since a stalled JIT stops that as well, so the caller's time limit ends a hang.
@@ -68,6 +70,7 @@
  * the guest's loader lock held. */
 
 #include <errno.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -138,6 +141,16 @@
 #define EC_TARGET_ROUNDS 20
 #define KEPT_COST_ROUNDS 20
 #define KEPT_MIN_RATIO 3.0
+/* many_functions: the functions, more than the 8192 entries FEX's lookup cache
+ * starts with, how far apart they lie, the step between two calls of those that
+ * were written over, how often that happens, and for how long all are called
+ * before each write. FEX looks at the size of the cache once a second. */
+#define MANY_PAGES 48
+#define MANY_STRIDE 16
+#define MANY_FUNCS (MANY_PAGES * PAGE / MANY_STRIDE)
+#define MANY_STEP 1567
+#define MANY_ROUNDS 4
+#define MANY_SECONDS 0.4
 /* null_call: the threads, the rounds of each, and the alignment of its code */
 #define NULL_CALL_THREADS 5
 #define NULL_CALL_ROUNDS 5
@@ -149,6 +162,8 @@
 #define FLOOD_FLUSHES 300
 #define FLOOD_SIZE 0x100000
 #define FLOOD_ROUNDS 20
+/* cross_process_smc_suspend: how often the child replaces the function */
+#define SMC_SUSPEND_ROUNDS 5
 /* split_lock: the threads and the locked adds of each */
 #define SPLIT_THREADS 4
 #define SPLIT_ADDS 10000
@@ -957,10 +972,20 @@ static void trapped_write_self_cow(void)
  * writer_child maps the same view, closes the section, and then, each time this
  * process sets the event fex-smoke-go-<pid>, writes that code and unmaps the
  * view. It sets fex-smoke-done-<pid> after each of the three steps.
+ * suspend_child gets the address of this process's struct suspended: it suspends
+ * the thread named there, writes mov eax, want; ret to its function, flushes it,
+ * resumes the thread and sets done.
  * flood_child works in rounds, each started with fex-smoke-go-<pid>: it queues
  * FLOOD_FLUSHES flushes of the memory after the page, writes mov eax, the
  * number of the round; ret to the page and sets fex-smoke-ready-<pid>.
  * Returns the exit code. */
+static struct suspended
+{
+    BYTE *fn;
+    DWORD tid;
+    volatile LONG want, value, seen, calls, stop, done;
+} suspended;
+
 static int other_child(int argc, char **argv)
 {
     static const BYTE value = 0x5a, code[6] = {0xb8, 0x03, 0x00, 0x00, 0x00, 0xc3};
@@ -1045,6 +1070,26 @@ static int other_child(int argc, char **argv)
         if (WaitForSingleObject(popped, 20000)) return 8;
         if (!WriteProcessMemory(process, addr, code2, sizeof(code2), &written) || written != sizeof(code2)) return 5;
         return VirtualProtectEx(process, addr, PAGE, old, &tmp) ? 0 : 6;
+    }
+    if (!strcmp(argv[1], "suspend_child"))
+    {
+        CONTEXT context = {.ContextFlags = CONTEXT_CONTROL};
+        BYTE new_code[6] = {0xb8, 0, 0, 0, 0, 0xc3};
+        struct suspended s;
+        LONG done = 1;
+        HANDLE thread;
+
+        CloseHandle(process);
+        process = OpenProcess(PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_VM_OPERATION | PROCESS_QUERY_INFORMATION, FALSE, pid);
+        if (!process || !ReadProcessMemory(process, addr, &s, sizeof(s), NULL)) return 4;
+        if (!(thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, s.tid))) return 5;
+        /* The thread has only stopped for sure once its context is there */
+        if (SuspendThread(thread) == (DWORD)-1 || !GetThreadContext(thread, &context)) return 6;
+        memcpy(new_code + 1, (const void *)&s.want, 4);
+        if (!WriteProcessMemory(process, s.fn, new_code, sizeof(new_code), &written) || written != sizeof(new_code)) return 7;
+        if (!FlushInstructionCache(process, s.fn, sizeof(new_code))) return 8;
+        if (ResumeThread(thread) == (DWORD)-1) return 9;
+        return WriteProcessMemory(process, (BYTE *)addr + offsetof(struct suspended, done), &done, sizeof(done), &written) ? 0 : 10;
     }
     if (!strcmp(argv[1], "flood_child"))
     {
@@ -1169,6 +1214,74 @@ static void cross_process_smc_wait(void)
         run_child("smc_child", page);
         if ((r = fn()) != 3) FAIL("round %d: the call after the wait returned %d, wanted 3", i, r);
     }
+}
+
+static DWORD WINAPI suspended_caller(void *arg)
+{
+    while (!suspended.stop)
+    {
+        suspended.value = ((int (*)(void))(void *)suspended.fn)();
+        suspended.calls++;
+    }
+    return 0;
+}
+
+/* Waits until done is set and then until value is want, each for that many ticks
+ * of the time stamp counter. Returns 1, or 0 or -1 if the one or the other did not
+ * happen. Makes no system call. */
+static int __attribute__((noinline)) suspended_watch(LONG want, ULONGLONG done_ticks, ULONGLONG ticks)
+{
+    ULONGLONG start = __rdtsc();
+
+    while (!suspended.done)
+        if (__rdtsc() - start > done_ticks) return -1;
+    start = __rdtsc();
+    while (suspended.value != want)
+        if (__rdtsc() - start > ticks)
+        {
+            suspended.seen = suspended.value; /* what follows can drop the old code */
+            return 0;
+        }
+    return 1;
+}
+
+/* A thread that makes no system call runs a function that suspend_child replaces
+ * while it has the thread suspended. As on Windows, the thread runs the new code
+ * once it goes on. This thread makes no system call and compiles nothing between
+ * the child's write and its look at the thread, as either has FEX drop the old
+ * code for all threads. So the function that looks runs before on all its ways. */
+static void cross_process_smc_suspend(void)
+{
+    HANDLE thread, child;
+    ULONGLONG second;
+    int round, r;
+    LONG calls;
+
+    second = __rdtsc();
+    Sleep(100);
+    second = (__rdtsc() - second) * 10;
+    memset(&suspended, 0, sizeof(suspended));
+    suspended.fn = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
+    put_code(suspended.fn, 100);
+    r = suspended_watch(1, second / 1000, second / 1000);
+    suspended.done = 1;
+    r += suspended_watch(1, second / 1000, second / 1000) + suspended_watch(0, second / 1000, second / 1000);
+    if (r) FAIL("the watch returned %d in all", r);
+    if (!(thread = CreateThread(NULL, 0, suspended_caller, NULL, 0, &suspended.tid))) FAIL("CreateThread: %lu", GetLastError());
+    for (round = 1; round <= SMC_SUSPEND_ROUNDS; round++)
+    {
+        suspended.want = 100 + round;
+        suspended.done = 0;
+        for (calls = suspended.calls; suspended.calls - calls < 1000;) Sleep(1);
+        child = start_child("suspend_child", &suspended);
+        r = suspended_watch(100 + round, 20 * second, 2 * second);
+        if (r < 0) FAIL("round %d: the suspend_child did not write", round);
+        if (!r) FAIL("round %d: the thread still runs the old code, %ld, wanted %d", round, suspended.seen, 100 + round);
+        end_child("suspend_child", child);
+    }
+    suspended.stop = 1;
+    if (WaitForSingleObject(thread, 10000)) FAIL("the thread hangs");
+    CloseHandle(thread);
 }
 
 static struct
@@ -4730,6 +4843,57 @@ static void kept_code_threads(void)
     if (kept.bad) FAIL("a thread got %#lx, which was not there during its call", kept.bad);
 }
 
+/* Calls function i of many_functions, which returns its number and the round that
+ * wrote it last */
+static void many_call(BYTE *base, unsigned int i, const int *written)
+{
+    int want = written[i * MANY_STRIDE / PAGE] * MANY_FUNCS + i;
+
+    if (run_code(base + i * MANY_STRIDE) != want)
+        FAIL("function %u: %#lx, wrote %#x", i, run_code(base + i * MANY_STRIDE), want);
+}
+
+/* Calls more functions through a register than the lookup cache of a thread has
+ * entries, whatever entry FEX picks for an address, so that it grows, and writes
+ * over a quarter of them now and then. FEX has to find the entries of these to
+ * drop them, also after the cache grew. They are called before any other, and not
+ * in the order of their addresses: a call that misses the cache pushes an entry
+ * out, and in that order always the one that is called next among those that
+ * share a place, so an entry that was left would never be used. */
+static void many_functions(void)
+{
+    BYTE *base = new_pages(MANY_PAGES * PAGE, PAGE_READWRITE);
+    int written[MANY_PAGES] = {0}, round;
+    unsigned int i, j, page;
+    LARGE_INTEGER start;
+
+    for (i = 0; i < MANY_FUNCS; i++) put_code(base + i * MANY_STRIDE, i);
+    set_code(base, MANY_PAGES * PAGE);
+    protect(base, MANY_PAGES * PAGE, PAGE_EXECUTE_READ);
+    for (round = 1; round <= MANY_ROUNDS; round++)
+    {
+        QueryPerformanceCounter(&start);
+        do
+            for (i = 0; i < MANY_FUNCS; i++) many_call(base, i, written);
+        while (seconds_since(start) < MANY_SECONDS);
+        for (page = round % 4; page < MANY_PAGES; page += 4)
+        {
+            protect(base + page * PAGE, PAGE, PAGE_READWRITE);
+            written[page] = round;
+            for (i = page * PAGE / MANY_STRIDE; i < (page + 1) * PAGE / MANY_STRIDE; i++)
+                put_code(base + i * MANY_STRIDE, round * MANY_FUNCS + i);
+            protect(base + page * PAGE, PAGE, PAGE_EXECUTE_READ);
+        }
+        for (i = 0; i < MANY_FUNCS / 4; i++)
+        {
+            /* Every one once, as MANY_STEP has no divisor in common with their number */
+            j = i * MANY_STEP % (MANY_FUNCS / 4);
+            page = j / (PAGE / MANY_STRIDE) * 4 + round % 4;
+            many_call(base, page * (PAGE / MANY_STRIDE) + j % (PAGE / MANY_STRIDE), written);
+        }
+    }
+}
+
 static DWORD WINAPI null_caller(void *arg)
 {
     BYTE *page = arg;
@@ -4765,8 +4929,7 @@ static DWORD WINAPI null_caller(void *arg)
  * function was dropped that has the same place in FEX's lookup cache as address
  * 0, at any size of the cache, as the low 23 bits of its address are clear. An
  * entry without a block must not look like one of address 0. The function 16
- * bytes above, whose address the cache may leave in that place, must return its
- * own value. */
+ * bytes above must return its own value. */
 static void null_call(void)
 {
     BYTE *base = VirtualAlloc(NULL, 2 * NULL_CALL_ALIGN, MEM_RESERVE, PAGE_READWRITE), *page;
@@ -7190,6 +7353,7 @@ static const struct
     CASE(cross_process_smc),
     CASE(cross_process_smc_wait),
     CASE(cross_process_smc_threads),
+    CASE(cross_process_smc_suspend),
     CASE(cross_process_rx),
     CASE(cross_process_restore),
     CASE(cross_process_restore_twice),
@@ -7240,6 +7404,7 @@ static const struct
     CASE(kept_noexec_race),
     CASE(kept_noaccess_race),
     CASE(kept_code_threads),
+    CASE(many_functions),
     CASE(null_call),
     CASE(link_race),
     CASE(return_changed),
@@ -7305,7 +7470,8 @@ int main(int argc, char **argv)
     if (argc > 1 && (!strcmp(argv[1], "wpm_child") || !strcmp(argv[1], "smc_child") || !strcmp(argv[1], "rx_child")
                      || !strcmp(argv[1], "rw_child") || !strcmp(argv[1], "rw2_child")
                      || !strcmp(argv[1], "denied_child") || !strcmp(argv[1], "section_child")
-                     || !strcmp(argv[1], "writer_child") || !strcmp(argv[1], "flood_child")))
+                     || !strcmp(argv[1], "writer_child") || !strcmp(argv[1], "flood_child")
+                     || !strcmp(argv[1], "suspend_child")))
         return other_child(argc, argv);
     setvbuf(stdout, NULL, _IONBF, 0);
     srand(GetTickCount());

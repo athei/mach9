@@ -1075,8 +1075,12 @@ FEX to a newer tag:
     process itself. FEX processes the list when it compiles and on every way from
     native code into x86 code: `enter_jit` in
     `Source/Windows/ARM64EC/Module.S`, which reads the first word of
-    `work_list` directly, and `HandleSyscallImpl` in the WOW64 module.
-    Its declarations of the list and of `CHPEV2_PROCESS_INFO` are in
+    `work_list` directly, and in the WOW64 module `BTCpuSimulateImpl`,
+    `HandleSyscallImpl` and, when a suspended thread goes on,
+    `HandleSuspendInterrupt`. The dispatcher runs a block it finds in the
+    lookup cache without a compile, so a new way to the top of its loop
+    after which a thread must see such work has to process the list itself.
+    FEX's declarations of the list and of `CHPEV2_PROCESS_INFO` are in
     `Source/Windows/include/winternl.h`;
   - the Wine class `MemoryWineSharedWrite` (1100) of
     `NtQueryVirtualMemory`, which says whether another mapping can write
