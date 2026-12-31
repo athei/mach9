@@ -38,7 +38,9 @@
  * faults FEX runs again, stores into the code's own page from a block that
  * spills and suspends of a thread in such a block, contexts of a thread that is
  * suspended where a block starts, IRETs to code selectors past
- * the end of their table, which must raise #GP, x87 operations that must leave
+ * the end of their table, which must raise #GP, far jumps, also with selectors
+ * that must raise it, a fault after a return into a block with more than 1 MB of
+ * ARM64 code, x87 operations that must leave
  * the callee-saved registers alone, x87 integer stores of NaN and out of range
  * values, for i686 an errno write by 64-bit code before a syscall and a fault,
  * loads of SS, on x86_64 also through IRETQ, with the selectors of Windows' GDT,
@@ -4913,6 +4915,71 @@ static void return_changed(void)
              "of only that block and %d times after a call of its own", bad[1], bad[2], bad[3], bad[0]);
 }
 
+/* mov (addr), %eax */
+static void put_load(BYTE *p, const void *addr)
+{
+    p[0] = 0xa1;
+    memcpy(p + 1, &addr, sizeof(addr));
+}
+
+/* A call returns into the end of a function so long that FEX's code for it takes
+ * more than 1 MB, where a load faults: FAR_INSTS times fnsave, about 146 ARM64
+ * instructions each. FEX puts up to 5000 instructions into a block, but of these
+ * no more than about 2600 fit into the buffer of its IR. Nothing here can tell
+ * the size of the block: 2200 give 1.2 MB, so once FEX needs less than 120
+ * instructions for an fnsave, as with full precision x87, this passes without
+ * testing anything, and needs another instruction.
+ * The return is an entry point of the block and takes the address of the
+ * block's start, by which FEX finds the guest's pc for the fault. FEX got a
+ * wrong address there, as it made it for another place of the code in its page.
+ * Then the same in another thread, for which the load changes during the call,
+ * so that FEX reads the address out of the entry point. */
+#define FAR_INSTS 2200
+static void far_block(void)
+{
+    BYTE *code = new_pages(FAR_INSTS * 6 + PAGE, PAGE_EXECUTE_READWRITE), *inner = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
+    BYTE *state = new_pages(PAGE, PAGE_READWRITE), *bad = new_pages(2 * PAGE, PAGE_NOACCESS), *load = code + FAR_INSTS * 6 + 5;
+    struct return_run run = {code, NULL, 0};
+    unsigned short control;
+    LARGE_INTEGER start;
+    HANDLE thread;
+    int i;
+
+    asm volatile("fnstcw %0" : "=m"(control));
+    for (i = 0; i < FAR_INSTS; i++)
+    {
+        BYTE *p = code + i * 6;
+        LONG disp = sizeof(void *) == 4 ? (LONG)(ULONG_PTR)state : (LONG)(state - (p + 6));
+
+        memcpy(p, "\xdd\x35", 2);
+        memcpy(p + 2, &disp, 4);
+    }
+    put_branch(load - 5, 0xe8, inner);
+    put_load(load, bad);
+    put_wait(inner);
+    set_code(code, FAR_INSTS * 6 + PAGE);
+    held.go = 1;
+    run_code(code);
+    check_fault(AV, load, 0, bad);
+
+    faults = 0;
+    held.go = held.waiting = 0;
+    if (!(thread = CreateThread(NULL, 0, return_runner, &run, 0, NULL))) FAIL("CreateThread: %lu", GetLastError());
+    QueryPerformanceCounter(&start);
+    while (!held.waiting)
+    {
+        YieldProcessor();
+        if (seconds_since(start) > 10) FAIL("the thread never waits");
+    }
+    put_load(load, bad + PAGE);
+    FlushInstructionCache(GetCurrentProcess(), load, 1 + sizeof(void *));
+    held.go = 1;
+    if (WaitForSingleObject(thread, 10000)) FAIL("the thread hangs");
+    CloseHandle(thread);
+    check_fault(AV, load, 0, bad + PAGE);
+    asm volatile("fninit\nfldcw %0" : : "m"(control));
+}
+
 #ifdef __x86_64__
 /* A jump whose target is x64 code in one round and ARM64EC code in the next, at
  * the same address. The jump's block stays, or is dropped by a protect and
@@ -6143,6 +6210,71 @@ static void iret_cs_no_ldt(void)
     iret_check(0x0f);
 }
 
+/* A far jump takes a 32-bit offset and a code selector, from memory or, only in
+ * 32-bit code, from its own bytes. With the current selector it jumps, and CS
+ * keeps its value. With a null selector, a data segment's, an LDT one and ones
+ * past the end of the GDT it must raise #GP at the jump, as an IRET does. FEX
+ * raised an illegal instruction for each jump that holds its pointer, and took
+ * any selector from memory. 0x33 is Windows' 64-bit code segment, to which
+ * 32-bit code can jump there. FEX can't switch the mode, so it must fault and
+ * not run the 64-bit code as 32-bit code. */
+static void far_jump(void)
+{
+    static const WORD bad[] = {
+        0, 3, 0x2b, 0x07, 0x103, 0xfffb,
+#ifdef __i386__
+        0x33,
+#endif
+    };
+    const WORD cs = current_cs();
+    BYTE *page = NULL, *pointer;
+    ULONG_PTR address;
+    unsigned int i, direct;
+    DWORD target;
+    LONG disp;
+
+    /* The offset has 32 bits */
+    for (address = 0x20000000; !page && address < 0x70000000; address += 0x1000000)
+        page = VirtualAlloc((void *)address, PAGE, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+    if (!page) FAIL("VirtualAlloc: %lu", GetLastError());
+    target = (DWORD)(ULONG_PTR)(page + 0x100);
+    put_code(page + 0x100, 7);
+    set_code(page, PAGE);
+
+    for (direct = 0; direct < (sizeof(void *) == 4 ? 2 : 1); direct++)
+    {
+        if (direct)
+        {
+            page[0] = 0xea;
+            pointer = page + 1;
+        }
+        else
+        {
+            pointer = page + 0x200;
+            disp = sizeof(void *) == 4 ? (LONG)(ULONG_PTR)pointer : (LONG)(pointer - (page + 6));
+            memcpy(page, "\xff\x2d", 2);
+            memcpy(page + 2, &disp, 4);
+        }
+        memcpy(pointer, &target, 4);
+        for (i = 0; i <= sizeof(bad) / sizeof(bad[0]); i++)
+        {
+            DWORD got;
+
+            memcpy(pointer + 4, &cs, 2);
+            faults = 0;
+            got = run_code(page);
+            if (got != 7 || faults || current_cs() != cs)
+                FAIL("%s jump to selector %#x: got %lu, %ld faults, code %#lx, CS %#lx", direct ? "direct" : "indirect", cs,
+                     got, faults, fault_code, (unsigned long)current_cs());
+            if (i == sizeof(bad) / sizeof(bad[0])) break;
+            memcpy(pointer + 4, &bad[i], 2);
+            run_code(page);
+            check_fault(AV, page, 0, (void *)~(ULONG_PTR)0);
+            if (current_cs() != cs) FAIL("CS %#lx after a jump to %#x", (unsigned long)current_cs(), bad[i]);
+        }
+    }
+}
+
 /* x87_callee_saved: one x87 operation per function, between a marker in each
  * callee-saved register (x86_64: also all 128 bits of XMM6 to XMM15) and a
  * store of them, all in one block. FEX's helpers for these must leave the
@@ -7050,6 +7182,7 @@ static const struct
     CASE(kept_code_threads),
     CASE(link_race),
     CASE(return_changed),
+    CASE(far_block),
 #ifdef __x86_64__
     CASE(ec_target),
 #endif
@@ -7075,6 +7208,7 @@ static const struct
     CASE(fault_rip_moffs),
     CASE(iret_cs_past_gdt),
     CASE(iret_cs_no_ldt),
+    CASE(far_jump),
     CASE(x87_callee_saved),
     CASE(x87_integer_indefinite),
 #ifdef __i386__
