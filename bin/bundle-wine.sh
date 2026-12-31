@@ -4355,7 +4355,10 @@ check_vksamplewrites_host() {
 # occlusion query counts the samples it discards (#635). Writes to an
 # R32G32_UINT and an R8G8B8A8_UNORM image with a depth test or a discard are
 # still lost at more than one sample, and not checked. A GPU hang ends at the
-# program's 3-second wait for a fence, any other at its 5-second watchdog.
+# program's 3-second wait for a fence, any other at its 15-second watchdog. A
+# run takes 0.5 seconds, and 3.1 to 3.3 when macOS has not compiled its shaders
+# before, as after a change of the MSL that KosmicKrisp writes. Such a run beside
+# another build did not end within 5 seconds.
 # Skipped like check_vkalias_host on a Mac without a Metal 4 GPU.
 check_vkearlywrites_host() {
     local log="$TMP_DIR/vkearlywrites.log"
@@ -4370,10 +4373,10 @@ check_vkearlywrites_host() {
     fi
     xcrun clang -std=c11 -O2 -I "$headers" -o "$TMP_DIR/vkearlywrites" "$REPO_DIR/smoke/vkearlywrites.c"
     echo "  Running the host check of writes with early fragment tests on lib/external/libvulkan.1.dylib..."
-    run_limited 10 "$log" "${HOST_ENV[@]}" \
+    run_limited 20 "$log" "${HOST_ENV[@]}" \
         "$TMP_DIR/vkearlywrites" "$EXT_DIR/libvulkan.1.dylib"
     if [ "$RUN_STATUS" -eq 142 ]; then
-        echo "Error: smoke/vkearlywrites.c did not exit within 10 seconds"
+        echo "Error: smoke/vkearlywrites.c did not exit within 20 seconds"
     elif [ "$RUN_STATUS" -eq 1 ]; then
         echo "Error: a fragment shader with early fragment tests loses writes, or a query samples, on the bundle's KosmicKrisp"
     elif [ "$RUN_STATUS" -ne 0 ]; then

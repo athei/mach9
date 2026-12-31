@@ -52,7 +52,7 @@
 #define PART_LAYERS 2u /* as in vkearlywrites.frag */
 #define MIN_RUNS 500u
 #define WAIT_NS 3000000000ull
-#define WATCHDOG_SECONDS 5
+#define WATCHDOG_SECONDS 15
 
 enum { NO_DEPTH, TEST_OFF, TEST, DISCARD, CASES };
 enum { TEXELS, PAIRS, COLORS, AGAIN, PART, IMAGES };
