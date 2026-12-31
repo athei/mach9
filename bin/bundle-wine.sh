@@ -5844,11 +5844,12 @@ run_attach() {
 # event, in waits, alertable ones and ones on two events included, in
 # DuplicateHandle() and CloseHandle(), while they map new msync pages and in
 # VirtualQuery(), and runs no case that allocates on ntdll's unix side
-# meanwhile, and checks that terminated threads leave no memory behind that
-# nothing uses (see the program's header comment); the program prints each
+# meanwhile, checks that terminated threads leave no memory behind that
+# nothing uses, and that other threads go on after one was terminated inside a
+# unix call (see the program's header comment); the program prints each
 # case's name before it runs it. A hang or a printed failure ends the run; a
 # lock left held shows as a hang. On a current Mac that was busy with builds a
-# clean run took at most 11.2 seconds. A hosted runner took 30 seconds for the
+# clean run took at most 14 seconds. A hosted runner took 30 seconds for the
 # aarch64 program, 5 times as long as a current Mac, and the i686 one takes
 # longer. On an idle Mac the aarch64 program can take longer too, as the
 # threads of its random case keep a lock of ntdll busy that its main thread

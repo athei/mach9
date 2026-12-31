@@ -69,6 +69,16 @@
  *                  of such a thread once a new one has its TEB must not touch
  *                  the new thread's FEX state.
  *
+ *   unix-call      terminates threads that read the clock with a unix call in
+ *                  a loop, while other threads handle page faults and one
+ *                  computes. None of those may end, and the computing one must
+ *                  still stop for SuspendThread(). ntdll left the unix call
+ *                  with longjmp(), which on macOS sets the signal mask of all
+ *                  threads: they had SIGUSR1 and SIGUSR2 blocked from then on.
+ *                  An x86_64 thread that continued from an exception ended,
+ *                  and GetThreadContext() of a suspended thread did not return
+ *                  (mach9 #737).
+ *
  * The threads of random that query memory take ntdll's virtual_mutex in a
  * loop, and the main thread needs it to start a thread and to free one. On an
  * idle Mac it can wait long for it: 2000 rounds of the native program took 3
@@ -1086,6 +1096,112 @@ static int run_other_process(void)
 #define CRASH_BY_DEFAULT 0
 #endif
 
+#define UNIX_CALL_ROUNDS 200
+#define FAULT_THREADS 3
+
+static LONGLONG (WINAPI *pRtlGetSystemTimePrecise)(void);
+static BYTE *fault_pages;
+
+static LONG CALLBACK fault_handler(EXCEPTION_POINTERS *ptrs)
+{
+    ULONG_PTR addr = ptrs->ExceptionRecord->ExceptionInformation[1];
+    DWORD old;
+
+    if (ptrs->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
+    if (addr - (ULONG_PTR)fault_pages >= FAULT_THREADS * 0x10000) return EXCEPTION_CONTINUE_SEARCH;
+    VirtualProtect((void *)addr, 1, PAGE_READWRITE, &old);
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static DWORD WINAPI fault_thread(void *arg)
+{
+    DWORD old;
+
+    set_started();
+    while (!stop_counting)
+    {
+        VirtualProtect(arg, 1, PAGE_NOACCESS, &old);
+        ++*(volatile LONG *)arg;
+    }
+    return 0;
+}
+
+static DWORD WINAPI clock_thread(void *arg)
+{
+    for (;;)
+    {
+        pRtlGetSystemTimePrecise();
+        started = 1;
+    }
+    return 0;
+}
+
+static DWORD WINAPI suspend_thread(void *arg)
+{
+    CONTEXT context = { .ContextFlags = CONTEXT_FULL };
+    BOOL ret;
+
+    if (SuspendThread(arg) == ~0u) return 0;
+    ret = GetThreadContext(arg, &context);
+    ResumeThread(arg);
+    return ret;
+}
+
+static int run_unix_call(void)
+{
+    HANDLE threads[FAULT_THREADS + 1], thread;
+    unsigned int i, round, spin;
+    void *handler;
+    DWORD ret;
+
+    pRtlGetSystemTimePrecise = (void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlGetSystemTimePrecise");
+    fault_pages = VirtualAlloc(NULL, FAULT_THREADS * 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!pRtlGetSystemTimePrecise || !fault_pages)
+    {
+        printf("wine-build smoke test: %s unix-call failed: setup error %lu\n", ARCH, GetLastError());
+        return 0;
+    }
+    handler = AddVectoredExceptionHandler(1, fault_handler);
+    stop_counting = 0;
+    for (i = 0; i < FAULT_THREADS; i++)
+        if (!(threads[i] = start_thread(fault_thread, fault_pages + i * 0x10000))) return 0;
+    if (!(threads[FAULT_THREADS] = start_thread(count_thread, NULL))) return 0;
+
+    for (round = 0; round < UNIX_CALL_ROUNDS; round++)
+    {
+        if (!(thread = start_thread(clock_thread, NULL))) return 0;
+        for (spin = next_random() % 20000; spin; spin--) YieldProcessor();
+        terminate_thread(thread);
+
+        if (!(thread = CreateThread(NULL, 0, suspend_thread, threads[FAULT_THREADS], 0, NULL))) return 0;
+        if (WaitForSingleObject(thread, 5000) || !GetExitCodeThread(thread, &ret) || !ret)
+        {
+            printf("wine-build smoke test: %s unix-call failed: round %u: another thread can't be suspended\n",
+                   ARCH, round);
+            break;
+        }
+        CloseHandle(thread);
+        if ((ret = WaitForMultipleObjects(FAULT_THREADS + 1, threads, FALSE, 0)) != WAIT_TIMEOUT)
+        {
+            printf("wine-build smoke test: %s unix-call failed: round %u: thread %lu, which nothing terminated, "
+                   "has ended\n", ARCH, round, ret);
+            break;
+        }
+    }
+    /* the threads may not take the signal that ends them either */
+    if (round < UNIX_CALL_ROUNDS)
+    {
+        fflush(stdout);
+        TerminateProcess(GetCurrentProcess(), 1);
+    }
+    stop_counting = 1;
+    WaitForMultipleObjects(FAULT_THREADS + 1, threads, TRUE, INFINITE);
+    for (i = 0; i <= FAULT_THREADS; i++) CloseHandle(threads[i]);
+    RemoveVectoredExceptionHandler(handler);
+    VirtualFree(fault_pages, 0, MEM_RELEASE);
+    return 1;
+}
+
 /* the cases about the memory of terminated threads */
 static const struct
 {
@@ -1105,6 +1221,7 @@ static const struct
     { "message", run_message, 1 },
     { "callback", run_callback, 1 },
     { "crash", run_crash, CRASH_BY_DEFAULT },
+    { "unix-call", run_unix_call, 1 },
 };
 
 /* Leaves a thread suspended in an alertable wait on waited_event, see
