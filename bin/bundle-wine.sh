@@ -3059,17 +3059,23 @@ check_otherwindow_runs() {
 # into it with GDI, and the capture has to show the one of the two pictures the
 # case is about (check_window_halves): the frame while a swapchain is there, also
 # when no other frame comes, with a GDI child window above it, and what GDI drew
-# before the first frame, once the swapchain is gone, or with
-# UpdateLayeredWindow. winemac used to hide the view of a Vulkan swapchain at
-# each GDI flush, so a blinking caret made the window flash (mach9 #714). Vulkan
-# runs every case, and mtld3d, DXMT, vkd3d-proton and wined3d on Vulkan the two
-# that a change for one of them can break in the others. The architecture does
+# before the first frame, once the swapchain or the OpenGL context is gone, or
+# with UpdateLayeredWindow. winemac used to hide the view of a Vulkan swapchain
+# and of OpenGL at each GDI flush, so a blinking caret made the window flash
+# (mach9 #714, #718). Vulkan runs every case, OpenGL its own on Zink and the ones
+# about the context on Apple's OpenGL, and mtld3d, DXMT, vkd3d-proton and
+# wined3d on Vulkan the two that a change for one of them can break in the
+# others. On single-buffered OpenGL, DirectDraw and wined3d on OpenGL what GDI
+# draws has to show at once, also while they still present. win32u tells wined3d
+# from a program's own OpenGL by the pixel format of the DC, so one run gives
+# the window that format before wined3d draws, which wined3d's trace has to
+# confirm, and one brings a swapchain back to its window. The architecture does
 # not matter: the code is on the unix side. Left out without a Metal 4 GPU. A
 # clean run takes about 2 seconds; the limit of 20 leaves room for a loaded
 # machine.
 check_clientview_runs() {
     local exe="$TMP_DIR/clientview.exe" headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
-    local run name rule what log quit api case
+    local run name rule what log quit api case renderer format
     if [ "$METAL4" -eq 0 ]; then
         echo "  Skipping clientview.exe: it needs a Metal 4 GPU."
         return 0
@@ -3080,17 +3086,28 @@ check_clientview_runs() {
         exit 1
     fi
     "$MINGW_DIR/bin/aarch64-w64-mingw32-clang" -O2 -I "$headers" -o "$exe" "$REPO_DIR/smoke/clientview.c" \
-        -ld3d9 -ld3d11 -ldxgi -lgdi32
+        -ld3d9 -ld3d11 -ldxgi -lgdi32 -lopengl32
     for run in "vulkan idle" "vulkan replaced" "vulkan reopened" "vulkan child" "vulkan first" "vulkan destroyed" \
                "vulkan again" "vulkan retired" "vulkan covered" "vulkan device" "vulkan surface" "vulkan layered" \
                "d3d9 idle" "d3d9 destroyed" "d3d11 idle" "d3d11 destroyed" "d3d12 idle" "d3d12 destroyed" \
-               "d3d9 idle wined3d" "d3d9 destroyed wined3d"; do
+               "d3d9 idle wined3d-vulkan" "d3d9 destroyed wined3d-vulkan" \
+               "d3d9 over wined3d-gl" "d3d9 ownformat wined3d-gl" "d3d11 swapchain wined3d-gl" \
+               "ddraw over" "ddraw returned" "glsingle over" "glsingle over cgl" \
+               "opengl idle" "opengl released" "opengl child" "opengl first" "opengl thread" "opengl covered" \
+               "opengl idle cgl" "opengl covered cgl"; do
         read -r api case name <<<"$run"
         rule=()
-        if [ "$name" = wined3d ]; then
-            rule=(WINE_COMPATDB="exe=clientview.exe;d3d9=wined3d;wined3d=vulkan")
-        fi
-        what="clientview.exe $api $case${name:+ ($name on Vulkan)}"
+        case "$name" in
+        wined3d-*) rule=(WINE_COMPATDB="exe=clientview.exe;d3d9=wined3d;dxgi=wined3d;wined3d=${name#wined3d-}") ;;
+        cgl)
+            if [ "$ACCEL_GL" -eq 0 ]; then
+                echo "  Skipping clientview.exe $api $case (cgl): no accelerated Apple OpenGL renderer."
+                continue
+            fi
+            rule=(WINE_COMPATDB="exe=clientview.exe;opengl=cgl") ;;
+        esac
+        if [ "$case" = ownformat ]; then rule+=(WINEDEBUG=-all,trace+d3d); fi
+        what="clientview.exe $api $case${name:+ ($name)}"
         log="$TMP_DIR/clientview-$api-$case${name:+-$name}.log"
         quit="${log%.log}.quit"
         rm -f "$quit"
@@ -3104,6 +3121,25 @@ check_clientview_runs() {
             cat "$log"
             smoke_stop
             exit 1
+        fi
+        if [ "$case" = ownformat ]; then
+            format=$(sed -n "s/.*clientview $api $case format \([0-9]*\).*/\1/p" "$log")
+            if ! grep -q "Found iPixelFormat=${format:-none} for" "$log"; then
+                echo "Error: $what gave the window format ${format:-none}, which is not the one wined3d chose:"
+                grep "Found iPixelFormat=" "$log" || true
+                smoke_stop
+                exit 1
+            fi
+        fi
+        if [ "$api" = opengl ] || [ "$api" = glsingle ]; then
+            renderer=zink
+            if [ "$name" = cgl ]; then renderer=Apple; fi
+            if ! grep -q "clientview $api $case renderer $renderer" "$log"; then
+                echo "Error: $what did not run on the renderer $renderer"
+                cat "$log"
+                smoke_stop
+                exit 1
+            fi
         fi
         check_window_halves "$what" "$log"
     done
