@@ -1085,8 +1085,10 @@ FEX to a newer tag:
     then sets the thread's `SuspendDoorbell`, without a suspend, and
     `signal_set_full_context` clears it again. FEX has to keep checking the
     doorbell at every block entry and back-edge, and to process the list
-    before the thread goes on. Only the thread's own doorbell is set: one that
-    polls for a read of another thread can run the old code.
+    before the thread goes on. Only the thread's own doorbell is set. One that
+    polls for a read of another thread gets the new code once it executes a
+    serializing instruction, as on x86: FEX processes the list at CPUID, IRET
+    and SERIALIZE, through `SyscallHandler::PreCompile`.
     FEX's declarations of the list and of `CHPEV2_PROCESS_INFO` are in
     `Source/Windows/include/winternl.h`;
   - the Wine class `MemoryWineSharedWrite` (1100) of

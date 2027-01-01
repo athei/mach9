@@ -41,12 +41,12 @@
  * faults FEX runs again, stores into the code's own page from a block that
  * spills and suspends of a thread in such a block, contexts of a thread that is
  * suspended where a block starts, IRETs to code selectors past
- * the end of their table, which must raise #GP, far jumps, also with selectors
- * that must raise it, a fault after a return into a block with more than 1 MB of
- * ARM64 code, functions whose IR is too large for one block, x87 operations that
- * must leave
- * the callee-saved registers alone, x87 integer stores of NaN and out of range
- * values, for i686 an errno write by 64-bit code before a syscall and a fault,
+ * the end of their table, which must raise #GP, far jumps, calls and returns,
+ * also with selectors that must raise it, a fault after a return into a block
+ * with more than 1 MB of ARM64 code, functions whose IR is too large for one
+ * block, x87 operations that must leave the callee-saved registers alone, x87
+ * integer stores of NaN and out of range values, for i686 an errno write by
+ * 64-bit code before a syscall and a fault,
  * loads of SS, on x86_64 also through IRETQ, with the selectors of Windows' GDT,
  * also on new threads, the processor count GetSystemInfo reports, which must
  * match its active processor mask, and a scan of the process's own memory, in a
@@ -59,10 +59,9 @@
  * line; trapped_write_other, cross_process_smc, cross_process_smc_wait,
  * cross_process_smc_threads, cross_process_smc_suspend, cross_process_rx,
  * cross_process_restore, cross_process_restore_twice, trapped_read_poll,
- * cross_process_protect,
- * cross_process_write_race, alias_view_child, alias_view_child_writer,
- * alias_view_child_ended, scan_memory and code_buffer_scan also run the program
- * as a child. Each prints its name
+ * trapped_read_poll_other, cross_process_protect, cross_process_write_race,
+ * alias_view_child, alias_view_child_writer, alias_view_child_ended, scan_memory
+ * and code_buffer_scan also run the program as a child. Each prints its name
  * first. A failed case prints why and ends the process with 1; the usual failure
  * is a hang, and the last line then names the case. There is no watchdog thread,
  * since a stalled JIT stops that as well, so the caller's time limit ends a hang.
@@ -159,8 +158,8 @@
 #define NULL_CALL_ALIGN 0x800000
 /* trapped_read_many: the trapped pages, more than the 408 entries of the list */
 #define TRAPPED_MANY 600
-/* trapped_read_poll: how often it reads in each way, and how long its child
- * waits before it sends */
+/* trapped_read_poll and trapped_read_poll_other: how often they read in each way,
+ * and how long their child waits before it sends */
 #define POLL_ROUNDS 4
 #define POLL_SEND_MS 30
 /* cross_process_smc_threads: the flushes, fewer than the list has entries, of
@@ -1670,35 +1669,91 @@ static void trapped_read(void)
     CloseHandle(file);
 }
 
-/* Waits in memory for the end of the read and then runs the code it has read.
- * Makes no system call. Returns -1 after that many ticks of the time stamp
- * counter. */
-static int __attribute__((noinline)) poll_and_call(volatile OVERLAPPED *ov, int (*fn)(void), ULONGLONG ticks)
+enum serialize
+{
+    SERIALIZE_NONE,
+    SERIALIZE_CPUID,
+    SERIALIZE_IRET,
+    SERIALIZE_SERIALIZE,
+};
+
+static const char *const serialize_names[] = {"nothing", "CPUID", "IRET", "SERIALIZE"};
+extern void iret_to(ULONG_PTR cs) __asm__("iret_to");
+static ULONG_PTR current_cs(void);
+
+static void guest_cpuid(unsigned int leaf, unsigned int regs[4])
+{
+    asm volatile("cpuid" : "=a"(regs[0]), "=b"(regs[1]), "=c"(regs[2]), "=d"(regs[3]) : "a"(leaf), "c"(0) : "memory");
+}
+
+/* Waits in memory for the end of the read, executes the serializing instruction
+ * and then runs the code it has read. Makes no system call. Returns -1 after
+ * that many ticks of the time stamp counter. */
+static int __attribute__((noinline)) poll_and_call(volatile OVERLAPPED *ov, int (*fn)(void), ULONGLONG ticks,
+                                                   enum serialize how)
 {
     ULONGLONG start = __rdtsc();
+    unsigned int regs[4];
 
     while (ov->Internal == STATUS_PENDING)
         if (__rdtsc() - start > ticks) return -1;
+    if (how == SERIALIZE_CPUID) guest_cpuid(0, regs);
+    else if (how == SERIALIZE_IRET) iret_to(current_cs());
+    else if (how == SERIALIZE_SERIALIZE) asm volatile(".byte 0x0f, 0x01, 0xe8" ::: "memory");
     return fn();
+}
+
+static struct
+{
+    HANDLE file, start, started;
+    SOCKET sock;
+    BYTE *page;
+    OVERLAPPED ov;
+    int ret;
+} poll_read;
+
+static void start_poll_read(void)
+{
+    WSABUF buf = {TRAPPED_READ_SIZE, (char *)poll_read.page};
+    DWORD flags = 0;
+
+    if (poll_read.file) poll_read.ret = ReadFile(poll_read.file, poll_read.page, TRAPPED_READ_SIZE, NULL, &poll_read.ov)
+            || GetLastError() == ERROR_IO_PENDING;
+    else poll_read.ret = !WSARecv(poll_read.sock, &buf, 1, NULL, &flags, &poll_read.ov, NULL)
+            || WSAGetLastError() == WSA_IO_PENDING;
+}
+
+/* Starts the reads and then only waits for the next one */
+static DWORD WINAPI poll_reader(void *arg)
+{
+    int i;
+
+    for (i = 0; i < 3 * POLL_ROUNDS; i++)
+    {
+        WaitForSingleObject(poll_read.start, INFINITE);
+        start_poll_read();
+        SetEvent(poll_read.started);
+    }
+    WaitForSingleObject(poll_read.start, INFINITE);
+    return 0;
 }
 
 /* A read that ends while the thread that waits for it runs in the JIT and learns
  * of it from the OVERLAPPED alone, as with WSAGetOverlappedResult or
  * HasOverlappedIoCompleted. For a pipe and a socket another process sends the data
  * once the page is trapped, as a thread of this one that returns from a system call
- * has FEX drop the old code. A file read ends in the call that starts it. A thread
- * that polls for a read another thread started can still run the old code. */
-static void trapped_read_poll(void)
+ * has FEX drop the old code. A file read ends in the call that starts it. */
+static void read_poll(enum serialize how)
 {
     static const char *const kinds[] = {"pipe", "socket", "file"};
     BYTE *warm = new_pages(PAGE, PAGE_EXECUTE_READWRITE), data[TRAPPED_READ_SIZE];
     struct sockaddr_in addr = {0};
     int round, kind, r, len = sizeof(addr), old[3] = {0};
     char name[64], path[MAX_PATH];
-    HANDLE go_event, child, pipe, file, ofile;
+    HANDLE go_event, child, pipe, file, ofile, thread = NULL;
     SOCKET listener, server;
     ULONGLONG second;
-    OVERLAPPED ov;
+    const int other = how != SERIALIZE_NONE;
     WSADATA wsa;
     DWORD done;
 
@@ -1718,6 +1773,9 @@ static void trapped_read_poll(void)
     if (ofile == INVALID_HANDLE_VALUE) FAIL("CreateFile: %lu", GetLastError());
     snprintf(name, sizeof(name), "fex-smoke-go-%lu", GetCurrentProcessId());
     if (!(go_event = CreateEventA(NULL, FALSE, FALSE, name))) FAIL("CreateEvent: %lu", GetLastError());
+    memset(&poll_read, 0, sizeof(poll_read));
+    poll_read.start = CreateEventA(NULL, FALSE, FALSE, NULL);
+    poll_read.started = CreateEventA(NULL, FALSE, FALSE, NULL);
     snprintf(name, sizeof(name), "\\\\.\\pipe\\fex-smoke-poll-%lu", GetCurrentProcessId());
     pipe = CreateNamedPipeA(name, PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED, PIPE_TYPE_BYTE, 1, 4096, 4096, 0, NULL);
     if (pipe == INVALID_HANDLE_VALUE) FAIL("CreateNamedPipe: %lu", GetLastError());
@@ -1730,51 +1788,86 @@ static void trapped_read_poll(void)
         FAIL("listening on the loopback address: %d", WSAGetLastError());
     child = start_child("sender_child", (void *)(ULONG_PTR)addr.sin_port);
     if ((server = accept(listener, NULL, NULL)) == INVALID_SOCKET) FAIL("accept: %d", WSAGetLastError());
+    if (other && !(thread = CreateThread(NULL, 0, poll_reader, NULL, 0, NULL))) FAIL("CreateThread: %lu", GetLastError());
 
     /* All ways through the loop, so that the rounds compile none of it */
     put_code(warm, 4);
-    ov.Internal = STATUS_PENDING;
-    if (poll_and_call(&ov, (void *)warm, second / 1000) != -1) FAIL("the wait ended");
-    ov.Internal = 0;
-    if (poll_and_call(&ov, (void *)warm, second) != 4) FAIL("the wait did not end");
+    poll_read.ov.Internal = STATUS_PENDING;
+    if (poll_and_call(&poll_read.ov, (void *)warm, second / 1000, how) != -1) FAIL("the wait ended");
+    poll_read.ov.Internal = 0;
+    if (poll_and_call(&poll_read.ov, (void *)warm, second, how) != 4) FAIL("the wait did not end");
 
     for (kind = 0; kind < 3; kind++)
         for (round = 0; round < POLL_ROUNDS; round++)
         {
-            BYTE *page = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
-            WSABUF buf = {TRAPPED_READ_SIZE, (char *)page};
-            DWORD flags = 0;
-
-            memset(&ov, 0, sizeof(ov));
-            put_code(page, 1);
+            memset(&poll_read.ov, 0, sizeof(poll_read.ov));
+            poll_read.ov.Internal = STATUS_PENDING;
+            poll_read.file = kind == 1 ? NULL : kind ? ofile : pipe;
+            poll_read.sock = server;
+            poll_read.page = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
+            put_code(poll_read.page, 1);
             /* A file read writes at once, so the page is trapped before it */
-            if (kind == 2) call_again(page);
-            if (kind != 1) r = ReadFile(kind ? ofile : pipe, page, TRAPPED_READ_SIZE, NULL, &ov)
-                    || GetLastError() == ERROR_IO_PENDING;
-            else r = !WSARecv(server, &buf, 1, NULL, &flags, &ov, NULL) || WSAGetLastError() == WSA_IO_PENDING;
-            if (!r) FAIL("the %s read: error %lu", kinds[kind], GetLastError());
+            if (kind == 2) call_again(poll_read.page);
+            if (!other) start_poll_read();
+            else
+            {
+                SetEvent(poll_read.start);
+                if (kind != 2 && WaitForSingleObject(poll_read.started, 10000)) FAIL("the reader hangs");
+            }
             if (kind != 2)
             {
-                if (ov.Internal != STATUS_PENDING) FAIL("the %s read did not wait", kinds[kind]);
-                call_again(page);
+                if (!poll_read.ret || poll_read.ov.Internal != STATUS_PENDING) FAIL("the %s read did not wait", kinds[kind]);
+                call_again(poll_read.page);
                 SetEvent(go_event);
             }
-            r = poll_and_call(&ov, (void *)page, 20 * second);
+            r = poll_and_call(&poll_read.ov, (void *)poll_read.page, 20 * second, how);
             if (r == -1) FAIL("the %s read did not end", kinds[kind]);
-            if (ov.Internal || ov.InternalHigh != TRAPPED_READ_SIZE || memcmp(page, data, TRAPPED_READ_SIZE))
-                FAIL("the %s read: status %#lx, %lu bytes, %d in the code", kinds[kind], (ULONG)ov.Internal,
-                     (ULONG)ov.InternalHigh, page[1]);
+            if (other && kind == 2 && WaitForSingleObject(poll_read.started, 10000)) FAIL("the reader hangs");
+            if (!poll_read.ret || poll_read.ov.Internal || poll_read.ov.InternalHigh != TRAPPED_READ_SIZE
+                    || memcmp(poll_read.page, data, TRAPPED_READ_SIZE))
+                FAIL("the %s read: %d, status %#lx, %lu bytes, %d in the code", kinds[kind], poll_read.ret,
+                     (ULONG)poll_read.ov.Internal, (ULONG)poll_read.ov.InternalHigh, poll_read.page[1]);
             old[kind] += r != 2;
         }
     if (old[0] || old[1] || old[2])
-        FAIL("the old code ran after %d pipe, %d socket and %d file reads of %d each", old[0], old[1], old[2], POLL_ROUNDS);
+        FAIL("the old code ran after %d pipe, %d socket and %d file reads of %d each, with %s before the call", old[0], old[1],
+             old[2], POLL_ROUNDS, serialize_names[how]);
     end_child("sender_child", child);
+    if (other)
+    {
+        SetEvent(poll_read.start);
+        if (WaitForSingleObject(thread, 10000)) FAIL("the reader does not end");
+        CloseHandle(thread);
+    }
     closesocket(server);
     closesocket(listener);
     CloseHandle(pipe);
     CloseHandle(ofile);
     CloseHandle(file);
+    CloseHandle(poll_read.start);
+    CloseHandle(poll_read.started);
     CloseHandle(go_event);
+}
+
+/* The thread that polls started the read */
+static void trapped_read_poll(void)
+{
+    read_poll(SERIALIZE_NONE);
+}
+
+/* Another thread did, and stays in a wait for something else. x86 promises the
+ * new code then only once the thread that polls executes a serializing
+ * instruction. FEX did not look for the write there, and ran the old code. */
+static void trapped_read_poll_other(void)
+{
+    unsigned int regs[4];
+
+    read_poll(SERIALIZE_CPUID);
+    read_poll(SERIALIZE_IRET);
+    guest_cpuid(0, regs);
+    if (regs[0] < 7) return;
+    guest_cpuid(7, regs);
+    if (regs[3] & (1u << 14)) read_poll(SERIALIZE_SERIALIZE);
 }
 
 /* One read over more trapped pages, each apart from the next, than the list
@@ -6650,67 +6743,214 @@ static void iret_cs_no_ldt(void)
     iret_check(0x0f);
 }
 
-/* A far jump takes a 32-bit offset and a code selector, from memory or, only in
- * 32-bit code, from its own bytes. With the current selector it jumps, and CS
- * keeps its value. With a null selector, a data segment's, an LDT one and ones
- * past the end of the GDT it must raise #GP at the jump, as an IRET does. FEX
- * raised an illegal instruction for each jump that holds its pointer, and took
- * any selector from memory. 0x33 is Windows' 64-bit code segment, to which
- * 32-bit code can jump there. FEX can't switch the mode, so it must fault and
- * not run the 64-bit code as 32-bit code. */
-static void far_jump(void)
-{
-    static const WORD bad[] = {
-        0, 3, 0x2b, 0x07, 0x103, 0xfffb,
+/* A null selector, a data segment's, an LDT one and ones past the end of the GDT.
+ * 0x33 is Windows' 64-bit code segment, to which 32-bit code can branch there.
+ * FEX can't switch the mode, so it must fault and not run the 64-bit code as
+ * 32-bit code. */
+static const WORD far_bad[] = {
+    0, 3, 0x2b, 0x07, 0x103, 0xfffb,
 #ifdef __i386__
-        0x33,
+    0x33,
 #endif
-    };
-    const WORD cs = current_cs();
-    BYTE *page = NULL, *pointer;
-    ULONG_PTR address;
-    unsigned int i, direct;
-    DWORD target;
-    LONG disp;
+};
 
-    /* The offset has 32 bits */
+/* A page in reach of the 32-bit offsets of far branches */
+static BYTE *new_low_page(void)
+{
+    BYTE *page = NULL;
+    ULONG_PTR address;
+
     for (address = 0x20000000; !page && address < 0x70000000; address += 0x1000000)
         page = VirtualAlloc((void *)address, PAGE, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
     if (!page) FAIL("VirtualAlloc: %lu", GetLastError());
-    target = (DWORD)(ULONG_PTR)(page + 0x100);
-    put_code(page + 0x100, 7);
     set_code(page, PAGE);
+    return page;
+}
 
+/* A far call or jump at the start of the page and a ret. The far pointer is at
+ * page + 0x200, or in the instruction, which only 32-bit code has. Returns the
+ * pointer, and the length of the branch. */
+static BYTE *put_far_branch(BYTE *page, BOOL call, BOOL direct, unsigned int *length)
+{
+    BYTE *pointer = direct ? page + 1 : page + 0x200;
+    LONG disp = sizeof(void *) == 4 ? (LONG)(ULONG_PTR)pointer : (LONG)(pointer - (page + 6));
+
+    *length = direct ? 7 : 6;
+    page[*length] = 0xc3;
+    if (direct) page[0] = call ? 0x9a : 0xea;
+    else
+    {
+        page[0] = 0xff;
+        page[1] = call ? 0x1d : 0x2d;
+        memcpy(page + 2, &disp, 4);
+    }
+    return pointer;
+}
+
+static void put_far_pointer(BYTE *pointer, const BYTE *target, WORD cs)
+{
+    DWORD offset = (DWORD)(ULONG_PTR)target;
+
+    memcpy(pointer, &offset, 4);
+    memcpy(pointer + 4, &cs, 2);
+}
+
+/* A far jump takes a 32-bit offset and a code selector, from memory or, only in
+ * 32-bit code, from its own bytes. With the current selector it jumps, and CS
+ * keeps its value. With a bad one it must raise #GP at the jump, as an IRET
+ * does. FEX raised an illegal instruction for each jump that holds its pointer,
+ * and took any selector from memory. */
+static void far_jump(void)
+{
+    const WORD cs = current_cs();
+    BYTE *page = new_low_page(), *pointer;
+    unsigned int i, direct, length;
+
+    put_code(page + 0x100, 7);
     for (direct = 0; direct < (sizeof(void *) == 4 ? 2 : 1); direct++)
     {
-        if (direct)
-        {
-            page[0] = 0xea;
-            pointer = page + 1;
-        }
-        else
-        {
-            pointer = page + 0x200;
-            disp = sizeof(void *) == 4 ? (LONG)(ULONG_PTR)pointer : (LONG)(pointer - (page + 6));
-            memcpy(page, "\xff\x2d", 2);
-            memcpy(page + 2, &disp, 4);
-        }
-        memcpy(pointer, &target, 4);
-        for (i = 0; i <= sizeof(bad) / sizeof(bad[0]); i++)
+        pointer = put_far_branch(page, FALSE, direct, &length);
+        for (i = 0; i <= ARRAYSIZE(far_bad); i++)
         {
             DWORD got;
 
-            memcpy(pointer + 4, &cs, 2);
+            put_far_pointer(pointer, page + 0x100, cs);
             faults = 0;
             got = run_code(page);
             if (got != 7 || faults || current_cs() != cs)
                 FAIL("%s jump to selector %#x: got %lu, %ld faults, code %#lx, CS %#lx", direct ? "direct" : "indirect", cs,
                      got, faults, fault_code, (unsigned long)current_cs());
-            if (i == sizeof(bad) / sizeof(bad[0])) break;
-            memcpy(pointer + 4, &bad[i], 2);
+            if (i == ARRAYSIZE(far_bad)) break;
+            put_far_pointer(pointer, page + 0x100, far_bad[i]);
             run_code(page);
             check_fault(AV, page, 0, (void *)~(ULONG_PTR)0);
-            if (current_cs() != cs) FAIL("CS %#lx after a jump to %#x", (unsigned long)current_cs(), bad[i]);
+            if (current_cs() != cs) FAIL("CS %#lx after a jump to %#x", (unsigned long)current_cs(), far_bad[i]);
+        }
+    }
+}
+
+/* Calls the function with its return address at sp */
+static DWORD run_code_at(const BYTE *fn, BYTE *sp)
+{
+    ULONG_PTR ax, stack = (ULONG_PTR)sp + sizeof(void *);
+
+#ifdef __x86_64__
+    asm volatile("xchg %%rsp, %[stack]\n\tcall *%[fn]\n\tmov %[stack], %%rsp"
+#else
+    asm volatile("xchg %%esp, %[stack]\n\tcall *%[fn]\n\tmov %[stack], %%esp"
+#endif
+                 : "=&a"(ax), [stack] "+S"(stack) : [fn] "D"(fn) : "ecx", "memory", "cc");
+    return ax;
+}
+
+/* A far call pushes CS and the address behind it, which a far return takes. With
+ * a bad selector it must raise #GP before it changes CS or the stack: the handler
+ * returns through the address that the stack pointer is at. The same goes for a
+ * fault at its second push, which is a guard page here, so that the call runs
+ * again. FEX raised an illegal instruction for each call that holds its pointer,
+ * which only 32-bit code has, and took any selector from memory. */
+static void far_call(void)
+{
+    /* mov eax, [esp]; retf, and mov eax, [esp + 4]; retf */
+    static const BYTE get_pc[] = {0x8b, 0x04, 0x24, 0xcb}, get_cs[] = {0x8b, 0x44, 0x24, 0x04, 0xcb};
+    const WORD cs = current_cs();
+    BYTE *page = new_low_page(), *stack = new_pages(32 * PAGE, PAGE_READWRITE), *pointer;
+    unsigned int i, direct, length;
+    DWORD got;
+
+    memcpy(page + 0x100, get_pc, sizeof(get_pc));
+    memcpy(page + 0x180, get_cs, sizeof(get_cs));
+    for (direct = 0; direct < (sizeof(void *) == 4 ? 2 : 1); direct++)
+    {
+        const char *name = direct ? "direct" : "indirect";
+
+        pointer = put_far_branch(page, TRUE, direct, &length);
+        for (i = 0; i <= ARRAYSIZE(far_bad); i++)
+        {
+            put_far_pointer(pointer, page + 0x100, cs);
+            faults = 0;
+            got = run_code(page);
+            if (got != (DWORD)(ULONG_PTR)(page + length) || faults)
+                FAIL("%s call: %#lx on the stack, wanted %p, %ld faults, code %#lx", name, got, page + length, faults, fault_code);
+            put_far_pointer(pointer, page + 0x180, cs);
+            got = run_code(page);
+            if ((WORD)got != cs || faults || current_cs() != cs)
+                FAIL("%s call: %#lx on the stack, wanted %#x, %ld faults, code %#lx, CS %#lx", name, got, cs, faults, fault_code,
+                     (unsigned long)current_cs());
+            if (i == ARRAYSIZE(far_bad)) break;
+            put_far_pointer(pointer, page + 0x180, far_bad[i]);
+            run_code(page);
+            check_fault(AV, page, 0, (void *)~(ULONG_PTR)0);
+            if (current_cs() != cs) FAIL("CS %#lx after a call to %#x", (unsigned long)current_cs(), far_bad[i]);
+        }
+        /* CS goes to the lowest word of the upper page */
+        put_far_pointer(pointer, page + 0x100, cs);
+        protect(stack + 23 * PAGE, PAGE, PAGE_READWRITE | PAGE_GUARD);
+        guards = 0;
+        got = run_code_at(page, stack + 24 * PAGE + 4);
+        if (got != (DWORD)(ULONG_PTR)(page + length) || guards != 1 || guard_pc != (ULONG_PTR)page || faults)
+            FAIL("%s call with a guard page in the stack: %#lx on the stack, wanted %p, %ld guard exceptions at %p, %ld faults",
+                 name, got, page + length, guards, (void *)guard_pc, faults);
+    }
+}
+
+/* A far return, also one that frees arguments. With a bad selector it must raise
+ * #GP with the stack pointer still at its frame, from where the handler takes the
+ * target. FEX went on there with any selector and the frame popped. */
+static void far_return(void)
+{
+    /* mov eax, esp; sub eax, ebp; then mov esp, ebp; pop ebp; ret, with REX.W for the mov in 64-bit code */
+    static const BYTE target[] = {
+        0x89, 0xe0, 0x29, 0xe8,
+#ifdef __x86_64__
+        0x48,
+#endif
+        0x89, 0xec, 0x5d, 0xc3,
+    };
+    const WORD cs = current_cs();
+    BYTE *page = new_low_page(), *p, *pointer, *at;
+    unsigned int i, args;
+    DWORD got, want;
+
+    memcpy(page + 0x100, target, sizeof(target));
+    for (args = 0; args <= 2; args += 2)
+    {
+        /* push ebp; mov ebp, esp; push 17 for each argument; push cs; push target; retf */
+        p = page;
+        *p++ = 0x55;
+#ifdef __x86_64__
+        *p++ = 0x48;
+#endif
+        *p++ = 0x89;
+        *p++ = 0xe5;
+        for (i = 0; i < args; i++, p += 5) memcpy(p, "\x68\x11\x00\x00\x00", 5);
+        pointer = p;
+        memcpy(p, "\x68\x00\x00\x00\x00\x68", 6);
+        put_far_pointer(p + 6, page + 0x100, 0);
+        p += 10;
+        at = p;
+#ifdef __x86_64__
+        *p++ = 0x48;
+#endif
+        *p++ = args ? 0xca : 0xcb;
+        *p++ = args * sizeof(void *);
+        *p = 0;
+        for (i = 0; i <= ARRAYSIZE(far_bad); i++)
+        {
+            memcpy(pointer + 1, &cs, 2);
+            faults = 0;
+            got = run_code(page);
+            if (got || faults || current_cs() != cs)
+                FAIL("far return with %u arguments: the stack is off by %ld, %ld faults, code %#lx, CS %#lx", args, got, faults,
+                     fault_code, (unsigned long)current_cs());
+            if (i == ARRAYSIZE(far_bad)) break;
+            memcpy(pointer + 1, &far_bad[i], 2);
+            got = run_code(page);
+            check_fault(AV, at, 0, (void *)~(ULONG_PTR)0);
+            want = -(args + 1) * sizeof(void *);
+            if (got != want || current_cs() != cs)
+                FAIL("far return with %u arguments to %#x: the stack is at %ld, wanted %ld, CS %#lx", args, far_bad[i], got, want,
+                     (unsigned long)current_cs());
         }
     }
 }
@@ -7577,6 +7817,7 @@ static const struct
     CASE(trapped_syscall_buffer),
     CASE(trapped_read),
     CASE(trapped_read_poll),
+    CASE(trapped_read_poll_other),
     CASE(trapped_read_many),
     CASE(trap_flag_ignored),
     CASE(guard_race),
@@ -7654,6 +7895,8 @@ static const struct
     CASE(iret_cs_past_gdt),
     CASE(iret_cs_no_ldt),
     CASE(far_jump),
+    CASE(far_call),
+    CASE(far_return),
     CASE(x87_callee_saved),
     CASE(x87_integer_indefinite),
 #ifdef __i386__
