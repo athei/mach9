@@ -2,8 +2,9 @@
  * vkmsltext <libvulkan.1.dylib>: check that KosmicKrisp keeps a render
  * pipeline's MSL text once and compressed, and its pipeline cache data small.
  * KosmicKrisp translates each shader to MSL text and keeps it as long as the
- * pipeline, for the statistics pipeline it builds at the first draw under a
- * fragment shader invocations query and for vkGetPipelineCacheData.
+ * pipeline, for vkGetPipelineCacheData, and with it the fragment shader's NIR,
+ * from which it writes the text of the statistics pipeline at the first draw
+ * under a fragment shader invocations query.
  * vkd3d-proton keeps a game's pipelines for as long as the game keeps its
  * PSOs, so text kept in a buffer of twice its length, or copied into the
  * vertex shader as well as kept by the fragment shader, added up to
@@ -15,9 +16,11 @@
  * Run with MESA_KK_DEBUG=msl and MESA_LOG_FILE set: KosmicKrisp then writes
  * every MSL text it makes into that file, and the program reads the file's
  * size. After one pipeline of each kind, it creates SETS pipelines with
- * small fragment shaders and then SETS with large ones, whose MSL text, and
- * that of its statistics variant, is about 144 KiB, without a pipeline
- * cache, as vkd3d-proton creates them. The growth of malloc_zone_statistics'
+ * small fragment shaders and then SETS with large ones, whose MSL text is
+ * about 144 KiB, without a pipeline cache, as vkd3d-proton creates them. That
+ * has to log one large text per pipeline: a game creates its pipelines on a
+ * device with pipelineStatisticsQuery and hardly ever has such a query, so a
+ * text for it at create is time lost. The growth of malloc_zone_statistics'
  * size_in_use over all zones once a set is compiled, the large set's less the
  * small set's, over the same difference of the log's growth, is how many
  * bytes the large pipelines keep per byte of their extra text; at MAX_RATIO
@@ -32,19 +35,22 @@
  * SIZE x SIZE target, once plainly and once under a fragment shader
  * invocations query, which runs the statistics pipeline; and a large pipeline
  * created with a pipeline cache is created again from a second cache made
- * from vkGetPipelineCacheData of the first, which has to be a cache hit, and
- * draws the same two ways. Each draw has to write the CPU's hash to every
- * pixel, and each query has to count every pixel. The cache data must not
- * exceed MAX_CACHE_DATA, and the second cache must also give the pipeline
- * under VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT: Mesa's
- * Vulkan runtime keeps the stages' precompiled NIR out of the data, so it has
- * to look up the compiled shaders before it needs the NIR.
+ * from vkGetPipelineCacheData of the first and draws the same two ways. Each
+ * draw has to write the CPU's hash to every pixel, and each query has to count
+ * every pixel. The cache data must not exceed MAX_CACHE_DATA, and the first
+ * create from the second cache must succeed under
+ * VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT: Mesa's Vulkan
+ * runtime keeps the stages' precompiled NIR out of the data, so it has to look
+ * up the compiled shaders before it needs the NIR, and KosmicKrisp has to take
+ * every stage's entry. A create without the flag would hide a refused entry:
+ * it compiles the stage, puts it into the second cache, and its feedback
+ * still says that the cache was hit.
  *
  * Prints a line per measurement and draw, and exits with 3 when a draw or a
  * query was wrong, else 1 when the large pipelines keep MAX_RATIO times their
- * extra text or more, the cache data exceeds MAX_CACHE_DATA or the pipeline
- * from it needs compiling, else 2 when it could not run, the log's texts not
- * having the sizes above or a pipeline from the second cache missing it
+ * extra text or more, creating them wrote more than one large text each, the
+ * cache data exceeds MAX_CACHE_DATA or the pipeline from it needs compiling,
+ * else 2 when it could not run, the log's texts not having the sizes above
  * included, 0 otherwise. A watchdog ends a run with no result within
  * WATCHDOG_SECONDS with 2. Build it against the Vulkan headers (-I) the
  * loader was built with.
@@ -57,14 +63,14 @@
  * vkCreateGraphicsPipelines and the time from then until all pipelines are
  * compiled, the growth of the heap and of the physical footprint over each
  * half with them compiled, the size of the data and the warm half's cache
- * hits, and exits with 1 when a pipeline could not be created or a warm one
- * was no cache hit, else 2 when it could not run, 0 otherwise. The device
- * has pipelineStatisticsQuery only with stats. The shaders differ from run
- * to run, so the first half misses Metal's own cache of compiled shaders as
- * in a first launch; the second half runs in the same process, where Metal
- * keeps what it compiled, so its time is KosmicKrisp's and the runtime's
- * alone. It needs neither MESA_KK_DEBUG nor MESA_LOG_FILE. The bundle does
- * not run it.
+ * hits, and exits with 1 when a pipeline could not be created, a warm one
+ * without compiling, or a warm one was no cache hit, else 2 when it could not
+ * run, 0 otherwise. The device has pipelineStatisticsQuery only with stats.
+ * The shaders differ from run to run, so the first half misses Metal's own
+ * cache of compiled shaders as in a first launch; the second half runs in the
+ * same process, where Metal keeps what it compiled, so its time is
+ * KosmicKrisp's and the runtime's alone. It needs neither MESA_KK_DEBUG nor
+ * MESA_LOG_FILE. The bundle does not run it.
  *
  * Both modes turn Mesa's disk cache off.
  */
@@ -847,9 +853,8 @@ static int draw(VkPipeline pipeline, bool query, const char *what)
 static bool create_from_cache_data(VkPipeline *pipeline, size_t *size_out, bool *compiles)
 {
     VkPipelineCacheCreateInfo cache_info = { .sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO };
-    VkPipelineCreationFeedback feedback = { 0 };
     VkPipelineCache first, second;
-    VkPipeline original, required = VK_NULL_HANDLE;
+    VkPipeline original;
     VkResult result;
     size_t size = 0;
     void *data;
@@ -867,8 +872,7 @@ static bool create_from_cache_data(VkPipeline *pipeline, size_t *size_out, bool 
         return false;
     cache_info.initialDataSize = size;
     cache_info.pInitialData = data;
-    if (!ok(vkCreatePipelineCache(device, &cache_info, NULL, &second), "vkCreatePipelineCache") ||
-        !create_pipeline(large_module, second, &feedback, pipeline))
+    if (!ok(vkCreatePipelineCache(device, &cache_info, NULL, &second), "vkCreatePipelineCache"))
         return false;
     free(data);
     *size_out = size;
@@ -876,21 +880,13 @@ static bool create_from_cache_data(VkPipeline *pipeline, size_t *size_out, bool 
            MAX_CACHE_DATA, size > MAX_CACHE_DATA ? "FAIL" : "ok");
     result = new_pipeline(large_module, second,
                           VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT, NULL,
-                          &required);
+                          pipeline);
     *compiles = result == VK_PIPELINE_COMPILE_REQUIRED;
     if (result != VK_SUCCESS && !*compiles)
         return ok(result, "vkCreateGraphicsPipelines without compiling");
     printf("vkmsltext: a pipeline from the cache data without compiling: %s\n",
            *compiles ? "VK_PIPELINE_COMPILE_REQUIRED: FAIL" : "ok");
-    if (required != VK_NULL_HANDLE) vkDestroyPipeline(device, required, NULL);
-    if (!(feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT) ||
-        !(feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT))
-    {
-        printf("vkmsltext: the pipeline from the cache data was no cache hit (feedback %#x)\n",
-               feedback.flags);
-        return false;
-    }
-    return true;
+    return !*compiles || create_pipeline(large_module, second, NULL, pipeline);
 }
 
 static uint64_t now_ns(void)
@@ -913,12 +909,14 @@ static uint64_t footprint(void)
     return info.phys_footprint;
 }
 
-/* Creates count pipelines into cache, the i-th with the fragment shader of
- * multiplier seed + i, and adds the time spent in vkCreateGraphicsPipelines
- * to *ns and the pipelines that were cache hits to *hits. Returns 0, 1 when
- * vkCreateGraphicsPipelines failed, or 2 when the program could not run. */
-static int create_count(uint32_t count, uint32_t seed, VkPipelineCache cache,
-                        VkPipeline *pipelines, uint64_t *ns, uint32_t *hits)
+/* Creates count pipelines with flags into cache, the i-th with the fragment
+ * shader of multiplier seed + i, and adds the time spent in
+ * vkCreateGraphicsPipelines to *ns and the pipelines that were cache hits to
+ * *hits. Returns 0, 1 when vkCreateGraphicsPipelines failed, or 2 when the
+ * program could not run. */
+static int create_count(uint32_t count, uint32_t seed, VkPipelineCreateFlags flags,
+                        VkPipelineCache cache, VkPipeline *pipelines, uint64_t *ns,
+                        uint32_t *hits)
 {
     VkPipelineCreationFeedback feedback;
     VkShaderModule module;
@@ -939,7 +937,8 @@ static int create_count(uint32_t count, uint32_t seed, VkPipelineCache cache,
         if (!created) return 2;
         memset(&feedback, 0, sizeof(feedback));
         start = now_ns();
-        created = create_pipeline(module, cache, &feedback, &pipelines[i]);
+        created = ok(new_pipeline(module, cache, flags, &feedback, &pipelines[i]),
+                     "vkCreateGraphicsPipelines");
         *ns += now_ns() - start;
         vkDestroyShaderModule(device, module, NULL);
         if (!created)
@@ -994,7 +993,7 @@ static int run_count(uint32_t count, bool stats)
     footprint_start = footprint();
     if (!ok(vkCreatePipelineCache(device, &cache_info, NULL, &first), "vkCreatePipelineCache"))
         return 2;
-    if ((result = create_count(count, seed, first, pipelines, &ns, &hits)))
+    if ((result = create_count(count, seed, 0, first, pipelines, &ns, &hits)))
         return result;
     if (!print_half("into an empty cache", count, pipelines, ns, heap_start, footprint_start))
         return 2;
@@ -1021,7 +1020,9 @@ static int run_count(uint32_t count, bool stats)
     cache_info.pInitialData = data;
     if (!ok(vkCreatePipelineCache(device, &cache_info, NULL, &second), "vkCreatePipelineCache"))
         return 2;
-    if ((result = create_count(count, seed, second, pipelines, &ns, &hits)))
+    if ((result = create_count(count, seed,
+                               VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT, second,
+                               pipelines, &ns, &hits)))
         return result;
     if (!print_half("from the cache data", count, pipelines, ns, heap_start, footprint_start))
         return 2;
@@ -1119,12 +1120,19 @@ int main(int argc, char **argv)
         printf("vkmsltext: COULD NOT RUN, LARGE_STEPS has to change with KosmicKrisp's MSL\n");
         return 2;
     }
-    if (large_texts != 2 * SETS || large_log <= small_log)
+    if (large_texts < SETS || large_log <= small_log)
     {
         printf("vkmsltext: COULD NOT RUN, the large set logged %u MSL texts, %u of them large, "
-               "not %u: the fragment shader and its statistics variant per pipeline\n",
-               texts, large_texts, 2 * SETS);
+               "not %u: the fragment shader of each pipeline\n",
+               texts, large_texts, SETS);
         return 2;
+    }
+    if (large_texts > SETS)
+    {
+        printf("vkmsltext: creating %u large pipelines wrote %u large MSL texts, not one each: "
+               "FAIL\n",
+               SETS, large_texts);
+        return 1;
     }
     ratio = (double)(large_heap - small_heap) / (double)(large_log - small_log);
     kept = ratio >= MAX_RATIO;

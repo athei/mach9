@@ -4559,7 +4559,8 @@ check_vkstatsfs_host() {
 # smoke/vkalias.c, with MESA_KK_DEBUG=msl and MESA_LOG_FILE added, so that
 # KosmicKrisp writes each MSL text it makes into a file the program measures.
 # Exit unless render pipelines whose fragment shader's MSL text is about
-# 144 KiB keep less than 0.5 times their extra text in the heap, the pipeline
+# 144 KiB write that text once at create, without the one that counts
+# invocations, and keep less than 0.5 times it in the heap, the pipeline
 # cache data of one of them is at most 128 KiB and gives it again without
 # compiling, and they still draw right, also under a fragment shader
 # invocations query and when created again from vkGetPipelineCacheData.
@@ -4570,7 +4571,9 @@ check_vkstatsfs_host() {
 # warms up its pipelines out of memory (#368). Expected on an Apple M5 Max:
 # 2.95 times the text with neither half of the #311 fix, 2.12 with the
 # shorter buffer alone, 1.89 with the move alone, 1.06 with both, 0.22 with
-# the text compressed; cache data 329199 bytes before #368, 64622 after.
+# the text compressed; cache data 329199 bytes before #368, 64622 after. With
+# the fragment shader's NIR kept in place of the text that counts, 0.3 times
+# the one text that is left and 43283 bytes.
 # Clean runs took 0.2 to 0.5 seconds, a cold shader cache included; the
 # program's watchdog ends a run that takes 5 seconds, so the limit is a
 # second above it.
@@ -4594,7 +4597,7 @@ check_vkmsltext_host() {
     if [ "$RUN_STATUS" -eq 142 ]; then
         echo "Error: smoke/vkmsltext.c did not exit within 6 seconds"
     elif [ "$RUN_STATUS" -eq 1 ]; then
-        echo "Error: the bundle's KosmicKrisp keeps too much of a render pipeline's MSL text, writes too much pipeline cache data, or cannot create a pipeline from that data without compiling: $(grep -e ' times their extra MSL text' -e ' bytes of pipeline cache data' -e ' from the cache data without compiling' "$log")"
+        echo "Error: the bundle's KosmicKrisp keeps too much of a render pipeline's MSL text, writes the text that counts invocations at create, writes too much pipeline cache data, or cannot create a pipeline from that data without compiling: $(grep -e ' times their extra MSL text' -e ' large MSL texts, not one each' -e ' bytes of pipeline cache data' -e ' from the cache data without compiling' "$log")"
     elif [ "$RUN_STATUS" -eq 3 ]; then
         echo "Error: a render pipeline drew wrong on the bundle's KosmicKrisp, under a fragment shader invocations query or when created from pipeline cache data"
     elif [ "$RUN_STATUS" -ne 0 ]; then
