@@ -1612,6 +1612,7 @@ smoke_test() {
     check_registrymode_runs "${wine_env[@]}"
     check_sourcelink_runs "${wine_env[@]}"
     check_modeclip_runs "${wine_env[@]}"
+    check_ownedcover_run "${wine_env[@]}"
     check_colorkey_run "${wine_env[@]}"
     check_layers_runs "${wine_env[@]}"
     check_sizing_run "${wine_env[@]}"
@@ -7248,6 +7249,61 @@ check_modeclip_runs() {
             | sed 's/^wine-build smoke test: aarch64 mode clip: /    /'
     done
     smoke_stop
+}
+
+# check_ownedcover_run <env-command>...: build smoke/ownedcover.c for aarch64 and
+# run it in the booted throwaway prefix with WINEDEBUG=trace+macdrv, through
+# smoke/postinput.m, which makes it the active application and posts no input.
+# Exit with the log if the Mac driver changed the Dock and menu bar over and
+# over while a popup covered the screen whose owner reaches past it (mach9
+# #741, smoke/ownedcover.c says how). The program itself fails when the popup
+# does not stay where it put it. It covers the screen four times, and the
+# number of _displayChanged lines of the popup says how often the Dock and menu
+# bar changed each time. In three runs on a current Mac a driver with the fault
+# had 96 to 126 of them each time, and one without it had 1; more than 10 fail.
+# The step says that it checked nothing when the program did not become the
+# active application, as without a user session, or could not set up its
+# windows, as with more than one monitor. The architecture does not matter: the
+# code is on the unix side. The program takes the focus and the screen and
+# gives them back when it ends. Its fixed waits add up to 8.5 seconds; the
+# limit of 30 leaves the rest to the start on a slow machine.
+check_ownedcover_run() {
+    local exe="$TMP_DIR/ownedcover-aarch64.exe" log="$TMP_DIR/ownedcover.log" counts count most=0
+    "$MINGW_DIR/bin/aarch64-w64-mingw32-clang" -O2 -o "$exe" "$REPO_DIR/smoke/ownedcover.c"
+    build_postinput
+    time_mark "smoke: ownedcover.exe"
+    echo "  Running ownedcover.exe..."
+    run_limited 30 "$log" "$TMP_DIR/postinput" --activate "$@" WINEDEBUG=-all,trace+macdrv "$WINE_DIR/bin/wine" "$exe"
+    smoke_check "ownedcover.exe" 30 "$log"
+    if grep -o 'owned cover: not set up: .*' "$log" | sed 's/^/    /' | grep .; then
+        return 0
+    fi
+    if ! grep -qF "wine-build smoke test: aarch64 owned cover: done" "$log"; then
+        echo "Error: ownedcover.exe did not print 'owned cover: done'"
+        cat "$log"
+        smoke_stop
+        exit 1
+    fi
+    counts=$(tr -d '\r' <"$log" | awk '
+        /owned cover: full screen, window / { window = $NF "/"; count = 0 }
+        window != "" && /_displayChanged/ && index($0, "win " window) { count++ }
+        /owned cover: leaving/ { print count; window = "" }')
+    for count in $counts; do
+        [ "$count" -le "$most" ] || most=$count
+    done
+    if [ "$most" -eq 0 ]; then
+        echo "    Not checked: ownedcover.exe was not the active application."
+        { grep "^postinput: " "$log" || true; } | sed 's/^/    /'
+        return 0
+    fi
+    if [ "$most" -gt 10 ]; then
+        echo "Error: the screen changed $most times for the popup of ownedcover.exe, which covers it:"
+        echo "the Mac driver goes on showing and hiding the Dock and menu bar. The start of its trace:"
+        { grep -E 'owned cover|_displayChanged|windowDidMove' "$log" || true; } | sed -n '1,60p'
+        smoke_stop
+        exit 1
+    fi
+    echo "    changes of the screen for the popup, each time:" $counts
 }
 
 # check_sourcelink_runs <env-command>...: build smoke/sourcelink.c for aarch64,

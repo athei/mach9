@@ -1,8 +1,9 @@
 /* The host program bundle-wine.sh builds to give a Wine program input as a user
  * does, with posted events, for smoke/sizing.c, smoke/capturekeys.c and
- * smoke/rawmotion.c:
+ * smoke/rawmotion.c, or only activates it, for smoke/ownedcover.c:
  *
  *   postinput <command>...
+ *   postinput --activate <command>...
  *
  * It runs the command with its standard output on a pipe and copies each line
  * to its own. Some lines ask for input to the on-screen window of layer 0 of
@@ -30,7 +31,12 @@
  *
  * Posting events needs the Accessibility permission of the app that runs the
  * bundle step. Without it, it prints "postinput: no access to post events" and
- * exits with 0 without running the command. */
+ * exits with 0 without running the command.
+ *
+ * With --activate it posts nothing and needs no permission. At a line with
+ * " waits for the activation" at the end it makes the program the active
+ * application, which macOS does not do for every program that asks for it
+ * itself, and prints "postinput: activated". */
 
 #import <Cocoa/Cocoa.h>
 #import <GameController/GameController.h>
@@ -360,11 +366,19 @@ static void press_keys(pid_t pid)
     printf("postinput: pressed\n");
 }
 
+/* Make the program the active application. */
+static void only_activate(pid_t pid)
+{
+    if (activate(pid, NSProcessInfo.processInfo.systemUptime + TRY_TIME)) printf("postinput: activated\n");
+    else printf("postinput: failed: the program did not become active\n");
+}
+
 int main(int argc, char **argv)
 {
     static const struct { const char *line; void (*give)(pid_t); } inputs[] =
     {
         {" ready", resize_window}, {" waits for motion", move_in_window}, {" waits for the keys", press_keys},
+        {" waits for the activation", only_activate},
     };
     posix_spawn_file_actions_t actions;
     unsigned int i, given = 0;
@@ -372,13 +386,16 @@ int main(int argc, char **argv)
     char line[4096];
     FILE *out;
     pid_t pid;
+    BOOL activate_only = argc > 1 && !strcmp(argv[1], "--activate");
 
+    argv += activate_only;
+    argc -= activate_only;
     if (argc < 2)
     {
-        fprintf(stderr, "usage: postinput <command>...\n");
+        fprintf(stderr, "usage: postinput [--activate] <command>...\n");
         return 2;
     }
-    if (!CGPreflightPostEventAccess())
+    if (!activate_only && !CGPreflightPostEventAccess())
     {
         printf("postinput: no access to post events\n");
         return 0;
@@ -405,6 +422,7 @@ int main(int argc, char **argv)
         {
             size_t length = strlen(inputs[i].line);
 
+            if (activate_only != (inputs[i].give == only_activate)) continue;
             if (given & (1 << i) || strlen(line) < length || strcmp(line + strlen(line) - length, inputs[i].line))
                 continue;
             given |= 1 << i;
