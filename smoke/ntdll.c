@@ -185,17 +185,24 @@
  *              and a fault there would leave them put off (mach9 #737).
  *   exception-stack  a fault on a stack without room for the frame of the
  *              exception above a page that is read-only, not accessible or not
- *              committed, and on aarch64 on a stack pointer without memory or
- *              of 0, in another process each (not on i686, where wow64 writes
- *              the frame). It has to end with STATUS_ACCESS_VIOLATION within
- *              CHILD_MS. ntdll writes the frame in a signal handler. A fault
- *              there ended the thread alone, with exit code 1, or repeated
- *              forever when the exception was the same signal (mach9 #723).
+ *              committed, and on a stack pointer without memory or of 0, in
+ *              another process each. It has to end with
+ *              STATUS_ACCESS_VIOLATION within CHILD_MS. ntdll writes the frame
+ *              in a signal handler. A fault there ended the thread alone, with
+ *              exit code 1, or repeated forever when the exception was the same
+ *              signal. In an i686 program wow64 writes the frame, and its fault
+ *              was the next exception of the program, until the 64-bit stack
+ *              was full (mach9 #723).
  *              The program's handler has to run when the stack pointer is in
- *              the guard page, on aarch64 also so low that the frame reaches
- *              into the reserved page below, when the page is under a write
- *              watch (aarch64 only), and when it ran code: macOS then maps it
+ *              the guard page, also so low that the frame reaches into the
+ *              reserved page below, when the page is under a write watch
+ *              (aarch64 only), and when it ran code: macOS then maps it
  *              executable, or the x86 emulator has write-protected it.
+ *              At the bottom of the stack, as in an overflow, the program goes
+ *              on with the guard page (last-guard), and loses only the thread
+ *              when the frame reaches the page below (last-page). x64 code
+ *              ended the process. A stack of the program's own that is
+ *              committed down to its base has no such page (own-stack).
  *   mxcsr      the rounding mode, FTZ and DAZ of MXCSR in the context of a
  *              handled fault, and after the handler has changed them (i686 and
  *              x86_64 only). On x86_64 STMXCSR returned the value from before
@@ -301,6 +308,8 @@
 #define EXCEPTION_STACK_ARG "exception-stack-process"
 #define CHILD_MS 5000
 #define CHILD_HANDLED 42
+#define CHILD_LOST 43
+#define TEB_DEALLOCATION_STACK (sizeof(void *) == 8 ? 0x1478 : 0xe0c)
 /* bad-working-set: the entries, enough to sort for milliseconds, their pages, and the tries */
 #define SET_ENTRIES 0x10000
 #define SET_PAGES 0x4000
@@ -1742,12 +1751,69 @@ static void bad_dirty(void)
 }
 #endif
 
-#ifndef __i386__
 static LONG CALLBACK exception_stack_handler(EXCEPTION_POINTERS *ep)
 {
-    if (ep->ExceptionRecord->ExceptionCode != (DWORD)STATUS_ACCESS_VIOLATION_) return EXCEPTION_CONTINUE_SEARCH;
+    if (ep->ExceptionRecord->ExceptionCode != (DWORD)STATUS_ACCESS_VIOLATION_ &&
+        ep->ExceptionRecord->ExceptionCode != (DWORD)STATUS_STACK_OVERFLOW) return EXCEPTION_CONTINUE_SEARCH;
     TerminateProcess(GetCurrentProcess(), CHILD_HANDLED);
     return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static void __attribute__((noreturn)) fault_with_stack(char *sp)
+{
+#if defined(__aarch64__) && !defined(__arm64ec__)
+    asm volatile("mov sp, %0\n\tstr wzr, [%1]" :: "r"(sp), "r"((ULONG_PTR)8));
+#elif defined(__i386__)
+    asm volatile("movl %0, %%esp\n\tmovl $0, (%1)" :: "r"(sp), "r"((ULONG_PTR)8));
+#else
+    asm volatile("movq %0, %%rsp\n\tmovl $0, (%1)" :: "r"(sp), "r"((ULONG_PTR)8));
+#endif
+    __builtin_unreachable();
+}
+
+#ifdef __x86_64__
+static void handled(void)
+{
+    TerminateProcess(GetCurrentProcess(), CHILD_HANDLED);
+}
+#endif
+
+/* For x64 code ntdll writes a context to the stack when a system call continues it, not for its exceptions */
+static void __attribute__((noreturn)) use_stack(char *sp)
+{
+#ifdef __x86_64__
+    CONTEXT context;
+
+    RtlCaptureContext(&context);
+    context.Rsp = (ULONG_PTR)sp - 8;
+    context.Rip = (ULONG_PTR)handled;
+    RtlRestoreContext(&context, NULL);
+    __builtin_unreachable();
+#else
+    fault_with_stack(sp);
+#endif
+}
+
+/* as in an overflow: the stack pointer is arg bytes above the base of the stack, in the guard page */
+static DWORD CALLBACK low_stack_thread(void *arg)
+{
+    use_stack(*(char **)((char *)NtCurrentTeb() + TEB_DEALLOCATION_STACK) + (ULONG_PTR)arg);
+}
+
+/* as a coroutine library does: a stack without a guard page, committed down to its base */
+static DWORD CALLBACK own_stack_thread(void *arg)
+{
+    char *stack = VirtualAlloc(NULL, 0x40000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    NT_TIB *tib = (NT_TIB *)NtCurrentTeb();
+
+    if (!stack) TerminateProcess(GetCurrentProcess(), 2);
+    tib->StackBase = stack + 0x40000;
+    tib->StackLimit = stack;
+    *(char **)((char *)tib + TEB_DEALLOCATION_STACK) = stack;
+#if defined(__aarch64__) && !defined(__arm64ec__)
+    arg = (char *)arg + 0x400;  /* ntdll writes the larger frame of an exception, never into the last page */
+#endif
+    use_stack(stack + (ULONG_PTR)arg);
 }
 
 /* in the process of its own: fault with less than the size of a frame left above the page */
@@ -1759,6 +1825,15 @@ static __attribute__((noinline)) int exception_stack_main(const char *kind)
     BOOL ret = TRUE;
 
     AddVectoredExceptionHandler(1, exception_stack_handler);
+    if (!strncmp(kind, "last-", 5) || !strcmp(kind, "own-stack"))
+    {
+        HANDLE thread = CreateThread(NULL, 0, *kind == 'o' ? own_stack_thread : low_stack_thread,
+                                     (void *)(ULONG_PTR)(strcmp(kind, "last-guard") ? 0x1200 : 0x1f00), 0, NULL);
+
+        if (!thread) return 2;
+        WaitForSingleObject(thread, INFINITE);
+        return CHILD_LOST;
+    }
     for (p = (char *)__builtin_frame_address(0) - 0x1000; p > page - 0x20000; p -= 0x1000) *p = 0;
     if (!strcmp(kind, "decommitted")) ret = VirtualFree(page, 0x4000, MEM_DECOMMIT);
     else if (!strncmp(kind, "guard", 5))
@@ -1783,15 +1858,19 @@ static __attribute__((noinline)) int exception_stack_main(const char *kind)
     else if (!strcmp(kind, "code"))
     {
         void (WINAPI *fill)(void *, SIZE_T, BYTE) = (void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlFillMemory");
-        register ULONG_PTR r8 asm("r8") = 0;
         void *readonly = VirtualAlloc(NULL, 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READONLY);
+#ifdef __x86_64__
+        register ULONG_PTR r8 asm("r8") = 0;
+#endif
 
         if (!fill || !readonly || !VirtualProtect(page, 0x4000, PAGE_EXECUTE_READWRITE, &old)) return 2;
-        /* the emulator protects 4K pages, the host's page is writable until all of them are */
+        /* the emulator protects the 4K pages that ran code, the frame is in the last one */
         for (p = page; p < page + 0x4000; p += 0x1000) *p = (char)0xc3; /* ret */
         for (p = page; p < page + 0x4000; p += 0x1000) ((void (*)(void))p)();
+#ifdef __x86_64__
         /* the function is native, so its exception has the frame on this stack */
         asm volatile("movq %0, %%rsp\n\tcall *%1" :: "r"(page + 0x4300), "r"(fill), "c"(readonly), "d"((SIZE_T)16), "r"(r8));
+#endif
     }
 #endif
 #if defined(__aarch64__) && !defined(__arm64ec__)
@@ -1804,12 +1883,7 @@ static __attribute__((noinline)) int exception_stack_main(const char *kind)
 #endif
     else ret = VirtualProtect(page, 0x4000, strcmp(kind, "readonly") ? PAGE_NOACCESS : PAGE_READONLY, &old);
     if (!ret) return 2;
-#if defined(__aarch64__) && !defined(__arm64ec__)
-    asm volatile("mov sp, %0\n\tstr wzr, [%1]" :: "r"(sp), "r"((ULONG_PTR)8));
-#else
-    asm volatile("movq %0, %%rsp\n\tmovl $0, (%1)" :: "r"(sp), "r"((ULONG_PTR)8));
-#endif
-    __builtin_unreachable();
+    fault_with_stack(sp);
 }
 
 static void exception_stack(void)
@@ -1817,10 +1891,12 @@ static void exception_stack(void)
     static const struct { const char *name; DWORD want; } kinds[] =
     {
         { "readonly", STATUS_ACCESS_VIOLATION_ }, { "noaccess", STATUS_ACCESS_VIOLATION_ },
-        { "decommitted", STATUS_ACCESS_VIOLATION_ }, { "guard", CHILD_HANDLED }, { "code", CHILD_HANDLED },
+        { "decommitted", STATUS_ACCESS_VIOLATION_ }, { "unmapped", STATUS_ACCESS_VIOLATION_ },
+        { "zero", STATUS_ACCESS_VIOLATION_ }, { "guard", CHILD_HANDLED },
+        { "guard-low", CHILD_HANDLED }, { "code", CHILD_HANDLED }, { "own-stack", CHILD_HANDLED },
+        { "last-guard", CHILD_HANDLED }, { "last-page", CHILD_LOST },
 #if defined(__aarch64__) && !defined(__arm64ec__)
-        { "unmapped", STATUS_ACCESS_VIOLATION_ }, { "zero", STATUS_ACCESS_VIOLATION_ },
-        { "guard-low", CHILD_HANDLED }, { "watched", CHILD_HANDLED },
+        { "watched", CHILD_HANDLED },
 #endif
     };
     char exe[MAX_PATH], cmd[MAX_PATH + 64];
@@ -1847,7 +1923,6 @@ static void exception_stack(void)
         CloseHandle(pi.hProcess);
     }
 }
-#endif
 
 #if defined(__i386__) || defined(__x86_64__)
 #define MXCSR_BITS 0xffc0  /* all but the exception flags, which FEX does not keep */
@@ -2934,8 +3009,8 @@ static const struct
 #if defined(__i386__) || defined(__x86_64__)
     { "mxcsr", mxcsr },
 #endif
-#ifndef __i386__
     { "exception-stack", exception_stack },
+#ifndef __i386__
     { "bad-watch-count", bad_watch_count },
     { "bad-watch-pages", bad_watch_pages },
     { "bad-free", bad_free },
@@ -2973,9 +3048,7 @@ int main(int argc, char **argv)
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc == 3 && !strcmp(argv[1], OTHER_ARG))
         return other_main(ULongToHandle(strtoul(argv[2], NULL, 10)));
-#ifndef __i386__
     if (argc == 3 && !strcmp(argv[1], EXCEPTION_STACK_ARG)) return exception_stack_main(argv[2]);
-#endif
 #if defined(__aarch64__) && !defined(__arm64ec__)
     if (argc == 3 && !strcmp(argv[1], NO_UNWIND_ARG)) return no_unwind_main(!strcmp(argv[2], "fault"));
 #endif
