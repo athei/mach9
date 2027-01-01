@@ -202,7 +202,8 @@
  *              on with the guard page (last-guard), and loses only the thread
  *              when the frame reaches the page below (last-page). x64 code
  *              ended the process. A stack of the program's own that is
- *              committed down to its base has no such page (own-stack).
+ *              committed down to its base has no such page (own-stack). An
+ *              exception of native code there lost the thread.
  *   stack-overflow  recursion until the stack overflows, in the main thread, in
  *              another one and in a fiber, in another process each. __except
  *              has to get STATUS_STACK_OVERFLOW, and after _resetstkoflw()
@@ -1830,11 +1831,7 @@ static DWORD CALLBACK own_stack_thread(void *arg)
     tib->StackBase = stack + 0x40000;
     tib->StackLimit = stack;
     *(char **)((char *)tib + TEB_DEALLOCATION_STACK) = stack;
-#if defined(__aarch64__) && !defined(__arm64ec__)
-    use_stack(stack + 0x1600);  /* ntdll writes the larger frame of an exception, never into the last page */
-#else
     use_stack(stack + 0x1200);
-#endif
 }
 
 /* i686 programs recovered with smaller frames before, 64-bit ones with none */
