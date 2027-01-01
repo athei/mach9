@@ -212,6 +212,10 @@
  *              more than about 2K (mach9 #742). In overflow-end a stack of the
  *              program's own overflows that is smaller than what ntdll keeps
  *              for the handling: the page behind it has to stay read-only.
+ *              In overflow-guarantee the thread has asked for 64K with
+ *              SetThreadStackGuarantee(), and the overflow has to come while
+ *              they are left. It came with 12K left, and with frames of about
+ *              4K an x86_64 program lost the thread (mach9 #723).
  *   mxcsr      the rounding mode, FTZ and DAZ of MXCSR in the context of a
  *              handled fault, and after the handler has changed them (i686 and
  *              x86_64 only). On x86_64 STMXCSR returned the value from before
@@ -1952,6 +1956,53 @@ static DWORD CALLBACK overflow_twice(void *arg)
     return overflow_result = CHILD_HANDLED;
 }
 
+/* one page at most with the rest of its frame */
+static __attribute__((noinline)) int recurse_large(int n)
+{
+    volatile char buf[3900];
+    unsigned int i;
+
+    if (n < 0) return 0;
+    for (i = 0; i < sizeof(buf); i += 64) buf[i] = n;
+    return recurse_large(n + 1) + buf[n % sizeof(buf)];
+}
+
+static ULONG_PTR overflow_left;
+
+static LONG CALLBACK overflow_left_handler(EXCEPTION_POINTERS *ep)
+{
+#ifdef __i386__
+    ULONG_PTR sp = ep->ContextRecord->Esp;
+#elif defined(__x86_64__)
+    ULONG_PTR sp = ep->ContextRecord->Rsp;
+#else
+    ULONG_PTR sp = ep->ContextRecord->Sp;
+#endif
+
+    if (ep->ExceptionRecord->ExceptionCode == (DWORD)STATUS_STACK_OVERFLOW)
+        overflow_left = sp - *(ULONG_PTR *)((char *)NtCurrentTeb() + TEB_DEALLOCATION_STACK);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static DWORD CALLBACK overflow_guarantee(void *arg)
+{
+    const ULONG guarantee = 0x10000;
+    ULONG size = guarantee;
+    unsigned int i;
+
+    AddVectoredExceptionHandler(1, overflow_left_handler);
+    if (!SetThreadStackGuarantee(&size)) return overflow_result = 53;
+    for (i = 0; i < 2; i++)
+    {
+        overflow_left = 0;
+        if (guarded_recurse(recurse_large) != (DWORD)STATUS_STACK_OVERFLOW) return overflow_result = 54;
+        /* the stack pointer can be a little below the address that faults */
+        if (overflow_left + 0x100 < guarantee) return overflow_result = 55;
+        if (!_resetstkoflw()) return overflow_result = 56;
+    }
+    return overflow_result = CHILD_HANDLED;
+}
+
 static void CALLBACK overflow_fiber(void *arg)
 {
     overflow_twice(arg);
@@ -1979,10 +2030,10 @@ static int stack_overflow_main(const char *kind)
     DWORD old;
 
     if (!strcmp(kind, "main")) return overflow_twice(NULL);
-    if (!strcmp(kind, "thread"))
+    if (!strcmp(kind, "thread") || !strcmp(kind, "guarantee"))
     {
         overflow_result = CHILD_LOST;
-        if (!(thread = CreateThread(NULL, 0, overflow_twice, NULL, 0, NULL))) return 2;
+        if (!(thread = CreateThread(NULL, 0, *kind == 't' ? overflow_twice : overflow_guarantee, NULL, 0, NULL))) return 2;
         WaitForSingleObject(thread, INFINITE);
         return overflow_result;
     }
@@ -2129,7 +2180,7 @@ static void stack_overflow(void)
     static const struct stack_kind kinds[] =
     {
         { "overflow-main", CHILD_HANDLED }, { "overflow-thread", CHILD_HANDLED }, { "overflow-fiber", CHILD_HANDLED },
-        { "overflow-end", CHILD_HANDLED },
+        { "overflow-end", CHILD_HANDLED }, { "overflow-guarantee", CHILD_HANDLED },
     };
 
     run_stack_kinds(kinds, sizeof(kinds) / sizeof(kinds[0]));
