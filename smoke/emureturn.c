@@ -4,8 +4,9 @@
  * the new stack pointer then, for FEX, in the return of the system call; it
  * raised a signal for that before (mach9 #737).
  *
- *   regs     every register but rsp, and the flags, after a handled fault, after
- *            NtContinue(), after a fault in the handler and after one in an APC
+ *   regs     every register but rsp, the flags, and the rounding mode, FTZ and
+ *            DAZ of MXCSR, after a handled fault, after NtContinue(), after a
+ *            fault in the handler and after one in an APC
  *   suspend  the same in WORKERS threads, while two others suspend them, read
  *            their contexts and set them, unchanged or to run a function first
  *            that continues the old one. The registers have to fit the place
@@ -22,7 +23,10 @@
  *            written, in a process each. The wanted results are those of an x64
  *            program on Windows for ARM64 (build 26200): a guard page between
  *            the stack limits is used up and the thread goes on, any other
- *            ends the process with STATUS_ACCESS_VIOLATION.
+ *            ends the process with STATUS_ACCESS_VIOLATION. 928 bytes above the
+ *            page the context just fits, and the code that reads it faults at
+ *            its first push. ntdll can't write the frame of that exception
+ *            either (mach9 #723).
  *
  * ntdll puts off the signals that suspend and kill a thread while it prepares
  * the return. Without that, and with 40 us of delay at each step, suspend and
@@ -202,7 +206,7 @@ static void fill(struct regs *r, ULONG64 *seed)
 
     for (i = 0; i < 16; i++) r->gpr[i] = rnd(seed);
     r->flags = (rnd(seed) & CMP_FLAGS) | 0x202;
-    r->mxcsr = 0x1f80;  /* FEX does not take a changed one from a context */
+    r->mxcsr = 0x1f80 | (rnd(seed) & 0xe040);
     for (i = 0; i < 16; i++) { r->xmm[i].Low = rnd(seed); r->xmm[i].High = rnd(seed); }
 }
 
@@ -590,10 +594,12 @@ static void test_stack(void)
     {
         {"writable", 16, 42},
         {"guard", 0x8000, 42}, {"guard", 928, 42}, {"guard", 927, 42}, {"guard", 16, 42},
-        {"readonly", 0x8000, 42}, {"readonly", 927, STATUS_ACCESS_VIOLATION}, {"readonly", 16, STATUS_ACCESS_VIOLATION},
-        {"noaccess", 0x8000, 42}, {"noaccess", 927, STATUS_ACCESS_VIOLATION}, {"noaccess", 16, STATUS_ACCESS_VIOLATION},
-        {"decommitted", 0x8000, 42}, {"decommitted", 927, STATUS_ACCESS_VIOLATION},
-        {"decommitted", 16, STATUS_ACCESS_VIOLATION},
+        {"readonly", 0x8000, 42}, {"readonly", 928, STATUS_ACCESS_VIOLATION},
+        {"readonly", 927, STATUS_ACCESS_VIOLATION}, {"readonly", 16, STATUS_ACCESS_VIOLATION},
+        {"noaccess", 0x8000, 42}, {"noaccess", 928, STATUS_ACCESS_VIOLATION},
+        {"noaccess", 927, STATUS_ACCESS_VIOLATION}, {"noaccess", 16, STATUS_ACCESS_VIOLATION},
+        {"decommitted", 0x8000, 42}, {"decommitted", 928, STATUS_ACCESS_VIOLATION},
+        {"decommitted", 927, STATUS_ACCESS_VIOLATION}, {"decommitted", 16, STATUS_ACCESS_VIOLATION},
     };
     char cmd[MAX_PATH + 100], path[MAX_PATH], what[64];
     unsigned int i;

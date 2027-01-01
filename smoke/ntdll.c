@@ -183,6 +183,24 @@
  *              the thread have to work after it, within SUSPEND_MS. ntdll puts
  *              off the signals that suspend a thread in the middle of the call,
  *              and a fault there would leave them put off (mach9 #737).
+ *   exception-stack  a fault on a stack without room for the frame of the
+ *              exception above a page that is read-only, not accessible or not
+ *              committed, and on aarch64 on a stack pointer without memory or
+ *              of 0, in another process each (not on i686, where wow64 writes
+ *              the frame). It has to end with STATUS_ACCESS_VIOLATION within
+ *              CHILD_MS. ntdll writes the frame in a signal handler. A fault
+ *              there ended the thread alone, with exit code 1, or repeated
+ *              forever when the exception was the same signal (mach9 #723).
+ *              The program's handler has to run when the stack pointer is in
+ *              the guard page, on aarch64 also so low that the frame reaches
+ *              into the reserved page below, when the page is under a write
+ *              watch (aarch64 only), and when it ran code: macOS then maps it
+ *              executable, or the x86 emulator has write-protected it.
+ *   mxcsr      the rounding mode, FTZ and DAZ of MXCSR in the context of a
+ *              handled fault, and after the handler has changed them (i686 and
+ *              x86_64 only). On x86_64 STMXCSR returned the value from before
+ *              the fault (mach9 #723). The rounding mode that FLDCW sets, which
+ *              shares a host register with it, must not appear in MXCSR.
  *   own-code   a function that runs for the first time while writes to
  *              executable memory raise exceptions (x86_64 only). The x86
  *              emulator writes the code it compiles for it, which is no
@@ -279,6 +297,10 @@
 #define NO_UNWIND_ARG "no-unwind-process"
 #define NO_UNWIND_CODE 0xe0000681
 #define NO_UNWIND_MS 2000
+/* The same for exception-stack */
+#define EXCEPTION_STACK_ARG "exception-stack-process"
+#define CHILD_MS 5000
+#define CHILD_HANDLED 42
 /* bad-working-set: the entries, enough to sort for milliseconds, their pages, and the tries */
 #define SET_ENTRIES 0x10000
 #define SET_PAGES 0x4000
@@ -1720,6 +1742,163 @@ static void bad_dirty(void)
 }
 #endif
 
+#ifndef __i386__
+static LONG CALLBACK exception_stack_handler(EXCEPTION_POINTERS *ep)
+{
+    if (ep->ExceptionRecord->ExceptionCode != (DWORD)STATUS_ACCESS_VIOLATION_) return EXCEPTION_CONTINUE_SEARCH;
+    TerminateProcess(GetCurrentProcess(), CHILD_HANDLED);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+/* in the process of its own: fault with less than the size of a frame left above the page */
+static __attribute__((noinline)) int exception_stack_main(const char *kind)
+{
+    char *page = (char *)(((ULONG_PTR)__builtin_frame_address(0) - 0x40000) & ~(ULONG_PTR)0xffff), *sp = page + 0x4200;
+    volatile char *p;
+    DWORD old;
+    BOOL ret = TRUE;
+
+    AddVectoredExceptionHandler(1, exception_stack_handler);
+    for (p = (char *)__builtin_frame_address(0) - 0x1000; p > page - 0x20000; p -= 0x1000) *p = 0;
+    if (!strcmp(kind, "decommitted")) ret = VirtualFree(page, 0x4000, MEM_DECOMMIT);
+    else if (!strncmp(kind, "guard", 5))
+    {
+        /* a stack that is committed down to the guard page and reserved below it */
+        ret = VirtualFree(page - 0x20000, 0x20000, MEM_DECOMMIT) &&
+              VirtualProtect(page, 0x4000, PAGE_READWRITE | PAGE_GUARD, &old);
+        ((NT_TIB *)NtCurrentTeb())->StackLimit = page + 0x4000;
+        sp = page + (strcmp(kind, "guard-low") ? 0x3f00 : 0x200);
+    }
+    else if (!strcmp(kind, "unmapped")) sp = (char *)0x8000;
+    else if (!strcmp(kind, "zero")) sp = NULL;
+#if defined(__aarch64__) && !defined(__arm64ec__)
+    else if (!strcmp(kind, "code"))
+    {
+        if (!VirtualProtect(page, 0x4000, PAGE_EXECUTE_READWRITE, &old)) return 2;
+        *(DWORD *)page = 0xd65f03c0; /* ret */
+        FlushInstructionCache(GetCurrentProcess(), page, 4);
+        ((void (*)(void))page)();
+    }
+#else
+    else if (!strcmp(kind, "code"))
+    {
+        void (WINAPI *fill)(void *, SIZE_T, BYTE) = (void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlFillMemory");
+        register ULONG_PTR r8 asm("r8") = 0;
+        void *readonly = VirtualAlloc(NULL, 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READONLY);
+
+        if (!fill || !readonly || !VirtualProtect(page, 0x4000, PAGE_EXECUTE_READWRITE, &old)) return 2;
+        /* the emulator protects 4K pages, the host's page is writable until all of them are */
+        for (p = page; p < page + 0x4000; p += 0x1000) *p = (char)0xc3; /* ret */
+        for (p = page; p < page + 0x4000; p += 0x1000) ((void (*)(void))p)();
+        /* the function is native, so its exception has the frame on this stack */
+        asm volatile("movq %0, %%rsp\n\tcall *%1" :: "r"(page + 0x4300), "r"(fill), "c"(readonly), "d"((SIZE_T)16), "r"(r8));
+    }
+#endif
+#if defined(__aarch64__) && !defined(__arm64ec__)
+    else if (!strcmp(kind, "watched"))
+    {
+        page = VirtualAlloc(NULL, 0x40000, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH, PAGE_READWRITE);
+        if (!page) return 2;
+        sp = page + 0x20200;
+    }
+#endif
+    else ret = VirtualProtect(page, 0x4000, strcmp(kind, "readonly") ? PAGE_NOACCESS : PAGE_READONLY, &old);
+    if (!ret) return 2;
+#if defined(__aarch64__) && !defined(__arm64ec__)
+    asm volatile("mov sp, %0\n\tstr wzr, [%1]" :: "r"(sp), "r"((ULONG_PTR)8));
+#else
+    asm volatile("movq %0, %%rsp\n\tmovl $0, (%1)" :: "r"(sp), "r"((ULONG_PTR)8));
+#endif
+    __builtin_unreachable();
+}
+
+static void exception_stack(void)
+{
+    static const struct { const char *name; DWORD want; } kinds[] =
+    {
+        { "readonly", STATUS_ACCESS_VIOLATION_ }, { "noaccess", STATUS_ACCESS_VIOLATION_ },
+        { "decommitted", STATUS_ACCESS_VIOLATION_ }, { "guard", CHILD_HANDLED }, { "code", CHILD_HANDLED },
+#if defined(__aarch64__) && !defined(__arm64ec__)
+        { "unmapped", STATUS_ACCESS_VIOLATION_ }, { "zero", STATUS_ACCESS_VIOLATION_ },
+        { "guard-low", CHILD_HANDLED }, { "watched", CHILD_HANDLED },
+#endif
+    };
+    char exe[MAX_PATH], cmd[MAX_PATH + 64];
+    unsigned int i;
+
+    GetModuleFileNameA(NULL, exe, sizeof(exe));
+    for (i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++)
+    {
+        STARTUPINFOA si = { sizeof(si) };
+        PROCESS_INFORMATION pi;
+        DWORD ret = 0;
+
+        snprintf(cmd, sizeof(cmd), "ntdll " EXCEPTION_STACK_ARG " %s", kinds[i].name);
+        if (!CreateProcessA(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+            FAIL("CreateProcess: error %lu", GetLastError());
+        if (WaitForSingleObject(pi.hProcess, CHILD_MS))
+        {
+            TerminateProcess(pi.hProcess, 1);
+            FAIL("the process hangs, %s", kinds[i].name);
+        }
+        GetExitCodeProcess(pi.hProcess, &ret);
+        if (ret != kinds[i].want) FAIL("the process ended with %#lx, wanted %#lx, %s", ret, kinds[i].want, kinds[i].name);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+}
+#endif
+
+#if defined(__i386__) || defined(__x86_64__)
+#define MXCSR_BITS 0xffc0  /* all but the exception flags, which FEX does not keep */
+static DWORD mxcsr_seen, mxcsr_next;
+
+static LONG CALLBACK mxcsr_handler(EXCEPTION_POINTERS *ep)
+{
+    CONTEXT *context = ep->ContextRecord;
+#ifdef __i386__
+    DWORD *mxcsr = (DWORD *)(context->ExtendedRegisters + 24);
+#else
+    DWORD *mxcsr = &context->MxCsr;
+#endif
+
+    if (ep->ExceptionRecord->ExceptionCode != STATUS_ILLEGAL_INSTRUCTION) return EXCEPTION_CONTINUE_SEARCH;
+    mxcsr_seen = *mxcsr;
+    if (mxcsr_next) *mxcsr = mxcsr_next;
+#ifdef __i386__
+    context->Eip += 2;
+#else
+    context->FltSave.MxCsr = *mxcsr;
+    context->Rip += 2;
+#endif
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+static void mxcsr(void)
+{
+    static const DWORD values[] = { 0x1f80, 0x3f80, 0x5f80, 0x7f80, 0x9f80, 0x1fc0, 0xffc0 };
+    static const DWORD initial = 0x1f80;
+    static const WORD fcw_down = 0x77f, fcw_initial = 0x37f;
+    void *handler = AddVectoredExceptionHandler(1, mxcsr_handler);
+    unsigned int i, j, count = sizeof(values) / sizeof(values[0]);
+    DWORD in, out;
+
+    for (i = 0; i < count; i++)
+        for (j = 0; j < count; j++)
+        {
+            in = values[i];
+            mxcsr_next = values[j];
+            asm volatile("ldmxcsr %1\n\tud2\n\tstmxcsr %0\n\tldmxcsr %2" : "=m"(out) : "m"(in), "m"(initial) : "memory");
+            if ((mxcsr_seen ^ in) & MXCSR_BITS) FAIL("%#lx in the handler, wanted %#lx", mxcsr_seen, in);
+            if ((out ^ mxcsr_next) & MXCSR_BITS) FAIL("%#lx after the handler set %#lx", out, mxcsr_next);
+        }
+    mxcsr_next = 0;
+    asm volatile("fldcw %1\n\tud2\n\tstmxcsr %0\n\tfldcw %2" : "=m"(out) : "m"(fcw_down), "m"(fcw_initial) : "memory");
+    if ((out ^ initial) & MXCSR_BITS) FAIL("%#lx after a fault with another x87 rounding mode, wanted %#lx", out, initial);
+    RemoveVectoredExceptionHandler(handler);
+}
+#endif
+
 #ifndef __x86_64__
 static volatile LONG context_done;
 
@@ -2752,7 +2931,11 @@ static const struct
 #ifndef __x86_64__
     { "bad-context", bad_context },
 #endif
+#if defined(__i386__) || defined(__x86_64__)
+    { "mxcsr", mxcsr },
+#endif
 #ifndef __i386__
+    { "exception-stack", exception_stack },
     { "bad-watch-count", bad_watch_count },
     { "bad-watch-pages", bad_watch_pages },
     { "bad-free", bad_free },
@@ -2790,6 +2973,9 @@ int main(int argc, char **argv)
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc == 3 && !strcmp(argv[1], OTHER_ARG))
         return other_main(ULongToHandle(strtoul(argv[2], NULL, 10)));
+#ifndef __i386__
+    if (argc == 3 && !strcmp(argv[1], EXCEPTION_STACK_ARG)) return exception_stack_main(argv[2]);
+#endif
 #if defined(__aarch64__) && !defined(__arm64ec__)
     if (argc == 3 && !strcmp(argv[1], NO_UNWIND_ARG)) return no_unwind_main(!strcmp(argv[2], "fault"));
 #endif

@@ -6024,7 +6024,9 @@ check_terminate_runs() {
 # file opened through GLOBALROOT, and the performance counter across threads, with
 # bad pointers, and on aarch64 against the one of the other two programs, and on
 # x86_64 whether ntdll reads the CPU's counter for it, and on aarch64 and i686 a
-# thread that sets its own context from a bad pointer (smoke/ntdll.c says how).
+# thread that sets its own context from a bad pointer, and on aarch64 and x86_64
+# a fault on a stack without room for the exception, and on i686 and x86_64 MXCSR
+# in the context of a fault (smoke/ntdll.c says how).
 # The aarch64 program also changes pages of the other two, so all are built
 # first. A failed case prints why and ends the program.
 # It waits only for its own threads and for the processes it starts. A clean run
@@ -8206,8 +8208,8 @@ check_c_drive_elsewhere() {
 # check_service_repair <env-command>...: make a prefix whose first boot cannot
 # run services.exe, which gives it its files and no services, and exit unless a
 # normal start installs the services that the prefix of
-# check_c_drive_elsewhere has, and the start after that one does not update
-# the prefix again.
+# check_c_drive_elsewhere has, without a file of wine.inf that can't be copied,
+# and the start after that one does not update the prefix again.
 check_service_repair() {
     local prefix="$TMP_DIR/no-services-prefix" log="$TMP_DIR/service-repair.log" missing
     time_mark "smoke: prefix without services"
@@ -8225,13 +8227,18 @@ check_service_repair() {
         smoke_stop
         exit 1
     fi
-    run_limited 600 "$log" "$@" WINEPREFIX="$prefix" WINEDEBUG=-all,+wineboot \
+    run_limited 600 "$log" "$@" WINEPREFIX="$prefix" WINEDEBUG=-all,+wineboot,err+setupapi \
         "$WINE_DIR/bin/wine" cmd /c exit
     smoke_check "the start of a prefix without services (cmd /c exit)" 600 "$log"
     WINEPREFIX="$prefix" "$WINE_DIR/bin/wineserver" -k 2>/dev/null || true
     if ! grep -qF "has been updated" "$log"; then
         echo "Error: the start of a prefix without services did not report that it updated it:"
         cat "$log"
+        smoke_stop
+        exit 1
+    fi
+    if grep -F "copy error" "$log"; then
+        echo "Error: the update of a prefix could not copy a file of wine.inf"
         smoke_stop
         exit 1
     fi
