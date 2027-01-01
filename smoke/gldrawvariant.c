@@ -18,10 +18,13 @@
  * - psiz: a triangle over the target with glPointSize 4, without
  *   GL_PROGRAM_POINT_SIZE, in another color each frame. The target must hold
  *   the last frame's color.
+ * - once: one draw of a program whose stages have named inputs and outputs,
+ *   too few for a variant. bundle-wine.sh starts it twice on one disk cache
+ *   and counts the shaders KosmicKrisp translates.
  *
- * A second argument runs one case alone; without it both run. It prints one
- * line per wrong value and exits with the number of them, at most 100; a
- * status above 100 names a setup step that failed.
+ * A second argument runs one case alone; without it colormask and psiz run.
+ * It prints one line per wrong value and exits with the number of them, at
+ * most 100; a status above 100 names a setup step that failed.
  *
  * The EGL and GL declarations it needs are written out here, so it builds
  * without headers. */
@@ -241,6 +244,18 @@ static void test_psiz(const struct program *p)
     fflush(stdout);
 }
 
+static void test_once(const struct program *p)
+{
+    static const char test[] = "once";
+
+    p_glUseProgram(p->name);
+    p_glClearColor(1.0f, 0.0f, 0.0f, 1.0f);
+    p_glClear(GL_COLOR_BUFFER_BIT);
+    draw(p, 0.0f, 0.0f, 1.0f, 0.0f);
+    expect(test, "after the draw", 0x00ff00ff);
+    check_error(test, "the draw");
+}
+
 static GLuint compile(GLenum type, const char *source)
 {
     GLuint shader = p_glCreateShader(type);
@@ -270,7 +285,7 @@ static int link(GLuint vs, GLuint fs, struct program *p)
     return p->z >= 0 && p->color >= 0;
 }
 
-static int setup(struct program *colormask, struct program *psiz)
+static int setup(struct program *colormask, struct program *psiz, struct program *once)
 {
     /* one triangle that covers the target, at depth z */
     static const char vs[] = "#version 430 core\n"
@@ -283,6 +298,21 @@ static int setup(struct program *colormask, struct program *psiz)
         "uniform vec4 color;\n"
         "out vec4 frag;\n"
         "void main() { frag = color; }\n";
+    /* no array feeds tint, so it is 0, 0, 0, 1 */
+    static const char once_vs[] = "#version 430 core\n"
+        "uniform float z;\n"
+        "uniform vec4 color;\n"
+        "in vec4 tint;\n"
+        "out vec4 shade;\n"
+        "void main()\n"
+        "{\n"
+        "    gl_Position = vec4((gl_VertexID & 1) * 4 - 1, (gl_VertexID >> 1) * 4 - 1, z, 1.0);\n"
+        "    shade = color + vec4(tint.xyz, 0.0);\n"
+        "}\n";
+    static const char once_fs[] = "#version 430 core\n"
+        "in vec4 shade;\n"
+        "out vec4 frag;\n"
+        "void main() { frag = shade; }\n";
     GLuint vao, fbo, rb[2], v, f;
 
     p_glGenFramebuffers(1, &fbo);
@@ -304,7 +334,9 @@ static int setup(struct program *colormask, struct program *psiz)
     p_glBindVertexArray(vao);
 
     if (!(v = compile(GL_VERTEX_SHADER, vs)) || !(f = compile(GL_FRAGMENT_SHADER, fs)) ||
-        !link(v, f, colormask) || !link(v, f, psiz))
+        !link(v, f, colormask) || !link(v, f, psiz) ||
+        !(v = compile(GL_VERTEX_SHADER, once_vs)) || !(f = compile(GL_FRAGMENT_SHADER, once_fs)) ||
+        !link(v, f, once))
     {
         printf("gldrawvariant: a shader did not compile or link\n");
         return 0;
@@ -334,18 +366,18 @@ int main(int argc, char **argv)
     void *(*get_proc_address)(const char *);
     EGLBoolean (*terminate)(EGLDisplay);
     EGLint major = 0, minor = 0, count = 0;
-    struct program colormask, psiz;
+    struct program colormask, psiz, once;
     const char *only = NULL;
     EGLDisplay display;
     EGLContext context;
     EGLConfig config;
     void *egl;
 
-    if (argc == 3 && (!strcmp(argv[2], "colormask") || !strcmp(argv[2], "psiz")))
+    if (argc == 3 && (!strcmp(argv[2], "colormask") || !strcmp(argv[2], "psiz") || !strcmp(argv[2], "once")))
         only = argv[2];
     else if (argc != 2)
     {
-        printf("usage: %s <libEGL.1.dylib> [colormask | psiz]\n", argv[0]);
+        printf("usage: %s <libEGL.1.dylib> [colormask | psiz | once]\n", argv[0]);
         return FAIL_DLOPEN;
     }
     if (!(egl = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL)))
@@ -392,13 +424,15 @@ int main(int argc, char **argv)
     printf("gldrawvariant: GL_RENDERER: %s\n", p_glGetString(GL_RENDERER));
     printf("gldrawvariant: GL_VERSION: %s\n", p_glGetString(GL_VERSION));
     fflush(stdout);
-    if (!setup(&colormask, &psiz))
+    if (!setup(&colormask, &psiz, &once))
         return FAIL_SETUP;
 
     if (!only || !strcmp(only, "colormask"))
         test_colormask(&colormask);
     if (!only || !strcmp(only, "psiz"))
         test_psiz(&psiz);
+    if (only && !strcmp(only, "once"))
+        test_once(&once);
 
     printf("gldrawvariant: %u wrong values\n", failures);
     make_current(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);

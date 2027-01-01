@@ -3419,6 +3419,7 @@ check_egl_host() {
     check_gl_host glstats "pipeline statistics queries counted at once, occlusion queries over many frames, in many live query objects and past the last slot"
     check_gl_host glstats "pipeline statistics queries counted at once, occlusion queries over many frames, in many live query objects and past the last slot, under the validation layers" validation
     check_gl_host gldrawvariant "programs drawn over many frames without color writes and with glPointSize, through the variants compiled in the background"
+    check_gl_cache_host
 }
 
 # check_vkalias_host: build smoke/vkalias.c for the host and run it on the
@@ -5493,6 +5494,38 @@ check_gl_host() {
         fi
     fi
     echo "    Zink: $2"
+}
+
+# check_gl_cache_host: start the gldrawvariant that check_gl_host built twice
+# on one new directory for Mesa's disk cache, with its case of one draw. Exit
+# unless it draws right and KosmicKrisp translates shaders in the first start
+# and none in the second. MESA_SPIRV_DUMP_PATH writes a file for each shader
+# that KosmicKrisp translates because its cache does not have it. The second
+# start takes the program from the disk cache of Mesa's state tracker, and
+# Zink has to make the same SPIR-V of it as of the GLSL.
+check_gl_cache_host() {
+    local dir="$TMP_DIR/mesa-cache-gl" run log dump count
+    for run in first second; do
+        log="$TMP_DIR/gldrawvariant-$run.log"
+        dump="$dir-$run"
+        mkdir "$dump"
+        run_limited 10 "$log" "${HOST_ENV[@]}" MESA_SHADER_CACHE_DISABLE=false \
+            MESA_SHADER_CACHE_DIR="$dir" MESA_SPIRV_DUMP_PATH="$dump" \
+            "$TMP_DIR/gldrawvariant" "$EXT_DIR/libEGL.1.dylib" once
+        count=$(find "$dump" -type f | wc -l | tr -d ' ')
+        if [ "$RUN_STATUS" -ne 0 ]; then
+            echo "Error: the $run start of smoke/gldrawvariant.c on one disk cache failed (status $RUN_STATUS)"
+        elif [ "$run" = first ] && [ "$count" -eq 0 ]; then
+            echo "Error: KosmicKrisp translated no shader in the first start of smoke/gldrawvariant.c on a new disk cache"
+        elif [ "$run" = second ] && [ "$count" -ne 0 ]; then
+            echo "Error: KosmicKrisp translated $count shaders again in the second start of smoke/gldrawvariant.c on one disk cache"
+        else
+            continue
+        fi
+        cat "$log"
+        exit 1
+    done
+    echo "    Zink: the second start of a program translates no shader again"
 }
 
 # The GStreamer elements the host check and Wine need: what winegstreamer
