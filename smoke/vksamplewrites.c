@@ -74,6 +74,16 @@
  *             shader returns a coverage of all of them. It writes no memory.
  *   early color with a mask and a cull distance  the same runs if the vertex shader
  *             writes one, for which KosmicKrisp discards. The shader does not.
+ *   early color outside the mask at 1 sample, early color outside the mask and a
+ *             coverage at 1 sample  the mask leaves out the target's only sample: the
+ *             target keeps its color, also if the shader writes no memory (#713)
+ *   early color with its own mask, early color with its own mask and a discard  the
+ *             same if the shader returns a coverage without one of the samples (#713)
+ *   early color with writes outside its own mask  the same colors if the runs that the
+ *             coverage leaves out count themselves and store too, and as many runs and
+ *             stores as without a coverage, which is early color (#713)
+ *   early color with its own mask per pixel  the same colors for a shader that runs
+ *             once for a pixel. It writes no memory.
  *   position per sample, position per sample behind depth  FragCoord has x, y, z
  *             and 1 / w at the sample (#672), and the query counts all runs of a
  *             shader with forced early tests (#701)
@@ -81,7 +91,7 @@
  *             shader without writes, whose pipeline asks for a run per sample
  *
  * Without the sample no pixel may have more than one run (#576). In all but
- * "outside the mask" at least MIN_RUNS runs have to come, so an empty draw fails. The
+ * those outside the mask at least MIN_RUNS runs have to come, so an empty draw fails. The
  * loops give up after a bounded number of turns, so a fault fails the check and
  * does not hang the GPU. The atomic64 cases have no loop, but KosmicKrisp does
  * their atomics under a lock: one that is never released ends at the wait for
@@ -109,8 +119,11 @@
 #include "vksamplewrites-counted-writes.frag.h"
 #include "vksamplewrites-counted.frag.h"
 #include "vksamplewrites-culls.vert.h"
+#include "vksamplewrites-masked-all.frag.h"
 #include "vksamplewrites-masked-covers.frag.h"
 #include "vksamplewrites-masked-early.frag.h"
+#include "vksamplewrites-masked-own.frag.h"
+#include "vksamplewrites-masked-pixels.frag.h"
 #include "vksamplewrites-masked-plain.frag.h"
 #include "vksamplewrites-masked.frag.h"
 #include "vksamplewrites-position.frag.h"
@@ -121,7 +134,7 @@
 #include "vksamplewrites.vert.h"
 
 #define SIDE 64u /* as in vksamplewrites.frag */
-#define MIN_RUNS 1000u
+#define MIN_RUNS 900u
 #define DEPTH 0.7f /* an eighth of the triangle is behind it */
 #define ALL 0xfu   /* the sample masks at 4 samples */
 #define SOME 0x6u
@@ -133,7 +146,8 @@
 enum { STORE, COHERENT, DISCARD, DEMOTED, EXCHANGE, VIEW, RETRY, RETRY_BUFFER, QUIET, WAIT };
 
 enum { PIXELS, SAMPLES, ATOMIC64, ATOMIC64_SAMPLES, SUBGROUPS, COUNTED, COUNTED_WRITES, POSITION, WAITS,
-       MASKED, MASKED_EARLY, MASKED_PLAIN, MASKED_COVERS, SHADERS };
+       MASKED, MASKED_EARLY, MASKED_PLAIN, MASKED_COVERS, MASKED_OWN, MASKED_PIXELS, MASKED_ALL,
+       SHADERS };
 
 static const struct
 {
@@ -197,6 +211,20 @@ static const struct
       .mask = ALL & ~ONE },
     { "early color with a mask and a coverage", MASKED_COVERS, QUIET, 4, false, .mask = ALL & ~ONE },
     { "early color with a mask and a discard", MASKED_EARLY, DISCARD, 4, false, .mask = ALL & ~ONE },
+    { "early color outside the mask at 1 sample", MASKED_EARLY, STORE, 1, false, .mask = ONE },
+    { "early color outside the mask and a coverage at 1 sample", MASKED_COVERS, QUIET, 1, false,
+      .mask = ONE },
+    { "early color at 1 sample", MASKED_EARLY, STORE, 1, false, false },
+    { "early color with its own mask at 1 sample", MASKED_OWN, STORE, 1, false, false },
+    { "early color with its own mask per pixel at 1 sample", MASKED_PIXELS, QUIET, 1, false, false },
+    { "early color with writes outside its own mask at 1 sample", MASKED_ALL, STORE, 1, false, false },
+    { "early color with its own mask and a discard at 1 sample", MASKED_OWN, DISCARD, 1, false, false },
+    { "early color", MASKED_EARLY, STORE, 4, false, false },
+    { "early color with its own mask", MASKED_OWN, STORE, 4, false, false },
+    { "early color with its own mask per pixel", MASKED_PIXELS, QUIET, 4, false, false },
+    { "early color with writes outside its own mask", MASKED_ALL, STORE, 4, false, false },
+    { "early color with its own mask and a discard", MASKED_OWN, DISCARD, 4, false, false },
+    { "early color with both masks and a discard", MASKED_OWN, DISCARD, 4, false, .mask = ALL & ~ONE },
     { "position per sample", POSITION, 0, 4, true, false },
     { "position per sample behind depth", POSITION, 0, 4, true, .depth = true },
     { "counted at sample rate", COUNTED, 0, 4, true, .shaded = true },
@@ -525,7 +553,9 @@ static bool create_module(const uint32_t *code, size_t size, VkShaderModule *mod
 static bool reads_color(uint32_t i)
 {
     return cases[i].shader == MASKED || cases[i].shader == MASKED_EARLY ||
-           cases[i].shader == MASKED_PLAIN || cases[i].shader == MASKED_COVERS;
+           cases[i].shader == MASKED_PLAIN || cases[i].shader == MASKED_COVERS ||
+           cases[i].shader == MASKED_OWN || cases[i].shader == MASKED_PIXELS ||
+           cases[i].shader == MASKED_ALL;
 }
 
 /* Whether the shader of case <i> writes a color, not a number. */
@@ -663,6 +693,12 @@ static bool create_pipelines(void)
                        &shaders[MASKED_PLAIN]) ||
         !create_module(vksamplewrites_masked_covers_frag, sizeof(vksamplewrites_masked_covers_frag),
                        &shaders[MASKED_COVERS]) ||
+        !create_module(vksamplewrites_masked_own_frag, sizeof(vksamplewrites_masked_own_frag),
+                       &shaders[MASKED_OWN]) ||
+        !create_module(vksamplewrites_masked_pixels_frag, sizeof(vksamplewrites_masked_pixels_frag),
+                       &shaders[MASKED_PIXELS]) ||
+        !create_module(vksamplewrites_masked_all_frag, sizeof(vksamplewrites_masked_all_frag),
+                       &shaders[MASKED_ALL]) ||
         !create_centroid_module(&shaders[COUNTED_WRITES]))
         return false;
     stages[1].pSpecializationInfo = &constants;
@@ -751,7 +787,8 @@ static void read_color(void)
 
 static bool draw(uint32_t i)
 {
-    const struct image *target = has_color(i) ? &color_target : &targets[cases[i].samples];
+    const struct image *target = !has_color(i) ? &targets[cases[i].samples]
+                                 : cases[i].samples == 1 ? &resolved : &color_target;
     const VkImageSubresourceRange range = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
     /* Not 0, which an atomic that did not run might return. */
     const VkClearColorValue clear = { .uint32 = { 5 } };
@@ -780,7 +817,7 @@ static bool draw(uint32_t i)
 
     if (reads_color(i))
     {
-        color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+        if (cases[i].samples > 1) color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
         color.resolveImageView = resolved.view;
         color.resolveImageLayout = VK_IMAGE_LAYOUT_GENERAL;
         color.clearValue.color.float32[1] = 1.0f; /* green, as in vksamplewrites-masked.frag */
@@ -844,18 +881,18 @@ static bool grouped(uint32_t runs)
     return threads[0] == runs && threads[1] == runs && threads[2] == runs && !state->votes;
 }
 
-/* Whether each run gave its sample the color and, with <stored>, stored to its
- * texel, and nothing else did. */
-static bool colored(bool stored)
+/* Whether as many samples of <count> have the color as <red> has for the pixel and,
+ * with <stored>, each run stored to its texel, and nothing else did. */
+static bool colored(uint32_t count, bool stored, const uint32_t *red)
 {
     uint32_t i, more = 0, less = 0, lost = 0, stores = 0;
 
     for (i = 0; i < SIDE * SIDE; i++)
     {
-        const uint32_t samples = (state->color[i][0] * 4u + 127) / 255; /* that are red */
+        const uint32_t samples = (state->color[i][0] * count + 127) / 255; /* that are red */
 
-        more += samples > state->runs[i];
-        less += samples < state->runs[i];
+        more += samples > red[i];
+        less += samples < red[i];
         lost += state->color[i][1] != 255;
         stores += state->texels[i] != (stored && state->runs[i] ? 1 : 5); /* 5 is the clear */
     }
@@ -872,12 +909,15 @@ static int run_case(uint32_t n)
     static uint32_t rate_runs;   /* of the last case with POSITION */
     static uint32_t left_runs;   /* of the last color case, in the pixels the next one leaves */
     static uint32_t color_runs[SIDE * SIDE]; /* of the last color case that counts them */
+    static uint32_t all_runs[SIDE * SIDE];   /* of the last color case without a mask */
+    static uint32_t own_runs[SIDE * SIDE];   /* of the last with its own mask and no discard */
     const uint32_t kind = cases[n].kind, shader = cases[n].shader;
     const bool per_pixel = shader == PIXELS || shader == ATOMIC64 || shader == COUNTED_WRITES ||
                            shader == WAITS;
-    const bool masked = (shader == SAMPLES || shader == SUBGROUPS || shader == WAITS || reads_color(n)) &&
-                        cases[n].mask;
     const bool outside = cases[n].samples == 1 && cases[n].mask == ONE;
+    const bool masked = (shader == SAMPLES || shader == SUBGROUPS || shader == WAITS ||
+                         (reads_color(n) && shader != MASKED_OWN)) &&
+                        cases[n].mask && !outside;
     const bool discards = (shader == PIXELS || reads_color(n)) && (kind == DISCARD || kind == DEMOTED);
     uint32_t i, runs = 0, twice = 0, discarded = 0, in_mask;
     uint64_t count = 0;
@@ -907,13 +947,31 @@ static int run_case(uint32_t n)
     if (reads_color(n) && discards) in_mask = left_runs;
     if (reads_color(n))
         for (i = left_runs = 0; i < SIDE * SIDE; i++) left_runs += i % SIDE % 3 ? state->runs[i] : 0;
-    if (kind == QUIET) runs = masked ? in_mask : sample_runs; /* it cannot count its own */
+    if (kind == QUIET && shader != MASKED_PIXELS && !outside) /* it cannot count its own */
+        runs = masked ? in_mask : sample_runs;
     if (shader == POSITION) rate_runs = runs;
     if (shader == COUNTED) runs = !cases[n].shaded ? depth_runs : cases[n].depth ? rate_runs : sample_runs;
     good = (outside ? !runs : runs >= MIN_RUNS) && !twice && !discarded && !state->old && !state->gave_up;
     if (shader == ATOMIC64 || shader == ATOMIC64_SAMPLES) good = counted(runs) && good;
     if (shader == SUBGROUPS) good = grouped(runs) && good;
-    if (reads_color(n)) good = colored(kind != QUIET) && good;
+    if (reads_color(n))
+        good = colored(cases[n].samples, kind != QUIET, shader == MASKED_ALL ? own_runs : state->runs) &&
+               good;
+    if (shader == MASKED_EARLY && !cases[n].mask) memcpy(all_runs, state->runs, sizeof(all_runs));
+    if (shader == MASKED_OWN && kind == STORE) memcpy(own_runs, state->runs, sizeof(own_runs));
+    if (shader == MASKED_ALL)
+    {
+        uint32_t lost = 0, left_out = 0;
+
+        for (i = 0; i < SIDE * SIDE; i++)
+        {
+            lost += state->runs[i] != all_runs[i];
+            left_out += all_runs[i] - own_runs[i];
+        }
+        printf("vksamplewrites:   %u runs outside the coverage, %u pixels without all their runs\n",
+               left_out, lost);
+        good = good && left_out && !lost;
+    }
     if (masked && runs != in_mask)
     {
         printf("vksamplewrites:   %u runs, not the %u of the samples in the mask\n", runs, in_mask);

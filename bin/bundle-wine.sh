@@ -4320,7 +4320,8 @@ check_vktexelorder_host() {
 # (#671). With forced early tests it counts each run once as well (#701). No
 # shader that writes memory runs for the samples outside the mask, also on a
 # target with one sample, and they keep their color, also with early tests and a
-# discard (#713). FragCoord stays at the center of the pixel with a Centroid
+# discard, and so do the samples outside the mask that the shader writes (#713).
+# FragCoord stays at the center of the pixel with a Centroid
 # decoration (#672).
 # The loops give up after a bounded number of turns, so a fault fails the check
 # and does not hang the GPU; only the driver's lock of the 64-bit atomics can.
