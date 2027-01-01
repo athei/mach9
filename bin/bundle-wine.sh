@@ -6030,9 +6030,9 @@ check_terminate_runs() {
 # file opened through GLOBALROOT, and the performance counter across threads, with
 # bad pointers, and on aarch64 against the one of the other two programs, and on
 # x86_64 whether ntdll reads the CPU's counter for it, and on aarch64 and i686 a
-# thread that sets its own context from a bad pointer, and on aarch64 and x86_64
-# a fault on a stack without room for the exception, and on i686 and x86_64 MXCSR
-# in the context of a fault (smoke/ntdll.c says how).
+# thread that sets its own context from a bad pointer, and on every arch a fault
+# on a stack without room for the exception and the recovery from stack overflows,
+# and on i686 and x86_64 MXCSR in the context of a fault (smoke/ntdll.c says how).
 # The aarch64 program also changes pages of the other two, so all are built
 # first. A failed case prints why and ends the program.
 # It waits only for its own threads and for the processes it starts. A clean run

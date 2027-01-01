@@ -203,6 +203,14 @@
  *              when the frame reaches the page below (last-page). x64 code
  *              ended the process. A stack of the program's own that is
  *              committed down to its base has no such page (own-stack).
+ *   stack-overflow  recursion until the stack overflows, in the main thread, in
+ *              another one and in a fiber, in another process each. __except
+ *              has to get STATUS_STACK_OVERFLOW, and after _resetstkoflw()
+ *              again. 64-bit programs lost the thread, as less than 4K of the
+ *              stack were left for the exception, and i686 ones with frames of
+ *              more than about 2K (mach9 #742). In overflow-end a stack of the
+ *              program's own overflows that is smaller than what ntdll keeps
+ *              for the handling: the page behind it has to stay read-only.
  *   mxcsr      the rounding mode, FTZ and DAZ of MXCSR in the context of a
  *              handled fault, and after the handler has changed them (i686 and
  *              x86_64 only). On x86_64 STMXCSR returned the value from before
@@ -264,6 +272,7 @@
  * prints its name first. A failed case prints why and ends the process with
  * 1; the exit code is 0 only when every case passed. */
 
+#include <malloc.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -1778,7 +1787,8 @@ static void handled(void)
 }
 #endif
 
-/* For x64 code ntdll writes a context to the stack when a system call continues it, not for its exceptions */
+/* For x64 code ntdll writes a context to the stack when a system call continues it. An exception gets there only
+ * when its frame can't be written. */
 static void __attribute__((noreturn)) use_stack(char *sp)
 {
 #ifdef __x86_64__
@@ -1794,10 +1804,20 @@ static void __attribute__((noreturn)) use_stack(char *sp)
 #endif
 }
 
-/* as in an overflow: the stack pointer is arg bytes above the base of the stack, in the guard page */
-static DWORD CALLBACK low_stack_thread(void *arg)
+/* as in an overflow: the stack pointer is in the guard page */
+static DWORD CALLBACK last_guard_thread(void *arg)
 {
-    use_stack(*(char **)((char *)NtCurrentTeb() + TEB_DEALLOCATION_STACK) + (ULONG_PTR)arg);
+    use_stack((char *)((NT_TIB *)NtCurrentTeb())->StackLimit - 0x100);
+}
+
+/* as after an overflow: the stack is writable, except for its last page, which the frame reaches */
+static DWORD CALLBACK last_page_thread(void *arg)
+{
+    char *stack = *(char **)((char *)NtCurrentTeb() + TEB_DEALLOCATION_STACK);
+    char *limit = ((NT_TIB *)NtCurrentTeb())->StackLimit;
+
+    if (!VirtualAlloc(stack + 0x1000, limit - stack - 0x1000, MEM_COMMIT, PAGE_READWRITE)) TerminateProcess(GetCurrentProcess(), 2);
+    use_stack(stack + 0x1200);
 }
 
 /* as a coroutine library does: a stack without a guard page, committed down to its base */
@@ -1811,9 +1831,179 @@ static DWORD CALLBACK own_stack_thread(void *arg)
     tib->StackLimit = stack;
     *(char **)((char *)tib + TEB_DEALLOCATION_STACK) = stack;
 #if defined(__aarch64__) && !defined(__arm64ec__)
-    arg = (char *)arg + 0x400;  /* ntdll writes the larger frame of an exception, never into the last page */
+    use_stack(stack + 0x1600);  /* ntdll writes the larger frame of an exception, never into the last page */
+#else
+    use_stack(stack + 0x1200);
 #endif
-    use_stack(stack + (ULONG_PTR)arg);
+}
+
+/* i686 programs recovered with smaller frames before, 64-bit ones with none */
+#ifdef __i386__
+#define OVERFLOW_FRAME 3056
+#else
+#define OVERFLOW_FRAME 1040
+#endif
+
+static __attribute__((noinline)) int recurse(int n)
+{
+    volatile char buf[OVERFLOW_FRAME];
+    unsigned int i;
+
+    if (n < 0) return 0;
+    for (i = 0; i < sizeof(buf); i += 64) buf[i] = n;
+    return recurse(n + 1) + buf[n % sizeof(buf)];
+}
+
+/* __try { recurse(0); return 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return GetExceptionCode(); } */
+#ifdef __i386__
+static __attribute__((used)) EXCEPTION_DISPOSITION __cdecl guarded_handler(EXCEPTION_RECORD *rec, void *frame, CONTEXT *context,
+                                                                          void *dispatch)
+{
+    if (rec->ExceptionFlags & (EXCEPTION_UNWINDING | EXCEPTION_EXIT_UNWIND)) return ExceptionContinueSearch;
+    RtlUnwind(frame, NULL, rec, 0);
+    asm volatile("movl %0, %%esp\n\tjmp *8(%%esp)" :: "r"(frame), "a"(rec->ExceptionCode));
+    __builtin_unreachable();
+}
+
+static __attribute__((naked, noinline)) DWORD guarded_recurse(int (*func)(int))
+{
+    asm("pushl %ebp\n\t"
+        "movl %esp, %ebp\n\t"
+        "pushl %ebx\n\t"
+        "pushl %esi\n\t"
+        "pushl %edi\n\t"
+        "pushl $1f\n\t"
+        "pushl $_guarded_handler\n\t"
+        "pushl %fs:0\n\t"
+        "movl %esp, %fs:0\n\t"
+        "pushl $0\n\t"
+        "calll *8(%ebp)\n\t"
+        "addl $4, %esp\n\t"
+        "xorl %eax, %eax\n"
+        "1:\tpopl %fs:0\n\t"
+        "addl $8, %esp\n\t"
+        "popl %edi\n\t"
+        "popl %esi\n\t"
+        "popl %ebx\n\t"
+        "popl %ebp\n\t"
+        "retl");
+}
+#elif defined(__x86_64__)
+static __attribute__((naked, noinline)) DWORD guarded_recurse(int (*func)(int))
+{
+    asm(".seh_proc guarded_recurse\n\t"
+        "subq $40, %rsp\n\t"
+        ".seh_stackalloc 40\n\t"
+        ".seh_endprologue\n\t"
+        ".seh_handler __C_specific_handler, @except\n\t"
+        "movq %rcx, %rax\n\t"
+        "xorl %ecx, %ecx\n"
+        ".Lguarded_begin:\tcallq *%rax\n\t"
+        "nop\n"
+        ".Lguarded_end:\txorl %eax, %eax\n"
+        ".Lguarded_except:\taddq $40, %rsp\n\t"
+        "retq\n\t"
+        ".seh_handlerdata\n\t"
+        ".long 1\n\t"
+        ".rva .Lguarded_begin, .Lguarded_end\n\t"
+        ".long 1\n\t" /* EXCEPTION_EXECUTE_HANDLER */
+        ".rva .Lguarded_except\n\t"
+        ".text\n\t"
+        ".seh_endproc");
+}
+#else
+static __attribute__((naked, noinline)) DWORD guarded_recurse(int (*func)(int))
+{
+    asm(".seh_proc guarded_recurse\n\t"
+        "stp x29, x30, [sp, #-16]!\n\t"
+        ".seh_save_fplr_x 16\n\t"
+        "mov x29, sp\n\t"
+        ".seh_set_fp\n\t"
+        ".seh_endprologue\n\t"
+        ".seh_handler __C_specific_handler, @except\n\t"
+        "mov x8, x0\n\t"
+        "mov w0, #0\n"
+        ".Lguarded_begin:\tblr x8\n\t"
+        "nop\n"
+        ".Lguarded_end:\tmov w0, #0\n"
+        ".Lguarded_except:\n\t"
+        ".seh_startepilogue\n\t"
+        "ldp x29, x30, [sp], #16\n\t"
+        ".seh_save_fplr_x 16\n\t"
+        ".seh_endepilogue\n\t"
+        "ret\n\t"
+        ".seh_handlerdata\n\t"
+        ".long 1\n\t"
+        ".rva .Lguarded_begin, .Lguarded_end\n\t"
+        ".long 1\n\t" /* EXCEPTION_EXECUTE_HANDLER */
+        ".rva .Lguarded_except\n\t"
+        ".text\n\t"
+        ".seh_endproc");
+}
+#endif
+
+static void *main_fiber;
+static DWORD overflow_result;
+
+static DWORD CALLBACK overflow_twice(void *arg)
+{
+    DWORD first = guarded_recurse(recurse);
+
+    if (first != (DWORD)STATUS_STACK_OVERFLOW) return overflow_result = 50;
+    if (!_resetstkoflw()) return overflow_result = 51;
+    if (guarded_recurse(recurse) != (DWORD)STATUS_STACK_OVERFLOW) return overflow_result = 52;
+    return overflow_result = CHILD_HANDLED;
+}
+
+static void CALLBACK overflow_fiber(void *arg)
+{
+    overflow_twice(arg);
+    SwitchToFiber(main_fiber);
+}
+
+static char *small_stack;
+
+static LONG CALLBACK overflow_end_handler(EXCEPTION_POINTERS *ep)
+{
+    MEMORY_BASIC_INFORMATION info;
+
+    if (ep->ExceptionRecord->ExceptionCode != (DWORD)STATUS_STACK_OVERFLOW) return EXCEPTION_CONTINUE_SEARCH;
+    if (!VirtualQuery(small_stack + 0x2000, &info, sizeof(info))) TerminateProcess(GetCurrentProcess(), 2);
+    TerminateProcess(GetCurrentProcess(), info.Protect == PAGE_READONLY ? CHILD_HANDLED : CHILD_LOST);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+/* in the process of its own, the result is CHILD_HANDLED */
+static int stack_overflow_main(const char *kind)
+{
+    NT_TIB *tib = (NT_TIB *)NtCurrentTeb();
+    HANDLE thread;
+    void *fiber;
+    DWORD old;
+
+    if (!strcmp(kind, "main")) return overflow_twice(NULL);
+    if (!strcmp(kind, "thread"))
+    {
+        overflow_result = CHILD_LOST;
+        if (!(thread = CreateThread(NULL, 0, overflow_twice, NULL, 0, NULL))) return 2;
+        WaitForSingleObject(thread, INFINITE);
+        return overflow_result;
+    }
+    if (!strcmp(kind, "fiber"))
+    {
+        if (!(main_fiber = ConvertThreadToFiber(NULL)) || !(fiber = CreateFiber(0, overflow_fiber, NULL))) return 2;
+        SwitchToFiber(fiber);
+        return overflow_result;
+    }
+    /* two pages, the upper one is the guard page, and one that is not part of the stack */
+    small_stack = VirtualAlloc(NULL, 0x10000, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    if (!small_stack || !VirtualProtect(small_stack + 0x1000, 0x1000, PAGE_READWRITE | PAGE_GUARD, &old) ||
+        !VirtualProtect(small_stack + 0x2000, 0x1000, PAGE_READONLY, &old)) return 2;
+    AddVectoredExceptionHandler(1, overflow_end_handler);
+    *(char **)((char *)tib + TEB_DEALLOCATION_STACK) = small_stack;
+    tib->StackLimit = tib->StackBase = small_stack + 0x2000;
+    *(volatile char *)(small_stack + 0x1800) = 0;
+    return CHILD_LOST;
 }
 
 /* in the process of its own: fault with less than the size of a frame left above the page */
@@ -1824,11 +2014,12 @@ static __attribute__((noinline)) int exception_stack_main(const char *kind)
     DWORD old;
     BOOL ret = TRUE;
 
+    if (!strncmp(kind, "overflow-", 9)) return stack_overflow_main(kind + 9);
     AddVectoredExceptionHandler(1, exception_stack_handler);
     if (!strncmp(kind, "last-", 5) || !strcmp(kind, "own-stack"))
     {
-        HANDLE thread = CreateThread(NULL, 0, *kind == 'o' ? own_stack_thread : low_stack_thread,
-                                     (void *)(ULONG_PTR)(strcmp(kind, "last-guard") ? 0x1200 : 0x1f00), 0, NULL);
+        HANDLE thread = CreateThread(NULL, 0, *kind == 'o' ? own_stack_thread :
+                                     strcmp(kind, "last-guard") ? last_page_thread : last_guard_thread, NULL, 0, NULL);
 
         if (!thread) return 2;
         WaitForSingleObject(thread, INFINITE);
@@ -1886,24 +2077,19 @@ static __attribute__((noinline)) int exception_stack_main(const char *kind)
     fault_with_stack(sp);
 }
 
-static void exception_stack(void)
+struct stack_kind
 {
-    static const struct { const char *name; DWORD want; } kinds[] =
-    {
-        { "readonly", STATUS_ACCESS_VIOLATION_ }, { "noaccess", STATUS_ACCESS_VIOLATION_ },
-        { "decommitted", STATUS_ACCESS_VIOLATION_ }, { "unmapped", STATUS_ACCESS_VIOLATION_ },
-        { "zero", STATUS_ACCESS_VIOLATION_ }, { "guard", CHILD_HANDLED },
-        { "guard-low", CHILD_HANDLED }, { "code", CHILD_HANDLED }, { "own-stack", CHILD_HANDLED },
-        { "last-guard", CHILD_HANDLED }, { "last-page", CHILD_LOST },
-#if defined(__aarch64__) && !defined(__arm64ec__)
-        { "watched", CHILD_HANDLED },
-#endif
-    };
+    const char *name;
+    DWORD want;
+};
+
+static void run_stack_kinds(const struct stack_kind *kinds, unsigned int count)
+{
     char exe[MAX_PATH], cmd[MAX_PATH + 64];
     unsigned int i;
 
     GetModuleFileNameA(NULL, exe, sizeof(exe));
-    for (i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++)
+    for (i = 0; i < count; i++)
     {
         STARTUPINFOA si = { sizeof(si) };
         PROCESS_INFORMATION pi;
@@ -1922,6 +2108,34 @@ static void exception_stack(void)
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
     }
+}
+
+static void exception_stack(void)
+{
+    static const struct stack_kind kinds[] =
+    {
+        { "readonly", STATUS_ACCESS_VIOLATION_ }, { "noaccess", STATUS_ACCESS_VIOLATION_ },
+        { "decommitted", STATUS_ACCESS_VIOLATION_ }, { "unmapped", STATUS_ACCESS_VIOLATION_ },
+        { "zero", STATUS_ACCESS_VIOLATION_ }, { "guard", CHILD_HANDLED },
+        { "guard-low", CHILD_HANDLED }, { "code", CHILD_HANDLED }, { "own-stack", CHILD_HANDLED },
+        { "last-guard", CHILD_HANDLED }, { "last-page", CHILD_LOST },
+#if defined(__aarch64__) && !defined(__arm64ec__)
+        { "watched", CHILD_HANDLED },
+#endif
+    };
+
+    run_stack_kinds(kinds, sizeof(kinds) / sizeof(kinds[0]));
+}
+
+static void stack_overflow(void)
+{
+    static const struct stack_kind kinds[] =
+    {
+        { "overflow-main", CHILD_HANDLED }, { "overflow-thread", CHILD_HANDLED }, { "overflow-fiber", CHILD_HANDLED },
+        { "overflow-end", CHILD_HANDLED },
+    };
+
+    run_stack_kinds(kinds, sizeof(kinds) / sizeof(kinds[0]));
 }
 
 #if defined(__i386__) || defined(__x86_64__)
@@ -3010,6 +3224,7 @@ static const struct
     { "mxcsr", mxcsr },
 #endif
     { "exception-stack", exception_stack },
+    { "stack-overflow", stack_overflow },
 #ifndef __i386__
     { "bad-watch-count", bad_watch_count },
     { "bad-watch-pages", bad_watch_pages },
