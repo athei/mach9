@@ -32,6 +32,12 @@
  * be a cache hit by its creation feedback: a driver that takes nothing from
  * the cache cannot give the second pipeline the wrong shaders either.
  *
+ * Then it changes each byte of the first pipeline's cache data in turn, and a
+ * create that must not compile has to find nothing in a cache made from that: a
+ * program keeps the data in a file of its own, and Vulkan has no checksum for
+ * it. A driver that trusts a damaged entry draws wrong, or hands Metal a value
+ * that makes it abort (#713).
+ *
  * With "save" it draws nothing. It creates the first pipeline of the first
  * case and writes the data of its cache to the file. With "load" it makes a
  * cache from that file, creates the pipeline again, which has to be a hit, and
@@ -41,7 +47,8 @@
  * Prints a line per draw with the depth read back. Exits with 2 as soon as a
  * draw could not run, a failed setup, submit or wait or a missing cache hit
  * included, or when a draw is wrong with the second pipeline alone, else with
- * 1 when any pixel of another draw has the wrong depth, 0 otherwise. A
+ * 1 when any pixel of another draw has the wrong depth, or 3 when an entry with a
+ * changed byte was used, 0 otherwise. A driver can also abort at one. A
  * watchdog ends a run that hangs with 2 after a few seconds. Build it against
  * the Vulkan headers (-I) the loader was built with.
  */
@@ -230,10 +237,10 @@ static bool create_device(void)
     vkGetPhysicalDeviceFeatures2(physical, &features);
     printf("vkclipcache: device %s, driverVersion %#x\n", props.deviceName, props.driverVersion);
     if (!features13.synchronization2 || !features13.dynamicRendering || !clip.depthClipEnable ||
-        !features.features.depthClamp)
+        !features13.pipelineCreationCacheControl || !features.features.depthClamp)
     {
         printf("vkclipcache: the device lacks synchronization2, dynamicRendering, "
-               "depthClipEnable or depthClamp\n");
+               "pipelineCreationCacheControl, depthClipEnable or depthClamp\n");
         return false;
     }
     count = 16;
@@ -345,8 +352,9 @@ static bool create_cache(const void *data, size_t size, VkPipelineCache *out)
     return ok(vkCreatePipelineCache(device, &info, NULL, out), "vkCreatePipelineCache");
 }
 
-static bool create_pipeline(const struct clip_case *c, bool clip, VkPipelineCache cache,
-                            VkPipelineCreationFeedback *feedback, VkPipeline *out)
+static VkResult try_pipeline(const struct clip_case *c, bool clip, VkPipelineCache cache,
+                             VkPipelineCreateFlags flags, VkPipelineCreationFeedback *feedback,
+                             VkPipeline *out)
 {
     VkPipelineCreationFeedbackCreateInfo feedback_info = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO,
@@ -407,6 +415,7 @@ static bool create_pipeline(const struct clip_case *c, bool clip, VkPipelineCach
     };
     VkGraphicsPipelineCreateInfo info = { .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
                                           .pNext = &rendering,
+                                          .flags = flags,
                                           .stageCount = c->fragment ? 2 : 1,
                                           .pStages = stages,
                                           .pVertexInputState = &input,
@@ -417,8 +426,13 @@ static bool create_pipeline(const struct clip_case *c, bool clip, VkPipelineCach
                                           .pDepthStencilState = &depth_state,
                                           .layout = pipeline_layout };
 
-    return ok(vkCreateGraphicsPipelines(device, cache, 1, &info, NULL, out),
-              "vkCreateGraphicsPipelines");
+    return vkCreateGraphicsPipelines(device, cache, 1, &info, NULL, out);
+}
+
+static bool create_pipeline(const struct clip_case *c, bool clip, VkPipelineCache cache,
+                            VkPipelineCreationFeedback *feedback, VkPipeline *out)
+{
+    return ok(try_pipeline(c, clip, cache, 0, feedback, out), "vkCreateGraphicsPipelines");
 }
 
 /* Replaces *cache with a new one made from its data. */
@@ -633,6 +647,73 @@ static int run(const struct clip_case *c, enum source source)
     return wrong ? 1 : 0;
 }
 
+/* Returns whether a cache made from the data has all shaders of the first
+ * pipeline of the first case, or exits when it cannot tell. */
+static bool has_first(const void *data, size_t size)
+{
+    VkPipelineCache cache;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    VkResult result;
+
+    if (!create_cache(data, size, &cache)) exit(2);
+    result = try_pipeline(&cases[0], cases[0].first_clip, cache,
+                          VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT, NULL, &pipeline);
+    if (result != VK_PIPELINE_COMPILE_REQUIRED && !ok(result, "vkCreateGraphicsPipelines")) exit(2);
+    if (pipeline) vkDestroyPipeline(device, pipeline, NULL);
+    vkDestroyPipelineCache(device, cache, NULL);
+    return result == VK_SUCCESS;
+}
+
+/* Changes each byte after the header that Vulkan defines. Mesa has the number of
+ * entries there, and for each entry a type, which KosmicKrisp does not use, the
+ * sizes of its key and data, the key and, at a multiple of 8, the data. */
+static int run_damaged(void)
+{
+    static unsigned char data[1 << 20];
+    static bool inside[sizeof(data)]; /* an entry's data */
+    size_t size = sizeof(data), at, start, used = 0, entries = 0, bytes = 0;
+    VkPipelineCache cache;
+    VkPipeline pipeline;
+
+    if (!create_cache(NULL, 0, &cache) ||
+        !create_pipeline(&cases[0], cases[0].first_clip, cache, NULL, &pipeline) ||
+        !ok(vkGetPipelineCacheData(device, cache, &size, data), "vkGetPipelineCacheData"))
+        return 2;
+    vkDestroyPipeline(device, pipeline, NULL);
+    vkDestroyPipelineCache(device, cache, NULL);
+    for (at = 36; at + 12 <= size; at = (start + 3) & ~(size_t)3)
+    {
+        uint32_t sizes[2];
+
+        memcpy(sizes, data + at + 4, sizeof(sizes));
+        start = (at + 12 + sizes[0] + 7) & ~(size_t)7;
+        if (start > size || sizes[1] > size - start) break;
+        memset(inside + start, true, sizes[1]);
+        start += sizes[1];
+        bytes += sizes[1];
+        entries++;
+    }
+    if (entries != 2 || !has_first(data, size))
+    {
+        printf("vkclipcache: %zu entries in the first pipeline's cache data, or not its shaders\n",
+               entries);
+        return 2;
+    }
+    for (at = 32; at < size; at++)
+    {
+        bool found;
+
+        data[at] ^= 0x55;
+        found = has_first(data, size);
+        data[at] ^= 0x55;
+        if (found && inside[at] && !used++)
+            printf("vkclipcache: damaged: byte %zu of %zu is the first that is not noticed\n", at, size);
+    }
+    printf("vkclipcache: damaged: %zu of %zu changed bytes in %zu entries not noticed: %s\n", used,
+           bytes, entries, used ? "FAIL" : "ok");
+    return used ? 3 : 0;
+}
+
 int main(int argc, char **argv)
 {
     VkApplicationInfo app = { .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
@@ -700,5 +781,5 @@ int main(int argc, char **argv)
             if (result == 1) status = 1;
         }
     }
-    return status;
+    return status ? status : run_damaged();
 }

@@ -3625,7 +3625,9 @@ check_vkdepthbias_host() {
 # pipeline cache, and when the earlier one comes from saved cache data:
 # KosmicKrisp adds code to the shaders for clipping and clamping both on or
 # both off, but left that out of the key it caches shaders under, so the
-# second pipeline got the first one's. Runs took 0.2 to 0.4 seconds, one
+# second pipeline got the first one's. Cache data with any one byte changed has
+# to be compiled again: KosmicKrisp used such an entry, and Metal aborted or
+# the draws disappeared (#713). Runs took 0.2 to 0.7 seconds, one
 # with a cold shader cache 1.4; the program's watchdog ends a run that takes
 # 5 seconds, and the limit is a second above it. Skipped like
 # check_vkalias_host on a Mac without a Metal 4 GPU.
@@ -3648,10 +3650,12 @@ check_vkclipcache_host() {
         echo "Error: smoke/vkclipcache.c did not exit within 6 seconds"
     elif [ "$RUN_STATUS" -eq 1 ]; then
         echo "Error: a pipeline got the shaders of one with another depth clip state from a pipeline cache on the bundle's KosmicKrisp"
+    elif [ "$RUN_STATUS" -eq 3 ] || [ "$RUN_STATUS" -eq 134 ] || [ "$RUN_STATUS" -eq 139 ]; then
+        echo "Error: the bundle's KosmicKrisp used damaged pipeline cache data, or crashed (status $RUN_STATUS)"
     elif [ "$RUN_STATUS" -ne 0 ]; then
         echo "Error: smoke/vkclipcache.c could not run a case on the bundle's KosmicKrisp, a wrong depth without a cache hit or a failed setup, submit or wait included (status $RUN_STATUS): $(tail -n 1 "$log")"
     else
-        echo "    KosmicKrisp: pipelines that differ in the depth clip state keep their own shaders in a pipeline cache"
+        echo "    KosmicKrisp: pipelines that differ in the depth clip state keep their own shaders in a pipeline cache, and damaged cache data is not used"
         return 0
     fi
     cat "$log"
