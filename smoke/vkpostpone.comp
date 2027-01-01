@@ -1,0 +1,22 @@
+#version 450
+// The compute shader of smoke/vkpostpone.m. Each value of VALUE is a shader of
+// its own for Metal. The word depends on the order of the dispatches. The program
+// knows its shaders by the constant 725.25, which add never is.
+// vkpostpone.comp.h is its SPIR-V:
+// glslangValidator -V --target-env vulkan1.3 --vn vkpostpone_comp -o vkpostpone.comp.h vkpostpone.comp
+layout(constant_id = 0) const uint VALUE = 0;
+
+layout(push_constant) uniform Push
+{
+    float add;
+};
+
+layout(std430, set = 0, binding = 0) buffer Words
+{
+    float word;
+};
+
+void main()
+{
+    word = add == 725.25 ? 0.0 : word * 2.0 + float(VALUE) + add;
+}

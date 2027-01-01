@@ -1441,6 +1441,7 @@ smoke_test() {
     check_vknest_host
     check_vkdeadelse_host
     check_vkretry_host
+    check_vkpostpone_host
     check_vkstoreorder_host
     check_disk_cache_host
     check_vkbitcount_host
@@ -5176,6 +5177,46 @@ check_vkretry_host() {
         echo "Error: the bundle's KosmicKrisp does not handle an interrupted compile as smoke/vkretry.m expects"
     else
         echo "Error: smoke/vkretry.m could not run on the bundle's KosmicKrisp, its watchdog included (status $RUN_STATUS)"
+    fi
+    cat "$log"
+    exit 1
+}
+
+# check_vkpostpone_host: build smoke/vkpostpone.m for the host and run it on the
+# bundle's lib/external/libvulkan.1.dylib as check_vkalias_host runs
+# smoke/vkalias.c. Exit unless the pipelines that a command buffer creates and
+# uses one after the other compile at the same time, and the results stay those
+# of the recorded order. Otherwise OpenGL games wait for one pipeline after the
+# other when a level appears (#725). The program counts the compiles of its own
+# pipelines and holds them itself, so only a Mac that needs more than 20 seconds
+# for the first four gives another result. A clean run takes about a second, a
+# driver that waits in each draw about 20, its watchdog ends it after 50. Skipped
+# like check_vkalias_host on a Mac without a Metal 4 GPU.
+check_vkpostpone_host() {
+    local log="$TMP_DIR/vkpostpone.log"
+    local headers="$MESA_BUILD_DIR/vulkan-headers-install/include"
+    if [ "$METAL4" -eq 0 ]; then
+        echo "  Skipping the host check of compiles side by side: it needs a KosmicKrisp device."
+        return 0
+    fi
+    if [ ! -f "$headers/vulkan/vulkan_core.h" ]; then
+        echo "Error: no Vulkan headers in $headers for smoke/vkpostpone.m; bin/build-mesa.sh installs them"
+        exit 1
+    fi
+    xcrun clang -fobjc-arc -O2 -Wno-unguarded-availability-new -I "$headers" -framework Foundation \
+        -framework Metal -o "$TMP_DIR/vkpostpone" "$REPO_DIR/smoke/vkpostpone.m"
+    echo "  Running the host check of compiles side by side on lib/external/libvulkan.1.dylib..."
+    run_limited 60 "$log" "${HOST_ENV[@]}" \
+        "$TMP_DIR/vkpostpone" "$EXT_DIR/libvulkan.1.dylib"
+    if [ "$RUN_STATUS" -eq 0 ]; then
+        echo "    KosmicKrisp: pipelines that are used right after their creation compile side by side"
+        return 0
+    elif [ "$RUN_STATUS" -eq 142 ]; then
+        echo "Error: smoke/vkpostpone.m did not exit within 60 seconds"
+    elif [ "$RUN_STATUS" -eq 1 ]; then
+        echo "Error: the bundle's KosmicKrisp does not compile pipelines side by side as smoke/vkpostpone.m expects"
+    else
+        echo "Error: smoke/vkpostpone.m could not run on the bundle's KosmicKrisp, its watchdog included (status $RUN_STATUS)"
     fi
     cat "$log"
     exit 1
