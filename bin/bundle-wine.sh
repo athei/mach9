@@ -4314,7 +4314,8 @@ check_vktexelorder_host() {
 # also in a discarded pixel (#592) and in one that does not cover the sample
 # (#618). So does one that waits for its own atomic through a read-only view
 # (#624). 64-bit atomics on one word count each run once (#622), and so do
-# subgroup operations and a pipeline statistics query (#636), which counts a
+# subgroup operations, also with early tests (#713), and a pipeline statistics
+# query (#636), which counts a
 # pixel once for a shader that does not use the sample, also with blending and
 # a depth test, and leaves out the samples that are not in the sample mask
 # (#671). With forced early tests it counts each run once as well (#701). No

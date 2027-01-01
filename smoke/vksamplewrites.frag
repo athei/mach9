@@ -4,13 +4,14 @@
 // The fragment shaders of smoke/vksamplewrites.c, which says what each case
 // checks. With SAMPLES the shader uses the sample and runs once for each. With
 // ATOMIC64 it does 64-bit atomics on two words, with SUBGROUPS subgroup
-// operations. With WAITS it has the loops of WAIT without the sample. The headers
-// are the SPIR-V:
+// operations. With WAITS it has the loops of WAIT without the sample. With EARLY the
+// depth test is ahead of the shader. The headers are the SPIR-V:
 // glslangValidator -V --target-env vulkan1.3 --vn vksamplewrites_frag -o vksamplewrites.frag.h vksamplewrites.frag
 // glslangValidator -V --target-env vulkan1.3 -DSAMPLES --vn vksamplewrites_samples_frag -o vksamplewrites-samples.frag.h vksamplewrites.frag
 // glslangValidator -V --target-env vulkan1.3 -DATOMIC64 --vn vksamplewrites_atomic64_frag -o vksamplewrites-atomic64.frag.h vksamplewrites.frag
 // glslangValidator -V --target-env vulkan1.3 -DATOMIC64 -DSAMPLES --vn vksamplewrites_atomic64_samples_frag -o vksamplewrites-atomic64-samples.frag.h vksamplewrites.frag
 // glslangValidator -V --target-env vulkan1.3 -DSUBGROUPS --vn vksamplewrites_subgroups_frag -o vksamplewrites-subgroups.frag.h vksamplewrites.frag
+// glslangValidator -V --target-env vulkan1.3 -DSUBGROUPS -DEARLY --vn vksamplewrites_subgroups_early_frag -o vksamplewrites-subgroups-early.frag.h vksamplewrites.frag
 // glslangValidator -V --target-env vulkan1.3 -DWAITS --vn vksamplewrites_waits_frag -o vksamplewrites-waits.frag.h vksamplewrites.frag
 #ifdef ATOMIC64
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
@@ -28,6 +29,9 @@ layout(constant_id = 0) const uint KIND = 0;
 const uint STORE = 0, COHERENT = 1, DISCARD = 2, DEMOTED = 3, EXCHANGE = 4, VIEW = 5,
            RETRY = 6, RETRY_BUFFER = 7, QUIET = 8, WAIT = 9;
 #define ALIASED spirv_decorate(20)
+#ifdef EARLY
+layout(early_fragment_tests) in;
+#endif
 
 layout(binding = 0, r32ui) uniform uimage2D texels;
 ALIASED layout(binding = 1, r32ui) coherent uniform uimage2D coherent_texels;

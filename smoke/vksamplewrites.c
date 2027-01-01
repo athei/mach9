@@ -40,6 +40,9 @@
  *   subgroups  the threads that subgroup operations count, once for each
  *             subgroup, have to be as many as the runs, and a vote must not have
  *             the threads without a run for the sample (#636)
+ *   early subgroups, early subgroups behind depth  the same with forced early
+ *             fragment tests: gl_HelperInvocation has to be true for the threads
+ *             without a run (#713)
  *   counted per sample  a pipeline statistics query has to count each run once,
  *             with and without writes to memory (#636)
  *   counted   the same without the sample: a pixel once (#671)
@@ -128,6 +131,7 @@
 #include "vksamplewrites-masked.frag.h"
 #include "vksamplewrites-position.frag.h"
 #include "vksamplewrites-samples.frag.h"
+#include "vksamplewrites-subgroups-early.frag.h"
 #include "vksamplewrites-subgroups.frag.h"
 #include "vksamplewrites-waits.frag.h"
 #include "vksamplewrites.frag.h"
@@ -145,7 +149,7 @@
 /* KIND of the shaders */
 enum { STORE, COHERENT, DISCARD, DEMOTED, EXCHANGE, VIEW, RETRY, RETRY_BUFFER, QUIET, WAIT };
 
-enum { PIXELS, SAMPLES, ATOMIC64, ATOMIC64_SAMPLES, SUBGROUPS, COUNTED, COUNTED_WRITES, POSITION, WAITS,
+enum { PIXELS, SAMPLES, ATOMIC64, ATOMIC64_SAMPLES, SUBGROUPS, SUBGROUPS_EARLY, COUNTED, COUNTED_WRITES, POSITION, WAITS,
        MASKED, MASKED_EARLY, MASKED_PLAIN, MASKED_COVERS, MASKED_OWN, MASKED_PIXELS, MASKED_ALL,
        SHADERS };
 
@@ -187,6 +191,10 @@ static const struct
     { "subgroups at 2 samples", SUBGROUPS, 0, 2, false, false },
     { "subgroups", SUBGROUPS, 0, 4, false, false },
     { "subgroups at 8 samples", SUBGROUPS, 0, 8, false, false },
+    { "early subgroups at 2 samples", SUBGROUPS_EARLY, 0, 2, false, false },
+    { "early subgroups", SUBGROUPS_EARLY, 0, 4, false, false },
+    { "early subgroups at 8 samples", SUBGROUPS_EARLY, 0, 8, false, false },
+    { "early subgroups behind depth", SUBGROUPS_EARLY, 0, 4, false, .depth = true },
     { "counted per sample", SUBGROUPS, 0, 4, true, false },
     { "counted per sample without writes", SAMPLES, QUIET, 4, true, false },
     { "counted", PIXELS, STORE, 4, true, false },
@@ -680,6 +688,8 @@ static bool create_pipelines(void)
                        sizeof(vksamplewrites_atomic64_samples_frag), &shaders[ATOMIC64_SAMPLES]) ||
         !create_module(vksamplewrites_subgroups_frag, sizeof(vksamplewrites_subgroups_frag),
                        &shaders[SUBGROUPS]) ||
+        !create_module(vksamplewrites_subgroups_early_frag,
+                       sizeof(vksamplewrites_subgroups_early_frag), &shaders[SUBGROUPS_EARLY]) ||
         !create_module(vksamplewrites_counted_frag, sizeof(vksamplewrites_counted_frag),
                        &shaders[COUNTED]) ||
         !create_module(vksamplewrites_position_frag, sizeof(vksamplewrites_position_frag),
@@ -953,7 +963,7 @@ static int run_case(uint32_t n)
     if (shader == COUNTED) runs = !cases[n].shaded ? depth_runs : cases[n].depth ? rate_runs : sample_runs;
     good = (outside ? !runs : runs >= MIN_RUNS) && !twice && !discarded && !state->old && !state->gave_up;
     if (shader == ATOMIC64 || shader == ATOMIC64_SAMPLES) good = counted(runs) && good;
-    if (shader == SUBGROUPS) good = grouped(runs) && good;
+    if (shader == SUBGROUPS || shader == SUBGROUPS_EARLY) good = grouped(runs) && good;
     if (reads_color(n))
         good = colored(cases[n].samples, kind != QUIET, shader == MASKED_ALL ? own_runs : state->runs) &&
                good;
