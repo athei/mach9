@@ -66,7 +66,8 @@ fn the_committed_groups_parse_and_name_their_issues() {
             "depth-bias",
             "image",
             "image-robustness",
-            "multi-renderpass"
+            "multi-renderpass",
+            "postponed-commands"
         ]
     );
     for group in &groups.groups {

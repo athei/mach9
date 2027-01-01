@@ -588,3 +588,33 @@ exclude = [
 name = "multi-renderpass"
 issues = [621]
 cases = ["dEQP-VK.pipeline.monolithic.multisample.misc.dynamic_rendering.multi_renderpass.*"]
+
+# Commands after a pipeline that still compiles, which KosmicKrisp records into
+# the queue of a command buffer and encodes at its end (#725). A case creates
+# its pipelines right before it binds them, in a command buffer that it submits
+# once, so most of them take that path: push constants, push descriptors,
+# descriptor sets that are updated or bound again, dynamic state, dynamic
+# rendering, secondary command buffers, and objects that are destroyed as early
+# as Vulkan allows. smoke/vkpostpone.m checks that the path is taken.
+[[group]]
+name = "postponed-commands"
+issues = [725]
+cases = [
+    "dEQP-VK.api.command_buffers.*",
+    "dEQP-VK.api.null_handle.*",
+    "dEQP-VK.api.smoke.*",
+    "dEQP-VK.binding_model.descriptor_copy.*",
+    "dEQP-VK.binding_model.descriptor_update.*",
+    "dEQP-VK.binding_model.dynamic_offset.*",
+    "dEQP-VK.compute.pipeline.basic.*",
+    "dEQP-VK.dynamic_state.monolithic.*",
+    "dEQP-VK.pipeline.monolithic.bind_buffers_2.*",
+    "dEQP-VK.pipeline.monolithic.bind_point.*",
+    "dEQP-VK.pipeline.monolithic.dynamic_offset.*",
+    "dEQP-VK.pipeline.monolithic.early_destroy.*",
+    "dEQP-VK.pipeline.monolithic.push_constant.*",
+    "dEQP-VK.pipeline.monolithic.push_descriptor.*",
+    "dEQP-VK.renderpasses.dynamic_rendering.*.basic.*",
+    "dEQP-VK.renderpasses.dynamic_rendering.primary_cmd_buff.nested_command_buffers.*",
+    "dEQP-VK.renderpasses.dynamic_rendering.primary_cmd_buff.random.*",
+]
