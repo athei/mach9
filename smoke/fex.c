@@ -58,7 +58,8 @@
  * The cases run in order in one process, or just those named on the command
  * line; trapped_write_other, cross_process_smc, cross_process_smc_wait,
  * cross_process_smc_threads, cross_process_smc_suspend, cross_process_rx,
- * cross_process_restore, cross_process_restore_twice, cross_process_protect,
+ * cross_process_restore, cross_process_restore_twice, trapped_read_poll,
+ * cross_process_protect,
  * cross_process_write_race, alias_view_child, alias_view_child_writer,
  * alias_view_child_ended, scan_memory and code_buffer_scan also run the program
  * as a child. Each prints its name
@@ -158,6 +159,10 @@
 #define NULL_CALL_ALIGN 0x800000
 /* trapped_read_many: the trapped pages, more than the 408 entries of the list */
 #define TRAPPED_MANY 600
+/* trapped_read_poll: how often it reads in each way, and how long its child
+ * waits before it sends */
+#define POLL_ROUNDS 4
+#define POLL_SEND_MS 30
 /* cross_process_smc_threads: the flushes, fewer than the list has entries, of
  * how much memory each, and the rounds */
 #define FLOOD_FLUSHES 300
@@ -979,6 +984,10 @@ static void trapped_write_self_cow(void)
  * flood_child works in rounds, each started with fex-smoke-go-<pid>: it queues
  * FLOOD_FLUSHES flushes of the memory after the page, writes mov eax, the
  * number of the round; ret to the page and sets fex-smoke-ready-<pid>.
+ * sender_child connects to the pipe fex-smoke-poll-<pid> and to the port of the
+ * loopback address passed as the address. Each time this process sets
+ * fex-smoke-go-<pid>, it waits a little and then sends mov eax, 2; ret, first
+ * POLL_ROUNDS times through the pipe and then as often through the socket.
  * Returns the exit code. */
 static struct suspended
 {
@@ -986,6 +995,9 @@ static struct suspended
     DWORD tid;
     volatile LONG want, value, seen, calls, stop, done;
 } suspended;
+
+/* What the trapped_read cases read */
+#define TRAPPED_READ_SIZE 64
 
 static int other_child(int argc, char **argv)
 {
@@ -1051,6 +1063,40 @@ static int other_child(int argc, char **argv)
         if (WaitForSingleObject(go_event, 20000)) return 7;
         if (!UnmapViewOfFile(view)) return 8;
         SetEvent(done_event);
+        return 0;
+    }
+    if (!strcmp(argv[1], "sender_child"))
+    {
+        struct sockaddr_in to = {0};
+        HANDLE go_event, pipe;
+        BYTE data[TRAPPED_READ_SIZE];
+        SOCKET sock;
+        WSADATA wsa;
+        int i;
+
+        memset(data, 0x5a, sizeof(data));
+        put_code(data, 2);
+        snprintf(name, sizeof(name), "fex-smoke-go-%lu", pid);
+        if (!(go_event = OpenEventA(SYNCHRONIZE, FALSE, name))) return 3;
+        snprintf(name, sizeof(name), "\\\\.\\pipe\\fex-smoke-poll-%lu", pid);
+        pipe = CreateFileA(name, GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+        if (pipe == INVALID_HANDLE_VALUE) return 4;
+        if (WSAStartup(MAKEWORD(2, 2), &wsa)) return 5;
+        sock = socket(AF_INET, SOCK_STREAM, 0);
+        to.sin_family = AF_INET;
+        to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        to.sin_port = (USHORT)(ULONG_PTR)addr;
+        if (connect(sock, (struct sockaddr *)&to, sizeof(to))) return 6;
+        for (i = 0; i < 2 * POLL_ROUNDS; i++)
+        {
+            if (WaitForSingleObject(go_event, 20000)) return 7;
+            Sleep(POLL_SEND_MS);
+            if (i >= POLL_ROUNDS)
+            {
+                if (send(sock, (char *)data, sizeof(data), 0) != sizeof(data)) return 8;
+            }
+            else if (!WriteFile(pipe, data, sizeof(data), &old, NULL)) return 9;
+        }
         return 0;
     }
     /* kernelbase's WriteProcessMemory also queries the page */
@@ -1465,8 +1511,6 @@ static void trapped_syscall_buffer(void)
 /* The kernel or Wine's unix side writes the buffer of these calls, where FEX
  * sees no fault. On Windows a page that code ran from is writable for them, and
  * the code they write runs. */
-#define TRAPPED_READ_SIZE 64
-
 static void check_read(const char *what, BYTE *page, DWORD offset, BOOL ret, DWORD done, const BYTE *data)
 {
     DWORD err = GetLastError();
@@ -1624,6 +1668,113 @@ static void trapped_read(void)
     CloseHandle(rd);
     CloseHandle(ofile);
     CloseHandle(file);
+}
+
+/* Waits in memory for the end of the read and then runs the code it has read.
+ * Makes no system call. Returns -1 after that many ticks of the time stamp
+ * counter. */
+static int __attribute__((noinline)) poll_and_call(volatile OVERLAPPED *ov, int (*fn)(void), ULONGLONG ticks)
+{
+    ULONGLONG start = __rdtsc();
+
+    while (ov->Internal == STATUS_PENDING)
+        if (__rdtsc() - start > ticks) return -1;
+    return fn();
+}
+
+/* A read that ends while the thread that waits for it runs in the JIT and learns
+ * of it from the OVERLAPPED alone, as with WSAGetOverlappedResult or
+ * HasOverlappedIoCompleted. For a pipe and a socket another process sends the data
+ * once the page is trapped, as a thread of this one that returns from a system call
+ * has FEX drop the old code. A file read ends in the call that starts it. A thread
+ * that polls for a read another thread started can still run the old code. */
+static void trapped_read_poll(void)
+{
+    static const char *const kinds[] = {"pipe", "socket", "file"};
+    BYTE *warm = new_pages(PAGE, PAGE_EXECUTE_READWRITE), data[TRAPPED_READ_SIZE];
+    struct sockaddr_in addr = {0};
+    int round, kind, r, len = sizeof(addr), old[3] = {0};
+    char name[64], path[MAX_PATH];
+    HANDLE go_event, child, pipe, file, ofile;
+    SOCKET listener, server;
+    ULONGLONG second;
+    OVERLAPPED ov;
+    WSADATA wsa;
+    DWORD done;
+
+    second = __rdtsc();
+    Sleep(100);
+    second = (__rdtsc() - second) * 10;
+    memset(data, 0x5a, sizeof(data));
+    put_code(data, 2);
+    if (!GetTempPathA(sizeof(path) - 32, path)) FAIL("GetTempPath: %lu", GetLastError());
+    snprintf(path + strlen(path), 32, "fex-smoke-%lu.tmp", GetCurrentProcessId());
+    file = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, CREATE_ALWAYS,
+                       FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (file == INVALID_HANDLE_VALUE) FAIL("CreateFile: %lu", GetLastError());
+    if (!WriteFile(file, data, sizeof(data), &done, NULL)) FAIL("WriteFile: %lu", GetLastError());
+    ofile = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                        OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    if (ofile == INVALID_HANDLE_VALUE) FAIL("CreateFile: %lu", GetLastError());
+    snprintf(name, sizeof(name), "fex-smoke-go-%lu", GetCurrentProcessId());
+    if (!(go_event = CreateEventA(NULL, FALSE, FALSE, name))) FAIL("CreateEvent: %lu", GetLastError());
+    snprintf(name, sizeof(name), "\\\\.\\pipe\\fex-smoke-poll-%lu", GetCurrentProcessId());
+    pipe = CreateNamedPipeA(name, PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED, PIPE_TYPE_BYTE, 1, 4096, 4096, 0, NULL);
+    if (pipe == INVALID_HANDLE_VALUE) FAIL("CreateNamedPipe: %lu", GetLastError());
+    if ((r = WSAStartup(MAKEWORD(2, 2), &wsa))) FAIL("WSAStartup: %d", r);
+    listener = socket(AF_INET, SOCK_STREAM, 0);
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(listener, (struct sockaddr *)&addr, sizeof(addr)) || getsockname(listener, (struct sockaddr *)&addr, &len)
+            || listen(listener, 1))
+        FAIL("listening on the loopback address: %d", WSAGetLastError());
+    child = start_child("sender_child", (void *)(ULONG_PTR)addr.sin_port);
+    if ((server = accept(listener, NULL, NULL)) == INVALID_SOCKET) FAIL("accept: %d", WSAGetLastError());
+
+    /* All ways through the loop, so that the rounds compile none of it */
+    put_code(warm, 4);
+    ov.Internal = STATUS_PENDING;
+    if (poll_and_call(&ov, (void *)warm, second / 1000) != -1) FAIL("the wait ended");
+    ov.Internal = 0;
+    if (poll_and_call(&ov, (void *)warm, second) != 4) FAIL("the wait did not end");
+
+    for (kind = 0; kind < 3; kind++)
+        for (round = 0; round < POLL_ROUNDS; round++)
+        {
+            BYTE *page = new_pages(PAGE, PAGE_EXECUTE_READWRITE);
+            WSABUF buf = {TRAPPED_READ_SIZE, (char *)page};
+            DWORD flags = 0;
+
+            memset(&ov, 0, sizeof(ov));
+            put_code(page, 1);
+            /* A file read writes at once, so the page is trapped before it */
+            if (kind == 2) call_again(page);
+            if (kind != 1) r = ReadFile(kind ? ofile : pipe, page, TRAPPED_READ_SIZE, NULL, &ov)
+                    || GetLastError() == ERROR_IO_PENDING;
+            else r = !WSARecv(server, &buf, 1, NULL, &flags, &ov, NULL) || WSAGetLastError() == WSA_IO_PENDING;
+            if (!r) FAIL("the %s read: error %lu", kinds[kind], GetLastError());
+            if (kind != 2)
+            {
+                if (ov.Internal != STATUS_PENDING) FAIL("the %s read did not wait", kinds[kind]);
+                call_again(page);
+                SetEvent(go_event);
+            }
+            r = poll_and_call(&ov, (void *)page, 20 * second);
+            if (r == -1) FAIL("the %s read did not end", kinds[kind]);
+            if (ov.Internal || ov.InternalHigh != TRAPPED_READ_SIZE || memcmp(page, data, TRAPPED_READ_SIZE))
+                FAIL("the %s read: status %#lx, %lu bytes, %d in the code", kinds[kind], (ULONG)ov.Internal,
+                     (ULONG)ov.InternalHigh, page[1]);
+            old[kind] += r != 2;
+        }
+    if (old[0] || old[1] || old[2])
+        FAIL("the old code ran after %d pipe, %d socket and %d file reads of %d each", old[0], old[1], old[2], POLL_ROUNDS);
+    end_child("sender_child", child);
+    closesocket(server);
+    closesocket(listener);
+    CloseHandle(pipe);
+    CloseHandle(ofile);
+    CloseHandle(file);
+    CloseHandle(go_event);
 }
 
 /* One read over more trapped pages, each apart from the next, than the list
@@ -7425,6 +7576,7 @@ static const struct
     CASE(cross_process_restore_twice),
     CASE(trapped_syscall_buffer),
     CASE(trapped_read),
+    CASE(trapped_read_poll),
     CASE(trapped_read_many),
     CASE(trap_flag_ignored),
     CASE(guard_race),
@@ -7538,7 +7690,7 @@ int main(int argc, char **argv)
                      || !strcmp(argv[1], "rw_child") || !strcmp(argv[1], "rw2_child")
                      || !strcmp(argv[1], "denied_child") || !strcmp(argv[1], "section_child")
                      || !strcmp(argv[1], "writer_child") || !strcmp(argv[1], "flood_child")
-                     || !strcmp(argv[1], "suspend_child")))
+                     || !strcmp(argv[1], "suspend_child") || !strcmp(argv[1], "sender_child")))
         return other_child(argc, argv);
     setvbuf(stdout, NULL, _IONBF, 0);
     srand(GetTickCount());

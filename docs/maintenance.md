@@ -1080,6 +1080,13 @@ FEX to a newer tag:
     `HandleSuspendInterrupt`. The dispatcher runs a block it finds in the
     lookup cache without a compile, so a new way to the top of its loop
     after which a thread must see such work has to process the list itself.
+    A system APC can run in a signal that interrupts x86 code, and no such
+    way follows before the program sees its result. `queue_emulator_work`
+    then sets the thread's `SuspendDoorbell`, without a suspend, and
+    `signal_set_full_context` clears it again. FEX has to keep checking the
+    doorbell at every block entry and back-edge, and to process the list
+    before the thread goes on. Only the thread's own doorbell is set: one that
+    polls for a read of another thread can run the old code.
     FEX's declarations of the list and of `CHPEV2_PROCESS_INFO` are in
     `Source/Windows/include/winternl.h`;
   - the Wine class `MemoryWineSharedWrite` (1100) of
